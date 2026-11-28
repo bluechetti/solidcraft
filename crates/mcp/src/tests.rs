@@ -391,29 +391,6 @@ fn oversized_mcp_stdio_line_does_not_poison_the_next_request() {
     assert_eq!(replies[1]["result"], json!({}), "{}", replies[1]);
 }
 
-/// A backend whose `engine.execute` takes a few seconds and says how far it is through the kernel
-/// watch, as Find All does in the engine.
-struct Slow;
-
-impl crate::backend::Backend for Slow {
-    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        if method == "engine.execute" {
-            if let Some(w) = solidcraft_engine::kernel::watch::current() {
-                w.progress("finding shapes", 433, 1000);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2600));
-            return Ok(json!({"ran": params["command"]}));
-        }
-        Ok(json!({}))
-    }
-    fn has_ui(&self) -> bool {
-        false
-    }
-    fn describe(&self) -> String {
-        "slow".into()
-    }
-}
-
 /// Preserve parse-error framing and accept an unterminated final line.
 #[test]
 fn mcp_stdio_recovers_after_invalid_utf8_and_accepts_eof() {
