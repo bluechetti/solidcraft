@@ -2537,6 +2537,7 @@ impl<'target> FilletSession<'target> {
                                     FilletObject::Topology(FilletBody::Target, EntityRef::Edge(e))
                                 }),
                                 fit: refusal.fit,
+                                refusal: None,
                             });
                         }
                         ChamferClass::MixedConvexity => {
@@ -2668,6 +2669,7 @@ impl<'target> FilletSession<'target> {
                         comment: crate::blend::blend_corner::setback::SETBACK_NOT_BUILT.to_owned(),
                         fit_edge: None,
                         fit: None,
+                        refusal: None,
                     });
                 }
                 // The fork's (WR-697, e647dac): with GetSweptTurns() a blend corner's
@@ -2705,6 +2707,7 @@ impl<'target> FilletSession<'target> {
                                 FilletObject::Topology(FilletBody::Target, EntityRef::Edge(e))
                             }),
                             fit: None,
+                            refusal: refusal.refusal,
                         });
                     }
                     }
@@ -8172,13 +8175,22 @@ impl SessionObjects<'_> {
 
         // set FilletSideEdge->Curves
         for edge in [gaps.edge1, gaps.edge2] {
-            // Not upstream (#19089): an edge whose end the corner's vertex geometry could not
-            // place yet, a rail's crossing of the extended edge (`RailXExtendedEdgeuse`, which
-            // needs the rail the solver traces later), gets its curve with the corner's other
-            // edges (`calculate_corner_edges`), whose failure is the corner's. Upstream ignored
-            // this status, so such an edge was left to that stage too; passing it on here
-            // (WR-661) refused every round ending at such a corner, at any radius.
-            if !self.pseudo_edge_ends_processed(edge)? {
+            // (not upstream) A cap edge along the extended side edge from a rail's end on the
+            // end face's surface waits for the blend's trace, which places that end
+            // (`calc_rail_int_end_surface`, the fork's WR-697); the corner's edges are computed
+            // again after it. Computing it now refused the corner ("an end vertex of the edge
+            // is not processed"): a chamfer on a slanted side's edge ending where an upright
+            // meets it. Left without a curve, the coincidence test below takes the whole edge,
+            // as upstream.
+            // Not upstream (#19089): an edge whose end the corner's vertex geometry could not place
+            // yet, a rail's crossing of the extended edge (`RailXExtendedEdgeuse`, which needs the
+            // rail the solver traces later), gets its curve with the corner's other edges
+            // (`calculate_corner_edges`), whose failure is the corner's. Upstream ignored this
+            // status, so such an edge was left to that stage too; passing it on here (WR-661)
+            // refused every round ending at such a corner, at any radius.
+            if !self.pseudo_edge_ends_processed(edge)?
+                || self.pseudo.extended_edge_awaits_rail(edge)?
+            {
                 continue;
             }
             let SessionObjects {
@@ -8979,6 +8991,20 @@ impl SessionObjects<'_> {
             },
         )
     }
+    /// Whether both fillet vertices at the ends of pseudo edge `edge` have their geometry (an
+    /// edge without both ends has nothing to place yet).
+    fn pseudo_edge_ends_processed(&self, edge: EdgeId) -> Result<bool> {
+        let brep = self.pseudo.brep();
+        let Some(start) = crate::topology::edge::vertex(brep, edge)? else {
+            return Ok(false);
+        };
+        let Some(end) = crate::topology::edge::other_vertex(brep, edge, Some(start))? else {
+            return Ok(false);
+        };
+        Ok(self.pseudo.fillet_vertex(start)?.is_processed()
+            && self.pseudo.fillet_vertex(end)?.is_processed())
+    }
+
     fn calc_nx1_corner_vert_geom(&mut self, k: &Kernel, id: FilletCornerId) -> Result<()> {
         self.calc_nx1_corner_vert_geom_rolling(k, id, false)
     }
@@ -9008,20 +9034,6 @@ impl SessionObjects<'_> {
             id,
             rolled_end,
         )
-    }
-
-    /// Whether both fillet vertices at the ends of pseudo edge `edge` have their geometry (an
-    /// edge without both ends has nothing to place yet).
-    fn pseudo_edge_ends_processed(&self, edge: EdgeId) -> Result<bool> {
-        let brep = self.pseudo.brep();
-        let Some(start) = crate::topology::edge::vertex(brep, edge)? else {
-            return Ok(false);
-        };
-        let Some(end) = crate::topology::edge::other_vertex(brep, edge, Some(start))? else {
-            return Ok(false);
-        };
-        Ok(self.pseudo.fillet_vertex(start)?.is_processed()
-            && self.pseudo.fillet_vertex(end)?.is_processed())
     }
 
     fn corner_object(&self, object: FilletObject) -> Result<&FilletCorner> {

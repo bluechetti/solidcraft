@@ -4412,6 +4412,7 @@ fn session_with_a_cloud(points: &[Vec3]) -> Session {
         colors: Colors::default(),
         source_points: points.len() as u64,
         units: "mm".into(),
+        up: Default::default(),
         transform: identity,
         point_size: 2.0,
         color_by: ColorBy::File,

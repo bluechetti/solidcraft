@@ -133,10 +133,10 @@ fn write16(m: [[f64; 4]; 4], out: *mut f32) {
     if out.is_null() {
         return;
     }
-    for c in 0..4 {
-        for r in 0..4 {
+    for (c, column) in m.iter().enumerate() {
+        for (r, value) in column.iter().enumerate() {
             // SAFETY: the caller hands 16 floats.
-            unsafe { *out.add(c * 4 + r) = m[c][r] as f32 };
+            unsafe { *out.add(c * 4 + r) = *value as f32 };
         }
     }
 }

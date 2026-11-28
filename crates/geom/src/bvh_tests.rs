@@ -192,7 +192,7 @@ fn a_hierarchy_built_on_threads_is_the_one_built_on_one() {
             b
         })
         .collect();
-    let (one, many) = (Bvh::built(&boxes, false), Bvh::built(&boxes, true));
+    let (one, many) = (Bvh::built(&boxes, false).unwrap(), Bvh::built(&boxes, true).unwrap());
     let walk = |b: &Bvh| {
         let seen = std::cell::RefCell::new(Vec::new());
         b.visit(

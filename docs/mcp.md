@@ -275,6 +275,24 @@ solidcraft-cli mcp --connect 127.0.0.1:7878            # script mode, unless the
 solidcraft-cli mcp --connect 127.0.0.1:7878 --no-scx   # the usual tools
 SOLIDCRAFT_MCP_SCX=0 solidcraft-cli mcp --connect 127.0.0.1:7878
 ```
+### Structured results
+
+`solidcraft-cli mcp --structured` is for programs that call the tools, such as a Python client,
+rather than for chat clients. Every tool result then also carries its reply as data, in MCP's
+`structuredContent`:
+
+```json
+{"result": <the reply as JSON, or its text when the reply is a message>, "notes": ["<a notice>", "<the selection>"]}
+```
+
+`result` is read from the first text block, the one the tool itself returns; `notes` holds the
+text blocks the server adds after it and is left out when there are none. An image result keeps
+its image block, and its text block is the `result`. An error keeps `isError: true`, and keys an
+error already carries (`panel_error`, `plugin_error`) stay. The text blocks are unchanged, so the
+same tools, current and future, reach a program and an agent alike.
+
+It is off by default, and only the command line turns it on: some chat clients show the model both
+the text and the structured copy, which would double what it reads.
 
 ### Desktop app management
 
@@ -325,7 +343,7 @@ configuration folder exists, and no client program is started. Supported:
 | `--client` | Configuration file |
 | --- | --- |
 | `opencode` | `~/.config/opencode/opencode.json` (or `.jsonc`) |
-| `claude-desktop` | `%APPDATA%\Claude\claude_desktop_config.json`, `~/Library/Application Support/Claude/`, `~/.config/Claude/`, and the Microsoft Store package's folder |
+| `claude-desktop` | `%APPDATA%\Claude\claude_desktop_config.json`, `~/Library/Application Support/Claude/`, `~/.config/Claude/`, and the Microsoft Store package's folders (`%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude` and `%LOCALAPPDATA%\Claude-Data\claude_…`) |
 | `claude-code` | `~/.claude.json` (user scope `mcpServers`) |
 | `cursor` | `~/.cursor/mcp.json` |
 | `codex` | `$CODEX_HOME` or `~/.codex`, `config.toml` (CLI, IDE extension and desktop app) |
@@ -414,9 +432,10 @@ Start the app with its control channel for `solidcraft-live`, from PowerShell:
 
 Open `claude_desktop_config.json` with Claude Desktop's **Settings > Developer > Edit Config**
 rather than by its path: the Microsoft Store (MSIX) build of Claude Desktop can keep its data in
-its own package folder (`%LOCALAPPDATA%\Packages\…\LocalCache\Roaming\Claude`) instead of
-`%APPDATA%\Claude`, and Edit Config opens the file the app actually reads. Quit Claude Desktop
-completely (from the notification area) and start it again to load the servers.
+its own folders (`%LOCALAPPDATA%\Claude-Data\claude_…`, or in older versions
+`%LOCALAPPDATA%\Packages\…\LocalCache\Roaming\Claude`) instead of `%APPDATA%\Claude`, and Edit
+Config opens the file the app actually reads. `mcp setup` writes to each of these that exists.
+Quit Claude Desktop completely (from the notification area) and start it again to load the servers.
 
 ### Agent skills
 
@@ -450,7 +469,7 @@ pretty-printed.
 | `list_commands` | `filter?`, `prefix?`, `panel?`, `compact?`, `fields?`, `limit?`, `offset?` | The command catalog: id, label, tab/panel, shortcut, parameter docs, enabled now. `filter` matches id, label, tab and panel; only when it matches none of those does it look in the parameter docs instead, so a word for what a command does (`"visible"`) still finds the command (`browser.visibility`) while a command id finds that command. `prefix` keeps the ids that start with it (`"sketch."`) and `panel` the commands of one whole toolbar panel or tab (`"Modify"`), both ignoring case. `compact: true` keeps only `id` and `label` of each entry, about an eighth of the size; `fields` keeps the keys it lists instead. `limit` and `offset` page the matches, and the reply becomes `{commands, total, offset, next_offset}` (`next_offset` is null on the last page). With none of these the reply is the whole catalog, about 350 KB. |
 | `describe_command` | `id`, `schema?` (default false) | One command's parameter docs (`params`). With `schema: true`, for commands with a typed contract (every new command, and more of the older ones as they are converted), also the JSON Schemas (2020-12) of its parameters (`input`) and of a successful result (`output`); `null` for the others. Without it the schemas are left out and `schemas` says how to get them: they were 87 % of what this tool returned to agents. `execute` `engine.describe {command}` and a `describe_command` step in `batch` give everything. |
 | `execute` | `command`, `params?`, `verbose?` (default true), `expect?` | Run any command with JSON parameters (`list_commands` shows them). Failures leave the design unchanged. A feature command replies with the feature (`feature`, `name`), every body (`bodies`) and the bodies it created, changed and removed (`created_bodies`, `changed_bodies`, `removed_bodies`). `verbose: false` uses the same compact reply as `batch`. `expect` checks the design after the command, as it does for `batch` (see below). |
-| `batch` | `commands: [{command, params}]` or `path` (a script file, see below), `rollback?` (default true), `verbose?` (default true), `timings?`, `profile?`, `coalesce_parameters?` (default false), `expect?` | Run steps in order, stop at the first error and undo the completed steps. The reply names the failing step (`failed.index`, `failed.command`, `failed.error`), every result before it, `rolled_back` (true only when a rollback was asked for and the design is where the batch started: its completed steps were undone, or nothing ran; false when `rollback: false` or when the design could not go back), `undone`, `applied` (the indices of the steps whose changes are in the design) and `not_run` (the steps never sent). A step may name a tool instead of a command, with that tool's arguments as `params`: `set_parameter` (runs `parameters.change`; `value` or `expression`), `list_commands` (`engine.commands`, narrowed by its arguments as the tool narrows it), `describe_command` (`engine.describe`), `execute` (`{command, params}`), `measure` (`summary: true` summarised as the tool summarises it), `compare_picture` (`inspect.compare_picture`, numbers only: no overlay PNG), `inspect_design` (`document.inspect` with its `measure`, `timeline` and `bodies`: each sketch as its counts, not its full contents, and no joints), `undo`, `redo`, `export`, `save`, `open`, `new_design` and `crash_reports`. `screenshot`, `body_topology` (use `model.edges` and `model.faces`), `batch`, `check_parameters`, `pending`, `running` and `skill_reference` can't be steps, nor can `component.edit_in_place` and `component.finish_edit`, however a step names them. Run those two commands on their own. A desktop rollback batch stays within one design tab. It refuses `document.activate`, `view.next_tab`, `view.previous_tab`, `file.import`, `doc.open` (including the `open` tool with or without `new_tab: true`), and `file.new` with `new_tab: true` (including the `new_design` tool) before any steps run. Run these commands separately or use `rollback: false` to keep completed steps. A headless session or an app that receives the whole batch checks for missing or unknown command IDs before the first step (#5853). The MCP server also checks IDs before sending desktop steps one by one with rollback enabled. With `rollback: false` on that path, a command the app does not recognize stops the batch at its turn, and earlier steps stay applied. With `--param-check strict`, parameters that break a command's contract also fail preflight. A bridged server checks those contracts before it sends the batch. `verbose: false` keeps the reply small in large designs: feature steps leave out the full body list (`created_bodies`, `changed_bodies`, `removed_bodies` stay) and sketch steps the ids they repeat outside `created`. Bridged to an app that has `engine.batch`, the whole batch is one control request (one frame of the app). Older apps, and apps showing the agent cursor, get the steps one by one. `timings: true` adds `timings: [{index, command, ms}]` for every step run, the failing one included, and `total_ms`. `profile: true` also adds each step's `profile: {boolean_ms, tessellate_ms, other_ms}`, its time in kernel booleans, in tessellation and the rest. Steps are timed where they run: in the app when bridged. An app without `engine.batch` is timed step by step, without `profile`. `coalesce_parameters: true` sets each run of consecutive plain parameter edits (`parameters.change` or `set_parameter` with a name and a value, or `changes`) together, so the design rebuilds once per run instead of once per edit. Steps between runs see the design up to date. Each step keeps its own result (`coalesced`: the run's length), and the run is one undo step. The run skips the states between its edits, so an edit refused on its own can go through with the run's later ones. A refused run goes step by step, naming the refused step. **Step references:** a parameter value that is a whole string `$N` or `$N.key.key[i]` (N a step's index from 0; `.2` reads a list as `[2]` does) is replaced, when its step runs, by that part of step N's whole result (before `verbose: false` shortens it): `{"command": "sketch.dimension", "params": {"entities": ["$1.created.curves[0]"], "value": 20}}`. A reference to the same or a later step, to a key the result lacks (the error lists the keys it has) or past a list's end fails that step, and the batch goes back as for any failed step; a malformed one (`$1.x[`) is refused, never sent as text. Text that only starts like one (`$L`, `$5 off`) is no reference and goes as it is. **A step's own `expect`** (`{command, params, expect}`, the same keys as the batch's) measures the design right after that step: a match adds `expectation` to the step's result; a miss fails the batch at that step (`expectation not met after this step: …`, with `failed.expectation` and the step's `failed.result`), and the batch goes back. A batch with references or step `expect`s runs step by step inside one checkpoint, also when bridged (not as one `engine.batch` request); with application layout steps and a rollback it is refused unrun. |
+| `batch` | `commands: [{command, params}]` or `path` (a script file, see below), `rollback?` (default true), `dry_run?` (default false), `verbose?` (default true), `timings?`, `profile?`, `coalesce_parameters?` (default false), `expect?` | Run steps in order, stop at the first error and undo the completed steps. The reply names the failing step (`failed.index`, `failed.command`, `failed.error`), every result before it, `rolled_back` (true only when a rollback was asked for and the design is where the batch started: its completed steps were undone, or nothing ran; false when `rollback: false` or when the design could not go back), `undone`, `applied` (the indices of the steps whose changes are in the design) and `not_run` (the steps never sent). With `dry_run: true`, every step runs normally (so `measure`, `inspect.clearance`, `inspect.interference` and other inspection steps see the simulated edits, and `expect` checks the simulated result before rollback) and then all document, model and undo/redo history changes are unconditionally rolled back via `edit.checkpoint` / `edit.restore_checkpoint`, leaving zero undo entry behind and adding `dry_run: true` and `rolled_back: true` to the reply (works both headless and bridged to the desktop app). Disk-writing and external commands (`save`, `export`, `file.save*`, `file.export*`, `file.send_to_slicer`, `file.open_in_easyprint`, `render.start`/`render.export`, `plugin.*`, `parameters.export`/`timeline.export_script`/`assembly.bom` with a `path`, and similar), application layout commands (`panel.*`/`layout.*`), `edit.restore_checkpoint` and `rollback: false` are refused before any step runs. If the checkpoint cannot be restored after a dry run, the call fails loudly with `dry_run: true`, `rolled_back: false` and `restore_error`. A step may name a tool instead of a command, with that tool's arguments as `params`: `set_parameter` (runs `parameters.change`; `value` or `expression`), `list_commands` (`engine.commands`, narrowed by its arguments as the tool narrows it), `describe_command` (`engine.describe`), `execute` (`{command, params}`), `measure` (`summary: true` summarised as the tool summarises it), `compare_picture` (`inspect.compare_picture`, numbers only: no overlay PNG), `inspect_design` (`document.inspect` with its `measure`, `timeline` and `bodies`: each sketch as its counts, not its full contents, and no joints), `undo`, `redo`, `export`, `save`, `open`, `new_design` and `crash_reports`. `screenshot`, `body_topology` (use `model.edges` and `model.faces`), `batch`, `check_parameters`, `pending`, `running` and `skill_reference` can't be steps, nor can `component.edit_in_place` and `component.finish_edit`, however a step names them. Run those two commands on their own. A desktop rollback batch stays within one design tab. It refuses `document.activate`, `view.next_tab`, `view.previous_tab`, `file.import`, `doc.open` (including the `open` tool with or without `new_tab: true`), and `file.new` with `new_tab: true` (including the `new_design` tool) before any steps run. Run these commands separately or use `rollback: false` to keep completed steps. A headless session or an app that receives the whole batch checks for missing or unknown command IDs before the first step (#5853). The MCP server also checks IDs before sending desktop steps one by one with rollback enabled. With `rollback: false` on that path, a command the app does not recognize stops the batch at its turn, and earlier steps stay applied. With `--param-check strict`, parameters that break a command's contract also fail preflight. A bridged server checks those contracts before it sends the batch. `verbose: false` keeps the reply small in large designs: feature steps leave out the full body list (`created_bodies`, `changed_bodies`, `removed_bodies` stay) and sketch steps the ids they repeat outside `created`. Bridged to an app that has `engine.batch`, the whole batch is one control request (one frame of the app). Older apps, and apps showing the agent cursor, get the steps one by one. `timings: true` adds `timings: [{index, command, ms}]` for every step run, the failing one included, and `total_ms`. `profile: true` also adds each step's `profile: {boolean_ms, tessellate_ms, other_ms}`, its time in kernel booleans, in tessellation and the rest. Steps are timed where they run: in the app when bridged. An app without `engine.batch` is timed step by step, without `profile`. `coalesce_parameters: true` sets each run of consecutive plain parameter edits (`parameters.change` or `set_parameter` with a name and a value, or `changes`) together, so the design rebuilds once per run instead of once per edit. Steps between runs see the design up to date. Each step keeps its own result (`coalesced`: the run's length), and the run is one undo step. The run skips the states between its edits, so an edit refused on its own can go through with the run's later ones. A refused run goes step by step, naming the refused step. **Step references:** a parameter value that is a whole string `$N` or `$N.key.key[i]` (N a step's index from 0; `.2` reads a list as `[2]` does) is replaced, when its step runs, by that part of step N's whole result (before `verbose: false` shortens it): `{"command": "sketch.dimension", "params": {"entities": ["$1.created.curves[0]"], "value": 20}}`. A reference to the same or a later step, to a key the result lacks (the error lists the keys it has) or past a list's end fails that step, and the batch goes back as for any failed step; a malformed one (`$1.x[`) is refused, never sent as text. Text that only starts like one (`$L`, `$5 off`) is no reference and goes as it is. **A step's own `expect`** (`{command, params, expect}`, the same keys as the batch's) measures the design right after that step: a match adds `expectation` to the step's result; a miss fails the batch at that step (`expectation not met after this step: …`, with `failed.expectation` and the step's `failed.result`), and the batch goes back. A batch with references or step `expect`s runs step by step inside one checkpoint, also when bridged (not as one `engine.batch` request); with application layout steps and a rollback it is refused unrun. |
 
 **Plugin tools.** After the built-in tools, `tools/list` lists every installed, enabled plugin's
 entries as tools named `<plugin>.<entry>`, read afresh at each listing: a command entry with its
@@ -582,19 +601,11 @@ edit the design. Use `describe_command {id, schema: true}` for the input and out
 Resources: `solidcraft://design` (inspect JSON with measurements) and `solidcraft://commands`
 (the catalog).
 
-Progress: a `tools/call` sent with `_meta.progressToken` hears `notifications/progress` while it
-runs, about once a second after the first second (an unchanged message every 5 s): `progress` is
-the seconds it has run, so it only grows, and `message` what it is doing (the command's name, a
-scan command's step and share, the timeline's feature count). All come before the call's reply.
-Headless they come from the work itself; bridged, from the app's `control.running` (`progress`),
-which reports work computing off the window thread; a request the app runs on its window thread,
-such as a scan command, is heard as `working`.
-
-Prompts (a client shows them as slash commands, such as `/mcp__solidcraft__scan_to_cad` in Claude
-Code): `scan_to_cad` (`path?`, `accuracy?` in mm, `goal?`), `model_part` (`part`) and
-`edit_design` (`change`, `path?`). Each puts your words into a short request that points the
-agent at the bundled skill with the workflow (`skill_reference`), so it starts the way the skill
-says and checks its work.
+Prompts (a client shows them as slash commands, such as `/mcp__solidcraft__scan-to-cad` in Claude
+Code): `model-part`, `edit-design`, `check-parameters`, `diagnose-feature` and
+`assembly-clearance`, and this fork's `scan-to-cad` (`path?`, `accuracy?` in mm, `goal?`). Each puts
+your words into a short request that points the agent at the bundled skill with the workflow
+(`skill_reference`), so it starts the way the skill says and checks its work.
 
 Errors: an unknown tool or arguments that don't match the tool's schema are JSON-RPC
 `-32602` errors (an unknown argument's error lists the tool's arguments); an engine failure
@@ -607,7 +618,10 @@ The app answers a control request that runs longer than 60 seconds (a big fillet
 "still running" ([control-protocol.md](control-protocol.md#limits)); it has not failed, and was
 not cancelled. The bridged server then keeps the connection, where the reply will come, and
 asks the app (`control.pending`) every half second for up to 240 seconds more, saying on stderr
-how long it waits; when the request finishes, the tool call returns its real result. If it still
+how long it waits; when a client supplies `_meta.progressToken` (string or integer) on a `tools/call`
+request, the server also emits standard MCP `notifications/progress` notifications during `control.pending`
+waits and per-step `batch` runs (when `_meta.progressToken` is absent, no progress notifications are
+sent). When the request finishes, the tool call returns its real result. If it still
 runs after that, the tool call fails with an error starting `still running:` that names the
 request and says what it still does: it will still apply when it finishes, or will still write
 the file (an export or a save: the design does not change), or only reads (nothing changes). Don't
@@ -668,6 +682,12 @@ other calls do, on the connection it was sent on (`control.cancel`,
 Once it is removed, stopped or finished, later calls no longer wait for it and `pending` says
 `pending: null`. With nothing running, `cancel` says `nothing to cancel`. Only this server's own request can be
 cancelled; another client's requests are out of its reach.
+
+Standard MCP `notifications/cancelled` notifications are also handled out-of-band while a request
+is running: when `params.requestId` matches the in-flight request, a bridged server sends
+`control.cancel` immediately on a side channel (and aborts any active `control.pending` wait), and a
+local `batch` stops cleanly before the next step (rolling back when `rollback: true`). Notifications
+whose `requestId` does not match an active or queued request are ignored.
 
 ## Camera and close-up recipe
 

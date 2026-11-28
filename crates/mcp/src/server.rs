@@ -1,22 +1,26 @@
 //! SolidCraft's MCP server: its tools, instructions and resources over the shared server
 //! (`solidcraft-mcp-server`), with the agent's folders and the output options around each call.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Mutex, mpsc};
 
 use serde_json::{Value, json};
 use solidcraft_engine::io::vfs::{self, PathScope};
-use solidcraft_mcp_server::{Contents, Info, Tools};
+use solidcraft_mcp_server::{Contents, Info, ProgressReporter, Reference, Tools};
 #[cfg(not(target_arch = "wasm32"))]
-use solidcraft_mcp_server::{Incoming, read_message, response};
+use solidcraft_mcp_server::{Incoming, cancelled_notification, read_message, response};
 
 use crate::backend::Backend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::backend::Remote;
 use crate::options::Options;
-use crate::tools::{call_tool_with, tool_definitions_with};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::tools::call_tool_with;
+use crate::tools::{CallContext, call_tool_with_context, tool_definitions_with};
 
 /// What every MCP client is told at `initialize`: how to plan, build and verify a part. It stays
 /// version-neutral (no workaround for a quirk of the current kernel or solver: those belong in
@@ -100,84 +104,85 @@ fn side_probe(side: &Mutex<Option<(Remote, Options)>>) -> Option<(Remote, Option
     Some((template.side_channel()?, *options))
 }
 
-/// The `progressToken` a `tools/call` asks its progress under (`params._meta.progressToken`, a
-/// string or a number); `None` for any other message.
+/// Cap queued cancellations tracked ahead of execution so hostile input cannot grow memory.
 #[cfg(not(target_arch = "wasm32"))]
-fn progress_token(line: &str) -> Option<Value> {
-    let msg: Value = serde_json::from_str(line.trim()).ok()?;
-    if msg.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return None;
+const MAX_QUEUED_CANCELS: usize = 256;
+
+/// JSON-RPC request `id`s carried by one incoming line (one for a single request object, or every
+/// request's id in a JSON-RPC batch array). Notifications and invalid JSON yield none.
+#[cfg(not(target_arch = "wasm32"))]
+fn request_ids(line: &str) -> Vec<Value> {
+    let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { return Vec::new() };
+    let one = |v: &Value| {
+        let o = v.as_object()?;
+        o.get("method").and_then(Value::as_str)?;
+        o.get("id").filter(|id| matches!(id, Value::String(_)) || matches!(id, Value::Number(n) if n.is_i64() || n.is_u64())).cloned()
+    };
+    match &msg {
+        Value::Object(_) => one(&msg).into_iter().collect(),
+        Value::Array(items) => items.iter().filter_map(one).collect(),
+        _ => Vec::new(),
     }
-    msg.pointer("/params/_meta/progressToken").filter(|t| t.is_string() || t.is_number()).cloned()
 }
 
-/// How often a progress message that hasn't changed is said again: a client that keeps a call
-/// alive while it hears progress keeps waiting.
+/// Request IDs currently executing or queued in [`Server::serve`], shared with the stdin reader so
+/// out-of-band `notifications/cancelled` matches the exact request and ignores mismatched IDs.
 #[cfg(not(target_arch = "wasm32"))]
-const SAY_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+struct FlightState {
+    current_ids: Vec<Value>,
+    current_cancel: Arc<AtomicBool>,
+    queued_ids: Vec<Value>,
+    cancelled_queued: Vec<Value>,
+}
 
-/// Until `done`, tell the client how far the call that sent `token` is, about once a second, as
-/// `notifications/progress`: `progress` the seconds it has run (it only grows), `message` what it
-/// is doing. That comes from the work in this process (headless), else from the app's
-/// `control.running` (bridged), else it is just "working". The first comes after a second, so a
-/// quick call hears nothing.
 #[cfg(not(target_arch = "wasm32"))]
-fn tell_progress(
-    token: &Value,
-    progress: &solidcraft_engine::doc::progress::Progress,
-    done: &AtomicBool,
-    mut app: Option<(Remote, Options)>,
-    output: &Mutex<impl std::io::Write>,
-) {
-    let start = std::time::Instant::now();
-    let mut said: Option<(String, std::time::Instant)> = None;
-    loop {
-        // Woken often, so it stops soon after the reply is ready.
-        for _ in 0..10 {
-            if done.load(Ordering::SeqCst) {
-                return;
+impl FlightState {
+    fn new() -> Self {
+        Self { current_ids: Vec::new(), current_cancel: Arc::new(AtomicBool::new(false)), queued_ids: Vec::new(), cancelled_queued: Vec::new() }
+    }
+
+    fn enqueue(&mut self, ids: &[Value]) {
+        self.queued_ids.extend(ids.iter().cloned());
+    }
+
+    fn start(&mut self, ids: Vec<Value>) -> Arc<AtomicBool> {
+        let mut already_cancelled = false;
+        for id in &ids {
+            if let Some(pos) = self.queued_ids.iter().position(|q| q == id) {
+                self.queued_ids.remove(pos);
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            if let Some(pos) = self.cancelled_queued.iter().position(|c| c == id) {
+                self.cancelled_queued.remove(pos);
+                already_cancelled = true;
+            }
         }
-        let message = progress
-            .summary()
-            .or_else(|| app.as_mut().and_then(|(remote, _)| app_progress(remote, start.elapsed().as_secs_f64())))
-            .unwrap_or_else(|| "working".into());
-        let now = std::time::Instant::now();
-        if said.as_ref().is_some_and(|(m, at)| *m == message && now.duration_since(*at) < SAY_AGAIN) {
-            continue;
-        }
-        let seconds = (start.elapsed().as_secs_f64() * 10.0).round() / 10.0;
-        let note = json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": token, "progress": seconds, "message": message}});
-        // The reply is written only after this thread ends, so no note comes after it.
-        if done.load(Ordering::SeqCst) || write_line(output, &note.to_string()).is_err() {
-            return;
-        }
-        said = Some((message, now));
+        let flag = Arc::new(AtomicBool::new(already_cancelled));
+        self.current_ids = ids;
+        self.current_cancel = Arc::clone(&flag);
+        flag
     }
-}
 
-/// How far the app is with the request this server sent it, from `control.running` on a
-/// connection of its own: the started request that reports its progress, the one that has run
-/// closest to `elapsed` seconds when several do (another client's may be running too).
-#[cfg(not(target_arch = "wasm32"))]
-fn app_progress(remote: &mut Remote, elapsed: f64) -> Option<String> {
-    let running = Backend::call(remote, "control.running", json!({})).ok()?;
-    running["running"]
-        .as_array()?
-        .iter()
-        .filter(|r| r["queued"] != true)
-        .filter_map(|r| Some((r["progress"].as_str()?.to_string(), (r["running_s"].as_f64().unwrap_or(0.0) - elapsed).abs())))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(p, _)| p)
-}
+    fn finish(&mut self) {
+        self.current_ids.clear();
+        self.current_cancel = Arc::new(AtomicBool::new(false));
+    }
 
-/// Write one reply line and flush it, whole, whichever thread sends it.
-#[cfg(not(target_arch = "wasm32"))]
-fn write_line(output: &Mutex<impl std::io::Write>, reply: &str) -> std::io::Result<()> {
-    let mut out = output.lock().map_err(|_| std::io::Error::other("output lock poisoned"))?;
-    out.write_all(format!("{reply}\n").as_bytes())?;
-    out.flush()
+    /// Record a `notifications/cancelled` for `request_id`. Returns `true` when `request_id`
+    /// matches the currently executing request (setting its local cancel flag), so the caller can
+    /// also cancel a bridged app call via `Remote::side_channel()`.
+    fn cancel(&mut self, request_id: &Value) -> bool {
+        if self.current_ids.iter().any(|id| id == request_id) {
+            self.current_cancel.store(true, Ordering::SeqCst);
+            return true;
+        }
+        if self.queued_ids.iter().any(|id| id == request_id)
+            && !self.cancelled_queued.iter().any(|id| id == request_id)
+            && self.cancelled_queued.len() < MAX_QUEUED_CANCELS
+        {
+            self.cancelled_queued.push(request_id.clone());
+        }
+        false
+    }
 }
 
 /// SolidCraft's tools as the shared server serves them: the backend they run on, the files they
@@ -207,6 +212,8 @@ struct Agent {
     scx_follows_app: bool,
     /// Whether the app answered `mcp.options` (a headless backend never does).
     app_reported: bool,
+    /// Out-of-band cancellation flag for the currently executing request, if any.
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Agent {
@@ -256,6 +263,28 @@ impl Agent {
     }
 }
 
+/// `--structured`: the result's reply as data, `structuredContent: {"result", "notes"?}`, for a
+/// program calling the tools. `result` is the first text block read as JSON (the text itself when
+/// it is not JSON: a message); `notes` are the text blocks after it (a notice, the selection). It
+/// is built from what every tool already returns, so a new tool is covered without a change here.
+/// Keys a result already carries (`panel_error`, `plugin_error`) stay.
+pub(crate) fn structure(result: &mut Value) {
+    let texts: Vec<&str> =
+        result["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect();
+    let Some((first, rest)) = texts.split_first() else { return };
+    let reply = serde_json::from_str::<Value>(first).unwrap_or_else(|_| Value::String((*first).to_string()));
+    let notes: Vec<Value> = rest.iter().map(|t| Value::String((*t).to_string())).collect();
+    let mut data = match result.get_mut("structuredContent").map(Value::take) {
+        Some(Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    data.insert("result".into(), reply);
+    if !notes.is_empty() {
+        data.insert("notes".into(), Value::Array(notes));
+    }
+    result["structuredContent"] = Value::Object(data);
+}
+
 impl Tools for Agent {
     fn instructions(&mut self) -> String {
         // Script mode sends the vocabulary alone: Claude clients cut instructions at 2048
@@ -288,21 +317,35 @@ impl Tools for Agent {
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Value {
+        self.call_with_progress(name, args, None)
+    }
+
+    fn call_with_progress(&mut self, name: &str, args: &Value, progress: Option<&ProgressReporter>) -> Value {
         let options = self.listed;
         // The open design's folder counts, and goes on counting for the rest of this run when a
         // save-as or open moves the design elsewhere (#7181).
         let open = self.backend.design_path();
         self.scope = self.scope.take().map(|s| s.with_design(open.as_deref()));
         let scope = self.scope.clone();
+        let ctx = CallContext { progress: progress.cloned(), cancel: self.cancel.clone() };
+        self.backend.set_progress(progress.cloned());
+        self.backend.set_cancel_flag(self.cancel.clone());
         let backend = self.backend.as_mut();
         let runner = &self.scx_runner;
         let mut result = vfs::scoped(scope, || {
-            if options.scx { crate::scx::call(backend, name, args, options, runner) } else { call_tool_with(backend, name, args, options) }
+            if options.scx {
+                crate::scx::call(backend, name, args, options, runner)
+            } else {
+                call_tool_with_context(backend, name, args, options, &ctx)
+            }
         });
+        self.backend.set_progress(None);
+        self.backend.set_cancel_flag(None);
         // So does the folder of each design file the call opened or saved: the call reached it,
         // so it was one of the agent's folders already. Only paths given in full: a running app
         // resolves a relative one against its own working folder.
-        if result["isError"] != true {
+        let dry_run_batch = name == "batch" && args.get("dry_run").and_then(Value::as_bool) == Some(true);
+        if result["isError"] != true && !dry_run_batch {
             for file in design_files(name, args).iter().filter(|f| std::path::Path::new(f).is_absolute()) {
                 self.scope = self.scope.take().map(|s| s.with_design_file(file));
             }
@@ -316,10 +359,14 @@ impl Tools for Agent {
         }
         self.noticed = note;
         // What the user has selected goes with every reply, so "this" and "these" mean something.
-        if let Some(block) = self.selection(name, &result)
+        if !ctx.is_cancelled()
+            && let Some(block) = self.selection(name, &result)
             && let Some(content) = result.get_mut("content").and_then(Value::as_array_mut)
         {
             content.push(json!({"type": "text", "text": block}));
+        }
+        if self.options.structured {
+            structure(&mut result);
         }
         result
     }
@@ -331,21 +378,28 @@ impl Tools for Agent {
         ]
     }
 
+    fn resource_templates(&self) -> Vec<Value> {
+        crate::resources::templates()
+    }
+
+    fn read_resource(&mut self, uri: &str) -> Option<Result<Contents, String>> {
+        match uri {
+            "solidcraft://design" => Some(self.backend.call("document.inspect", json!({"measure": true})).map(|v| Contents::json(&v))),
+            "solidcraft://commands" => Some(self.backend.call("engine.commands", json!({})).map(|v| Contents::json(&v))),
+            _ => crate::resources::read_template(self.backend.as_mut(), uri),
+        }
+    }
+
     fn prompts(&self) -> Vec<Value> {
-        crate::prompts::list()
+        crate::prompts::definitions()
     }
 
     fn get_prompt(&mut self, name: &str, args: &Value) -> Result<Value, String> {
         crate::prompts::get(name, args)
     }
 
-    fn read_resource(&mut self, uri: &str) -> Option<Result<Contents, String>> {
-        let read = match uri {
-            "solidcraft://design" => self.backend.call("document.inspect", json!({"measure": true})),
-            "solidcraft://commands" => self.backend.call("engine.commands", json!({})),
-            _ => return None,
-        };
-        Some(read.map(|v| Contents::json(&v)))
+    fn complete(&mut self, reference: Reference<'_>, argument: &str, value: &str) -> Vec<String> {
+        crate::resources::complete(self.backend.as_mut(), reference, argument, value)
     }
 }
 
@@ -369,6 +423,7 @@ impl Server {
             scx_choice: None,
             scx_follows_app: false,
             app_reported: false,
+            cancel: None,
         };
         Self { inner: solidcraft_mcp_server::Server::new(info, agent) }
     }
@@ -385,6 +440,11 @@ impl Server {
     /// runs each in a `solidcraft-cli scx-worker` child, capped in memory and time.
     pub fn with_scx_runner(mut self, runner: crate::scx::Runner) -> Self {
         self.inner.tools().scx_runner = runner;
+        self
+    }
+    /// Install a thread-safe sink for server-to-client notifications (`notifications/progress`).
+    pub fn with_notifier(mut self, emit: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
+        self.inner = self.inner.with_notifier(emit);
         self
     }
     /// Confine the files tool calls may reach to `scope` (`None`: anywhere). `solidcraft-cli mcp`
@@ -412,82 +472,109 @@ impl Server {
     }
     /// Serve newline-delimited JSON-RPC until `input` closes (see the shared server). Requests are
     /// handled one at a time, in order, but `input` is read on a thread of its own, so a `running`
-    /// call that arrives while another call is still being handled (a long `batch`) is answered at
-    /// once on a connection of its own to the app, as its docs promise, instead of after that call
-    /// (#14007). Replies to those calls may then come before the reply to the call in progress;
-    /// each carries its request's id. Native only: it needs the stdin reader thread and the bridge
-    /// to the app, which the browser build has neither of.
+    /// call or `notifications/cancelled` that arrives while another call is still being handled
+    /// (a long `batch`) is handled at once instead of waiting behind that call (#14007). Progress
+    /// notifications (`notifications/progress`) and side-channel `running` replies go out over the
+    /// same writer thread as normal responses so lines never interleave. Native only: it needs the
+    /// stdin reader thread and the bridge to the app, which the browser build has neither of.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn serve(&mut self, input: impl std::io::BufRead + Send, output: impl std::io::Write + Send) -> std::io::Result<()> {
-        let output = Mutex::new(output);
         // Messages read and not yet answered by the main loop: counted when the reader queues one,
         // not when the loop takes it, so a `running` read right behind a `batch` the loop has not
         // picked up yet is not queued behind it. A `running` answered apart is never queued, so it
         // never counts.
         let in_flight = AtomicUsize::new(0);
+        let flight = Mutex::new(FlightState::new());
         // How to reach the app apart from the call in progress, and the options its tools run with:
         // known before the first message, and refreshed as each one is taken (the backend may
         // bridge to an app that started since).
         let side: Mutex<Option<(Remote, Options)>> = Mutex::new(self.side());
-        let (tx, rx) = mpsc::channel::<Incoming>();
-        std::thread::scope(|scope| {
-            let (output, in_flight, side) = (&output, &in_flight, &side);
-            let reader = scope.spawn(move || -> std::io::Result<()> {
-                let mut input = input;
-                while let Some(incoming) = read_message(&mut input, solidcraft_engine::MAX_LINE)? {
-                    if let Incoming::Line(line) = &incoming
-                        && in_flight.load(Ordering::SeqCst) > 0
-                        && let Some(id) = running_call(line)
-                        && let Some((mut remote, options)) = side_probe(side)
-                    {
-                        scope.spawn(move || {
-                            let result = call_tool_with(&mut remote, "running", &json!({}), options);
-                            // The client may be gone; the main loop sees that on its own write.
-                            let _ = write_line(output, &response(id, result).to_string());
-                        });
-                        continue;
-                    }
-                    in_flight.fetch_add(1, Ordering::SeqCst);
-                    if tx.send(incoming).is_err() {
-                        break;
-                    }
+        let (out_tx, out_rx) = mpsc::channel::<String>();
+        let notify_tx = Arc::new(Mutex::new(out_tx.clone()));
+        self.inner.set_notifier(Some(Arc::new(move |msg: Value| {
+            if let Ok(tx) = notify_tx.lock() {
+                let _ = tx.send(msg.to_string());
+            }
+        })));
+        std::thread::scope(|outer| {
+            let writer = outer.spawn(move || -> std::io::Result<()> {
+                let mut output = output;
+                for line in out_rx {
+                    output.write_all(line.as_bytes())?;
+                    output.write_all(b"\n")?;
+                    output.flush()?;
                 }
                 Ok(())
             });
-            let mut written = Ok(());
-            for incoming in rx {
-                if let Ok(mut s) = side.lock() {
-                    *s = self.side();
-                }
-                let reply = match incoming {
-                    Incoming::Line(line) => match progress_token(&line) {
-                        None => self.inner.handle_line(&line),
-                        // A call that asks for its progress hears it while it runs.
-                        Some(token) => {
-                            let progress = std::sync::Arc::new(solidcraft_engine::doc::progress::Progress::default());
-                            let done = AtomicBool::new(false);
-                            let app = side_probe(side);
-                            std::thread::scope(|inner| {
-                                let (token, watched, done) = (&token, &*progress, &done);
-                                let teller = inner.spawn(move || tell_progress(token, watched, done, app, output));
-                                let reply =
-                                    solidcraft_engine::doc::progress::watch(std::sync::Arc::clone(&progress), || self.inner.handle_line(&line));
-                                done.store(true, Ordering::SeqCst);
-                                let _ = teller.join();
-                                reply
-                            })
+            let read = std::thread::scope(|scope| {
+                let (in_flight, flight, side) = (&in_flight, &flight, &side);
+                let (tx, rx) = mpsc::channel::<(Incoming, Vec<Value>)>();
+                let reader_out = out_tx.clone();
+                let reader = scope.spawn(move || -> std::io::Result<()> {
+                    let mut input = input;
+                    while let Some(incoming) = read_message(&mut input, solidcraft_engine::MAX_LINE)? {
+                        if let Incoming::Line(line) = &incoming {
+                            if let Some(cancelled) = cancelled_notification(line) {
+                                let cancel_remote = flight.lock().ok().is_some_and(|mut f| f.cancel(&cancelled.request_id));
+                                if cancel_remote && let Some((mut remote, _)) = side_probe(side) {
+                                    scope.spawn(move || {
+                                        let _ = remote.cancel_side_channel();
+                                    });
+                                }
+                                continue;
+                            }
+                            if in_flight.load(Ordering::SeqCst) > 0
+                                && let Some(id) = running_call(line)
+                                && let Some((mut remote, options)) = side_probe(side)
+                            {
+                                let side_out = reader_out.clone();
+                                scope.spawn(move || {
+                                    let result = call_tool_with(&mut remote, "running", &json!({}), options);
+                                    // The client may be gone; the main loop sees that on its own write.
+                                    let _ = side_out.send(response(id, result).to_string());
+                                });
+                                continue;
+                            }
                         }
-                    },
-                    Incoming::Refused(reply) => Some(reply),
-                };
-                let sent = reply.map_or(Ok(()), |reply| write_line(output, &reply));
-                in_flight.fetch_sub(1, Ordering::SeqCst);
-                if let Err(e) = sent {
-                    written = Err(e);
-                    break;
+                        let ids = match &incoming {
+                            Incoming::Line(line) => request_ids(line),
+                            Incoming::Refused(_) => Vec::new(),
+                        };
+                        if let Ok(mut f) = flight.lock() {
+                            f.enqueue(&ids);
+                        }
+                        in_flight.fetch_add(1, Ordering::SeqCst);
+                        if tx.send((incoming, ids)).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(())
+                });
+                for (incoming, ids) in rx {
+                    let cancel_flag = flight.lock().ok().map(|mut f| f.start(ids));
+                    self.inner.tools().cancel = cancel_flag;
+                    if let Ok(mut s) = side.lock() {
+                        *s = self.side();
+                    }
+                    let reply = match incoming {
+                        Incoming::Line(line) => self.inner.handle_line(&line),
+                        Incoming::Refused(reply) => Some(reply),
+                    };
+                    self.inner.tools().cancel = None;
+                    if let Ok(mut f) = flight.lock() {
+                        f.finish();
+                    }
+                    let sent = reply.map_or(Ok(()), |reply| out_tx.send(reply));
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    if sent.is_err() {
+                        break;
+                    }
                 }
-            }
-            let read = reader.join().unwrap_or_else(|_| Err(std::io::Error::other("the stdin reader stopped")));
+                reader.join().unwrap_or_else(|_| Err(std::io::Error::other("the stdin reader stopped")))
+            });
+            self.inner.set_notifier(None);
+            drop(out_tx);
+            let written = writer.join().unwrap_or_else(|_| Err(std::io::Error::other("the stdout writer stopped")));
             written.and(read)
         })
     }

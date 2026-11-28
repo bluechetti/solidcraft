@@ -10,6 +10,8 @@
 //! `wrap_bench` example writes them with `WRAP_DUMP`. With `NETWORK_RECORD=path` the sewn body's
 //! record is written there as JSON (a kernel fixture's form, before gzip).
 
+#![allow(clippy::print_stderr)]
+
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{EdgeSpec, FaceSpec, MeshSpec, SurfSpec, sew_network};

@@ -24,6 +24,12 @@ pub const SCX_FLAG: &str = "--scx";
 /// callers keep the usual tools.
 pub const NO_SCX_FLAG: &str = "--no-scx";
 
+/// The command-line flag that adds `structuredContent` to every tool result, for programs that
+/// call the tools (the Python client): `{"result": the reply as JSON (or its text when it is
+/// not JSON), "notes": [the text blocks added after it]}`. Chat clients leave it off, since some
+/// show the model both the text and the structured copy.
+pub const STRUCTURED_FLAG: &str = "--structured";
+
 /// Output options of the MCP server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -35,13 +41,16 @@ pub struct Options {
     /// and the agent builds with short Python scripts in a CAD vocabulary, run in a sandboxed
     /// interpreter with no file, network or process access. Off: the usual tools.
     pub scx: bool,
+    /// Every tool result also carries its reply as `structuredContent` ([`STRUCTURED_FLAG`]).
+    /// Off: only errors with a structured reason carry it, as before.
+    pub structured: bool,
 }
 
 impl Options {
     /// The options from the command line's `--compact` and the value of [`COMPACT_ENV`]: either
     /// turns compact output on. An unrecognised value is an error, so a typo is not silently off.
     pub fn resolve(flag: bool, env: Option<&str>) -> Result<Self, String> {
-        Ok(Self { compact: flag || env_on(COMPACT_ENV, env)?, scx: false })
+        Ok(Self { compact: flag || env_on(COMPACT_ENV, env)?, scx: false, structured: false })
     }
 
     /// [`Options::resolve`] with this process's command-line arguments (`args`, after the
@@ -49,6 +58,7 @@ impl Options {
     pub fn from_args_and_env(args: &[String]) -> Result<Self, String> {
         let mut o = Self::resolve(args.iter().any(|a| a == COMPACT_FLAG), std::env::var(COMPACT_ENV).ok().as_deref())?;
         o.scx = Self::scx_choice(args, std::env::var(SCX_ENV).ok().as_deref())?.unwrap_or(true);
+        o.structured = args.iter().any(|a| a == STRUCTURED_FLAG);
         Ok(o)
     }
 
@@ -68,15 +78,16 @@ impl Options {
     }
 
     /// The options the app reports in its `mcp.options` reply (`{"compact": bool, "scx": bool}`);
-    /// a field missing or of another type is off.
+    /// a field missing or of another type is off. Structured results are the calling program's
+    /// choice, never the app's.
     pub fn from_app(reply: &serde_json::Value) -> Self {
         let on = |k: &str| reply.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
-        Self { compact: on("compact"), scx: on("scx") }
+        Self { compact: on("compact"), scx: on("scx"), structured: false }
     }
 
     /// Each option on when it is on in `self` or in `other`.
     pub fn or(self, other: Self) -> Self {
-        Self { compact: self.compact || other.compact, scx: self.scx || other.scx }
+        Self { compact: self.compact || other.compact, scx: self.scx || other.scx, structured: self.structured || other.structured }
     }
 }
 
@@ -95,23 +106,34 @@ mod tests {
 
     #[test]
     fn off_unless_asked() {
-        assert_eq!(Options::default(), Options { compact: false, scx: false });
-        assert_eq!(Options::resolve(false, None), Ok(Options { compact: false, scx: false }));
+        assert_eq!(Options::default(), Options { compact: false, scx: false, structured: false });
+        assert_eq!(Options::resolve(false, None), Ok(Options { compact: false, scx: false, structured: false }));
         for v in ["", "0", "false", "No", " off "] {
-            assert_eq!(Options::resolve(false, Some(v)), Ok(Options { compact: false, scx: false }), "{v:?}");
+            assert_eq!(Options::resolve(false, Some(v)), Ok(Options { compact: false, scx: false, structured: false }), "{v:?}");
         }
         for v in ["1", "true", "YES", "on"] {
-            assert_eq!(Options::resolve(false, Some(v)), Ok(Options { compact: true, scx: false }), "{v:?}");
+            assert_eq!(Options::resolve(false, Some(v)), Ok(Options { compact: true, scx: false, structured: false }), "{v:?}");
         }
-        assert_eq!(Options::resolve(true, None), Ok(Options { compact: true, scx: false }));
-        assert_eq!(Options::resolve(true, Some("0")), Ok(Options { compact: true, scx: false }), "the flag wins");
+        assert_eq!(Options::resolve(true, None), Ok(Options { compact: true, scx: false, structured: false }));
+        assert_eq!(Options::resolve(true, Some("0")), Ok(Options { compact: true, scx: false, structured: false }), "the flag wins");
         assert!(Options::resolve(false, Some("maybe")).is_err_and(|e| e.contains(COMPACT_ENV)));
+    }
+
+    #[test]
+    fn structured_comes_only_from_the_command_line() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let on = Options::from_args_and_env(&args(&["--headless", STRUCTURED_FLAG])).unwrap();
+        assert!(on.structured);
+        assert!(!Options::from_args_and_env(&args(&["--headless"])).unwrap().structured);
+        assert!(!Options::from_app(&serde_json::json!({"compact": true, "structured": true})).structured);
+        let off = Options::default();
+        assert!(off.or(on).structured && on.or(off).structured);
     }
 
     #[test]
     fn the_app_or_the_command_line_turns_it_on() {
         let off = Options::default();
-        let on = Options { compact: true, scx: false };
+        let on = Options { compact: true, scx: false, structured: false };
         assert_eq!(Options::from_app(&serde_json::json!({"compact": true})), on);
         for reply in [serde_json::json!({}), serde_json::json!({"compact": "yes"}), serde_json::json!(null), serde_json::json!({"compact": false})] {
             assert_eq!(Options::from_app(&reply), off, "{reply}");
@@ -119,10 +141,10 @@ mod tests {
         assert_eq!(off.or(off), off);
         assert_eq!(off.or(on), on);
         assert_eq!(on.or(off), on);
-        let scx = Options { compact: false, scx: true };
+        let scx = Options { compact: false, scx: true, structured: false };
         assert_eq!(Options::from_app(&serde_json::json!({"scx": true})), scx);
         assert_eq!(Options::from_app(&serde_json::json!({"scx": 1})), off);
-        assert_eq!(on.or(scx), Options { compact: true, scx: true });
+        assert_eq!(on.or(scx), Options { compact: true, scx: true, structured: false });
     }
 
     /// `--no-scx` beats `--scx`, the flags beat the environment, and with neither the

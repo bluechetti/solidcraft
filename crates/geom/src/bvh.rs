@@ -109,23 +109,44 @@ impl Bvh {
     /// down here and the subtrees below beside each other on threads: the same hierarchy, made
     /// in a fraction of the time (a 10-million-triangle scan's took 13 s on one thread).
     pub fn new(boxes: &[Aabb3]) -> Bvh {
+        Self::try_new(boxes).unwrap_or_default()
+    }
+
+    /// Fallible [`Bvh::new`]: returns `Err` instead of aborting the process if reserving the
+    /// index or the top of the node buffer fails under memory pressure. (This fork builds the
+    /// subtrees below the top levels on threads, each reserving its own nodes as it grows.)
+    ///
+    /// # Errors
+    ///
+    /// The allocator's, when `order` or the node buffer cannot be reserved.
+    pub fn try_new(boxes: &[Aabb3]) -> Result<Bvh, std::collections::TryReserveError> {
         let parallel = cfg!(not(target_arch = "wasm32")) && boxes.len() >= PARALLEL_FROM;
         Bvh::built(boxes, parallel)
     }
 
-    /// [`Bvh::new`], on threads below the top levels or not.
-    fn built(boxes: &[Aabb3], parallel: bool) -> Bvh {
-        let mut order: Vec<u32> =
-            (0..boxes.len().min(u32::MAX as usize)).filter(|&i| boxes.get(i).is_some_and(|b| !b.is_empty() && finite(b))).map(|i| i as u32).collect();
-        if order.is_empty() {
-            return Bvh::default();
+    /// [`Bvh::try_new`], on threads below the top levels or not.
+    fn built(boxes: &[Aabb3], parallel: bool) -> Result<Bvh, std::collections::TryReserveError> {
+        let count = boxes.len().min(u32::MAX as usize);
+        let mut order: Vec<u32> = Vec::new();
+        order.try_reserve_exact(count)?;
+        for i in 0..count {
+            if boxes.get(i).is_some_and(|b| !b.is_empty() && finite(b)) {
+                order.push(i as u32);
+            }
         }
+        if order.is_empty() {
+            return Ok(Bvh::default());
+        }
+        order.shrink_to_fit();
         let item = |i: u32| boxes.get(i as usize).copied().unwrap_or(Aabb3::EMPTY);
-        let mut nodes = vec![Node { bounds: Aabb3::EMPTY, first: 0, count: 0 }];
+        // A binary tree with at least 1 leaf per `LEAF` items needs roughly `2 * n / LEAF` nodes.
+        let mut nodes: Vec<Node> = Vec::new();
+        nodes.try_reserve((order.len() / LEAF).saturating_mul(2).max(1))?;
+        nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
         let len = order.len();
         if !parallel {
             grow(&item, &mut order, 0, &mut nodes, usize::MAX, &mut Vec::new());
-            return Bvh { nodes, order };
+            return Ok(Bvh { nodes, order });
         }
         // The top levels here; each node at SPLIT_DEPTH is left for a thread.
         let mut deferred = Vec::new();
@@ -172,7 +193,15 @@ impl Bvh {
             }
             stitch(&mut nodes, n, sub);
         }
-        Bvh { nodes, order }
+        Ok(Bvh { nodes, order })
+    }
+
+    /// Rough heap footprint of this hierarchy in bytes.
+    pub fn estimated_bytes(&self) -> usize {
+        self.nodes
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Node>())
+            .saturating_add(self.order.capacity().saturating_mul(std::mem::size_of::<u32>()))
     }
 
     /// The box around everything (empty for no items).
