@@ -1,5 +1,7 @@
 {
   "en": {
+    "cmd.scan.align": "Align Scan",
+    "help.scan.align": "Align an imported point cloud or mesh to the model origin or a chosen plane using a primary plane, secondary direction, and origin (3-2-1 datum).",
     "scan_align.err_need_direction": "Pick two points or an axis for the secondary direction",
     "scan_align.err_need_origin": "Pick a point for the source origin",
     "scan_align.err_need_plane": "Pick at least 3 points or a plane for the primary plane",
@@ -17,11 +19,11 @@
     "scan_align.target_label": "Target",
     "scan_align.target_mesh_occurrences": "Mesh occurrences",
     "scan_align.title": "ALIGN SCAN",
-    "scan_align.will_move": "Will move: {names}",
-    "cmd.scan.align_scans": "Align Scan",
-    "help.scan.align_scans": "Align an imported point cloud or mesh to the model origin or a chosen plane using a primary plane, secondary direction, and origin (3-2-1 datum)."
+    "scan_align.will_move": "Will move: {names}"
   },
   "ar": {
+    "cmd.scan.align": "محاذاة المسح",
+    "help.scan.align": "محاذاة سحابة نقاط أو شبكة مستوردة مع أصل النموذج أو مستوى مختار باستخدام مستوى أساسي واتجاه ثانوي ونقطة أصل (مرجع 3-2-1).",
     "scan_align.err_need_direction": "اختر نقطتين أو محوراً للاتجاه الثانوي",
     "scan_align.err_need_origin": "اختر نقطة لنقطة الأصل المصدر",
     "scan_align.err_need_plane": "اختر 3 نقاط على الأقل أو مستوياً للمستوى الأساسي",
@@ -39,11 +41,11 @@
     "scan_align.target_label": "الهدف",
     "scan_align.target_mesh_occurrences": "تكرارات الشبكة",
     "scan_align.title": "محاذاة المسح",
-    "scan_align.will_move": "سيتم تحريك: {names}",
-    "cmd.scan.align_scans": "محاذاة المسح",
-    "help.scan.align_scans": "محاذاة سحابة نقاط أو شبكة مستوردة مع أصل النموذج أو مستوى مختار باستخدام مستوى أساسي واتجاه ثانوي ونقطة أصل (مرجع 3-2-1)."
+    "scan_align.will_move": "سيتم تحريك: {names}"
   },
   "de": {
+    "cmd.scan.align": "Scan ausrichten",
+    "help.scan.align": "Richtet eine importierte Punktwolke oder ein Netz über Primärebene, Sekundärrichtung und Ursprung (3-2-1-Bezug) am Modellursprung oder einer Ebene aus.",
     "scan_align.err_need_direction": "Wählen Sie zwei Punkte oder eine Achse für die Sekundärrichtung",
     "scan_align.err_need_origin": "Wählen Sie einen Punkt für den Ursprung",
     "scan_align.err_need_plane": "Wählen Sie mindestens 3 Punkte oder eine Ebene für die Primärebene",
@@ -61,11 +63,11 @@
     "scan_align.target_label": "Ziel",
     "scan_align.target_mesh_occurrences": "Netz-Instanzen",
     "scan_align.title": "SCAN AUSRICHTEN",
-    "scan_align.will_move": "Wird verschoben: {names}",
-    "cmd.scan.align_scans": "Scan ausrichten",
-    "help.scan.align_scans": "Richtet eine importierte Punktwolke oder ein Netz über Primärebene, Sekundärrichtung und Ursprung (3-2-1-Bezug) am Modellursprung oder einer Ebene aus."
+    "scan_align.will_move": "Wird verschoben: {names}"
   },
   "he": {
+    "cmd.scan.align": "יישור סריקה",
+    "help.scan.align": "יישור ענן נקודות או רשת מיובאים לראשית המודל או למישור נבחר באמצעות מישור ראשי, כיוון משני ונקודת ראשית (ייחוס 3-2-1).",
     "scan_align.err_need_direction": "בחר שתי נקודות או ציר עבור הכיוון המשני",
     "scan_align.err_need_origin": "בחר נקודה עבור ראשית המקור",
     "scan_align.err_need_plane": "בחר לפחות 3 נקודות או מישור עבור המישור הראשי",
@@ -83,11 +85,11 @@
     "scan_align.target_label": "יעד",
     "scan_align.target_mesh_occurrences": "מופעי רשת",
     "scan_align.title": "יישור סריקה",
-    "scan_align.will_move": "יוזזו: {names}",
-    "cmd.scan.align_scans": "יישור סריקה",
-    "help.scan.align_scans": "יישור ענן נקודות או רשת מיובאים לראשית המודל או למישור נבחר באמצעות מישור ראשי, כיוון משני ונקודת ראשית (ייחוס 3-2-1)."
+    "scan_align.will_move": "יוזזו: {names}"
   },
   "ja": {
+    "cmd.scan.align": "スキャンを整列",
+    "help.scan.align": "基準平面・第2方向・原点（3-2-1データム）を指定し、インポートした点群やメッシュをモデル原点または指定平面へ整列します。",
     "scan_align.err_need_direction": "第2方向として2点または軸を選択してください",
     "scan_align.err_need_origin": "基準原点となる点を選択してください",
     "scan_align.err_need_plane": "基準平面として3点以上または平面を選択してください",
@@ -105,11 +107,11 @@
     "scan_align.target_label": "対象",
     "scan_align.target_mesh_occurrences": "メッシュオカレンス",
     "scan_align.title": "スキャンを整列",
-    "scan_align.will_move": "移動対象: {names}",
-    "cmd.scan.align_scans": "スキャンを整列",
-    "help.scan.align_scans": "基準平面・第2方向・原点（3-2-1データム）を指定し、インポートした点群やメッシュをモデル原点または指定平面へ整列します。"
+    "scan_align.will_move": "移動対象: {names}"
   },
   "ko": {
+    "cmd.scan.align": "스캔 정렬",
+    "help.scan.align": "기준 평면, 보조 방향, 원점(3-2-1 데이텀)을 지정해 가져온 포인트 클라우드나 메시를 모델 원점 또는 지정 평면에 정렬합니다.",
     "scan_align.err_need_direction": "보조 방향으로 두 점 또는 축을 선택하세요",
     "scan_align.err_need_origin": "기준 원점으로 사용할 점을 선택하세요",
     "scan_align.err_need_plane": "기준 평면으로 3개 이상의 점 또는 평면을 선택하세요",
@@ -127,11 +129,11 @@
     "scan_align.target_label": "대상",
     "scan_align.target_mesh_occurrences": "메시 인스턴스",
     "scan_align.title": "스캔 정렬",
-    "scan_align.will_move": "이동 대상: {names}",
-    "cmd.scan.align_scans": "스캔 정렬",
-    "help.scan.align_scans": "기준 평면, 보조 방향, 원점(3-2-1 데이텀)을 지정해 가져온 포인트 클라우드나 메시를 모델 원점 또는 지정 평면에 정렬합니다."
+    "scan_align.will_move": "이동 대상: {names}"
   },
   "vi": {
+    "cmd.scan.align": "Căn chỉnh bản quét",
+    "help.scan.align": "Căn chỉnh đám mây điểm hoặc lưới đã nhập vào gốc mô hình hoặc mặt phẳng đã chọn bằng mặt phẳng chính, hướng phụ và gốc tọa độ (chuẩn 3-2-1).",
     "scan_align.err_need_direction": "Chọn hai điểm hoặc một trục cho hướng phụ",
     "scan_align.err_need_origin": "Chọn một điểm làm gốc tọa độ nguồn",
     "scan_align.err_need_plane": "Chọn ít nhất 3 điểm hoặc một mặt phẳng cho mặt phẳng chính",
@@ -149,11 +151,11 @@
     "scan_align.target_label": "Đối tượng",
     "scan_align.target_mesh_occurrences": "Thể hiện lưới",
     "scan_align.title": "CĂN CHỈNH BẢN QUÉT",
-    "scan_align.will_move": "Sẽ di chuyển: {names}",
-    "cmd.scan.align_scans": "Căn chỉnh bản quét",
-    "help.scan.align_scans": "Căn chỉnh đám mây điểm hoặc lưới đã nhập vào gốc mô hình hoặc mặt phẳng đã chọn bằng mặt phẳng chính, hướng phụ và gốc tọa độ (chuẩn 3-2-1)."
+    "scan_align.will_move": "Sẽ di chuyển: {names}"
   },
   "zh": {
+    "cmd.scan.align": "对齐扫描",
+    "help.scan.align": "通过主基准面、次方向和原点（3-2-1 基准）将导入的点云或网格刚性对齐至模型原点或选定平面。",
     "scan_align.err_need_direction": "请选择两个点或一条轴作为次方向",
     "scan_align.err_need_origin": "请选择一个点作为源原点",
     "scan_align.err_need_plane": "请选择至少 3 个点或一个平面作为主基准面",
@@ -171,8 +173,6 @@
     "scan_align.target_label": "目标",
     "scan_align.target_mesh_occurrences": "网格实例",
     "scan_align.title": "对齐扫描",
-    "scan_align.will_move": "将移动：{names}",
-    "cmd.scan.align_scans": "对齐扫描",
-    "help.scan.align_scans": "通过主基准面、次方向和原点（3-2-1 基准）将导入的点云或网格刚性对齐至模型原点或选定平面。"
+    "scan_align.will_move": "将移动：{names}"
   }
 }

@@ -202,6 +202,7 @@ mod tests {
             "scan.verdict",
             "scan.survey",
             "scan.clean_up",
+            "scan.align",
             "scan.align_scans",
             "scan.furring_proposals",
             "scan.furring",
