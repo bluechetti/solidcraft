@@ -186,12 +186,12 @@ const MAX_TRIALS: usize = 2000;
 
 /// Add `k` if it removes a degree of freedom and the sketch still solves; else leave the
 /// sketch as it was. Returns the new dof when kept.
-fn try_add(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, k: ConstraintKind, dof: usize, dim: bool) -> Option<usize> {
+fn try_add(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, k: ConstraintKind, dof: usize, dim: bool) -> Result<Option<usize>> {
     let saved = sk.clone();
     let param = if dim {
-        let v = k.value()?;
+        let Some(v) = k.value() else { return Ok(None) };
         let (unit, e) = if k.is_angle() { ("deg".into(), format!("{} deg", (v.to_degrees() * 1e6).round() / 1e6)) } else { doc.design_length(v) };
-        Some(doc.new_model_param(&e, &unit))
+        Some(doc.new_model_param(&e, &unit)?)
     } else {
         None
     };
@@ -199,19 +199,19 @@ fn try_add(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, k: ConstraintKin
         if let Some(pn) = &param {
             let _ = doc.remove_param(pn);
         }
-        return None;
+        return Ok(None);
     }
     let mut trial = sk.clone();
     let rep = solidcraft_sketch::solve_with(&mut trial, &solidcraft_sketch::Hold::default(), None, solidcraft_sketch::Analysis::Freedom, None);
     if rep.ok() && rep.dof < dof {
         *sk = trial;
-        return Some(rep.dof);
+        return Ok(Some(rep.dof));
     }
     *sk = saved;
     if let Some(pn) = &param {
         let _ = doc.remove_param(pn);
     }
-    None
+    Ok(None)
 }
 
 /// Adds the dimensions `sizes` (each holding where the sketch is) that remove a degree of
@@ -239,7 +239,11 @@ fn dimension_at_once(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, sizes:
     for (i, k) in sizes.iter().enumerate() {
         let Some(v) = k.value() else { continue };
         let (unit, e) = if k.is_angle() { ("deg".into(), format!("{} deg", (v.to_degrees() * 1e6).round() / 1e6)) } else { doc.design_length(v) };
-        let pn = doc.new_model_param(&e, &unit);
+        let Ok(pn) = doc.new_model_param(&e, &unit) else {
+            *sk = saved;
+            forget(doc, &made);
+            return None;
+        };
         match sk.add_constraint(k.clone(), Some(pn.clone())) {
             Ok(id) => {
                 made.push((id, pn));
@@ -290,21 +294,22 @@ fn dimension_at_once(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, sizes:
     Some(rest)
 }
 
-fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datum: usize, mut dof: usize) -> (Vec<String>, usize) {
+fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datum: usize, mut dof: usize) -> Result<(Vec<String>, usize)> {
     use ConstraintKind::*;
     let tol = num(p, "tolerance").filter(|t| *t > 0.0).unwrap_or(0.01);
     let atol = num(p, "angle_tolerance").filter(|t| *t > 0.0).unwrap_or(1.0).to_radians();
     let dims = crate::params::bool_(p, "dimensions").unwrap_or(true);
     let n0 = sk.constraints.len();
-    let trials = std::cell::Cell::new(0_usize);
-    let attempt = |sk: &mut Sketch, doc: &mut solidcraft_doc::Document, k: ConstraintKind, dim: bool, dof: &mut usize| {
-        if *dof == 0 || trials.get() >= MAX_TRIALS {
-            return;
+    let mut trials = 0;
+    let mut attempt = |sk: &mut Sketch, doc: &mut solidcraft_doc::Document, k: ConstraintKind, dim: bool, dof: &mut usize| -> Result<()> {
+        if *dof == 0 || trials >= MAX_TRIALS {
+            return Ok(());
         }
-        trials.set(trials.get() + 1);
-        if let Some(d) = try_add(sk, doc, k, *dof, dim) {
+        trials += 1;
+        if let Some(d) = try_add(sk, doc, k, *dof, dim)? {
             *dof = d;
         }
+        Ok(())
     };
     // Coincident points.
     let np = sk.points.len();
@@ -312,7 +317,7 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
         for j in (i + 1)..np {
             let (Some(a), Some(b)) = (sk.point(i), sk.point(j)) else { continue };
             if a.dist(b) <= tol {
-                attempt(sk, doc, Coincident { p: i, q: j }, false, &mut dof);
+                attempt(sk, doc, Coincident { p: i, q: j }, false, &mut dof)?;
             }
         }
     }
@@ -326,9 +331,9 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
             let off_h = ang.sin().abs().asin();
             let off_v = ang.cos().abs().asin();
             if off_h <= atol {
-                attempt(sk, doc, Horizontal { l: i }, false, &mut dof);
+                attempt(sk, doc, Horizontal { l: i }, false, &mut dof)?;
             } else if off_v <= atol {
-                attempt(sk, doc, Vertical { l: i }, false, &mut dof);
+                attempt(sk, doc, Vertical { l: i }, false, &mut dof)?;
             }
         }
     }
@@ -353,7 +358,7 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
             if let (Some(u), Some(v)) = (dir(i), dir(j))
                 && u.cross(v).abs() <= atol.sin()
             {
-                attempt(sk, doc, Tangent { a: i, b: j }, false, &mut dof);
+                attempt(sk, doc, Tangent { a: i, b: j }, false, &mut dof)?;
             }
         }
     }
@@ -386,14 +391,14 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
         // sizes than that, which left it hundreds of degrees of freedom short.
         let rest = dimension_at_once(sk, doc, &sizes, &mut dof).unwrap_or(sizes);
         for k in rest {
-            attempt(sk, doc, k, true, &mut dof);
+            attempt(sk, doc, k, true, &mut dof)?;
         }
     }
     if let Some(reach) = num(p, "round").filter(|r| *r > 0.0 && *r < 1e9) {
         round_dimensions(sk, doc, n0, reach);
     }
     let added = sk.constraints.iter().skip(n0).map(|c| c.id.clone()).collect();
-    (added, dof)
+    Ok((added, dof))
 }
 
 /// The dimensions from constraint `from` on read as designed: each set to the roundest of a
@@ -499,7 +504,7 @@ fn auto(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         }
         // This is the exact state just solved for the current parameter values. Trials update
         // its freedom whenever they change constraints; no separate initial solve is needed.
-        Ok(run_auto(sk, doc, p, datum, rep.dof))
+        run_auto(sk, doc, p, datum, rep.dof)
     })?;
     // The degrees of freedom of the sketch as stored (the edit's own solve, after rounding),
     // which is what Inspect reports later; the trials' count stands in when it did not solve.
@@ -653,7 +658,7 @@ fn toggle_driven(s: &mut Session, p: &Value) -> Result<Value> {
             let (unit, e) =
                 if c.kind.is_angle() { ("deg".into(), format!("{} deg", (v.to_degrees() * 1e6).round() / 1e6)) } else { doc.design_length(v) };
             slot.driven = false;
-            slot.param = Some(doc.new_model_param(&e, &unit));
+            slot.param = Some(doc.new_model_param(&e, &unit)?);
             before = None;
         }
         Ok(driven)

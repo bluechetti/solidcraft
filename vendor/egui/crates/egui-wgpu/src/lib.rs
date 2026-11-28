@@ -24,7 +24,10 @@ mod renderer;
 mod setup;
 
 pub use renderer::*;
-pub use setup::{EguiDisplayHandle, NativeAdapterSelectorMethod, WgpuSetup, WgpuSetupCreateNew, WgpuSetupExisting};
+pub use setup::{
+    EguiDisplayHandle, NativeAdapterSelectorMethod, WgpuSetup, WgpuSetupCreateNew,
+    WgpuSetupExisting,
+};
 
 /// Helpers for capturing screenshots of the UI.
 #[cfg(feature = "capture")]
@@ -252,7 +255,9 @@ impl DeviceLost {
         if self.is_lost() {
             return true;
         }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("device lost probe") });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("device lost probe"),
+        });
         encoder.insert_debug_marker("device lost probe");
         queue.submit([encoder.finish()]);
         self.is_lost()
@@ -273,73 +278,6 @@ impl DeviceLost {
             Ok(drawn) => Some(drawn),
             Err(_) if self.probe(device, queue) => None,
             Err(panic) => std::panic::resume_unwind(panic),
-        }
-    }
-}
-
-/// SolidCraft: a frame acquired from a window's surface, which gives its swapchain image back
-/// however the frame ends: presented, dropped unpresented, or dropped while a panic unwinds
-/// (#7148).
-///
-/// wgpu presents or discards a frame only on a valid device. On a lost one both return early, and
-/// the surface keeps the frame's image, which holds one of the swapchain's acquire semaphores.
-/// Dropping or reconfiguring that surface later (the window closing as the app restarts after the
-/// loss) then panics in wgpu-hal: "Trying to destroy a SwapchainAcquireSemaphore that is still in
-/// use by a SurfaceTexture". So the frame keeps a second handle to its texture, and once the frame
-/// is gone on a lost device that handle is destroyed ([`FreeSurfaceTexture`]), which takes the
-/// image (and its semaphores) back from the surface. On a working device the present or discard
-/// gives the image back, so nothing more is done.
-///
-/// The order is the struct's: Rust drops fields in declaration order, so [`Self::frame`] always
-/// goes before the texture handle is destroyed, and [`Self::present`] presents before it.
-pub struct AcquiredFrame<F, T: FreeSurfaceTexture> {
-    /// The frame; dropped (discarded) before the texture is freed.
-    pub frame: F,
-    texture: FreeOnDrop<T>,
-}
-
-impl<F, T: FreeSurfaceTexture> AcquiredFrame<F, T> {
-    /// `texture` is a second handle to `frame`'s texture; `lost` is the device's
-    /// [`DeviceLost::flag`], read once the frame is gone.
-    pub fn new(frame: F, texture: T, lost: Arc<std::sync::atomic::AtomicBool>) -> Self {
-        Self {
-            frame,
-            texture: FreeOnDrop { texture, lost },
-        }
-    }
-
-    /// Present the frame with `present`, then free the texture.
-    pub fn present(self, present: impl FnOnce(F)) {
-        let Self { frame, texture } = self;
-        present(frame);
-        drop(texture);
-    }
-}
-
-/// SolidCraft: what [`AcquiredFrame`] does with its texture handle once the frame is gone.
-pub trait FreeSurfaceTexture {
-    /// Give the surface's image back, whatever the device's state; nothing once it is back.
-    fn free(&self);
-}
-
-impl FreeSurfaceTexture for wgpu::Texture {
-    /// wgpu-core's destroy of a surface texture takes its image and drops it without checking the
-    /// device, and does nothing when a present or discard took it already.
-    fn free(&self) {
-        self.destroy();
-    }
-}
-
-/// Frees its texture when dropped on a lost device, also while a panic unwinds.
-struct FreeOnDrop<T: FreeSurfaceTexture> {
-    texture: T,
-    lost: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl<T: FreeSurfaceTexture> Drop for FreeOnDrop<T> {
-    fn drop(&mut self) {
-        if self.lost.load(std::sync::atomic::Ordering::Acquire) {
-            self.texture.free();
         }
     }
 }
@@ -434,7 +372,11 @@ async fn request_adapter(
         })?;
 
     if 1 < available_adapters.len() {
-        log::info!("There are {} available wgpu adapters: {}", available_adapters.len(), describe_adapters(available_adapters));
+        log::info!(
+            "There are {} available wgpu adapters: {}",
+            available_adapters.len(),
+            describe_adapters(available_adapters)
+        );
     }
 
     Ok(adapter)
@@ -489,7 +431,13 @@ impl RenderState {
                         if let Some(adapter) = selected {
                             Ok(adapter)
                         } else {
-                            request_adapter(instance, power_preference, compatible_surface, &available_adapters).await
+                            request_adapter(
+                                instance,
+                                power_preference,
+                                compatible_surface,
+                                &available_adapters,
+                            )
+                            .await
                         }
                     }
                 }?;
@@ -498,17 +446,27 @@ impl RenderState {
                 let info = adapter.get_info();
                 startup_step(
                     STEP_ADAPTER_CHOSEN,
-                    &format!("{:?} {} ({:?}, driver {} {})", info.backend, info.name, info.device_type, info.driver, info.driver_info),
+                    &format!(
+                        "{:?} {} ({:?}, driver {} {})",
+                        info.backend, info.name, info.device_type, info.driver, info.driver_info
+                    ),
                 );
                 startup_step(STEP_DEVICE, "");
                 let (device, queue) = {
                     profiling::scope!("request_device");
-                    adapter.request_device(&(*device_descriptor)(&adapter)).await?
+                    adapter
+                        .request_device(&(*device_descriptor)(&adapter))
+                        .await?
                 };
 
                 (instance.clone(), adapter, device, queue)
             }
-            WgpuSetup::Existing(WgpuSetupExisting { instance, adapter, device, queue }) => (instance, adapter, device, queue),
+            WgpuSetup::Existing(WgpuSetupExisting {
+                instance,
+                adapter,
+                device,
+                queue,
+            }) => (instance, adapter, device, queue),
         };
         // SolidCraft: a device the driver loses stops the painter, not the app (#4172).
         let device_lost = DeviceLost::watch(&device);
@@ -517,7 +475,10 @@ impl RenderState {
 
         let surface_formats = {
             profiling::scope!("get_capabilities");
-            compatible_surface.map_or_else(|| vec![wgpu::TextureFormat::Rgba8Unorm], |s| s.get_capabilities(&adapter).formats)
+            compatible_surface.map_or_else(
+                || vec![wgpu::TextureFormat::Rgba8Unorm],
+                |s| s.get_capabilities(&adapter).formats,
+            )
         };
         let target_format = crate::preferred_framebuffer_format(&surface_formats)?;
 
@@ -526,19 +487,29 @@ impl RenderState {
         // before creating either pipelines or attachments; no second GPU probe.
         // A sample count the device doesn't support for the target or depth format fails
         // pipeline validation (a panic at start): fall back to the largest supported one.
-        let msaa_supported = supported_msaa_samples(&adapter, &device, target_format, options.depth_stencil_format);
+        let msaa_supported =
+            supported_msaa_samples(&adapter, &device, target_format, options.depth_stencil_format);
         let wanted = effective_msaa_samples(adapter.get_info().backend, options.msaa_samples);
         let msaa_samples = clamp_msaa_samples(&msaa_supported, wanted);
         if msaa_samples != wanted {
-            log::warn!("MSAA {wanted}x is not supported for {target_format:?} on this device (supported: {msaa_supported:?}); using {msaa_samples}x");
+            log::warn!(
+                "MSAA {wanted}x is not supported for {target_format:?} on this device (supported: {msaa_supported:?}); using {msaa_samples}x"
+            );
         }
-        let options = RendererOptions { msaa_samples, ..options };
+        let options = RendererOptions {
+            msaa_samples,
+            ..options
+        };
         startup_step(STEP_RENDERER, ""); // SolidCraft
         // SolidCraft: capture errors on the real surface/device, including driver shader
         // compilation failures, before wgpu's default uncaptured-error handler can panic.
         // Await every scope (also on WebGPU); an invalid renderer is never handed to eframe.
-        let scopes = [wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation]
-            .map(|filter| device.push_error_scope(filter));
+        let scopes = [
+            wgpu::ErrorFilter::OutOfMemory,
+            wgpu::ErrorFilter::Internal,
+            wgpu::ErrorFilter::Validation,
+        ]
+        .map(|filter| device.push_error_scope(filter));
         let renderer = Renderer::new(&device, target_format, options);
         let mut failed = None;
         for scope in scopes.into_iter().rev() {
@@ -575,7 +546,11 @@ fn describe_adapters(adapters: &[wgpu::Adapter]) -> String {
     } else if adapters.len() == 1 {
         adapter_info_summary(&adapters[0].get_info())
     } else {
-        adapters.iter().map(|a| format!("{{{}}}", adapter_info_summary(&a.get_info()))).collect::<Vec<_>>().join(", ")
+        adapters
+            .iter()
+            .map(|a| format!("{{{}}}", adapter_info_summary(&a.get_info())))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -614,14 +589,21 @@ pub struct WgpuConfiguration {
     /// [`wgpu::CurrentSurfaceTexture::Suboptimal`], egui uses the frame as-is and
     /// defers surface reconfiguration to the next frame — the callback is not invoked
     /// in that case either.
-    pub on_surface_status: Arc<dyn Fn(&wgpu::CurrentSurfaceTexture) -> SurfaceErrorAction + Send + Sync>,
+    pub on_surface_status:
+        Arc<dyn Fn(&wgpu::CurrentSurfaceTexture) -> SurfaceErrorAction + Send + Sync>,
 }
 
 // Compile-time check that `WgpuConfiguration` is `Send + Sync`.
 // Deliberately not a `#[test]`: tests never run on wasm, but `cargo check` does.
 // On wasm this only holds with `fragile-send-sync-non-atomic-wasm` and without threads;
 // look at the feature flag for an explanation.
-#[cfg(any(not(target_arch = "wasm32"), all(feature = "fragile-send-sync-non-atomic-wasm", not(target_feature = "atomics")),))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(
+        feature = "fragile-send-sync-non-atomic-wasm",
+        not(target_feature = "atomics")
+    ),
+))]
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<WgpuConfiguration>();
@@ -629,8 +611,15 @@ const _: () = {
 
 impl core::fmt::Debug for WgpuConfiguration {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let Self { surface, wgpu_setup, on_surface_status: _ } = self;
-        f.debug_struct("WgpuConfiguration").field("surface", &surface).field("wgpu_setup", &wgpu_setup).finish_non_exhaustive()
+        let Self {
+            surface,
+            wgpu_setup,
+            on_surface_status: _,
+        } = self;
+        f.debug_struct("WgpuConfiguration")
+            .field("surface", &surface)
+            .field("wgpu_setup", &wgpu_setup)
+            .finish_non_exhaustive()
     }
 }
 
@@ -668,13 +657,6 @@ impl Default for WgpuConfiguration {
                     log::trace!("Skipping frame due to occlusion.");
                     SurfaceErrorAction::SkipFrame
                 }
-                wgpu::CurrentSurfaceTexture::Validation => {
-                    // SolidCraft: the acquire's error was captured; most often the surface has
-                    // no configuration ("Surface is not configured for presentation", #7007).
-                    // Skipping alone would meet the same error on every frame after.
-                    log::debug!("Dropped frame with error: {status:?}");
-                    SurfaceErrorAction::Reconfigure
-                }
                 _ => {
                     log::warn!("Dropped frame with error: {status:?}");
                     SurfaceErrorAction::SkipFrame
@@ -688,14 +670,22 @@ impl Default for WgpuConfiguration {
 ///
 /// # Errors
 /// Returns [`WgpuError::NoSurfaceFormatsAvailable`] if the given list of formats is empty.
-pub fn preferred_framebuffer_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat, WgpuError> {
+pub fn preferred_framebuffer_format(
+    formats: &[wgpu::TextureFormat],
+) -> Result<wgpu::TextureFormat, WgpuError> {
     for &format in formats {
-        if matches!(format, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm) {
+        if matches!(
+            format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        ) {
             return Ok(format);
         }
     }
 
-    formats.first().copied().ok_or(WgpuError::NoSurfaceFormatsAvailable)
+    formats
+        .first()
+        .copied()
+        .ok_or(WgpuError::NoSurfaceFormatsAvailable)
 }
 
 /// Take's epi's depth/stencil bits and returns the corresponding wgpu format.
@@ -763,7 +753,12 @@ pub fn adapter_info_summary(info: &wgpu::AdapterInfo) -> String {
     if *vendor != 0 {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            write!(summary, ", vendor: {} (0x{vendor:04X})", parse_vendor_id(*vendor)).ok();
+            write!(
+                summary,
+                ", vendor: {} (0x{vendor:04X})",
+                parse_vendor_id(*vendor)
+            )
+            .ok();
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -777,9 +772,17 @@ pub fn adapter_info_summary(info: &wgpu::AdapterInfo) -> String {
         write!(summary, ", pci_bus_id: {device_pci_bus_id:?}").ok();
     }
     if *subgroup_min_size != 0 || *subgroup_max_size != 0 {
-        write!(summary, ", subgroup_size: {subgroup_min_size}..={subgroup_max_size}").ok();
+        write!(
+            summary,
+            ", subgroup_size: {subgroup_min_size}..={subgroup_max_size}"
+        )
+        .ok();
     }
-    write!(summary, ", transient_saves_memory: {transient_saves_memory:?}").ok();
+    write!(
+        summary,
+        ", transient_saves_memory: {transient_saves_memory:?}"
+    )
+    .ok();
     write!(summary, ", limit_bucket: {limit_bucket:?}").ok();
 
     summary
@@ -832,18 +835,31 @@ pub fn supported_msaa_samples(
 
 /// The sample counts both the colour target and the depth buffer support. A multisampled colour
 /// target must also resolve into the single-sampled surface.
-fn msaa_counts(target: wgpu::TextureFormatFeatureFlags, depth: Option<wgpu::TextureFormatFeatureFlags>) -> Vec<u32> {
+fn msaa_counts(
+    target: wgpu::TextureFormatFeatureFlags,
+    depth: Option<wgpu::TextureFormatFeatureFlags>,
+) -> Vec<u32> {
     let resolves = target.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE);
     [1, 2, 4, 8, 16]
         .into_iter()
-        .filter(|&n| n == 1 || (resolves && target.sample_count_supported(n) && depth.is_none_or(|d| d.sample_count_supported(n))))
+        .filter(|&n| {
+            n == 1
+                || (resolves
+                    && target.sample_count_supported(n)
+                    && depth.is_none_or(|d| d.sample_count_supported(n)))
+        })
         .collect()
 }
 
 /// SolidCraft: the largest of the `supported` sample counts that is at most `requested` (1 when
 /// none is).
 pub fn clamp_msaa_samples(supported: &[u32], requested: u32) -> u32 {
-    supported.iter().copied().filter(|&n| n <= requested.max(1)).max().unwrap_or(1)
+    supported
+        .iter()
+        .copied()
+        .filter(|&n| n <= requested.max(1))
+        .max()
+        .unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -919,181 +935,24 @@ mod msaa_tests {
 /// reconfigure (D3D12 "Failed to wait for GPU to come idle", #1935) crashed the app. Native error
 /// scopes resolve at once; on the web the scope still keeps the error from the handler.
 pub fn capture_errors<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> (T, Option<wgpu::Error>) {
-    let scopes =
-        [wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation].map(|filter| device.push_error_scope(filter));
+    let scopes = [
+        wgpu::ErrorFilter::OutOfMemory,
+        wgpu::ErrorFilter::Internal,
+        wgpu::ErrorFilter::Validation,
+    ]
+    .map(|filter| device.push_error_scope(filter));
     let value = f();
     let mut failed = None;
     for scope in scopes.into_iter().rev() {
         let mut popped = std::pin::pin!(scope.pop());
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        if let std::task::Poll::Ready(Some(error)) = std::future::Future::poll(popped.as_mut(), &mut cx) {
+        if let std::task::Poll::Ready(Some(error)) =
+            std::future::Future::poll(popped.as_mut(), &mut cx)
+        {
             failed.get_or_insert(error);
         }
     }
     (value, failed)
-}
-
-/// SolidCraft: why a surface configure ([`configure_captured`]) left the surface without its
-/// configuration.
-#[derive(Debug)]
-pub enum ConfigureError {
-    /// The device refused it, with this error (#1935).
-    Refused(wgpu::Error),
-    /// The device was lost (#7007).
-    DeviceLost,
-    /// The adapter doesn't support the surface.
-    Unsupported,
-}
-
-impl std::fmt::Display for ConfigureError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Refused(error) => error.fmt(f),
-            Self::DeviceLost => f.write_str("the graphics device was lost"),
-            Self::Unsupported => f.write_str("the surface isn't supported by this adapter"),
-        }
-    }
-}
-
-/// SolidCraft: run a surface configure on `device` under [`capture_errors`], and say whether the
-/// surface has its configuration. A configure that meets a lost device reports nothing: wgpu
-/// passes device-loss errors to no error scope and no handler, only to the lost callback. On
-/// D3D12 a driver reset is found that way, when the configure waits for the present queue, after
-/// wgpu has dropped the surface's old configuration. Taken as configured, the surface's next
-/// acquire failed with "Surface is not configured for presentation", and the device's default
-/// error handler panicked (#7007). `lost` is the device's [`DeviceLost`], marked by then.
-pub fn configure_captured(device: &wgpu::Device, lost: &DeviceLost, configure: impl FnOnce()) -> Result<(), ConfigureError> {
-    let ((), failed) = capture_errors(device, configure);
-    if let Some(error) = failed {
-        return Err(ConfigureError::Refused(error));
-    }
-    if lost.is_lost() {
-        return Err(ConfigureError::DeviceLost);
-    }
-    Ok(())
-}
-
-/// SolidCraft: refused configures in a row after which the surface is recreated (#1935).
-pub const SURFACE_RECREATE_AFTER: u32 = 3;
-
-/// SolidCraft: a surface's streak of refused configures (#1935) and when the next try is due.
-/// A refusal waits 16 ms, doubling with each refusal in a row up to 1 s, and every
-/// [`SURFACE_RECREATE_AFTER`] refusals the surface is recreated before the next try. Until the
-/// try is due, no configure or recreate happens however often the window repaints, so a device
-/// that keeps refusing costs a try a second instead of one a frame. A configure the device takes
-/// ends the streak, a recreate still pending included. The clock is passed in, for tests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ConfigureRetry {
-    failures: u32,
-    due: Option<web_time::Instant>,
-    /// The streak asked for a recreate that hasn't happened yet.
-    recreate: bool,
-}
-
-/// SolidCraft: what follows a refused configure ([`ConfigureRetry::refused`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryPlan {
-    /// Refusals in a row, this one included.
-    pub failures: u32,
-    /// The first refusal of the streak: the one worth a warning.
-    pub first: bool,
-    /// How long until the next try.
-    pub delay: std::time::Duration,
-    /// This refusal asked for the surface to be recreated before the next try.
-    pub recreate: bool,
-}
-
-impl ConfigureRetry {
-    /// Refusals in a row so far.
-    pub fn failures(&self) -> u32 {
-        self.failures
-    }
-
-    /// How long until the next try is due at `now`; `None` when a configure may go ahead (no
-    /// refusal pending, or its delay has passed).
-    pub fn wait(&self, now: web_time::Instant) -> Option<std::time::Duration> {
-        self.due.and_then(|due| due.checked_duration_since(now)).filter(|left| !left.is_zero())
-    }
-
-    /// Whether a configure (or recreate) may go ahead at `now`.
-    pub fn is_due(&self, now: web_time::Instant) -> bool {
-        self.wait(now).is_none()
-    }
-
-    /// Whether the streak asked for a recreate that hasn't happened yet.
-    pub fn recreate_pending(&self) -> bool {
-        self.recreate
-    }
-
-    /// Whether the surface should be recreated at `now`: a recreate is pending and its try is due.
-    pub fn recreate_due(&self, now: web_time::Instant) -> bool {
-        self.recreate && self.is_due(now)
-    }
-
-    /// The surface was recreated: no recreate is pending. The streak and its deadline stay.
-    pub fn recreated(&mut self) {
-        self.recreate = false;
-    }
-
-    /// The device refused a configure at `now`: the streak grows and the next try waits.
-    pub fn refused(&mut self, now: web_time::Instant) -> RetryPlan {
-        self.failures = self.failures.saturating_add(1);
-        let doublings = self.failures.saturating_sub(1).min(6);
-        let delay = std::time::Duration::from_millis((16u64 << doublings).min(1000));
-        // A deadline past the clock's range can't happen in practice; it would make the try due.
-        self.due = now.checked_add(delay);
-        let recreate = self.failures % SURFACE_RECREATE_AFTER == 0;
-        self.recreate |= recreate;
-        RetryPlan { failures: self.failures, first: self.failures == 1, delay, recreate }
-    }
-
-    /// The device took a configure: the streak ends, and a pending recreate with it. Returns how
-    /// many refusals it had.
-    pub fn took(&mut self) -> u32 {
-        std::mem::take(self).failures
-    }
-
-    /// Runs `configure` at `now` unless a refused one's retry isn't due yet, and keeps the
-    /// streak. The surface's configures all go through here, so an early repaint (input, an
-    /// animation) can't bring a retry forward.
-    pub fn attempt<E>(&mut self, now: web_time::Instant, configure: impl FnOnce() -> Result<(), E>) -> Attempt<E> {
-        if let Some(left) = self.wait(now) {
-            return Attempt::Waiting(left);
-        }
-        match configure() {
-            Ok(()) => Attempt::Took(self.took()),
-            Err(error) => Attempt::Refused(self.refused(now), error),
-        }
-    }
-}
-
-/// SolidCraft: what came of [`ConfigureRetry::attempt`].
-#[derive(Debug)]
-pub enum Attempt<E> {
-    /// Not tried: the retry after a refusal is due in this long.
-    Waiting(std::time::Duration),
-    /// The configure was taken, after this many refusals in a row (0 when none).
-    Took(u32),
-    /// The configure was refused with this error; the plan says what follows.
-    Refused(RetryPlan, E),
-}
-
-/// SolidCraft: the present mode a viewport's surface is configured with. The main window keeps
-/// `configured`. Another window (the agent chat popped out into its own window) is an immediate
-/// viewport: eframe draws and presents it inside the main window's frame, one surface after the
-/// other. With vsync on both, every frame waited for the display twice, and on a compositor that
-/// sends no frame callbacks to a window it isn't showing (Wayland: on another workspace, scrolled
-/// away, covered) the main window stalled behind the other one's present. So another window
-/// presents without waiting where its surface can (Mailbox, which doesn't tear, before
-/// Immediate); the main window's vsync still paces both. A `configured` mode without vsync is
-/// kept everywhere.
-pub fn viewport_present_mode(root: bool, configured: wgpu::PresentMode, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
-    use wgpu::PresentMode;
-    let waits = matches!(configured, PresentMode::AutoVsync | PresentMode::Fifo | PresentMode::FifoRelaxed);
-    if root || !waits {
-        return configured;
-    }
-    [PresentMode::Mailbox, PresentMode::Immediate].into_iter().find(|mode| supported.contains(mode)).unwrap_or(configured)
 }
 
 /// SolidCraft: the surface size for a window of `width` x `height` pixels on a device whose
@@ -1130,109 +989,5 @@ mod device_lost_tests {
         assert!(painter.is_lost());
         assert!(flag.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(painter.reason().as_deref(), Some("Unknown: Device lost"));
-    }
-
-    /// A window's surface as wgpu-core treats the image of an acquired frame: a present or a
-    /// discard gives it back only on a valid device, a destroy of the texture always (#7148).
-    /// `lost` is the device's lost flag.
-    #[derive(Default)]
-    struct Surface {
-        lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        image_held: std::cell::Cell<bool>,
-        calls: std::cell::RefCell<Vec<&'static str>>,
-    }
-
-    impl Surface {
-        fn is_lost(&self) -> bool {
-            self.lost.load(std::sync::atomic::Ordering::Acquire)
-        }
-
-        fn call(&self, name: &'static str, gives_back: bool) {
-            self.calls.borrow_mut().push(name);
-            if gives_back {
-                self.image_held.set(false);
-            }
-        }
-    }
-
-    /// A frame of [`Surface`]: discarded when dropped unpresented.
-    struct Frame<'s> {
-        surface: &'s Surface,
-        presented: bool,
-    }
-
-    impl Drop for Frame<'_> {
-        fn drop(&mut self) {
-            if !self.presented {
-                self.surface.call("discard", !self.surface.is_lost());
-            }
-        }
-    }
-
-    struct Texture<'s>(&'s Surface);
-
-    impl super::FreeSurfaceTexture for Texture<'_> {
-        fn free(&self) {
-            self.0.call("free", true);
-        }
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    enum End {
-        Present,
-        Drop,
-        Panic,
-    }
-
-    /// Acquire a frame from `surface` and end it as `end`.
-    fn run_frame(surface: &Surface, end: End) {
-        surface.image_held.set(true);
-        let frame = super::AcquiredFrame::new(
-            Frame {
-                surface,
-                presented: false,
-            },
-            Texture(surface),
-            surface.lost.clone(),
-        );
-        match end {
-            End::Present => frame.present(|mut frame| {
-                frame.presented = true;
-                surface.call("present", !surface.is_lost());
-            }),
-            End::Drop => drop(frame),
-            End::Panic => {
-                let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                    let _frame = frame;
-                    panic!("a paint callback panics while the frame is held");
-                }));
-                assert!(unwound.is_err());
-            }
-        }
-    }
-
-    /// However a frame ends, on a valid or a lost device, the surface has its image back by the
-    /// time the frame is gone, so dropping or reconfiguring the surface can't meet a semaphore
-    /// still in use (#7148). On a valid device the present or discard gives it back and the
-    /// texture is left alone; on a lost one the texture is freed, after the present or discard.
-    #[test]
-    fn a_frame_gives_its_image_back_however_it_ends_even_on_a_lost_device() {
-        for lost in [false, true] {
-            for end in [End::Present, End::Drop, End::Panic] {
-                let surface = Surface::default();
-                surface
-                    .lost
-                    .store(lost, std::sync::atomic::Ordering::Release);
-                run_frame(&surface, end);
-                let first = if matches!(end, End::Present) {
-                    "present"
-                } else {
-                    "discard"
-                };
-                let expected: &[&str] = if lost { &[first, "free"] } else { &[first] };
-                assert_eq!(*surface.calls.borrow(), expected, "lost {lost}, {end:?}");
-                assert!(!surface.image_held.get(), "lost {lost}, {end:?}");
-            }
-        }
     }
 }

@@ -2274,7 +2274,7 @@ fn keep_shape(s: &mut Session, fitted: &Fitted, extent: f64) -> Result<Value> {
     }
 }
 
-#[path = "scan_align.rs"]
+#[path = "scan_align_passes.rs"]
 pub mod align;
 
 #[path = "scan_clean.rs"]

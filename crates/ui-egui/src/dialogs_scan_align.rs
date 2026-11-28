@@ -1,244 +1,622 @@
-//! Align by Points (`scan.align_pairs`): click points on the scan, then their partners on what it
-//! is to be laid on (another scan or a model), in the same order. From three pairs on, the dialog
-//! says how far each pair is left apart by the best turn and shift, the worst one first to fix;
-//! OK lays the scan so, then fits it onto the surface the partners are on.
+//! Live-preview 3-2-1 scan datum alignment dialog (`scan.align`, #14353).
+//!
+//! Lets the user select a point cloud or mesh occurrence(s), pick a primary plane (3+ measured
+//! points or an existing plane/planar face), a secondary direction (2 points or an axis/edge),
+//! and an explicit origin (projected onto the primary plane), then preview the rigid (`det = +1`)
+//! alignment with 3D source/target axis triads and RMS/max absolute fit residuals before applying
+//! in one undo step.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use egui::{RichText, Stroke};
 use serde_json::{Value, json};
 use solidcore_record::Vec3;
-use solidcraft_engine::Sel;
-use solidcraft_engine::cmd::scan::align::{ByPairs, pairs_preview};
+use solidcraft_engine::doc::Mat;
+use solidcraft_engine::doc::construct::ConstructGeom;
+use solidcraft_engine::geom::prelude::*;
+use solidcraft_engine::schema::scan_align::ScanAlignResult;
+use solidcraft_engine::{Sel, Session};
+use solidcraft_theme::Tokens;
+use solidcraft_ui_kit as ui_kit;
 
 use crate::SolveApp;
-use crate::dialogs::{Kind, check, form_row};
-use crate::selection::{FACES, SelInput, VERTICES, items};
-use crate::ui_kit;
+use crate::dialogs::{Dialog, Kind};
+use crate::selection::{
+    AXES, BODIES, CLOUD_POINTS, CONSTRUCTION_POINTS, EDGES, ORIGIN, PLANAR_FACES, PLANES, POINTS, SNAP_POINTS, SelInput, VERTICES,
+};
+use crate::viewport::Proj;
 
-/// The Align by Points dialog's values (the points are its two selection inputs).
+const PLANE_PICKS: crate::selection::Accept = CLOUD_POINTS | VERTICES | PLANES | PLANAR_FACES | CONSTRUCTION_POINTS | POINTS | SNAP_POINTS;
+const DIR_PICKS: crate::selection::Accept = CLOUD_POINTS | VERTICES | AXES | EDGES | CONSTRUCTION_POINTS | POINTS | SNAP_POINTS;
+const ORIGIN_PICKS: crate::selection::Accept = CLOUD_POINTS | VERTICES | ORIGIN | CONSTRUCTION_POINTS | POINTS | SNAP_POINTS;
+
+/// Dialog state for `scan.align`.
 #[derive(Clone, Debug)]
-pub struct AlignPairs {
-    /// Fit onto the target's surface after the points.
-    pub refine: bool,
+pub struct ScanAlignForm {
+    /// Selected point cloud id, or `None` when aligning mesh occurrences from `inputs[0]`.
+    pub target_cloud: Option<u64>,
+    /// Target frame: `"world"`, `"XZ"`, `"YZ"`, or a construction plane name.
+    pub target_frame: String,
+    /// Reverse the primary plane normal (`Z`) while keeping a right-handed frame (`det = +1`).
+    pub flip_normal: bool,
+    /// Reverse the projected in-plane direction (`X`) while keeping a right-handed frame.
+    pub flip_direction: bool,
+    /// Cached non-mutating preview result keyed by `(doc_revision, input_hash)`.
+    pub cached: Option<(u64, Result<ScanAlignResult, String>)>,
 }
 
-impl Default for AlignPairs {
-    fn default() -> Self {
-        AlignPairs { refine: true }
+fn plane_idx(form: &ScanAlignForm) -> usize {
+    usize::from(form.target_cloud.is_none())
+}
+
+fn sync_inputs(d: &mut Dialog, has_cloud: bool) {
+    if has_cloud && d.inputs.len() == 4 {
+        d.inputs.remove(0);
+        d.active = d.active.saturating_sub(1);
+    } else if !has_cloud && d.inputs.len() == 3 {
+        d.inputs.insert(0, SelInput::new("Mesh occurrences", BODIES, true));
+        d.active = 0;
     }
 }
 
-pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
-    (id == "scan.align_pairs").then(|| {
-        (
-            Kind::ScanAlignPairs(AlignPairs::default()),
-            vec![SelInput::new("On the Scan", FACES | VERTICES, true).places(), SelInput::new("On the Target", FACES | VERTICES, true).places()],
-        )
-    })
+/// Start a new `scan.align` dialog targeting an explicitly clicked point cloud (e.g. from the
+/// Point Cloud Browser context menu), falling back to [`start`] if that cloud no longer exists.
+pub(crate) fn start_for_cloud(s: &Session, cloud_id: u64) -> Dialog {
+    if !s.doc.point_clouds.iter().any(|c| c.id == cloud_id) {
+        return start(s);
+    }
+    build_dialog(Some(cloud_id))
 }
 
-fn tr(id: &'static str) -> &'static str {
-    solidcraft_ui_text::tr(id)
+/// Start a new `scan.align` dialog, pre-selecting a cloud if one is active/only cloud and no
+/// occurrence is preselected.
+pub(crate) fn start(s: &Session) -> Dialog {
+    let pre_occ = s.selection.iter().any(|x| matches!(x, Sel::Occurrence { .. }));
+    let pre_cloud = s.selection.iter().find_map(|x| match x {
+        Sel::PointCloudPoint { cloud, .. } => Some(*cloud),
+        _ => None,
+    });
+    let target_cloud = if pre_occ {
+        None
+    } else if let Some(cid) = pre_cloud {
+        Some(cid)
+    } else if s.doc.point_clouds.len() == 1 {
+        s.doc.point_clouds.first().map(|c| c.id)
+    } else {
+        None
+    };
+    build_dialog(target_cloud)
 }
 
-/// The points picked in input `k`, in order, and the one body they are all on (if one).
-fn picked(inputs: &[SelInput], k: usize) -> (Vec<Vec3>, Option<String>) {
-    let (mut points, mut bodies) = (Vec::new(), Vec::new());
-    for x in items(inputs, k) {
-        let (body, point) = match x {
-            Sel::Face { body, point, .. } | Sel::Vertex { body, point } => (body, point),
-            _ => continue,
+fn build_dialog(target_cloud: Option<u64>) -> Dialog {
+    let form = ScanAlignForm { target_cloud, target_frame: "world".into(), flip_normal: false, flip_direction: false, cached: None };
+    let mut inputs = Vec::with_capacity(4);
+    if target_cloud.is_none() {
+        inputs.push(SelInput::new("Mesh occurrences", BODIES, true));
+    }
+    inputs.push(SelInput::new("Primary plane", PLANE_PICKS, true));
+    inputs.push(SelInput::new("Direction", DIR_PICKS, true));
+    inputs.push(SelInput::new("Origin", ORIGIN_PICKS, false));
+    Dialog::new(Kind::ScanAlign(Box::new(form)), inputs)
+}
+
+/// Extract a 3D world point from any point-like selection item.
+fn sel_point(app: &SolveApp, sel: &Sel) -> Option<[f64; 3]> {
+    match sel {
+        Sel::PointCloudPoint { point, .. } | Sel::Vertex { point, .. } | Sel::Face { point, .. } | Sel::Edge { point, .. } => {
+            Some([point.x, point.y, point.z])
+        }
+        Sel::ConstructionPoint { name } => {
+            let st = crate::open_meshing::shown_world(app);
+            st.construct.iter().find_map(|c| match &c.geom {
+                ConstructGeom::Point(p) if c.name == *name => Some([p.x, p.y, p.z]),
+                _ => None,
+            })
+        }
+        Sel::SketchPoint { id } => {
+            let (sk, pt) = id.split_once(':')?;
+            let sid: u64 = sk.parse().ok()?;
+            let st = crate::open_meshing::shown_world(app);
+            solidcraft_engine::doc::construct::sketch_point_position(&st, sid, pt).map(|p| [p.x, p.y, p.z])
+        }
+        _ => None,
+    }
+}
+
+/// Extract occurrence paths from `inputs[0]`.
+fn occurrence_paths(s: &Session, items: &[Sel]) -> Vec<Vec<u64>> {
+    let mut out = Vec::new();
+    for sel in items {
+        let path = match sel {
+            Sel::Occurrence { path } if !path.is_empty() => Some(path.clone()),
+            Sel::Body { name } => crate::dialogs::occurrence_path_of_body(s, name),
+            Sel::Face { body, .. } | Sel::Edge { body, .. } | Sel::Vertex { body, .. } => crate::dialogs::occurrence_path_of_body(s, body),
+            _ => None,
         };
-        points.push(*point);
-        if !bodies.contains(body) {
-            bodies.push(body.clone());
+        if let Some(p) = path
+            && !out.contains(&p)
+        {
+            out.push(p);
         }
     }
-    let one = if bodies.len() == 1 { bodies.pop() } else { None };
-    (points, one)
+    out
 }
 
-/// The pairs' fit, from three pairs on.
-fn fit(inputs: &[SelInput]) -> Option<Result<ByPairs, String>> {
-    let ((from, _), (onto, _)) = (picked(inputs, 0), picked(inputs, 1));
-    (from.len().min(onto.len()) >= 3).then(|| pairs_preview(&from, &onto))
-}
-
-/// The dialog's rows (after the two inputs).
-pub fn rows(_app: &SolveApp, ui: &mut egui::Ui, k: &mut AlignPairs, inputs: &[SelInput]) -> bool {
-    let ((from, _), (onto, target)) = (picked(inputs, 0), picked(inputs, 1));
-    if target.is_some() {
-        form_row(ui, tr("ui.scan_align_refine"), |ui| check(ui, &mut k.refine));
+/// Build the `scan.align` command JSON from dialog state.
+pub(crate) fn build_params(app: &SolveApp, d: &Dialog, form: &ScanAlignForm, preview: bool) -> Result<Value, String> {
+    let mut p = json!({
+        "flip_normal": form.flip_normal,
+        "flip_direction": form.flip_direction,
+        "preview": preview,
+    });
+    if !form.target_frame.is_empty() && form.target_frame != "world" {
+        p["target"] = json!(form.target_frame);
     }
-    let counts = solidcraft_ui_text::format("ui.scan_align_pairs", &[("from", &from.len().to_string()), ("onto", &onto.len().to_string())]);
-    ui_kit::text(ui, &counts, ui_kit::Text::Note("scan_align_pairs"));
-    match fit(inputs) {
-        Some(Ok(found)) => {
-            let worst = found.worst();
-            for (i, r) in found.residuals.iter().enumerate() {
-                let line = solidcraft_ui_text::format("ui.scan_align_residual", &[("pair", &(i + 1).to_string()), ("off", &format!("{r:.3}"))]);
-                if i == worst && found.residuals.len() > 3 {
-                    ui_kit::text(ui, &line, ui_kit::Text::Report("scan_align_worst", true));
-                } else {
-                    ui_kit::text(ui, &line, ui_kit::Text::Cell);
-                }
-            }
-            let rms = solidcraft_ui_text::format("ui.scan_align_rms", &[("rms", &format!("{:.3}", found.rms))]);
-            ui_kit::text(ui, &rms, ui_kit::Text::Note("scan_align_rms"));
-        }
-        Some(Err(why)) => {
-            ui_kit::text(ui, &crate::dialogs::shown_error(&why), ui_kit::Text::Report("scan_align_error", true));
-        }
-        None => {
-            ui_kit::text(ui, tr("ui.scan_align_hint"), ui_kit::Text::Hint("scan_align_hint"));
-        }
-    }
-    false
-}
 
-/// What OK runs.
-pub fn commands(k: &AlignPairs, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
-    let ((from, scan), (onto, target)) = (picked(inputs, 0), picked(inputs, 1));
-    let scan = scan.ok_or_else(|| tr("ui.scan_align_hint").to_owned())?;
-    fit(inputs).ok_or_else(|| tr("ui.scan_align_hint").to_owned())??;
-    let n = from.len().min(onto.len());
-    let pts = |v: &[Vec3]| v.iter().take(n).map(|q| json!([q.x, q.y, q.z])).collect::<Vec<_>>();
-    let mut p = json!({"body": scan, "from": pts(&from), "onto": pts(&onto)});
-    if let Some(target) = target.filter(|t| *t != scan) {
-        p["to"] = json!(target);
-        p["refine"] = json!(k.refine);
+    // Target: point cloud OR mesh occurrence(s)
+    if let Some(cid) = form.target_cloud {
+        if !app.session.doc.point_clouds.iter().any(|c| c.id == cid) {
+            return Err(solidcraft_ui_text::tr("scan_align.err_pick_target").to_string());
+        }
+        p["cloud"] = json!(cid);
+    } else {
+        let items = d.inputs.first().map_or(&[][..], |i| i.items.as_slice());
+        let paths = occurrence_paths(&app.session, items);
+        if paths.is_empty() {
+            return Err(solidcraft_ui_text::tr("scan_align.err_pick_target").to_string());
+        }
+        p["paths"] = json!(paths);
     }
-    Ok(vec![("scan.align_pairs".into(), p)])
-}
 
-/// Each pair numbered over the picture, the scan's point and its partner joined by a line.
-pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewport::Proj) {
-    let Some(d) = app.dialog.as_ref() else { return };
-    let Kind::ScanAlignPairs(_) = &d.kind else { return };
-    let ((from, _), (onto, _)) = (picked(&d.inputs, 0), picked(&d.inputs, 1));
-    let t = solidcraft_theme::Tokens::get();
-    let font = egui::FontId::proportional(t.font_label);
-    for (i, q) in from.iter().enumerate() {
-        if let Some(a) = proj.to_screen(*q) {
-            painter.circle_filled(a, 4.0, t.accent);
-            painter.text(a + egui::vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, (i + 1).to_string(), font.clone(), t.accent);
-            if let Some(b) = onto.get(i).and_then(|q| proj.to_screen(*q)) {
-                painter.line_segment([a, b], egui::Stroke::new(1.0, t.accent));
+    // Primary plane (existing plane / planar face OR >= 3 measured points)
+    let base = plane_idx(form);
+    let plane_items = d.inputs.get(base).map_or(&[][..], |i| i.items.as_slice());
+    if plane_items.is_empty() {
+        return Err(solidcraft_ui_text::tr("scan_align.err_need_plane").to_string());
+    }
+    if plane_items.len() == 1 {
+        match &plane_items[0] {
+            Sel::Plane { name } => p["plane"] = json!(name),
+            Sel::Face { point, .. } => p["plane"] = json!({"face": [point.x, point.y, point.z]}),
+            _ => return Err(solidcraft_ui_text::tr("scan_align.err_need_three_points").to_string()),
+        }
+    } else {
+        let mut pts = Vec::with_capacity(plane_items.len());
+        for sel in plane_items {
+            if let Some(pt) = sel_point(app, sel) {
+                pts.push(pt);
             }
         }
+        if pts.len() < 3 {
+            return Err(solidcraft_ui_text::tr("scan_align.err_need_three_points").to_string());
+        }
+        p["plane"] = json!({"points": pts});
     }
-    for (i, q) in onto.iter().enumerate() {
-        if let Some(b) = proj.to_screen(*q) {
-            painter.circle_stroke(b, 5.0, egui::Stroke::new(2.0, t.accent));
-            painter.text(b + egui::vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, (i + 1).to_string(), font.clone(), t.accent);
+
+    // Secondary direction (existing axis OR 2 distinct points OR straight edge)
+    let dir_items = d.inputs.get(base + 1).map_or(&[][..], |i| i.items.as_slice());
+    if dir_items.is_empty() {
+        return Err(solidcraft_ui_text::tr("scan_align.err_need_direction").to_string());
+    }
+    if dir_items.len() == 1 {
+        match &dir_items[0] {
+            Sel::Axis { name } => p["direction"] = json!(name),
+            Sel::Edge { point, .. } => p["direction"] = json!({"edge": [point.x, point.y, point.z]}),
+            _ => {
+                return Err(solidcraft_ui_text::tr("scan_align.err_need_two_dir_points").to_string());
+            }
+        }
+    } else {
+        let a = sel_point(app, &dir_items[0]).ok_or_else(|| solidcraft_ui_text::tr("scan_align.err_need_two_dir_points").to_string())?;
+        let b = sel_point(app, &dir_items[1]).ok_or_else(|| solidcraft_ui_text::tr("scan_align.err_need_two_dir_points").to_string())?;
+        p["direction"] = json!({"from": a, "to": b});
+    }
+
+    // Explicit origin point
+    let origin_items = d.inputs.get(base + 2).map_or(&[][..], |i| i.items.as_slice());
+    let Some(first_origin) = origin_items.first() else {
+        return Err(solidcraft_ui_text::tr("scan_align.err_need_origin").to_string());
+    };
+    let origin_pt = sel_point(app, first_origin).ok_or_else(|| solidcraft_ui_text::tr("scan_align.err_need_origin").to_string())?;
+    p["origin"] = json!(origin_pt);
+
+    Ok(p)
+}
+
+/// Command tuple for OK / occurrence live preview.
+pub(crate) fn command(app: &SolveApp, d: &Dialog, form: &ScanAlignForm) -> Result<(&'static str, Value), String> {
+    let p = build_params(app, d, form, false)?;
+    Ok(("scan.align", p))
+}
+
+fn cache_key(app: &SolveApp, d: &Dialog, form: &ScanAlignForm) -> u64 {
+    let mut h = DefaultHasher::new();
+    app.session.revision.hash(&mut h);
+    form.target_cloud.hash(&mut h);
+    form.target_frame.hash(&mut h);
+    form.flip_normal.hash(&mut h);
+    form.flip_direction.hash(&mut h);
+    for inp in &d.inputs {
+        inp.items.len().hash(&mut h);
+        for sel in &inp.items {
+            format!("{sel:?}").hash(&mut h);
         }
     }
+    h.finish()
 }
 
-/// Align (`scan.align`): the ways of aligning a scan, each a button with what it is for; a button
-/// opens that tool. Close only, as Survey Scan's next steps are.
-#[derive(Clone, Debug, Default)]
-pub struct AlignChoose {
-    /// The tool a button chose, opened on the next frame.
-    open: Option<&'static str>,
+/// Compute (or return cached) non-mutating alignment preview solution.
+fn evaluate_preview(app: &SolveApp, d: &Dialog, form: &ScanAlignForm) -> Result<ScanAlignResult, String> {
+    let params = build_params(app, d, form, true)?;
+    solidcraft_engine::preview_scan_align(&app.session, &params).map_err(|e| e.to_string())
 }
 
-pub fn start_choose(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
-    (id == "scan.align").then(|| (Kind::ScanAlignChoose(AlignChoose::default()), Vec::new()))
-}
-
-/// The chooser's rows: a button for each way, and the help that says what it is for.
-pub fn choose_rows(_app: &SolveApp, ui: &mut egui::Ui, k: &mut AlignChoose) -> bool {
-    for (_, id) in solidcraft_engine::cmd::scan::align::ALIGN_METHODS {
-        let label = solidcraft_ui_text::tr_label(crate::command_label(id));
-        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, label, ui_kit::Button::Normal)).clicked() {
-            k.open = Some(id);
-        }
-        let help = format!("help.{id}");
-        ui_kit::text(ui, solidcraft_ui_text::tr(&help), ui_kit::Text::Hint("scan_align_why"));
+/// Live preview composed placement matrix for a point cloud while the `ScanAlign` dialog is open,
+/// without mutating `app.session.doc`.
+pub(crate) fn preview_cloud_transform(app: &SolveApp, cloud_id: u64) -> Option<Mat> {
+    let d = app.dialog.as_ref()?;
+    let Kind::ScanAlign(form) = &d.kind else { return None };
+    if form.target_cloud != Some(cloud_id) {
+        return None;
     }
-    false
+    let key = cache_key(app, d, form);
+    let owned_res;
+    let sol = if let Some((cached_key, cached_res)) = form.cached.as_ref()
+        && *cached_key == key
+    {
+        cached_res.as_ref().ok()?
+    } else {
+        owned_res = evaluate_preview(app, d, form);
+        owned_res.as_ref().ok()?
+    };
+    sol.composed_transform
 }
 
-/// Open the tool a button chose, in the chooser's place.
-pub(crate) fn tick(app: &mut SolveApp) {
-    let Some(Kind::ScanAlignChoose(k)) = app.dialog.as_mut().map(|d| &mut d.kind) else { return };
-    if let Some(id) = k.open.take() {
-        crate::dialogs::cancel(app);
-        app.start(id);
+/// Draw the `scan.align` dialog fields inside the standard dialog card.
+pub(crate) fn fields(ui: &mut egui::Ui, app: &SolveApp, d: &mut Dialog) {
+    let Kind::ScanAlign(form_box) = &mut d.kind else { return };
+
+    // Keep target_cloud valid if the cloud was deleted externally.
+    let mut switched_cloud: Option<bool> = None;
+    if let Some(cid) = form_box.target_cloud
+        && !app.session.doc.point_clouds.iter().any(|c| c.id == cid)
+    {
+        form_box.target_cloud = None;
+        switched_cloud = Some(false);
+    }
+
+    // 1. Target selector: any point cloud in the design, or mesh occurrence picks.
+    let mut choices: Vec<(Option<u64>, String)> = Vec::new();
+    for c in &app.session.doc.point_clouds {
+        choices.push((Some(c.id), c.name.clone()));
+    }
+    choices.push((None, solidcraft_ui_text::tr("scan_align.target_mesh_occurrences").to_string()));
+    let selected_idx = choices.iter().position(|(id, _)| *id == form_box.target_cloud).unwrap_or(choices.len().saturating_sub(1));
+    let labels: Vec<&str> = choices.iter().map(|(_, s)| s.as_str()).collect();
+    let mut picked = selected_idx;
+    ui_kit::choice_row(ui, solidcraft_ui_text::tr("scan_align.target_label"), "scan_align_target", &mut picked, &labels);
+    if let Some((next_cloud, _)) = choices.get(picked)
+        && *next_cloud != form_box.target_cloud
+    {
+        form_box.target_cloud = *next_cloud;
+        switched_cloud = Some(form_box.target_cloud.is_some());
+    }
+
+    // 2. Target frame selector: World Origin (XY), XZ, YZ, or any construction plane.
+    let mut frames: Vec<(String, String)> =
+        vec![("world".into(), solidcraft_ui_text::tr("scan_align.frame_world").to_string()), ("XZ".into(), "XZ".into()), ("YZ".into(), "YZ".into())];
+    let st = crate::open_meshing::shown_world(app);
+    for c in &st.construct {
+        if matches!(c.geom, ConstructGeom::Plane(_)) && !frames.iter().any(|(k, _)| *k == c.name) {
+            frames.push((c.name.clone(), c.name.clone()));
+        }
+    }
+    let frame_idx = frames.iter().position(|(k, _)| *k == form_box.target_frame).unwrap_or(0);
+    let frame_labels: Vec<&str> = frames.iter().map(|(_, l)| l.as_str()).collect();
+    let mut picked_frame = frame_idx;
+    ui_kit::choice_row(ui, solidcraft_ui_text::tr("scan_align.target_frame_label"), "scan_align_frame", &mut picked_frame, &frame_labels);
+    if let Some((k, _)) = frames.get(picked_frame) {
+        form_box.target_frame.clone_from(k);
+    }
+
+    // 3. Axis reversal checkboxes (keep right-handed det = +1).
+    let flip_n_lbl = solidcraft_ui_text::tr("scan_align.flip_normal");
+    let flip_d_lbl = solidcraft_ui_text::tr("scan_align.flip_direction");
+    ui_kit::options(ui, "scan_align_options", &mut [(flip_n_lbl, &mut form_box.flip_normal), (flip_d_lbl, &mut form_box.flip_direction)]);
+
+    // 4. Sync input rows if target kind changed, then evaluate cached non-mutating preview.
+    let (form_snapshot, prev_key) = (form_box.clone(), form_box.cached.as_ref().map(|(k, _)| *k));
+    if let Some(has_cloud) = switched_cloud {
+        sync_inputs(d, has_cloud);
+    }
+    let key = cache_key(app, d, &form_snapshot);
+    if prev_key != Some(key) {
+        let res = evaluate_preview(app, d, &form_snapshot);
+        if let Kind::ScanAlign(f) = &mut d.kind {
+            f.cached = Some((key, res));
+        }
+    }
+
+    let t = Tokens::get();
+    let Kind::ScanAlign(form_box) = &d.kind else { return };
+    if form_box.target_cloud.is_none() && crate::dialogs::align_moves_shared(&app.session, d.inputs.first().map_or(&[], |i| i.items.as_slice())) {
+        ui.add(egui::Label::new(RichText::new(solidcraft_ui_text::tr("scan_align.shared_warning")).color(t.warning).size(t.font_small)).wrap());
+    }
+
+    match form_box.cached.as_ref().map(|(_, r)| r) {
+        Some(Ok(sol)) => {
+            let moved = sol.moved_names.join(", ");
+            ui_kit::status_line(ui, &solidcraft_ui_text::format("scan_align.will_move", &[("names", &moved)]), ui_kit::StatusTone::Dim);
+            if sol.plane.sample_count >= 3 {
+                let rms = crate::length_input::model_drag(&app.session.doc, sol.plane.rms_residual_mm, 0.001, 3);
+                let max = crate::length_input::model_drag(&app.session.doc, sol.plane.max_abs_residual_mm, 0.001, 3);
+                let tone = if sol.plane.is_planar { ui_kit::StatusTone::Dim } else { ui_kit::StatusTone::Warning };
+                ui_kit::status_line(
+                    ui,
+                    &solidcraft_ui_text::format(
+                        "scan_align.plane_residuals",
+                        &[("count", &sol.plane.sample_count.to_string()), ("rms", &rms), ("max", &max)],
+                    ),
+                    tone,
+                );
+            }
+            if sol.origin.off_plane_distance_mm > 1e-4 {
+                let off = crate::length_input::model_drag(&app.session.doc, sol.origin.off_plane_distance_mm, 0.001, 3);
+                ui_kit::status_line(ui, &solidcraft_ui_text::format("scan_align.origin_projected", &[("offset", &off)]), ui_kit::StatusTone::Dim);
+            }
+        }
+        Some(Err(msg)) => {
+            ui_kit::status_line(ui, msg, ui_kit::StatusTone::Warning);
+        }
+        None => {}
+    }
+}
+
+fn arr_vec(a: [f64; 3]) -> Vec3 {
+    Vec3::new(a[0], a[1], a[2])
+}
+
+fn draw_triad(painter: &egui::Painter, proj: &Proj, origin: Vec3, x: Vec3, y: Vec3, z: Vec3, axis_len: f64, alpha: f32, width: f32, t: &Tokens) {
+    let Some(o2) = proj.to_screen(origin) else { return };
+    for (dir, color) in [(x, t.axis_x), (y, t.axis_y), (z, t.axis_z)] {
+        let Some(end2) = proj.to_screen(origin + dir * axis_len) else { continue };
+        painter.line_segment([o2, end2], Stroke::new(width, color.gamma_multiply(alpha)));
+    }
+    painter.circle_filled(o2, 3.5, t.text.gamma_multiply(alpha));
+    painter.circle_stroke(o2, 4.5, Stroke::new(1.5, t.accent.gamma_multiply(alpha)));
+}
+
+/// Draw 3D datum triads (source and target frames) and off-plane origin projection on the canvas.
+pub(crate) fn overlay(_app: &SolveApp, painter: &egui::Painter, proj: &Proj, d: &Dialog) {
+    let Kind::ScanAlign(form) = &d.kind else { return };
+    let t = Tokens::get();
+    let Some((_, Ok(sol))) = form.cached.as_ref() else { return };
+
+    // Choose a readable triad axis length proportional to camera distance.
+    let src_o = arr_vec(sol.source_frame.origin);
+    let tgt_o = arr_vec(sol.target_frame.origin);
+    let cam_dist = proj.cam.eye().dist(src_o).max(1.0);
+    let axis_len = (cam_dist * 0.14).clamp(5.0, 200.0);
+
+    // Draw target frame triad (subtle, dashed-like lower alpha) and source frame triad (bold).
+    draw_triad(
+        painter,
+        proj,
+        tgt_o,
+        arr_vec(sol.target_frame.x_axis),
+        arr_vec(sol.target_frame.y_axis),
+        arr_vec(sol.target_frame.z_axis),
+        axis_len,
+        0.55,
+        1.75,
+        &t,
+    );
+    draw_triad(
+        painter,
+        proj,
+        src_o,
+        arr_vec(sol.source_frame.x_axis),
+        arr_vec(sol.source_frame.y_axis),
+        arr_vec(sol.source_frame.z_axis),
+        axis_len,
+        1.0,
+        2.5,
+        &t,
+    );
+
+    // If the picked origin lies off-plane, show both positions connected by a clipped dashed line.
+    if sol.origin.off_plane_distance_mm > 1e-4 {
+        let raw_o = arr_vec(sol.origin.raw_origin);
+        if let (Some(a), Some(b)) = (proj.to_screen(raw_o), proj.to_screen(src_o))
+            && a.x.is_finite()
+            && a.y.is_finite()
+            && b.x.is_finite()
+            && b.y.is_finite()
+        {
+            painter.extend(ui_kit::dashed_line(&[a, b], painter.clip_rect(), Stroke::new(1.5, t.warning), 4.5, 3.5));
+            painter.circle_filled(a, 3.5, t.warning);
+            painter.circle_stroke(a, 5.0, Stroke::new(1.25, t.text));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::dialogs::apply_commands;
+    use crate::scenario::Harness;
 
-    fn box_stl(shift: [f64; 3]) -> String {
-        let p = |i: u32| {
-            [
-                if i & 1 == 0 { 0.0 } else { 40.0 } + shift[0],
-                if i & 2 == 0 { 0.0 } else { 30.0 } + shift[1],
-                if i & 4 == 0 { 0.0 } else { 20.0 } + shift[2],
-            ]
-        };
-        let tris =
-            [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]];
-        let mut out = String::from("solid b\n");
-        for t in tris {
-            out.push_str("facet normal 0 0 0\nouter loop\n");
-            for i in t {
-                let [x, y, z] = p(i);
-                out.push_str(&format!("vertex {x} {y} {z}\n"));
-            }
-            out.push_str("endloop\nendfacet\n");
-        }
-        out.push_str("endsolid b\n");
-        out
+    fn unique_tmp_dir(tag: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("solidcraft-ui-scan-align-{tag}-{}-{seq}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
-    /// Three corners of a box moved off, picked against the same corners of the box where it
-    /// belongs: the pairs fit exactly, and OK lays the moved box on the other.
+    fn insert_tilted_cloud(h: &mut Harness) -> (u64, std::path::PathBuf) {
+        let dir = unique_tmp_dir("cloud");
+        let ply = dir.join("tilted_scan.ply");
+        // 4 points on a 30°-tilted plane + 1 off-plane origin point (+10 mm along tilted +Z above pt 0)
+        let text = "\
+ply
+format ascii 1.0
+element vertex 5
+property float x
+property float y
+property float z
+end_header
+10.0 20.0 5.0
+35.980762 20.0 20.0
+35.980762 50.0 20.0
+10.0 50.0 5.0
+5.0 20.0 13.660254
+";
+        std::fs::write(&ply, text).unwrap();
+        let ins = h.app.run("pointcloud.insert", json!({"path": ply.to_string_lossy()})).unwrap();
+        (ins["cloud"].as_u64().unwrap(), dir)
+    }
+
     #[test]
-    fn three_pairs_picked_lay_the_scan_on_the_other() {
-        let mut h = crate::scenario::Harness::new();
-        for (name, shift) in [("here", [0.0, 0.0, 0.0]), ("there", [70.0, 5.0, 0.0])] {
-            let path = h.dir.join(format!("{name}.stl"));
-            std::fs::write(&path, box_stl(shift)).unwrap();
-            h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+    fn scan_align_dialog_previews_without_mutating_cancels_cleanly_and_applies_in_one_undo_step() {
+        let mut h = Harness::new();
+        let (cloud_id, tmp_dir) = insert_tilted_cloud(&mut h);
+        let initial_transform = h.app.session.doc.point_clouds[0].transform;
+        let undo_before = h.app.session.undo.len();
+
+        h.app.start("scan.align");
+        h.frames(2);
+        {
+            let d = h.app.dialog.as_ref().expect("scan.align dialog opens");
+            let Kind::ScanAlign(form) = &d.kind else { panic!("expected ScanAlign dialog") };
+            assert_eq!(form.target_cloud, Some(cloud_id));
+            assert_eq!(d.inputs.len(), 3, "cloud mode omits mesh-occurrence picker");
+            assert_eq!(d.inputs[0].label, "Primary plane");
+            assert_eq!(d.active, 0, "starts directly on Primary plane when single cloud is auto-selected");
         }
-        let names: Vec<String> = h.app.session.model.state().bodies.iter().map(|b| b.name.clone()).collect();
-        let (here, there) = (names[0].clone(), names[1].clone());
-        h.app.run("select.clear", json!({})).unwrap();
-        h.app.start("scan.align_pairs");
-        let corners = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 0.0, 0.0), Vec3::new(40.0, 30.0, 20.0)];
-        if let Some(d) = h.app.dialog.as_mut() {
-            for q in corners {
-                d.inputs[0].items.push(Sel::Vertex { body: there.clone(), point: q + Vec3::new(70.0, 5.0, 0.0) });
-                d.inputs[1].items.push(Sel::Vertex { body: here.clone(), point: q });
+
+        let picks: Vec<Sel> = (0..5)
+            .map(|idx| {
+                let p = h.app.session.doc.point_clouds[0].world_point(idx).unwrap();
+                Sel::PointCloudPoint { cloud: cloud_id, index: idx, point: p }
+            })
+            .collect();
+        {
+            let d = h.app.dialog.as_mut().unwrap();
+            d.inputs[0].items = vec![picks[0].clone(), picks[1].clone(), picks[2].clone(), picks[3].clone()];
+            d.inputs[1].items = vec![picks[0].clone(), picks[1].clone()];
+            d.inputs[2].items = vec![picks[4].clone()]; // off-plane origin: 10 mm along tilted +Z
+        }
+        h.frames(2);
+
+        // Live preview populates cached residuals and preview_cloud_transform without mutating doc.
+        assert_eq!(h.app.session.doc.point_clouds[0].transform, initial_transform);
+        assert_eq!(h.app.session.undo.len(), undo_before);
+        let preview_mat = preview_cloud_transform(&h.app, cloud_id).expect("live preview transform ready");
+        assert_ne!(preview_mat, initial_transform);
+        {
+            let d = h.app.dialog.as_ref().unwrap();
+            let Kind::ScanAlign(form) = &d.kind else { panic!("expected ScanAlign") };
+            let sol = form.cached.as_ref().expect("preview cached").1.as_ref().expect("valid solution");
+            assert!(sol.plane.rms_residual_mm < 1e-4);
+            assert!((sol.origin.off_plane_distance_mm - 10.0).abs() < 1e-3);
+            assert!((sol.determinant - 1.0).abs() < 1e-9);
+        }
+
+        // Flip normal updates preview deterministically while preserving det = +1.
+        {
+            let d = h.app.dialog.as_mut().unwrap();
+            if let Kind::ScanAlign(form) = &mut d.kind {
+                form.flip_normal = true;
             }
         }
         h.frames(2);
-        let fitted = h.app.dialog.as_ref().and_then(|d| fit(&d.inputs)).expect("three pairs").expect("they fit");
-        assert!(fitted.rms < 1e-6, "{fitted:?}");
-        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
-        h.settle();
-        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
-        let state = h.app.session.model.state();
-        let (p, _) = state.body(&there).and_then(|b| b.body.triangle_mesh()).unwrap();
-        let lo = p.iter().fold(Vec3::new(f64::MAX, f64::MAX, f64::MAX), |a, q| Vec3::new(a.x.min(q.x), a.y.min(q.y), a.z.min(q.z)));
-        assert!(lo.x.abs() < 1e-6 && lo.y.abs() < 1e-6 && lo.z.abs() < 1e-6, "laid on the other: {lo:?}");
+        let flipped_mat = preview_cloud_transform(&h.app, cloud_id).expect("flipped preview ready");
+        assert_ne!(flipped_mat, preview_mat);
+        {
+            let d = h.app.dialog.as_ref().unwrap();
+            let Kind::ScanAlign(form) = &d.kind else { panic!("expected ScanAlign") };
+            let sol = form.cached.as_ref().unwrap().1.as_ref().unwrap();
+            assert!((sol.determinant - 1.0).abs() < 1e-9);
+            assert_eq!(h.app.session.doc.point_clouds[0].transform, initial_transform);
+        }
+
+        // Cancel leaves document completely untouched.
+        h.app.dialog = None;
+        h.frames(1);
+        assert_eq!(h.app.session.doc.point_clouds[0].transform, initial_transform);
+        assert_eq!(h.app.session.undo.len(), undo_before);
+
+        // Reopen, pick again, and apply OK in one undo step.
+        h.app.start("scan.align");
+        h.frames(1);
+        {
+            let d = h.app.dialog.as_mut().unwrap();
+            d.inputs[0].items = vec![picks[0].clone(), picks[1].clone(), picks[2].clone(), picks[3].clone()];
+            d.inputs[1].items = vec![picks[0].clone(), picks[1].clone()];
+            d.inputs[2].items = vec![picks[4].clone()];
+        }
+        let cmds = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].0, "scan.align");
+        h.app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
+        h.app.dialog = None;
+
+        assert_eq!(h.app.session.undo.len(), undo_before + 1);
+        let aligned0 = h.app.session.doc.point_clouds[0].world_point(0).unwrap();
+        let aligned1 = h.app.session.doc.point_clouds[0].world_point(1).unwrap();
+        assert!(aligned0.dist(Vec3::ZERO) < 1e-3, "aligned origin landed at {aligned0:?}");
+        assert!(aligned1.dist(Vec3::new(30.0, 0.0, 0.0)) < 1e-3, "aligned +X landed at {aligned1:?}");
+
+        // Undo restores initial transform in one step.
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.app.session.doc.point_clouds[0].transform, initial_transform);
+
+        let _ = std::fs::remove_dir_all(tmp_dir);
     }
 
-    /// Align opens its chooser; a button there opens that tool in its place.
     #[test]
-    fn align_chooses_a_way_and_opens_its_tool() {
-        let mut h = crate::scenario::Harness::new();
-        h.app.start("scan.align");
-        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanAlignChoose(_))));
-        if let Some(Kind::ScanAlignChoose(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.open = Some("scan.align_pairs");
+    fn context_menu_targets_clicked_cloud_and_mesh_face_picks_feed_datum_inputs() {
+        let mut h = Harness::new();
+        let (c1, dir1) = insert_tilted_cloud(&mut h);
+        let dir2 = unique_tmp_dir("second");
+        let ply2 = dir2.join("second.ply");
+        std::fs::write(
+            &ply2,
+            "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n10 0 0\n0 10 0\n",
+        )
+        .unwrap();
+        let c2 = h.app.run("pointcloud.insert", json!({"path": ply2.to_string_lossy()})).unwrap()["cloud"].as_u64().unwrap();
+
+        // Even with a point on c1 selected, opening Align Scan from c2's context menu targets c2.
+        h.app.session.selection = vec![Sel::PointCloudPoint { cloud: c1, index: 0, point: Vec3::ZERO }];
+        let d = start_for_cloud(&h.app.session, c2);
+        let Kind::ScanAlign(form) = &d.kind else { panic!("expected ScanAlign") };
+        assert_eq!(form.target_cloud, Some(c2));
+
+        // Mesh-occurrence mode accepts mesh face hits as exact points for Primary plane, Direction, and Origin.
+        let stl = dir2.join("plate.stl");
+        std::fs::write(&stl, "solid p\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 20 0 0\nvertex 0 20 0\nendloop\nendfacet\nendsolid p\n")
+            .unwrap();
+        let ins = h.app.run("file.insert_mesh", json!({"path": stl.to_string_lossy()})).unwrap();
+        let occ = ins["occurrence"].as_u64().unwrap();
+        let body_name = h.app.session.occurrence_bodies(&[occ], true).unwrap()[0].clone();
+
+        let mut md = build_dialog(None);
+        for active_idx in [1usize, 2, 3] {
+            md.active = active_idx;
+            let hit = crate::viewport::Hit::Face { body: body_name.clone(), index: 0, point: Vec3::new(5.0, 5.0, 0.0) };
+            let cand = md.candidate_on(&h.app.session, &hit, None);
+            assert_eq!(
+                cand,
+                Some(Sel::Vertex { body: body_name.clone(), point: Vec3::new(5.0, 5.0, 0.0) }),
+                "input {active_idx} should accept mesh face pick as a 3D point"
+            );
         }
-        super::tick(&mut h.app);
-        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanAlignPairs(_))), "Align by Points opens");
+
+        let _ = std::fs::remove_dir_all(dir1);
+        let _ = std::fs::remove_dir_all(dir2);
     }
 }

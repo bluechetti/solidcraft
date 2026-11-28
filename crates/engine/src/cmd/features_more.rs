@@ -852,6 +852,7 @@ fn tilt_face(s: &mut Session, p: &Value) -> Result<Value> {
     super::sketch::face::capture_positions(s, &base)?;
     let neutral = solidcraft_doc::PlaneRef::AtAngle {
         base: Box::new(base),
+        through_axis: false,
         axis_origin,
         axis_dir,
         angle: "90 deg".into(),
