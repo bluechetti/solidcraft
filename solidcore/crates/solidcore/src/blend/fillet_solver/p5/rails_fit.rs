@@ -1160,7 +1160,15 @@ impl FilletSolver {
                             continued_cliffs.push((rim, wall));
                             continue;
                         }
-                        if leaves_past_an_end(solver.solver(), k, target, face, &curve, d_leave, leave)? {
+                        if leaves_past_an_end(
+                            solver.solver(),
+                            k,
+                            target,
+                            face,
+                            &curve,
+                            d_leave,
+                            leave,
+                        )? {
                             let fil_edge = filleted_edge(solver.solver(), target)?;
                             if let Some(&end) =
                                 side_edge_ends(target, fil_edge, face, leave)?.first()

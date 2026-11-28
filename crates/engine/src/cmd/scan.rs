@@ -2114,7 +2114,8 @@ fn fit_shape(s: &mut Session, p: &Value, cmd: &str, kind: Kind) -> Result<Value>
         coverage_deg: fitted.arc.map(f64::to_degrees),
         unseen,
         warning: {
-            let said: Vec<String> = [unseen.and_then(|share| unseen::warning(share, "fitted")), too_large, short_arc, left_out].into_iter().flatten().collect();
+            let said: Vec<String> =
+                [unseen.and_then(|share| unseen::warning(share, "fitted")), too_large, short_arc, left_out].into_iter().flatten().collect();
             (!said.is_empty()).then(|| said.join("; "))
         },
         feature,
@@ -2128,7 +2129,10 @@ fn fit_shape(s: &mut Session, p: &Value, cmd: &str, kind: Kind) -> Result<Value>
 /// `point`, else all of them; with `robust` the shape most of them lie on within the tolerance.
 fn fit_cloud(s: &mut Session, p: &Value, cmd: &str, kind: Kind, tolerance: Option<f64>, keep: bool, make: ScanFitMake) -> Result<Value> {
     if make != ScanFitMake::Construction {
-        return Err(bad(cmd, "`make` face and both need a scan mesh: a point cloud keeps only a construction shape (make a mesh of it with scan.mesh_from_points to keep a face)"));
+        return Err(bad(
+            cmd,
+            "`make` face and both need a scan mesh: a point cloud keeps only a construction shape (make a mesh of it with scan.mesh_from_points to keep a face)",
+        ));
     }
     let robust = crate::params::bool_(p, "robust").unwrap_or(false);
     let cloud_id = mesh::find_cloud(s, p, cmd)?.id;
@@ -2186,7 +2190,12 @@ fn fit_cloud(s: &mut Session, p: &Value, cmd: &str, kind: Kind, tolerance: Optio
         ));
     }
     if fitted.inliers < fitted.points {
-        said.push(format!("{} of {} points lie on it within {:.3} mm; the rest are left out of the figures", fitted.inliers, fitted.points, within.unwrap_or(0.0)));
+        said.push(format!(
+            "{} of {} points lie on it within {:.3} mm; the rest are left out of the figures",
+            fitted.inliers,
+            fitted.points,
+            within.unwrap_or(0.0)
+        ));
     }
     let reply = ScanFitResult {
         body: cloud,

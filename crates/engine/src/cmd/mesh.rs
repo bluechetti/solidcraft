@@ -92,7 +92,6 @@ fn units(s: &mut Session, p: &Value) -> Result<Value> {
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
 }
 
-
 /// How far inside the body's reach along the normal the first and last planes stay: a plane
 /// exactly on a flat end face cuts every triangle of that face, which has no section.
 const STACK_EDGE: f64 = 1e-3;

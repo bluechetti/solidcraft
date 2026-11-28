@@ -578,7 +578,10 @@ fn the_item_budget_bounds_input_records_and_not_the_kernels_own() {
 fn a_record_its_reader_bounded_is_held_to_that_bound() {
     let big = over_the_item_budget();
     big.validate_read(2 * MAX_ITEMS).unwrap();
-    assert_eq!(big.validate_read(MAX_ITEMS).map_err(|e| e.0), Err("item budget"));
+    assert_eq!(
+        big.validate_read(MAX_ITEMS).map_err(|e| e.0),
+        Err("item budget")
+    );
     sheet().validate_read(0).unwrap();
     assert_eq!(big.validate_read(0).map_err(|e| e.0), Err("item budget"));
 }

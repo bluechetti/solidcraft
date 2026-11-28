@@ -83,7 +83,15 @@ pub(super) fn anchor_prism(s: &mut Session, sketch: u64, solid: &str, depth: f64
     // upper face does), else its lower face is where it is.
     // The plane's place stays where it is built now, to the last digit: the face it stands on (or
     // hangs from) as that prism's expression, and the little between them the scan left as a number.
-    let off = |by: f64| if by < 0.0 { format!(" - {} mm", -by) } else if by > 0.0 { format!(" + {by} mm") } else { String::new() };
+    let off = |by: f64| {
+        if by < 0.0 {
+            format!(" - {} mm", -by)
+        } else if by > 0.0 {
+            format!(" + {by} mm")
+        } else {
+            String::new()
+        }
+    };
     let along = match (nearest(low), nearest(high)) {
         (Some((at, face)), _) => format!("({face}){} + ({thick}) / 2", off(low - at)),
         (None, Some((at, face))) => format!("({face}){} - ({thick}) / 2", off(high - at)),
@@ -122,13 +130,7 @@ pub(super) fn anchor_prism(s: &mut Session, sketch: u64, solid: &str, depth: f64
 /// still open on it. Nothing changes when it does not apply or the model comes out other than it
 /// was. Whether it was anchored.
 pub(super) fn anchor_cut(s: &mut Session, sketch: u64, solid: &str, reach: f64, tolerance: f64) -> bool {
-    let Some(id) = s
-        .doc
-        .features
-        .iter()
-        .rev()
-        .find(|f| matches!(&f.kind, FeatureKind::Extrude { sketch: k, .. } if k.0 == sketch))
-        .map(|f| f.id)
+    let Some(id) = s.doc.features.iter().rev().find(|f| matches!(&f.kind, FeatureKind::Extrude { sketch: k, .. } if k.0 == sketch)).map(|f| f.id)
     else {
         return false;
     };
@@ -146,9 +148,18 @@ pub(super) fn anchor_cut(s: &mut Session, sketch: u64, solid: &str, reach: f64, 
     let origin = [stored.origin.x, stored.origin.y, stored.origin.z];
     let (mouth, end) = (origin[axis], origin[axis] + sign * depth);
     let near = anchors(s, axis, id);
-    let nearest = |at: f64, within: f64| near.iter().filter(|(x, _)| (x - at).abs() <= within).min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()));
+    let nearest =
+        |at: f64, within: f64| near.iter().filter(|(x, _)| (x - at).abs() <= within).min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()));
     let Some((face_at, face)) = nearest(mouth, reach) else { return false };
-    let off = |by: f64| if by < 0.0 { format!(" - {} mm", -by) } else if by > 0.0 { format!(" + {by} mm") } else { String::new() };
+    let off = |by: f64| {
+        if by < 0.0 {
+            format!(" - {} mm", -by)
+        } else if by > 0.0 {
+            format!(" + {by} mm")
+        } else {
+            String::new()
+        }
+    };
     let plane_expr = format!("({face}){}", off(mouth - face_at));
     // Out of the far face by as much as it was: through, and still through when the plate is thicker.
     let far = nearest(end, tolerance.max(1e-6)).filter(|(x, _)| (x - face_at).abs() > tolerance);

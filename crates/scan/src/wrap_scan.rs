@@ -869,7 +869,8 @@ fn solve_network(
         }
         out
     };
-    let dot = |a: &[Vec3], b: &[Vec3]| -> [f64; 3] { a.iter().zip(b).fold([0.0; 3], |s, (p, q)| [s[0] + p.x * q.x, s[1] + p.y * q.y, s[2] + p.z * q.z]) };
+    let dot =
+        |a: &[Vec3], b: &[Vec3]| -> [f64; 3] { a.iter().zip(b).fold([0.0; 3], |s, (p, q)| [s[0] + p.x * q.x, s[1] + p.y * q.y, s[2] + p.z * q.z]) };
     let precondition = |r: &[Vec3]| -> Vec<Vec3> { r.iter().zip(&diag).map(|(ri, d)| *ri / *d).collect() };
     let mut x = from.to_vec();
     let ax = apply(&x);
@@ -2276,7 +2277,12 @@ mod tests {
         let mut uses: HashMap<([i64; 3], [i64; 3], [i64; 3]), usize> = HashMap::new();
         for f in &w.faces {
             let at = |u: f64, v: f64| f.eval(u, v).unwrap_or(Vec3::ZERO);
-            for (a, b, m) in [((0.0, 0.0), (1.0, 0.0), (0.5, 0.0)), ((1.0, 0.0), (1.0, 1.0), (1.0, 0.5)), ((1.0, 1.0), (0.0, 1.0), (0.5, 1.0)), ((0.0, 1.0), (0.0, 0.0), (0.0, 0.5))] {
+            for (a, b, m) in [
+                ((0.0, 0.0), (1.0, 0.0), (0.5, 0.0)),
+                ((1.0, 0.0), (1.0, 1.0), (1.0, 0.5)),
+                ((1.0, 1.0), (0.0, 1.0), (0.5, 1.0)),
+                ((0.0, 1.0), (0.0, 0.0), (0.0, 0.5)),
+            ] {
                 let (ka, kb) = (key(at(a.0, a.1)), key(at(b.0, b.1)));
                 *uses.entry((ka.min(kb), ka.max(kb), key(at(m.0, m.1)))).or_default() += 1;
             }
@@ -2575,7 +2581,8 @@ mod tests {
         let w = wrap(&scan, &Settings { tolerance: 0.05, max_patches: 2000, ..Settings::default() }).expect("wrapped");
         assert!(w.faces.len() <= 2000, "{} patches", w.faces.len());
         assert!(w.scan_to_patches.within >= 0.995, "within {}", w.scan_to_patches.within);
-        let nets: Vec<[Vec3; 16]> = w.faces.iter().map(|f| std::array::from_fn(|k| crate::surface_edit::points(f).get(k).copied().unwrap_or(Vec3::ZERO))).collect();
+        let nets: Vec<[Vec3; 16]> =
+            w.faces.iter().map(|f| std::array::from_fn(|k| crate::surface_edit::points(f).get(k).copied().unwrap_or(Vec3::ZERO))).collect();
         assert!(regular_nets(&nets).iter().all(|ok| *ok), "a patch folds");
     }
 }

@@ -5,8 +5,8 @@
 //! few stray points (the table under a part, a hand in the capture) do not pull it.
 
 use solidcore_record::Vec3;
-use solidcraft_geom::prelude::*;
 use solidcraft_geom::inertia::{Tensor3, principal};
+use solidcraft_geom::prelude::*;
 
 use super::{FitError, Fitted, Kind, MAX_LEAN, SOLVE_LIMIT, Samples, Shape, solved};
 use crate::Scan;
@@ -218,8 +218,7 @@ pub(super) fn solve(points: &[Vec3], directions: &[Vec3], kind: Kind) -> Option<
 /// Whether the point lies on the shape within `tolerance`, facing as the shape does there when its
 /// normal is known.
 pub(super) fn on(shape: &Shape, p: Vec3, n: Vec3, tolerance: f64) -> bool {
-    shape.distance(p).abs() <= tolerance
-        && (n.len2() < 0.5 || shape.normal_at(p).is_none_or(|s| s.dot(n).abs() >= MAX_LEAN.cos()))
+    shape.distance(p).abs() <= tolerance && (n.len2() < 0.5 || shape.normal_at(p).is_none_or(|s| s.dot(n).abs() >= MAX_LEAN.cos()))
 }
 
 /// How many points are on the shape.
@@ -407,10 +406,12 @@ mod tests {
         assert!(fit_points(&arc, None, Kind::Cylinder, None).is_ok());
         // A radius over 20 times what it was fitted to is not: a strip 40 long of radius 10000.
         let strip: Vec<Vec3> = (0..40)
-            .flat_map(|j| (0..40).map(move |i| {
-                let a = f64::from(i) * 0.1 / 10_000.0;
-                Vec3::new(10_000.0 * a.sin(), f64::from(j), 10_000.0 * (1.0 - a.cos()))
-            }))
+            .flat_map(|j| {
+                (0..40).map(move |i| {
+                    let a = f64::from(i) * 0.1 / 10_000.0;
+                    Vec3::new(10_000.0 * a.sin(), f64::from(j), 10_000.0 * (1.0 - a.cos()))
+                })
+            })
             .collect();
         assert_eq!(fit_points(&strip, None, Kind::Cylinder, None), Err(FitError::NoFit));
     }

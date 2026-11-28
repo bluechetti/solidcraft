@@ -72,7 +72,6 @@ pub struct MeshUnitsResult {
     pub param_warnings: Vec<String>,
 }
 
-
 /// Cut a mesh body with a row of parallel planes and put one sketch on each plane, holding the
 /// lines, arcs and circles fitted to the mesh's section there (as Fit Curves to Mesh Section
 /// fits one). Optionally extrude each section to the next plane, each slab a body of its own,

@@ -135,15 +135,8 @@ pub const TABLE: &[(&str, Class)] = &[
 /// server's tests draw screenshots with them. The kernel reads and writes STEP through `step`.
 /// Sketch and sheet development reach solidcore's services through the kernel, its adapter. The
 /// VR viewer places the model with the xr crate's room maths.
-pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
-    &["gpu", "ui-egui"],
-    &["gpu", "mcp"],
-    &["smlib", "kernel"],
-    &["step", "kernel"],
-    &["kernel", "sketch"],
-    &["kernel", "develop"],
-    &["xr", "vr"],
-];
+pub const INTRA_LAYER_ORDER: &[&[&str]] =
+    &[&["gpu", "ui-egui"], &["gpu", "mcp"], &["smlib", "kernel"], &["step", "kernel"], &["kernel", "sketch"], &["kernel", "develop"], &["xr", "vr"]];
 
 fn intra_layer_allowed(from: &str, to: &str) -> bool {
     let (from, to) = (short_name(from), short_name(to));

@@ -392,7 +392,8 @@ pub fn read_by_motion(scan: &crate::Scan, faces: &[Face], tolerance: f64) -> Opt
     let start = unit(u * theta.cos() + v * theta.sin());
     let base = point + axis * start_height;
     let faces = (0..faces.len()).collect();
-    Some(Coil { base, axis, start, diameter, wire, pitch: climb, turns, clockwise: pitch < 0.0, faces }).filter(|c| c.diameter > c.wire && (c.turns * PI).is_finite())
+    Some(Coil { base, axis, start, diameter, wire, pitch: climb, turns, clockwise: pitch < 0.0, faces })
+        .filter(|c| c.diameter > c.wire && (c.turns * PI).is_finite())
 }
 
 /// The line `y = a + b x` through `points` (least squares), `None` for fewer than two or all at

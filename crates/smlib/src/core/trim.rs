@@ -165,10 +165,7 @@ pub(crate) fn nearest_faces(body: &Body, points: &[[f64; 3]]) -> Result<Vec<Opti
     let diagonal = lo.iter().zip(&hi).map(|(a, b)| (b - a) * (b - a)).sum::<f64>().sqrt();
     // Every face lies inside the box: no face is farther from a point than the point is from the
     // box's least corner, plus the box's diagonal.
-    let reach = points
-        .iter()
-        .map(|p| p.iter().zip(&lo).map(|(a, b)| (a - b) * (a - b)).sum::<f64>().sqrt() + diagonal)
-        .fold(1.0, f64::max);
+    let reach = points.iter().map(|p| p.iter().zip(&lo).map(|(a, b)| (a - b) * (a - b)).sum::<f64>().sqrt() + diagonal).fold(1.0, f64::max);
     let order = body.own_order();
     let rows = ops_as("smlib_brep_nearest_faces", &[("brep", body)], refused, || body.face_distances_within(&order, points, reach))?;
     Ok((0..points.len())

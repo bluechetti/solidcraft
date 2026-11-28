@@ -1135,11 +1135,7 @@ fn ui_workspace(app: &mut SolveApp, q: params::WorkspaceParams) -> Outcome {
 /// The workspace shown, including namespaced plugin workspaces; the built-in ones as the Scan
 /// workspace reports them (design, scan, render or drawing).
 fn current_workspace(app: &SolveApp) -> &str {
-    if let Some(id) = crate::plugin_workspaces::active_id(app) {
-        id
-    } else {
-        crate::scan_workspace::current(app)
-    }
+    if let Some(id) = crate::plugin_workspaces::active_id(app) { id } else { crate::scan_workspace::current(app) }
 }
 
 /// `ui.agent_cursor {show?, speed?, follow_camera?}`: the agent cursor's settings.
