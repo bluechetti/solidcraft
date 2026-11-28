@@ -7466,9 +7466,9 @@ name = "solidcraft-scan"
 version = "0.51.2"
 dependencies = [
  "rayon",
- "solidcore-ops",
  "solidcore-record",
  "solidcraft-geom",
+ "solidcraft-kernel",
 ]
 
 [[package]]

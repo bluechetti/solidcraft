@@ -6,7 +6,7 @@
 //!   in curvature exactly, as one B-spline's pieces do.
 //! - Where three, five or more faces meet at a corner (an *irregular* corner), bicubic patches
 //!   cannot meet in curvature. Each face at such a corner gets a patch of degree 7 from the
-//!   kernel (`solidcore_ops::corner_patches`, after Loop and Schaefer's *G2 Tensor Product
+//!   kernel (`solidcraft_kernel::services::corner_patches`, after Loop and Schaefer's *G2 Tensor Product
 //!   Splines over Extraordinary Vertices*, 2008), which meets its neighbours at the corner and
 //!   the bicubic faces round them in curvature.
 //!
@@ -21,9 +21,9 @@
 
 use std::collections::HashMap;
 
-use solidcore_ops::corner_patches as corner;
 use solidcore_record::Vec3;
 use solidcraft_geom::bspline::NurbsSurface;
+use solidcraft_kernel::services::corner_patches as corner;
 
 /// One cubic B-spline span's Bézier points from its four control points, times six.
 const TO_BEZIER: [[f64; 4]; 4] = [[1.0, 4.0, 1.0, 0.0], [0.0, 4.0, 2.0, 0.0], [0.0, 2.0, 4.0, 0.0], [0.0, 1.0, 4.0, 1.0]];

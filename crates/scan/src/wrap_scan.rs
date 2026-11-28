@@ -1024,7 +1024,7 @@ fn lay(under: &Under, q: &([u32; 4], Vec3), curve: &HashMap<(u32, u32), [Vec3; 4
 const REGULAR_BUDGET: usize = 1_000;
 
 /// Whether each net (u fastest) is a regular patch, as the kernel certifies it within
-/// [`REGULAR_BUDGET`] (`solidcore_ops::surface::regular_within`), in batches across the
+/// [`REGULAR_BUDGET`] (`solidcraft_kernel::services::surface::regular_within`), in batches across the
 /// threads. Where the kernel cannot say, a net counts as regular: sewing asks again with the
 /// kernel's whole budget, and refuses a folded patch by name.
 fn regular_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
@@ -1033,7 +1033,7 @@ fn regular_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
     let answers: Vec<Vec<bool>> = par::map(batches, |b| {
         let part = nets.get(b * BATCH..((b + 1) * BATCH).min(nets.len())).unwrap_or_default();
         let surfaces: Vec<solidcore_record::brep::Surface> = part.iter().map(bicubic_record).collect();
-        solidcore_ops::surface::regular_within(&surfaces, REGULAR_BUDGET).unwrap_or_else(|_| vec![true; part.len()])
+        solidcraft_kernel::services::surface::regular_within(&surfaces, REGULAR_BUDGET).unwrap_or_else(|_| vec![true; part.len()])
     });
     answers.into_iter().flatten().collect()
 }

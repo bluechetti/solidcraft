@@ -9,10 +9,10 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-# The kernel's patches for irregular corners of a cage (cage.rs), through its modelling layer.
-solidcore-ops = { workspace = true }
+# The kernel's solidcore services (the corner patches of a cage, the regularity check of a wrapped patch), through its adapter.
 solidcore-record = { workspace = true }
 solidcraft-geom = { workspace = true }
+solidcraft-kernel = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = { workspace = true }
