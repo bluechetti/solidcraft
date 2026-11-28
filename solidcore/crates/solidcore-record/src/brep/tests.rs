@@ -571,6 +571,18 @@ fn the_item_budget_bounds_input_records_and_not_the_kernels_own() {
     );
 }
 
+/// A record its reader bounded is held to the reader's bound: a record past [`MAX_ITEMS`] (its
+/// polyline's [`MAX_ITEMS`] points and the sheet's own few) is taken within twice the cap and
+/// refused within the cap itself, and a bound below the cap does not lower it.
+#[test]
+fn a_record_its_reader_bounded_is_held_to_that_bound() {
+    let big = over_the_item_budget();
+    big.validate_read(2 * MAX_ITEMS).unwrap();
+    assert_eq!(big.validate_read(MAX_ITEMS).map_err(|e| e.0), Err("item budget"));
+    sheet().validate_read(0).unwrap();
+    assert_eq!(big.validate_read(0).map_err(|e| e.0), Err("item budget"));
+}
+
 #[test]
 fn spline_domains_weights_and_nesting_are_bounded() {
     let mut budget = Budget::input();

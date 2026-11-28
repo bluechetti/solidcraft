@@ -44,7 +44,10 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
             break;
         }
         let area = pieces.get(skip).and_then(|k| k.get("area")).and_then(Value::as_f64).unwrap_or(0.0);
-        let read = |s: &mut Session| match run(s, "scan.reconstruct_selection", json!({"body": scan})) {
+        // Scan inside the body (a pocket the body fills) is read as the plug that would fill it,
+        // and cut; scan outside it, as what is missing, and joined.
+        let plug = pieces.get(skip).and_then(|k| k.get("side")).and_then(Value::as_str) == Some("extra");
+        let read = |s: &mut Session| match run(s, "scan.reconstruct_selection", json!({"body": scan, "plug": plug})) {
             Ok(read) => (
                 read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
                 read.get("note").and_then(Value::as_str).map(str::to_owned),

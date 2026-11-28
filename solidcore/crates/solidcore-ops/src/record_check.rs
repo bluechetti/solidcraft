@@ -15,6 +15,16 @@ pub fn validate(b: &Brep) -> Result<()> {
     geometry(b)
 }
 
+/// [`Brep::validate_read`] (a record a reader made from input it bounded, within `most` items),
+/// then [`geometry`].
+///
+/// # Errors
+/// The first check the record fails.
+pub fn validate_read(b: &Brep, most: usize) -> Result<()> {
+    b.validate_read(most)?;
+    geometry(b)
+}
+
 /// [`Brep::validate_built`] (a record the kernel built), then [`geometry`].
 ///
 /// # Errors

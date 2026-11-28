@@ -781,6 +781,18 @@ impl Brep {
         })
     }
 
+    /// [`Brep::validate`] for a record a reader made from outside input that it bounded itself:
+    /// refused past `most` items, never fewer than [`MAX_ITEMS`]. The reader says how far its own
+    /// limits let the record go (a native file's decoder reads at most its value budget, and every
+    /// item is at least one value), so a large real record (a scan wrapped in tens of thousands of
+    /// patches, about 110 items each) is not refused by a cap set for input nobody bounded.
+    pub fn validate_read(&self, most: usize) -> Result<()> {
+        self.validate_within(Budget {
+            used: 0,
+            limit: most.max(MAX_ITEMS),
+        })
+    }
+
     fn validate_within(&self, mut budget: Budget) -> Result<()> {
         require(self.version == VERSION, "unsupported version")?;
         tolerance(self.tolerance)?;

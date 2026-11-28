@@ -1288,6 +1288,48 @@ fn a_drafted_shelled_housing_is_extruded_shelled_and_filleted_back_from_its_scan
     assert!((v - expected).abs() < 0.01 * expected, "{v} against the housing's {expected}");
 }
 
+/// The moulded housing above turned 5° about X before it is scanned: its drafted prism runs along
+/// the turned Z, (0, -sin 5°, cos 5°), off the grid's axes. Reconstruct reads it along that
+/// direction (within 0.5°, the draft's own sameness) and Extrude It, Shell It and Fillet It build it
+/// back within the upright housing's 1 %. The kernel shells a tapered body off the axes as it does
+/// on them (a drafted box shelled upright, 0.001° and 5° off: one volume to 1e-11), so the
+/// prism is not first stood on the grid.
+#[test]
+fn a_drafted_housing_off_the_grids_axes_is_built_back_along_its_own_direction() {
+    let mut part = Session::default();
+    let made = run(&mut part, "solid.box", json!({"length": 80, "width": 60, "height": 30, "center": [0, 0, 15]}));
+    let body = made["created_bodies"][0].as_str().unwrap().to_owned();
+    run(
+        &mut part,
+        "solid.draft",
+        json!({"faces": [[40, 0, 15], [-40, 0, 15], [0, 30, 15], [0, -30, 15]], "angle": "2 deg", "neutral": "XY", "pull": [0, 0, 1]}),
+    );
+    let lean = 15.0 * 2f64.to_radians().tan();
+    let (x, y) = (40.0 - lean, 30.0 - lean);
+    run(&mut part, "solid.fillet", json!({"edges": [[x, y, 15], [-x, y, 15], [x, -y, 15], [-x, -y, 15]], "radius": 6}));
+    run(&mut part, "solid.shell", json!({"faces": [[0, 0, 0]], "thickness": 2}));
+    run(&mut part, "solid.fillet", json!({"edges": [[0, 30.0 - 2.0 * lean, 30]], "radius": 3}));
+    run(&mut part, "solid.move", json!({"bodies": [body], "axis": [1, 0, 0], "angle": 5, "origin": [0, 0, 0]}));
+    let expected = volume(&part, &body);
+    let (mut s, scan) = scanned(&part, &body, 2, "housing-turned");
+
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    assert_eq!(read["prisms"].as_array().unwrap().len(), 1, "{read}");
+    let prism = &read["prisms"][0];
+    assert!((prism["draft"].as_f64().unwrap() - 2.0).abs() < 0.05, "drafted 2°: {read}");
+    let d: Vec<f64> = prism["direction"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    let turned = Vec3::new(0.0, -5f64.to_radians().sin(), 5f64.to_radians().cos());
+    let along = Vec3::new(d[0], d[1], d[2]).dot(turned).abs();
+    assert!(along >= 0.5f64.to_radians().cos(), "along the turned Z: {read}");
+    assert!((read["shell"]["thickness"].as_f64().unwrap() - 2.0).abs() < 0.02, "{read}");
+    for step in read["proposals"].as_array().unwrap() {
+        let done = run(&mut s, step["command"].as_str().unwrap(), step["params"].clone());
+        assert_ne!(done["fit"]["verdict"], "worse", "{done}");
+    }
+    let v = volume(&s, &format!("{scan} Reconstructed"));
+    assert!((v - expected).abs() < 0.01 * expected, "{v} against the housing's {expected}");
+}
+
 /// A square bar's outline repeats four times round its middle, and Reconstruct says so of its
 /// prism (`rotational`: the order, the middle, the diameters across its corners and its flats); a
 /// bar 40 × 30 repeats only twice, which is no pattern, and says nothing.
@@ -2020,6 +2062,52 @@ fn scan_to_cad_rebuilds_the_known_parts_to_their_volume() {
     assert!(wrong.is_empty(), "off by more than 0.25 % of the scan's volume: {wrong:?}");
 }
 
+/// The known-answer parts whose answer is the design they were made from (`<name>.solidcraft.json`,
+/// RulerCraft's commands, which SolidCraft runs as they are).
+const KNOWN_DESIGNS: [&str; 10] = ["bracket", "chamfer", "counterbore", "countersink", "fillet", "l-chamfer", "l-fillet", "l-plate", "round-plate", "window"];
+
+/// The true part of a known-answer design, made from its commands in a session of its own and kept
+/// as a STEP file at the returned path.
+fn known_part_truth(name: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/rulercraft-known/{name}.solidcraft.json"));
+    let design: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut truth = Session::default();
+    for step in design["commands"].as_array().unwrap() {
+        run(&mut truth, step["command"].as_str().unwrap(), step["params"].clone());
+    }
+    let dir = std::env::temp_dir().join(format!("solidcraft-known-truth-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("truth.step");
+    run(&mut truth, "file.export", json!({"path": out}));
+    out
+}
+
+/// Scan to CAD on each known-answer design is held to the part itself, both ways: nowhere farther
+/// off than 0.05 mm, the `position` bar `tests/scan-bench.toml` holds a prismatic part to at its
+/// least noise (sigma 0.02). These scans have no noise at all (their points lie on the part; only
+/// the facets between them cut its curves), so they meet at least the least-noise bar. Volume alone
+/// passed a chamfer cut the wrong way round and would pass a hole put in the wrong place.
+#[test]
+fn scan_to_cad_rebuilds_the_known_designs_where_the_part_is() {
+    let mut off = Vec::new();
+    for name in KNOWN_DESIGNS {
+        let truth = known_part_truth(name);
+        let (mut s, built, _) = known_part_rebuilt(name);
+        if s.model.state().body(&built).is_none() {
+            off.push(format!("{name}: nothing built"));
+            continue;
+        }
+        let part = run(&mut s, "file.insert_step", json!({"path": truth}))["created_bodies"][0].as_str().unwrap().to_string();
+        let _ = std::fs::remove_dir_all(truth.parent().unwrap());
+        let r = run(&mut s, "inspect.compare", json!({"a": part, "b": built}));
+        let (ab, ba) = (r["deviation"]["a_to_b"]["max_mm"].as_f64().unwrap_or(f64::INFINITY), r["deviation"]["b_to_a"]["max_mm"].as_f64().unwrap_or(f64::INFINITY));
+        if ab > 0.05 || ba > 0.05 {
+            off.push(format!("{name}: part to model {ab:.3} mm at {}, model to part {ba:.3} mm at {}", r["deviation"]["a_to_b"]["at"], r["deviation"]["b_to_a"]["at"]));
+        }
+    }
+    assert!(off.is_empty(), "farther than 0.05 mm from the part:\n{}", off.join("\n"));
+}
+
 /// A chamfer of two distances is cut the right way round. The known plate's four top edges are cut 2 mm along the top
 /// and 1 mm down the side: a probe 1.5 mm in from a side, straight down, meets the chamfer's slope (7.75 mm up), not
 /// the top (8), and the volume cannot tell the two ways round apart.
@@ -2095,4 +2183,72 @@ fn scan_to_cad_reports_no_losses_on_a_clean_rebuild_and_a_coarse_tolerance_on_a_
     assert_eq!(reply["losses"][0]["severity"], "note", "{reply}");
     let off = (volume(&s, &built) - scan_volume).abs() / scan_volume;
     assert!(off > 0.01, "the holes are lost at that tolerance ({off}), which the note names");
+}
+
+#[test]
+fn tmp_multi_feature_parts() {
+    // (name, build): plates with pockets of two depths, bosses, an open-bottom box with a rib.
+    let cases: Vec<(&str, Vec<(&str, Value)>)> = vec![
+        ("pockets", vec![
+            ("solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"})),
+            ("solid.box", json!({"length": 20, "width": 10, "height": 8, "center": [20, 15, 16], "operation": "cut", "targets": ["Part"]})),
+            ("solid.box", json!({"length": 12, "width": 12, "height": 5, "center": [45, 26, 17.5], "operation": "cut", "targets": ["Part"]})),
+        ]),
+        ("bosses", vec![
+            ("solid.box", json!({"length": 60, "width": 40, "height": 8, "body_name": "Part"})),
+            ("solid.box", json!({"length": 10, "width": 10, "height": 6, "center": [12, 12, 11], "operation": "join", "targets": ["Part"]})),
+            ("solid.box", json!({"length": 14, "width": 8, "height": 10, "center": [40, 28, 13], "operation": "join", "targets": ["Part"]})),
+            ("solid.cylinder", json!({"diameter": 8, "height": 12, "base": [48, 10, 8], "operation": "join", "targets": ["Part"]})),
+        ]),
+        ("open-box", vec![
+            ("solid.box", json!({"length": 60, "width": 40, "height": 25, "body_name": "Part"})),
+            ("solid.box", json!({"length": 56, "width": 36, "height": 23, "center": [30, 20, 11.5], "operation": "cut", "targets": ["Part"]})),
+            ("solid.box", json!({"length": 2, "width": 36, "height": 15, "center": [30, 20, 15.5], "operation": "join", "targets": ["Part"]})),
+        ]),
+    ];
+    for (name, steps) in cases {
+        let mut part = Session::default();
+        for (c, p) in &steps { run(&mut part, c, p.clone()); }
+        let expected = volume(&part, "Part");
+        let (mut s, scan) = scanned(&part, "Part", 2, &format!("multi-{name}"));
+        let r = s.execute("scan.to_cad", &json!({}));
+        let built = format!("{scan} Reconstructed");
+        let v = s.model.state().body(&built).and_then(|b| b.body.volume_at(0.01));
+        let losses: Vec<String> = r.as_ref().ok().and_then(|r| r["losses"].as_array().cloned()).unwrap_or_default().iter().map(|l| format!("{} {}", l["code"], l["detail"].as_str().unwrap_or("").chars().take(90).collect::<String>())).collect();
+        let rounds: Vec<String> = r.as_ref().ok().and_then(|r| r["rest"]["rounds"].as_array().cloned()).unwrap_or_default().iter().map(|k| format!("{} kept {}", k["proposed"], k["kept"])).collect();
+        eprintln!("MULTI {name}: expected {expected:.0} built {v:?} err {:?}\n   losses {losses:?}\n   rest {rounds:?}", r.as_ref().err().map(|e| e.to_string()));
+        if s.model.state().body(&built).is_some() {
+            let dir = std::env::temp_dir().join(format!("multi-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("truth.step");
+            run(&mut part, "file.export", json!({"path": path}));
+            let truth = run(&mut s, "file.insert_step", json!({"path": path}))["created_bodies"][0].as_str().unwrap().to_string();
+            let c = run(&mut s, "inspect.compare", json!({"a": truth, "b": built}));
+            eprintln!("   compare part->model {} model->part {} regions {:?}", c["deviation"]["a_to_b"]["max_mm"], c["deviation"]["b_to_a"]["max_mm"], c["regions"].as_array().map(|r| r.iter().take(4).map(|g| format!("{} {:.0}", g["side"], g["volume_mm3"].as_f64().unwrap_or(0.0))).collect::<Vec<_>>()));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[test]
+fn tmp_pocket_probe() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"length": 20, "width": 10, "height": 8, "center": [20, 15, 16], "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.box", json!({"length": 12, "width": 12, "height": 5, "center": [45, 26, 17.5], "operation": "cut", "targets": ["Part"]}));
+    let (mut s, scan) = scanned(&part, "Part", 2, "pocket-probe");
+    let r = run(&mut s, "scan.to_cad", json!({"rest": 0}));
+    eprintln!("PROBE steps {:?}", r["steps"].as_array().map(|a| a.iter().map(|x| format!("{} {}", x["command"], x["kept"])).collect::<Vec<_>>()));
+    let solid = format!("{scan} Reconstructed");
+    for piece in 0..3 {
+        let sel = s.execute("scan.select", &json!({"body": scan, "unexplained": {"body": solid, "piece": piece, "grow": 0}}));
+        let Ok(sel) = sel else { eprintln!("PROBE piece {piece}: {}", sel.unwrap_err()); break };
+        eprintln!("PROBE piece {piece}: triangles {} pieces {}", sel["triangles"], sel["pieces"]);
+        for plug in [false, true] {
+            match s.execute("scan.reconstruct_selection", &json!({"body": scan, "plug": plug})) {
+                Ok(read) => eprintln!("PROBE   plug {plug}: keys {:?} in_shapes {} shapes {} prisms {} note {}", read.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()), read["in_shapes"], read["shapes"].to_string().chars().take(600).collect::<String>(), read["prisms"], read["note"]),
+                Err(e) => eprintln!("PROBE   plug {plug}: ERR {e}"),
+            }
+        }
+    }
 }

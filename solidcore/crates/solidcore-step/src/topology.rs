@@ -646,7 +646,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             ex,
             reader,
             budget,
-            asm: Assembly::new(tol, trims),
+            asm: Assembly { entities: ex.entities.len(), ..Assembly::new(tol, trims) },
             vertex_ids: HashMap::new(),
             edge_ids: HashMap::new(),
             face_ids: HashSet::new(),

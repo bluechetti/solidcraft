@@ -1,0 +1,473 @@
+# Scan to CAD: research on the eight biggest gaps
+
+Written 2026-11-27 against `main` at b97479150b. For each gap: what the code does now, the cause
+(**confirmed** when measured or read directly in the code, **likely** when inferred), the fixes
+ranked by payoff, and how to check each fix. The ground rules hold throughout: the papers below are
+read for their methods only. No GPL code (OpenCASCADE, FreeCAD and the rest) was opened, and none
+should be.
+
+Two scans the gaps were reported on, the car rim and the Artec water pump, are not on this Mac. The
+benches read `/proc`, so they were run on the Linux machine. Items 2 and 3 were reproduced here on
+synthetic parts and their causes traced to the line. Item 1's cause is read from the code, but how
+much each part of it costs needs the rim. Items 5–8 are causes inferred from the code, with
+literature for the fixes.
+
+**At a glance**
+
+| # | Gap | Cause | Status |
+|---|---|---|---|
+| 1 | Rim at 97.8 % | Each patch fitted alone: 4 free points per patch, sides fixed from 7 samples, no parameter correction, G0. The crate's own `net_fit.rs` and `network.rs` already do this better | read in code |
+| 2 | >~40k patches can't be kept | The 4M-item budget on records read from outside (`brep.rs:26`); a wrap is re-read from its own STEP, at ~110 items a patch | **reproduced** |
+| 3 | Pump refused | `tidy`'s flips check new edges against a stale map, so two flips can make one edge of four faces on a thin wall | **reproduced, fix tested** |
+| 4 | "3 of 6 parts wrong" | The 14 RulerCraft parts all pass today, but only on volume; the six named parts are not here | re-run |
+| 5 | Multi-feature prisms | Global slab cutting, add-only rest rounds, a kernel join refusal | inferred |
+| 6 | Loft, sweep, helix | Readers exist and are proposed; they miss non-round sections, curved spines and non-spring helices | read in code; notes are stale |
+| 7 | Shells and draft | The shell needs a paired inner face for every wall; a drafted prism off the grid isn't built in its own frame | read in code |
+| 8 | Fine noisy and faceted scans | Settings fixed per triangle, not per mm; faceted CAD meshes handled as if noisy | inferred |
+
+---
+
+## 1. Organic parts: Wrap Scan 97.8 % within 0.2 mm on the car rim, others 99.5 % at the same patch count
+
+**What it does now** (`crates/scan/src/wrap_scan.rs`)
+- Each side of each quad is one cubic Bézier. Its ends are put *on* the scan, and its two inner
+  control points are fitted to the heights of **7 places along the straight chord**, at fixed
+  parameters t = k/8 (`side`, line 339).
+- Each patch is one bicubic Bézier. Its 12 border points come from the sides, fixed. Only the **4
+  inner points** are fitted, to **64 places** (an 8 × 8 grid), with fixed (u, v) (`fit_inner`,
+  line 412). Its second pass re-projects the same (u, v) along the coarse normal; the parameters
+  themselves never move to the foot points.
+- A place's "point under" is the nearest scan triangle to the place, with the height taken along
+  the coarse face's normal (`Under::under`, line 316), not where the surface's own normal meets it.
+- Continuity across sides is G0 only.
+- Once the patch count hits `max_patches`, the rounds stop (`capped`), so at a fixed patch count
+  accuracy depends only on how well each patch is fitted.
+
+**Cause** (confirmed from the code; the share of the gap each part makes is likely, not measured)
+1. **Few degrees of freedom, fitted one piece at a time.** A patch has 16 control points but only 4
+   of them see the scan's area. The 12 border points are fixed beforehand from a line of 7 samples
+   each, which cannot see the surface either side of the side. So error builds up along the sides.
+   Tools that reach 99.5 % at the same patch count almost certainly use more control points per
+   patch (B-spline patches with inner knots) and fit the network as a whole.
+2. **Corners interpolate the scan**, so the noise at each corner goes straight into the surface.
+3. **Fixed parameters and a height measured along the coarse normal** (point-distance minimisation
+   with no parameter correction). Where a patch leans away from its coarse triangle's normal, the
+   residuals are measured the wrong way and the fit is biased. On a rim's spokes and lip that is
+   most of the surface.
+4. **64 samples per patch**, whatever the number of scan points under it, so detail finer than an
+   eighth of a patch is aliased.
+5. **G0 creases** between patches make kinks on smooth regions. Those cost the "within" share
+   along every side.
+
+**The better fit is already in this crate.** `crates/scan/src/net_fit.rs` (Fit Patches) fits a
+bicubic net to scan points in all three directions by least squares, held smooth by the thin-plate
+bending of its net, and moves each point's place to its foot on the surface between rounds
+(Hoschek's parameter correction; Weiss, Andor, Renner and Várady 2002). `crates/scan/src/network.rs`
+(Free Form networks) solves shared points of faces that share whole sides as one least-squares
+problem, with tangency rows across smooth seams (`tangency_across`, line 1450). Wrap Scan uses
+neither: it has its own weaker fit (`side`, `fit_inner`). So most of fixes 1, 2 and 4 below are
+reuse, not new algorithms.
+
+**Fixes, best payoff first**
+1. **One global least-squares fit of the whole network** (Eck & Hoppe 1996, see [2]). Unknowns:
+   every control point, with shared side points shared and corners free. Data: every scan vertex,
+   or an even sample of several per patch, each with its own (u, v) on its patch. Add a small
+   thin-plate (bending) term as the regulariser in place of the Coons hold. It is one sparse
+   system (about 3 × (control points) unknowns). Sparse Cholesky or conjugate gradients solves it;
+   a 12,000-patch wrap has about 120k–200k unknowns, which is fine. It removes causes 1, 2 and 4
+   at once.
+2. **Parameter correction / squared-distance minimisation.** Alternate solving the control points
+   with projecting each data point to its foot point on the current patch (Hoschek's parameter
+   correction). Better still, use SDM, which minimises the squared distance through a
+   curvature-informed quadratic approximation and converges much faster than point-distance
+   minimisation, and is stable where the tangent-distance variant is not (Wang, Pottmann, Liu,
+   TOG 2006 [1]; extended to surfaces in Liu Yang's thesis and Cheng et al. TVCG 2007 [3]). It
+   removes cause 3.
+3. **More degrees of freedom per patch at the same count.** Let each quad be a bicubic B-spline
+   with 1–3 inner knots each way (C² inside: 5 × 5 to 7 × 7 control points), raised per patch
+   where its residual is high. The same face count holds 2–4× the shape. For a fair comparison
+   with other tools this matters most: the comparison is "at the same patch count", not at the
+   same number of control points.
+4. **G1 across sides.** Add the tangent-plane conditions across each shared side as soft
+   penalties in the same solve (`network.rs` already builds such rows for Free Form networks:
+   `tangency_across`, line 1450). Leave sharp sides out, using `straighten_sharp_corners`' crease test. Eck & Hoppe
+   get G1 by a surface-spline construction; a penalty is simpler and good enough for a scan's
+   tolerance.
+5. **A better layout** (a longer-term step). Quads from a cross field aligned to the principal
+   curvature directions (Campen & Kobbelt 2014 [4]; trimmed-NURBS fitting on a field-aligned quad
+   layout, arXiv 2410.14318 [5]) need fewer patches than three quads per coarse triangle for the
+   same error. Do this only after fixes 1–3: the fit, not the layout, is what loses most now.
+
+**Check:** `wrap_bench` on the car rim at 10,910 patches: `within` at 0.2 mm before and after
+each fix, plus `max` and the time taken. Run the engine test
+`wrap_scan_makes_a_closed_scan_one_solid_within_its_tolerance` on a sphere, and also hold the
+volume to a tighter bar (the facet sag is 0.04 mm; the patches should come close to it).
+
+---
+
+## 2. A wrapped body of more than about 40,000 patches cannot be saved
+
+**Cause (confirmed by reproducing it).** It is not the save. A wrap past about 36,000 patches is
+refused *when the feature is added*, before any save:
+
+> `STEP import: no bodies (solid 'Body1': not imported: the record is invalid: portable B-rep: item budget)`
+
+(A 20 mm sphere scan of 145,200 triangles, `scan.wrap_scan` at tolerance 0.0005 with
+`max_patches` 60,000, failed this way after 64 s.)
+
+How it happens:
+1. Wrap Scan sews the patches, writes the body out as **STEP text**
+   (`scan_wrap_scan.rs:165`, `step_export`) and keeps the text in a `ScanSurface` feature
+   (`document.rs:2842`). Evaluating the feature reads that STEP back in.
+2. A record read from outside the kernel (STEP, or the native body file) is checked by
+   `Brep::validate()`, which caps it at **`MAX_ITEMS` = 4,000,000 items**
+   (`solidcore/crates/solidcore-record/src/brep.rs:26`, `Budget::input`, lines 339–348). Every
+   control point, knot, vertex, face and edge counts as one item.
+3. A wrap patch costs about 110 items: its surface has 16 points and 16 knots, and its two edges
+   each have a 3D curve and two pcurves of 4 points and 8 knots. 4,000,000 / ~110 ≈ **36,000
+   patches**, the limit reported as "about 40,000".
+4. The model cache can't hold the body either. `encode_native_body` and `decode_native_body` both
+   run `solidcore_record::native::check` → `validate()`, the same 4M budget
+   (`solidcore-record/src/native.rs:103`).
+
+What was ruled out (measured on wraps of 904 and 9,278 patches; costs are exactly linear):
+
+| Limit | Cost per patch | Patches at the limit |
+|---|---|---|
+| Record item budget, 4M items (`brep.rs:26`) | ~110 items | **~36,000: this is the one** |
+| Native file values, 20M (`native.rs:25`) | 257 values | ~78,000 |
+| Native file bytes, 256 MB (`native.rs:21`) | 2,885 bytes | ~93,000 |
+| Embedded STEP part, 512 MB (`limits.rs`, `MAX_STEP_BYTES`) | ~1,950 bytes | ~275,000 |
+| Design file | none on the desktop | — |
+
+A cost that grows with patch count also shows up on opening: re-importing the STEP took **12.1 s for
+9,278 patches** (1.3 ms a patch), so a design with a 36,000-patch wrap and no usable cache spends
+about a minute or more re-reading it on every open.
+
+**Fixes, best payoff first**
+1. **Make the budget follow the input's size, not a fixed count.** The budget exists to bound the
+   work on hostile input before anything walks it. That bound holds just as well if the item limit
+   is proportional to the bytes being read (an item needs at least a few bytes of STEP or native
+   binary), while the bytes stay bounded by the file limits. For example:
+   `limit = max(MAX_ITEMS, bytes / 4)`. This removes the cap for real files without opening a hole,
+   and follows the pattern already used for `max_manifest()` (#20724). Add hostile tests: a short
+   file that claims many items is still refused.
+2. **Don't round-trip a just-built body through STEP.** The sewn body was built by the kernel in
+   memory, so `validate_built()` applies to it (`brep.rs:772`). Keep it as the feature's
+   evaluated result directly, and store it in the design as a native body part (as meshes are
+   stored as `.mesh` blobs), with STEP only for export. That also removes the minute-long STEP
+   re-import on open.
+3. **Fewer items per patch.** Merge regular blocks of patches into one multi-span B-spline face
+   (n × m Bézier patches → one surface with inner knots), which removes most of the inner edges and
+   their pcurves. That roughly halves the items, makes the body smaller, and makes tessellation and
+   booleans faster too. It is the "multi-block" step of arXiv 2410.14318 [5], and with item 1's G1
+   fit it becomes the natural form of the result.
+4. **Stopgap now: cap and say so.** `MOST_PATCHES` is 60,000 (`scan_wrap_scan.rs:65`) but nothing
+   above ~36,000 can be kept. Until fix 1 lands, cap `max_patches` at what the budget allows (or
+   check the item count before the STEP step), and say why in the reply instead of failing after
+   the whole wrap ran.
+
+**Check:** the reproduction above as a test (it takes about a minute in release, so mark it like
+the other slow scan tests), then save, open, and compare the body number for number. Add a hostile
+test for fix 1.
+
+---
+
+## 3. The water pump is refused: an edge shared by three faces
+
+**Cause (confirmed on a synthetic part; the pump itself still to be checked).** The refusal is the
+kernel's `sew: nonmanifold edge contact` (`crates/kernel/src/sew.rs:1078`). It reproduces on a
+closed 40 × 30 × **0.05 mm** slab wrapped at tolerance **0.2 mm**:
+
+| Slab | Tolerance | Result |
+|---|---|---|
+| 0.05 mm | 0.2 | **refused: `nonmanifold edge contact`** |
+| 0.1 mm | 0.2 | solid, 316 patches |
+| 0.3 mm | 0.2 | **refused: `patch 213 folds over itself`** (a second, separate failure) |
+| 1.0 mm | 0.2 | solid, 444 patches |
+| 0.05 mm | 0.05 | solid, 1,048 patches |
+
+So it happens where a wall is much thinner than the tolerance, which a pump's vanes and webs are.
+
+How it happens, traced step by step:
+1. The scan is fine and the reduced coarse mesh is fine: no edge of three faces after `reduce_once`.
+2. **`tidy`'s edge flips make the bad edge** (`crates/scan/src/wrap_scan.rs:782–835`). Each pass
+   builds the edge map `by_edge` once, then flips many pairs. A flip is refused if its new edge
+   already exists, but it is only checked against the map from *the start of the pass*. Edges the
+   pass itself has just made are not in it. Two flips in one pass that make the same new edge (two
+   pairs with the same two opposite corners) leave that edge with four faces.
+3. On a thin wall this is easy to hit: the flip's own "still on the scan" checks (`on_scan`,
+   nearest distance ≤ tolerance) are met by the *other* skin of the wall, so flips that join the
+   two skins across the wall pass. In the reproduction the edge runs from a top corner
+   (z = 0.05) to a bottom corner (z = 0).
+4. The patch layout then gives that edge's side four patches, and the sewing refuses it.
+
+Checked: with one extra check (a set of the edges made in this pass, tested beside `by_edge`), the
+same input gives **0** edges of three faces and every patch side used exactly twice, against 1 and 2
+without it. (It was checked in the scan crate, on the scan as the engine reads it: f32-rounded, as
+an STL import does. Without the rounding the same slab happened not to trigger it.)
+
+**Fixes, best payoff first**
+1. **Track the edges each flip pass makes** in `tidy` (`wrap_scan.rs:798`) and in `fair_corners`
+   (`wrap_scan.rs:1349`, the same stale-map pattern), and refuse a flip whose new edge is in
+   either. A few lines. Regression test (in `wrap_scan.rs`'s tests, the area file): the 0.05 mm slab
+   above, its coordinates rounded to f32, at tolerance 0.2, must give a coarse mesh with no edge of
+   three faces, and the engine test must sew it into one solid.
+2. **Don't let a flip or collapse join the two skins of a thin wall.** Test "on the scan" against
+   the scan *on the same side*: the nearest scan triangle must face within ~72° of the faces' own
+   normal, as `Under::under` already demands with `FACING`. That keeps a 0.05 mm wall a wall in the
+   coarse mesh, instead of zipping it together.
+3. **Check the coarse mesh before laying patches** (cheap, O(edges)): if any edge has more than two
+   faces, say where, instead of failing in the sewing. Also make the kernel's message name the
+   place.
+4. **Separately, the 0.3 mm "patch folds over itself"** is a second failure on thin walls, worth its
+   own trace. The likely cause is a patch whose inner points are pulled toward the far skin, the same
+   cross-wall confusion as fix 2.
+5. **Optionally, sew the network by its own connectivity** rather than by rounded positions
+   (`Builder::edge`, `sew.rs:276`, keys on a 1e-6 mm grid). Wrap Scan knows which two quads share
+   each side. It doesn't fix this bug, whose edge is wrong in the topology itself, but it removes a
+   class of false matches between sides that only happen to coincide.
+
+**Check:** the regression test above; then the pump on the Linux machine, where the refusal should
+either go or move to a place fix 3 names.
+
+---
+
+## 4. The six clean CAD-export test parts (block, holes, gear)
+
+**Re-run today:** `scan_to_cad_rebuilds_the_known_parts_to_their_volume` passes: **all 14 RulerCraft
+known-answer parts** are rebuilt to within 0.25 % of the scan's volume (8.4 s).
+
+**But:**
+- The "six clean CAD-export parts (block, holes, gear)" in `SCAN-FORK.md` are not in the repo or on
+  this Mac, and no commit names them. They are a different set from the 14 RulerCraft parts (no
+  gear among those). Re-run them on the machine that has them, or say in `SCAN-FORK.md` which set
+  the line means.
+- **The test holds volume only.** Two wrong models can have the right volume (a chamfer the wrong
+  way round, as the chamfer test itself notes; a hole moved). The answers in
+  `tests/fixtures/rulercraft-known/*.json` and `*.solidcraft.json` hold the true dimensions and
+  bounds. Compare against them: the bounding box, hole diameters and positions (from
+  `body_topology`'s cylinders), face counts by kind, and a two-way distance from the rebuilt body
+  to the answer design's own body (the scan-bench `position` bar already does this for
+  `tests/scan-cases`).
+- **Update `SCAN-FORK.md`** with the result: "14 of 14 known-answer parts rebuild within 0.25 % by
+  volume", with the caveat until the stronger checks exist.
+
+---
+
+## 5. Reconstruct on multi-feature prismatic parts: shells, open bottoms, many small features come out mm off with material missing
+
+**What it does now** (`crates/scan/src/reconstruct.rs`): along each direction a plane faces, the part
+is cut into slabs at every level where a plane faces that way or a wall ends. Slabs one after
+another with the same walls make one extrusion. A turned reading, repeats and holes are added on
+top. Scan to CAD then runs Reconstruct the Rest (`scan_reconstruct_rest.rs`), greedy rounds that
+read the largest unexplained piece and keep a step only when it improves the result.
+
+**Causes** (likely; each is suggested by the code and the known-problem notes)
+1. **Slab cutting is global.** Every small feature's levels cut slabs across the *whole* part along
+   that direction, so many small features break one prism into many short ones. One mis-read wall
+   in any slab then breaks a run, and material goes missing between slabs.
+2. **The kernel refuses some joins of prisms stacked on a shared plane** (known problem: "the faces
+   could not be joined where they meet"), so a correct reading is dropped.
+3. **The rest rounds only add.** They pick the largest *unexplained* piece of scan, which is scan
+   outside the model, so model material outside the scan (a wrong extra) is never cut back.
+4. **Shells** depend on item 7's limits.
+
+**Fixes, best payoff first**
+1. **Signed residual rounds.** In Reconstruct the Rest, read both ways: scan outside the model →
+   add (extrude or boss), model outside the scan → cut (pocket or hole). The deviation map already
+   has `volume_below`/`volume_above` and per-region `side`. This is the closed loop
+   ("analysis by synthesis") most practical pipelines use, and it targets "material missing"
+   directly.
+2. **Local feature reading before global slabs.** Read the main body first, with only the planes
+   and walls that cover a large share of the area (an envelope prism or a turned body). Then read
+   each small feature as its own prism *relative to the face it sits on* (a boss or pocket: its
+   walls, its floor, and the face it starts from). This is the extrusion-cylinder decomposition
+   that Point2Cyl [9] learns. Here it can be read directly from Find All's faces, because
+   each feature's walls and floor are already fitted.
+3. **Fix the stacked-prism join in the kernel** (`solidcraft-kernel-rules`: valid input never
+   becomes a refusal). Two prisms sharing a plane face are a coplanar-face boolean case. Merge the
+   coplanar faces before the join, or build the stack as one profile per level. A kernel test case
+   in `tests/kernel-cases` fixes the behaviour.
+4. **Beautify with constraints after reading** (Benkő, Kós, Várady et al. CAGD 2002 [6]; Martin et
+   al. CAD 2004 [7]). Snap near-parallel or near-perpendicular walls, coaxial holes and equal radii
+   to exact relations, choosing a consistent subset by degrees of freedom. A few tenths of a degree
+   on a long wall is the "several millimetres off" at the far end. `crates/scan/src/constrain.rs`
+   exists, so check what it already covers before adding.
+5. **For a small number of primitives, search a CSG tree globally** (InverseCSG, SIGGRAPH Asia
+   2018 [8]). Once the faces are fitted, which union or difference of their half-spaces
+   explains the scan is a discrete search. It is worth it only for parts with few faces, since it
+   doesn't scale like the greedy route.
+
+**Check:** add multi-feature cases to `tests/scan-cases` (a plate with 8–12 bosses and pockets of
+two depths, an open-bottom box with ribs) and run `cargo xtask scan-bench` at all three noise
+levels. The bench's `position` bar against the true part is the right measure.
+
+---
+
+## 6. Lofted, swept and helical parts (a blade, a bent bar, a spring)
+
+**Correction first:** this gap is narrower than both `SCAN-FORK.md` and the skill's "Known
+problems" say. Reconstruct *does* propose `scan.coil_it`, `scan.pipe_it`, `scan.tubes_it` and
+`scan.loft_it` (`crates/engine/src/cmd/scan_reconstruct.rs:559`, `proposals`, added in 097e8bbc83 on
+2026-11-13, the same day the "proposes nothing yet" note was written). What limits them is what each
+reader needs:
+
+| Reader | Reads | Gives up when |
+|---|---|---|
+| Coil It (`coil.rs`) | a spring from Find All's **tori**, alike and on one axis | fewer than `LEAST_PIECES` tori, as on a fine wire or a noisy scan where Find All reads none |
+| Pipe It (`pipe.rs`) | a **round** bar bent in **one plane**, from cylinders and tori | the section is not round, or the path leaves its plane |
+| Tubes It (`tubes.rs`) | round tubes bent in 3D, from cylinders and tori | the section is not round |
+| Loft It (`loft.rs`) | sections along a **straight** direction (end planes, or the longest) | a slice is not one closed loop; the part curves along its length |
+
+So the open cases are: helical surfaces that are not springs (a screw thread, an auger, a twisted
+bar); a bent bar or rib whose section is not round; a loft along a curved spine (a curved blade);
+and anything where Find All does not first read the tori and cylinders the readers build on (item 8).
+
+**Methods**
+1. **One test for helical, turned and extruded surfaces, from normals alone.** Every surface swept
+   by a rigid motion has its normals in one *linear line complex*. Fit a linear complex to the
+   scan's (point, normal) lines: a 6 × 6 eigenvalue problem, whose smallest eigenvector gives the
+   motion's axis and pitch. Pitch 0 means a surface of revolution, an infinite pitch an extrusion,
+   and anything else a helix (Pottmann & Randrup, *Computing* 1998 [10]; Pottmann, Hofer,
+   Odehnal & Wallner, ECCV 2004 [11], tested on gear wheels). It needs no Find All shapes, so Coil
+   It can start from it when no tori are read, and threads, augers and twisted bars come out of the
+   same test, with the pitch as an editable parameter. Andrews & Séquin (CAD 2013 [12]) generalise
+   it to any motion linear in its parameters (spirals, similarities), by a generalised eigenvalue
+   problem, region by region.
+2. **Sweeps of any section along a 3D path.** Generalise Pipe and Tubes: slice square to the path
+   at intervals, fit each slice's section with the profile fitter (`profile.rs`), check the sections
+   are alike, and sweep that profile along the path through their centres (the Purdue CAD 2012
+   method [13]). Where Find All leaves the region freeform, start the path from the region's
+   skeleton.
+3. **Lofts along a curved spine.** Let Loft It slice square to a fitted spine curve instead of one
+   straight direction. Place the stations where the section changes most, not evenly. Reconstruct
+   already notices that a lofted part looks like drafted prisms at its flat ends
+   (`reconstruct.rs:2454`); that is the place to try the curved-spine loft.
+4. **Update the notes.** Change the known-problem line in `skills/solidcraft-scan-to-cad/reference.md`
+   and `SCAN-FORK.md` to say what is actually missing (the four cases above).
+
+**Check:** synthetic parts with known answers, made with SolidCraft's own coil, sweep and loft and
+turned into noisy scans by the scan-bench generator: an M10 thread, a twisted flat bar, a
+rectangular bar bent in 3D, a curved blade. Check pitch, radius, path and sections against the
+answers.
+
+---
+
+## 7. Shells: read only where every flat outside wall has an inner face behind it; drafted prisms only within 0.1° of the grid
+
+**What it does now:** a shell's walls are pairs of facing planes of one thickness (`shell_of`,
+`reconstruct.rs:1787`, needs `LEAST_SHELL_SIDES` 3 directions and `LEAST_SHELL_SHARE` 50 % of the
+flat area). A drafted prism's direction is snapped onto X, Y or Z when it is within `ON_GRID`, and
+left as it is otherwise: "the kernel shells a tapered body reliably only so" (`reconstruct.rs:864`,
+`on_grid` at `:678`).
+
+**Fixes**
+1. **Drafted prisms off the grid: build in the prism's own frame, then move it.** Rotate the
+   profile and direction so that the prism runs along Z, build and shell it there (where the
+   kernel is reliable), then place it with one rigid `solid.move`. Alternatively, run
+   `scan.align_datum` on the scan before Reconstruct and move the result back. Either way the
+   limit goes, and the "stand the scan on its base first" advice in the skill becomes automatic.
+   Separately, file a kernel case for the off-axis tapered shell: it is a kernel bug by the
+   kernel rules (valid input never becomes a refusal).
+2. **Shells without a perfect inner face behind every wall: subtract the cavity instead of
+   shelling.** Read the inner faces as a second prism (or set of prisms) of their own, the cavity,
+   and cut it from the outer one. That handles walls of differing thickness, ribs and bosses
+   inside, an open bottom, and walls whose inner face Find All missed. The cavity's walls are
+   simply where the scan says. Then *beautify*: if all the wall pairs are one thickness within
+   `SAME_WALL`, replace the cut with a Shell feature, so the thickness is one editable parameter.
+3. **Find the missing inner faces with rays, not with Find All's faces.** `scan.wall_thickness`
+   already shoots rays into the material. Use it to pair each outside wall with whatever is behind
+   it, so a wall whose inner face Find All read as freeform, or split, still pairs.
+
+**Check:** the scan-bench `rounded-block` and a new open-bottom drafted box at 0°, 3° and 7° from
+the grid, all three noise levels.
+
+---
+
+## 8. Find All reads less on fine, noisy scans and on faceted CAD STLs
+
+**What it does now** (`crates/scan/src/segment.rs`): the noise is read as the 30th percentile of a
+quadric's spread over 200 patches, each capped at **400 triangles**. A shape must lie within 2.5 ×
+noise of every corner it takes. A coarse scan (long triangles) is subdivided first and the result
+carried back (`find_all`, line 692). A noisy one is read again on a copy smoothed with its edges
+kept.
+
+**Causes (likely)**
+- **Fine and noisy:** the work is set per triangle (a 400-triangle noise patch, 48-triangle seeds,
+  every *corner* within the band), so a very fine scan has tiny patches where the noise swamps the
+  curvature. A cylinder's patch reads as a plane, or as nothing. The smoothed-copy fallback rounds
+  chamfers and small features (the module's own note).
+- **Faceted CAD STLs:** the triangles' corners lie exactly *on* the true surface and the flat
+  facets inside it. Subdividing adds points that lie off the surface by the sag, which is why each
+  shape is fitted again on the scan's own triangles afterwards. Meanwhile the triangles are long and
+  thin, so few lie in a seed's reach.
+
+**Fixes**
+1. **Fine noisy scans: read on a coarser copy, the mirror of the subdivided copy.** Remesh or reduce
+   the scan to an even edge length of a few times the noise (or to the Mitra–Nguyen optimal
+   neighbourhood size from noise, curvature and density [14]). Run Find All there, carry back with
+   `carried_back`, and refit on the full scan. Averaging many points into each coarse vertex cuts
+   the noise by about √n without rounding creases, as the edge-kept smoothing does. `reduce_held`
+   and `remesh` are already there.
+2. **Faceted CAD STLs: a path of their own.** Survey can already tell a CAD mesh (`cad_drawn`).
+   For such a mesh:
+   - fit shapes to the **vertices only** (they are exact), never to triangle samples;
+   - grow regions across edges whose **dihedral angle stays consistent** (a tessellated cylinder's
+     strip has the same angle at every edge across it; a crease is a jump), so long thin
+     triangles join their strip at once;
+   - classify the region by fitting all five kinds to its vertices, with a tolerance near the
+     file's precision (f32: about 1e-6 × size), not near a noise.
+   This is the case Váša et al. treat in "Analytic Surface Detection in CAD Exported Models"
+   (GRAPP 2019 [15]): CAD-exported vertices lie exactly on the analytic surfaces, so the
+   problem differs from scans. See also Bénière et al., CAD 2013 [16], for a full pipeline from
+   industrial meshes to B-rep. This should be faster than the subdivided copy and read more,
+   because nothing is added.
+3. **Optional, for very large or very noisy scans:** efficient RANSAC on points (Schnabel, Wahl &
+   Klein, CGF 2007 [17]: planes, spheres, cylinders, cones and tori, millions of points in under a
+   minute, robust to outliers) as a seed generator for the existing region growing, not a
+   replacement. Hierarchical face clustering (Attene et al., 2006 [18]) is the alternative
+   bottom-up route.
+
+**Check:** `find_all_bench` on a T-LESS CAD model and on the same part's noisy scan, compared on
+`in_shapes`, number of faces read and time. Add a fine-scan variant to `tests/scan-bench.toml`
+(`edge = 0.1` at `sigma = 0.1`).
+
+---
+
+## Suggested order
+
+1. **Item 3, fix 1** (track the edges a flip pass makes): a few lines with a known reproduction,
+   and it turns a hard refusal into a result.
+2. **Item 2, fix 4 then fix 1**: cap and explain first (an hour), then the size-relative budget
+   (small, in solidcore-record, with hostile tests), then fix 2.
+3. **Item 4**: stronger known-part checks. Cheap, and every later change is measured against
+   them.
+4. **Item 1, fixes 1–2** (global fit with parameter correction): the biggest accuracy gain, and
+   item 2's G1 and merging steps build on it.
+5. **Item 7, fix 1**, then **item 8, fix 2**, then **item 5, fix 1**.
+6. **Item 6**: fix the notes now (they understate what exists), then the line-complex test (small,
+   and it covers springs, threads and twisted bars at once).
+
+---
+
+## Sources
+
+1. [Wang, Pottmann, Liu: Fitting B-spline curves to point clouds by curvature-based squared distance minimization (TOG 2006)](https://www.geometrie.tuwien.ac.at/ig/publications/oldpub/2006/wpl_curves_06/wpl_curves_06.html)
+2. [Eck, Hoppe: Automatic reconstruction of B-spline surfaces of arbitrary topological type (SIGGRAPH 1996)](https://hhoppe.com/proj/bspline/), [PDF](https://hhoppe.com/bspline.pdf)
+3. [Cheng et al.: Design and analysis of optimization methods for subdivision surface fitting (TVCG 2007)](https://i.cs.hku.hk/~kykwong/publications/ksdcheng_tvcg2007.pdf); [Liu Yang thesis (SDM for B-spline surfaces)](https://i.cs.hku.hk/GraphicsGroup/publications/thesis/Liu%20Yang_Thesis.pdf)
+4. [Campen, Kobbelt: Quad layout embedding via aligned parameterization (CGF 2014)](https://www.graphics.rwth-aachen.de/media/papers/campen_cgf2014_preprint.pdf)
+5. [Scalable field-aligned reparameterization for trimmed NURBS (arXiv 2410.14318)](https://arxiv.org/pdf/2410.14318)
+6. [Benkő, Kós, Várady, Andor, Martin: Constrained fitting in reverse engineering (CAGD 2002)](https://orca.cardiff.ac.uk/1812/1/ConstrainedFitting.pdf)
+7. [Martin, Benkő, Kós, Várady: Constraints for beautification of reverse engineered geometric models](https://orca.cardiff.ac.uk/id/eprint/1849/1/choosing_constraints.pdf); [Recognizing geometric patterns for beautification (SMI 2001)](https://orca.cardiff.ac.uk/31752/1/GeometricPatterns.pdf)
+8. [Du et al.: InverseCSG (SIGGRAPH Asia 2018)](https://inversecsg.csail.mit.edu)
+9. [Uy et al.: Point2Cyl, point clouds to extrusion cylinders (CVPR 2022)](https://arxiv.org/abs/2112.09329)
+10. [Pottmann, Randrup: Rotational and helical surface approximation for reverse engineering (Computing 1998)](https://orbit.dtu.dk/en/publications/rotational-and-helical-surface-approximation-for-reverse-engineer/)
+11. [Pottmann et al.: Line geometry for 3D shape understanding and reconstruction (ECCV 2004)](https://www.geometrie.tuwien.ac.at/ig/publications/oldpub/2005/hopsw_line_05/paper_docs/line.pdf)
+12. [Andrews, Séquin: Generalized, basis-independent kinematic surface fitting (CAD 2013); Andrews' thesis](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2013/EECS-2013-103.pdf)
+13. [Reverse 3D modeling of swept components from meshes (CAD 2012, Purdue)](https://engineering.purdue.edu/cdesign/wp/wp-content/uploads/2012/05/reverse_3d_modeling_cad2012.pdf)
+14. [Mitra, Nguyen: Estimating surface normals in noisy point cloud data](https://graphics.stanford.edu/courses/cs348n-22-winter/PapersReferenced/normal_estimation_ijcga_04.pdf)
+15. [Analytic surface detection in CAD exported models (GRAPP 2019)](https://www.scitepress.org/Papers/2019/73967/73967.pdf)
+16. [Bénière et al.: A comprehensive process of reverse engineering from 3D meshes to CAD models (CAD 2013)](https://hal-lirmm.ccsd.cnrs.fr/lirmm-00857347/document)
+17. [Schnabel, Wahl, Klein: Efficient RANSAC for point-cloud shape detection (CGF 2007)](https://cg.cs.uni-bonn.de/backend/v1/files/publications/schnabel-2007-efficient.pdf)
+18. [Attene, Falcidieno, Spagnuolo: Hierarchical mesh segmentation based on fitting primitives (Visual Computer 2006)](https://doi.org/10.1007/s00371-006-0375-x)

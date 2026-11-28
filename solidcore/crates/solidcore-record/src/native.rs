@@ -98,10 +98,11 @@ pub fn write_value(value: &Value, out: &mut Vec<u8>) -> Result<()> {
     binary::write(value, out, 0)
 }
 
-/// The record's structure ([`Brep::validate`]), metadata agreement and finite metadata and
+/// The record's structure ([`Brep::validate_read`] within [`MAX_VALUES`] items), metadata agreement and finite metadata and
 /// runtime values, including a nonnegative runtime size.
 pub fn check(saved: &Saved) -> Result<()> {
-    saved.solid.validate().map_err(invalid)?;
+    // Bounded by the decoder: a file holds at most MAX_VALUES values, each item at least one.
+    saved.solid.validate_read(MAX_VALUES).map_err(invalid)?;
     let (faces, edges) = (saved.solid.faces.len(), saved.solid.edges.len());
     let size = saved.runtime.size;
     let coarse_missing = saved.runtime.coarse_missing;

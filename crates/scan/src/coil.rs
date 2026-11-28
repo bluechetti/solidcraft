@@ -198,6 +198,203 @@ pub fn read(faces: &[Face], points: &dyn Fn(usize) -> Vec<Vec3>, tolerance: f64)
         .filter(|c| c.diameter > c.wire && (c.turns * PI).is_finite())
 }
 
+/// The surface the scan's normals say a rigid motion sweeps, read from them alone (Pottmann and
+/// Randrup, "Rotational and helical surface approximation for reverse engineering", 1998): a surface
+/// swept by a motion has every normal square to the motion's velocity there, v(p) = c̄ + c × p, so
+/// (c̄ · n + c · (p × n)) = 0 at every point p with normal n. The least squares c (unit) and c̄ are
+/// the smallest eigenvector of a 6 × 6 problem, reduced to 3 × 3 by solving for c̄. The motion's
+/// axis runs along c through c × c̄ (from where the points were measured), and it climbs c · c̄ a
+/// radian: 0 is a turn (a surface of revolution), large is a slide (an extrusion).
+/// `samples` are (point, unit normal, weight). Returns (a point on the axis, its unit direction,
+/// the climb per turn, and the share of the weight whose normal lies within [`MOTION_FITS`] of
+/// square to the motion's velocity there). `None` for too few samples or a singular problem.
+pub fn motion(samples: &[(Vec3, Vec3, f64)]) -> Option<(Vec3, Vec3, f64, f64)> {
+    if samples.len() < 12 {
+        return None;
+    }
+    let total: f64 = samples.iter().map(|s| s.2).sum();
+    if !(total > 0.0) {
+        return None;
+    }
+    // Measured from the middle and in units of the samples' spread, for a problem that is well
+    // conditioned whatever the part's place and size.
+    let middle = samples.iter().fold(Vec3::ZERO, |m, s| m + s.0 * s.2) / total;
+    let size = (samples.iter().map(|s| (s.0 - middle).dot(s.0 - middle) * s.2).sum::<f64>() / total).sqrt();
+    if !(size > 0.0) {
+        return None;
+    }
+    // M = Σ w g gᵀ, g = (p × n, n): blocks A (c c), B (c c̄), C (c̄ c̄).
+    let (mut a, mut b, mut c) = ([[0.0f64; 3]; 3], [[0.0f64; 3]; 3], [[0.0f64; 3]; 3]);
+    for &(p, n, w) in samples {
+        let q = (p - middle) / size;
+        let m = q.cross(n);
+        let (mv, nv) = ([m.x, m.y, m.z], [n.x, n.y, n.z]);
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i][j] += w * mv[i] * mv[j];
+                b[i][j] += w * mv[i] * nv[j];
+                c[i][j] += w * nv[i] * nv[j];
+            }
+        }
+    }
+    let ci = inverse3(&c)?;
+    // c̄ = −C⁻¹ Bᵀ c, so the reduced matrix is A − B C⁻¹ Bᵀ.
+    let mut reduced = a;
+    for i in 0..3 {
+        for j in 0..3 {
+            let mut sum = 0.0;
+            for k in 0..3 {
+                for l in 0..3 {
+                    sum += b[i][k] * ci[k][l] * b[j][l];
+                }
+            }
+            reduced[i][j] -= sum;
+        }
+    }
+    let (_, axes) = solidcraft_geom::inertia::principal(&reduced, 0.0)?;
+    let dir = axes[0].normalized()?;
+    let cv = [dir.x, dir.y, dir.z];
+    let mut bar = [0.0f64; 3];
+    for (i, slot) in bar.iter_mut().enumerate() {
+        for k in 0..3 {
+            for l in 0..3 {
+                *slot -= ci[i][k] * b[l][k] * cv[l];
+            }
+        }
+    }
+    let cbar = Vec3::new(bar[0], bar[1], bar[2]);
+    // Back in mm: a point on the axis, and the climb a radian.
+    let point = middle + dir.cross(cbar) * size;
+    let climb = dir.dot(cbar) * size;
+    let fits: f64 = samples
+        .iter()
+        .filter(|&&(p, n, _)| {
+            let q = (p - middle) / size;
+            let v = cbar + dir.cross(q);
+            let len = v.len();
+            len > 0.0 && (v.dot(n) / len).abs() <= MOTION_FITS
+        })
+        .map(|s| s.2)
+        .sum();
+    (point.x.is_finite() && climb.is_finite()).then_some((point, dir, TAU * climb, fits / total))
+}
+
+/// A normal fits the motion when it is within this of square to its velocity (a sine: about 6°).
+pub const MOTION_FITS: f64 = 0.1;
+/// The share of a spring's surface that must fit one helical motion for it to be read from its
+/// normals ([`read_by_motion`]).
+const LEAST_MOTION_SHARE: f64 = 0.9;
+/// How far a wire's span across the coil may be from the width its spread says a round wire has
+/// (a share).
+const ROUND_WIRE: f64 = 0.15;
+/// The most samples a motion is read from.
+const MOTION_SAMPLES: usize = 40_000;
+
+/// The inverse of a symmetric 3 × 3 matrix, `None` when it is singular against its size.
+fn inverse3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let scale = m.iter().flatten().fold(0.0f64, |s, x| s.max(x.abs()));
+    if !(det.abs() > 1e-12 * scale.powi(3)) {
+        return None;
+    }
+    let mut out = [[0.0; 3]; 3];
+    for (i, row) in out.iter_mut().enumerate() {
+        for (j, cell) in row.iter_mut().enumerate() {
+            let (r0, r1) = ((j + 1) % 3, (j + 2) % 3);
+            let (c0, c1) = ((i + 1) % 3, (i + 2) % 3);
+            *cell = (m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]) / det;
+        }
+    }
+    Some(out)
+}
+
+/// A coil spring read from the scan's normals alone, where Find All fitted its wire with no tori
+/// (a fine wire, a noisy scan): nearly all of the surface ([`LEAST_MOTION_SHARE`] of its area) swept
+/// by one helical motion ([`motion`]) climbing at least a wire's thickness a turn; the coil's
+/// diameter the mean of the points' distances from the axis and the wire their spread across it;
+/// the turns, start and hand as [`read`] finds them. `faces` are all of Find All's, which it then
+/// stands for. `None` when the scan is no such spring.
+pub fn read_by_motion(scan: &crate::Scan, faces: &[Face], tolerance: f64) -> Option<Coil> {
+    let n = scan.triangle_count();
+    let step = (n / MOTION_SAMPLES).max(1);
+    let samples: Vec<(Vec3, Vec3, f64)> = (0..n)
+        .step_by(step)
+        .filter_map(|t| {
+            let [a, b, c] = scan.corners(t)?;
+            let cross = (b - a).cross(c - a);
+            let area = cross.len() / 2.0;
+            Some(((a + b + c) / 3.0, cross.normalized()?, area))
+        })
+        .filter(|s| s.2 > 0.0)
+        .collect();
+    let (point, axis, pitch, share) = motion(&samples)?;
+    if share < LEAST_MOTION_SHARE {
+        return None;
+    }
+    // The sizes from the scan's own points, which lie on the surface (a triangle's middle lies
+    // inside a round by its sag): distances from the axis, and heights along it.
+    let (u, v) = in_plane(axis);
+    let mut used = vec![false; scan.positions.len()];
+    for tri in scan.triangles {
+        for &k in tri {
+            if let Some(x) = used.get_mut(k as usize) {
+                *x = true;
+            }
+        }
+    }
+    let points: Vec<Vec3> = scan.positions.iter().zip(&used).filter(|(_, u)| **u).map(|(p, _)| *p).collect();
+    let points: Vec<Vec3> = points.iter().step_by((points.len() / MOTION_SAMPLES).max(1)).copied().collect();
+    if points.len() < 12 {
+        return None;
+    }
+    let weight = points.len() as f64;
+    let radial: Vec<f64> = points.iter().map(|p| ((*p - point) - axis * (*p - point).dot(axis)).len()).collect();
+    let mean = radial.iter().sum::<f64>() / weight;
+    // A tube's points stray from its centre line's radius by up to the wire's radius, as a circle's
+    // cos does: their spread across the mean is r / √2.
+    let spread = (radial.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / weight).sqrt();
+    let minor = spread * std::f64::consts::SQRT_2;
+    if !(minor > 0.0 && mean > minor && pitch.abs() >= 2.0 * minor * (1.0 - 0.05)) {
+        return None;
+    }
+    // A round wire: its points span its width across the coil, as a circle's cos spans ±1 where its
+    // spread is 1 / √2 (a helical gear's teeth or a thread's flanks span what their spread does not
+    // say of a circle).
+    let (near, far) = radial.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), r| (l.min(*r), h.max(*r)));
+    if ((far - near) / (2.0 * minor) - 1.0).abs() > ROUND_WIRE {
+        return None;
+    }
+    let heights: Vec<f64> = points.iter().map(|p| (*p - point).dot(axis)).collect();
+    let (low, high) = heights.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(*x), h.max(*x)));
+    // The phase: points line up on the helix 2π h / pitch − θ = phase.
+    let (mut cs, mut sn) = (0.0, 0.0);
+    for (p, h) in points.iter().zip(&heights) {
+        let d = *p - point;
+        let theta = d.dot(v).atan2(d.dot(u));
+        let phase = TAU * h / pitch - theta;
+        cs += phase.cos();
+        sn += phase.sin();
+    }
+    if (cs * cs + sn * sn).sqrt() / weight < LEAST_LINED_UP {
+        return None;
+    }
+    let phase = sn.atan2(cs);
+    let wire = snapped(2.0 * minor, (0.01 * 2.0 * minor).max(0.25 * tolerance));
+    let diameter = snapped(2.0 * mean, 0.01 * 2.0 * mean);
+    let climb = snapped(pitch.abs(), 0.01 * pitch.abs());
+    let start_height = low + 0.5 * wire;
+    let turns = ((high - low - wire) / pitch.abs() * 4.0).round() / 4.0;
+    if !(turns > 0.0) {
+        return None;
+    }
+    let theta = TAU * start_height / pitch - phase;
+    let start = unit(u * theta.cos() + v * theta.sin());
+    let base = point + axis * start_height;
+    let faces = (0..faces.len()).collect();
+    Some(Coil { base, axis, start, diameter, wire, pitch: climb, turns, clockwise: pitch < 0.0, faces }).filter(|c| c.diameter > c.wire && (c.turns * PI).is_finite())
+}
+
 /// The line `y = a + b x` through `points` (least squares), `None` for fewer than two or all at
 /// one `x`.
 fn line_through(points: &[(f64, f64)]) -> Option<(f64, f64)> {
@@ -263,6 +460,77 @@ mod tests {
             points.push(ps);
         }
         (faces, points)
+    }
+
+    /// A wire of radius `r` wound `turns` round Z at radius `big`, climbing `pitch` a turn (`hand`
+    /// −1 for a left-hand coil), as a mesh: rings of 16 points round the wire, 64 rings a turn.
+    fn spring_mesh(big: f64, r: f64, pitch: f64, turns: f64, hand: f64) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let (rings, around) = ((64.0 * turns) as usize, 16usize);
+        let mut positions = Vec::new();
+        for i in 0..=rings {
+            let t = hand * TAU * turns * i as f64 / rings as f64;
+            let along = Vec3::new(-t.sin() * hand, t.cos() * hand, pitch / (TAU * big)).normalized().unwrap();
+            let out = Vec3::new(t.cos(), t.sin(), 0.0);
+            let up = along.cross(out).normalized().unwrap();
+            let c = Vec3::new(big * t.cos(), big * t.sin(), pitch * t.abs() / TAU);
+            for j in 0..around {
+                let a = TAU * j as f64 / around as f64;
+                positions.push(c + (out * a.cos() + up * a.sin()) * r);
+            }
+        }
+        let mut triangles = Vec::new();
+        let at = |i: usize, j: usize| (i * around + j % around) as u32;
+        for i in 0..rings {
+            for j in 0..around {
+                triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        (positions, triangles)
+    }
+
+    /// A spring Find All fits no tori to (a fine wire, a noisy scan) is read from its normals alone:
+    /// every normal of a wire wound round an axis is square to one screw motion's velocity, so the
+    /// motion gives the axis and the climb, and the points' distances from the axis the coil and
+    /// the wire: Ø 30 coil, Ø 4 wire, 8 a turn, 5 turns, either hand.
+    #[test]
+    fn a_spring_is_read_from_its_normals_alone_either_hand() {
+        for hand in [1.0, -1.0] {
+            let (p, t) = spring_mesh(15.0, 2.0, 8.0, 5.0, hand);
+            let scan = crate::Scan::new(&p, &t);
+            let coil = read_by_motion(&scan, &[], 0.06).unwrap_or_else(|| panic!("hand {hand}: no coil"));
+            assert!(coil.axis.z.abs() > 0.999, "{coil:?}");
+            assert_eq!((coil.diameter, coil.wire, coil.pitch, coil.turns), (30.0, 4.0, 8.0, 5.0), "hand {hand}: {coil:?}");
+            // Clockwise about the axis it climbs: a left-hand coil.
+            let climbs_up = coil.axis.z > 0.0;
+            assert_eq!(coil.clockwise, (hand < 0.0) == climbs_up, "hand {hand}: {coil:?}");
+        }
+    }
+
+    /// No spring where the normals say a turn or a slide: a plain cylinder (every normal square to
+    /// both a turn about its axis and a slide along it, which climb nothing or without end) and a
+    /// box (whose faces no one motion sweeps).
+    #[test]
+    fn a_cylinder_or_a_box_is_no_spring_by_its_normals() {
+        let mut p = Vec::new();
+        let (rings, around) = (40usize, 48usize);
+        for i in 0..=rings {
+            for j in 0..around {
+                let a = TAU * j as f64 / around as f64;
+                p.push(Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 40.0 * i as f64 / rings as f64));
+            }
+        }
+        let mut t = Vec::new();
+        for i in 0..rings {
+            for j in 0..around {
+                let at = |i: usize, j: usize| (i * around + j % around) as u32;
+                t.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                t.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        assert!(read_by_motion(&crate::Scan::new(&p, &t), &[], 0.06).is_none(), "a cylinder");
+        let (bp, bt) = crate::test_meshes::fine_cuboid(Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0), 12);
+        assert!(read_by_motion(&crate::Scan::new(&bp, &bt), &[], 0.06).is_none(), "a box");
     }
 
     #[test]

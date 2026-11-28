@@ -117,6 +117,11 @@ pub struct ScanReconstructSelectionParams {
     /// The mesh body. Default: the one selected on.
     #[serde(default)]
     pub body: Option<String>,
+    /// Read the selection as the plug that would fill it: a pocket the body has no room for,
+    /// whose walls and floor face into the empty space, read as the prism of that space, and each
+    /// prism proposed as a cut (`scan.extrude_it` with `plug` and `cut`). Default: false.
+    #[serde(default)]
+    pub plug: Option<bool>,
 }
 
 /// A prism Reconstruct reads.
@@ -363,6 +368,14 @@ pub struct ScanExtrudeItParams {
     /// the design). False draws the whole outline in one sketch. Default: true.
     #[serde(default)]
     pub pattern: Option<bool>,
+    /// With `selected`: the selection read as the plug that would fill it (as
+    /// `scan.reconstruct_selection` with `plug` read it). Default: false.
+    #[serde(default)]
+    pub plug: Option<bool>,
+    /// Cut the prism from the body Reconstruct builds (or `into`) instead of joining it: the
+    /// pocket a plug reading shows. Default: false.
+    #[serde(default)]
+    pub cut: Option<bool>,
 }
 
 /// Revolve It: the turned part Reconstruct reads, built as an ordinary sketch of its profile on a

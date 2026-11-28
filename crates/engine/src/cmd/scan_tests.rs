@@ -4267,6 +4267,39 @@ fn wrap_scan_puts_one_plane_face_on_each_plane_find_all_reads() {
     assert!(plain["patches"].as_u64().unwrap() > 0, "{plain}");
 }
 
+/// A closed slab 40 × 30 × 0.05 mm (each side cut 40 × 40), wrapped at 0.2 mm: four times its
+/// thickness, so the coarse mesh may lie across the slab. Its flips once made one side of four faces
+/// there and the patches could not be sewn (`nonmanifold edge contact`); with and without its plane
+/// faces it is one closed solid now.
+#[test]
+fn wrap_scan_sews_a_wall_thinner_than_its_tolerance() {
+    let (x, y, z) = (40.0, 30.0, 0.05);
+    let sides = [
+        (Vec3::ZERO, Vec3::new(0.0, y, 0.0), Vec3::new(x, 0.0, 0.0)),
+        (Vec3::new(0.0, 0.0, z), Vec3::new(x, 0.0, 0.0), Vec3::new(0.0, y, 0.0)),
+        (Vec3::ZERO, Vec3::new(x, 0.0, 0.0), Vec3::new(0.0, 0.0, z)),
+        (Vec3::new(0.0, y, 0.0), Vec3::new(0.0, 0.0, z), Vec3::new(x, 0.0, 0.0)),
+        (Vec3::ZERO, Vec3::new(0.0, 0.0, z), Vec3::new(0.0, y, 0.0)),
+        (Vec3::new(x, 0.0, 0.0), Vec3::new(0.0, y, 0.0), Vec3::new(0.0, 0.0, z)),
+    ];
+    let n = 40u32;
+    let mut slab = Vec::new();
+    for (o, du, dv) in sides {
+        let at = |i: u32, j: u32| o + du * (f64::from(i) / f64::from(n)) + dv * (f64::from(j) / f64::from(n));
+        for i in 0..n {
+            for j in 0..n {
+                slab.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                slab.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+    }
+    let (mut s, scan) = session_with_triangles("thin-slab", &slab);
+    for planes in [false, true] {
+        let r = run(&mut s, "scan.wrap_scan", json!({"body": scan, "tolerance": 0.2, "planes": planes}));
+        assert_eq!(r["solid"].as_bool(), Some(true), "planes {planes}: {r}");
+    }
+}
+
 /// A plate 20 × 20 × 1 mm with a 1 × 1 mm hole through it (a tunnel through a thin wall), its scan
 /// the surface of 0.25 mm cells. Wrap Scan with tunnels up to 5 mm closed closes the one tunnel
 /// before wrapping (its lining within 0.5 mm of the caps, so a 0.6 mm tolerance); without, none.

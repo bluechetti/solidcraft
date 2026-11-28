@@ -69,6 +69,12 @@ pub(crate) const OPEN_DOMAIN_SPAN: f64 = 1e-3;
 /// Most faces a refusal of failed pcurves names (`face #origin` each), so a reader can leave
 /// them out of one read again together; the rest are named by the next read's refusal.
 pub(crate) const MAX_NAMED_FAILURES: usize = 64;
+/// The most record items (points, knots, uses, pcurves' points) one entity of a STEP file may
+/// make in the body read from it: the record is checked within this many times the file's
+/// entities (never fewer than the record's own cap). A body of bicubic patches, the densest
+/// real case, makes about 3 an entity (a 9,278-patch scan wrap: about 110 items a patch from some
+/// 40 entities), so this leaves a wide margin while a short file still cannot claim a huge record.
+pub(crate) const ITEMS_PER_ENTITY: usize = 64;
 /// An edge's tolerance over the largest gap measured between its pcurves and its curve, as the
 /// record check measures it: with margin, as a vertex's.
 pub(crate) const EDGE_GAP_MARGIN: f64 = 1.5;
@@ -241,6 +247,9 @@ pub struct Assembly<'t> {
     pub(crate) poles_made_exact: usize,
     /// Edges whose tolerance was raised to the gap their curve has to a face's surface.
     pub(crate) raised_edges: HashSet<u32>,
+    /// How many entities the file it is read from has (0: not from a file), which bounds the
+    /// record [`Assembly::finish`] makes ([`ITEMS_PER_ENTITY`]).
+    pub(crate) entities: usize,
 }
 
 impl<'t> Assembly<'t> {
@@ -267,6 +276,7 @@ impl<'t> Assembly<'t> {
             points_unfolded: 0,
             poles_made_exact: 0,
             raised_edges: HashSet::new(),
+            entities: 0,
         }
     }
 
@@ -1226,7 +1236,8 @@ impl<'t> Assembly<'t> {
                 from.iter().enumerate().filter(|(_, i)| turned_faces.contains(&(**i as u32))).map(|(i, _)| index(i)).collect::<R<Vec<_>>>()?;
             brep = completed;
         }
-        solidcore_ops::record_check::validate(&brep).map_err(|e| format!("the record is invalid: {e}"))?;
+        solidcore_ops::record_check::validate_read(&brep, self.entities.saturating_mul(ITEMS_PER_ENTITY))
+            .map_err(|e| format!("the record is invalid: {e}"))?;
         // A disagreement on a face names the file's face too, so a reader can leave it out.
         solidcore_ops::record_check::agreement(&brep).map_err(|e| {
             use solidcore_ops::record_check::Record;
