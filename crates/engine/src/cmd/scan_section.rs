@@ -334,13 +334,21 @@ fn unfold(sk: &mut Sketch, from: usize) -> usize {
     dropped
 }
 
+/// A run of fewer points than this is a CAD mesh's few vertices, not a sampled curve.
+const SPARSE_RUN: usize = 16;
+
+/// One run as an outline: its lines and arcs fitted, or, when it is too sparse to tell noise from
+/// shape (`sparse`, or fewer than [`SPARSE_RUN`] points: a circle through three or four points
+/// always fits and would round a rectangle's corners), its corners joined by lines.
+fn fit_run(r: &solidcraft_scan::section::Run, sparse: bool, tolerance: f64) -> Option<Outline> {
+    if sparse || r.points.len() < SPARSE_RUN { chain::polyline(&r.points, r.closed, tolerance) } else { chain::chain(&r.points, r.closed, tolerance) }
+}
+
 /// The outlines fitted to a cut's runs, leaving out specks shorter than a few tolerances.
 fn fitted(runs: &[solidcraft_scan::section::Run], tolerance: f64) -> Vec<(Outline, bool)> {
+    let sparse = cut_noise(runs).is_none();
     let length_of = |r: &solidcraft_scan::section::Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
-    runs.iter()
-        .filter(|r| length_of(r) > 10.0 * tolerance)
-        .filter_map(|r| chain::chain(&r.points, r.closed, tolerance).map(|o| (o, r.closed)))
-        .collect()
+    runs.iter().filter(|r| length_of(r) > 10.0 * tolerance).filter_map(|r| fit_run(r, sparse, tolerance).map(|o| (o, r.closed))).collect()
 }
 
 /// The half profile's plane and side, when `p` gives a turned part's `axis`: the plane through
@@ -712,10 +720,11 @@ pub fn preview(
     let runs = super::with_shown(s, &scan, |p, t| solidcraft_scan::section::section(&Scan::new(p, t), &plane))
         .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?;
     let tolerance = tolerance.unwrap_or_else(|| cut_tolerance(s, &scan, noise_tolerance(&runs)));
+    let sparse = cut_noise(&runs).is_none();
     let outlines = runs
         .iter()
         .filter(|r| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() > 10.0 * tolerance)
-        .filter_map(|r| chain::chain(&r.points, r.closed, tolerance))
+        .filter_map(|r| fit_run(r, sparse, tolerance))
         .collect();
     Ok((scan, plane, outlines, tolerance))
 }

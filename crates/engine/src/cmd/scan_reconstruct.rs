@@ -52,7 +52,8 @@ const NEST_ASTRAY: f64 = 0.01;
 const NEST_CONTRACT: TypedContract<ScanNestParams> = TypedContract::new();
 const SHELL_IT_CONTRACT: TypedContract<ScanShellItParams> = TypedContract::new();
 /// What to try when the kernel refuses Shell It's shell.
-const SHELL_IT_FIX: &str = "run Shell It before Fillet It (a round on the rim stops the kernel shelling a drafted body), or shell by hand with a thinner wall (solid.shell)";
+const SHELL_IT_FIX: &str =
+    "run Shell It before Fillet It (a round on the rim stops the kernel shelling a drafted body), or shell by hand with a thinner wall (solid.shell)";
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("scan.find_all", "Find All", crate::checked!("scan.find_all", find_all))
@@ -181,14 +182,12 @@ pub struct RegionShapes {
     /// One flag a triangle of the scan.
     selection: Arc<Vec<bool>>,
     pub region: reconstruct::Region,
-    /// Read as the plug that would fill the selection (`plug`).
-    plug: bool,
 }
 
 impl RegionShapes {
-    /// Whether it was read off `selected`, as a plug or not.
-    fn of(&self, selected: &Arc<Vec<bool>>, plug: bool) -> bool {
-        self.plug == plug && (Arc::ptr_eq(&self.selection, selected) || *self.selection == **selected)
+    /// Whether it was read off `selected`.
+    fn of(&self, selected: &Arc<Vec<bool>>) -> bool {
+        Arc::ptr_eq(&self.selection, selected) || *self.selection == **selected
     }
 }
 
@@ -232,18 +231,16 @@ fn view(s: &mut Session, p: &Value, cmd: &str, show: bool) -> Result<View> {
     let selection = super::select::selected(s)
         .filter(|k| k.scan == found.scan && k.count > 0)
         .ok_or_else(|| bad(cmd, format!("nothing is selected on `{}`: select the part to rebuild first (Select on Scan)", found.scan)))?;
-    let plug = bool_(p, "plug").unwrap_or(false);
-    if let Some(region) = found.region.clone().filter(|r| r.of(&selection.selected, plug)) {
+    if let Some(region) = found.region.clone().filter(|r| r.of(&selection.selected)) {
         return Ok(View { found, region: Some(region) });
     }
     let region = {
         let shown = super::shown_mesh(s, &found.scan).ok_or_else(|| bad(cmd, format!("`{}` is not a scan", found.scan)))?;
         let (positions, triangles) = (shown.positions.as_slice(), shown.triangles.as_slice());
-        let read = if plug { reconstruct::read_region_inside } else { reconstruct::read_region };
-        read(&Scan::new(positions, triangles), &found.outcome, &selection.selected)
+        reconstruct::read_region(&Scan::new(positions, triangles), &found.outcome, &selection.selected)
             .ok_or_else(|| bad(cmd, format!("too little is selected on `{}` to read: select at least 50 of its triangles", found.scan)))?
     };
-    let region = Arc::new(RegionShapes { selection: selection.selected.clone(), region, plug });
+    let region = Arc::new(RegionShapes { selection: selection.selected.clone(), region });
     let with = Arc::new(found.with(found.shown, Some(region.clone())));
     s.scan_shapes = Some(with.clone());
     Ok(View { found: with, region: Some(region) })
@@ -262,7 +259,7 @@ impl ScanShapes {
     /// What Reconstruct read off the part of the scan selected now, if it has read it.
     pub fn selected_region(&self, s: &Session) -> Option<Arc<RegionShapes>> {
         let selection = super::select::selected(s).filter(|k| k.scan == self.scan && k.count > 0)?;
-        self.region.clone().filter(|r| r.of(&selection.selected, r.plug))
+        self.region.clone().filter(|r| r.of(&selection.selected))
     }
 
     /// The same, shown or not, with the reading of a part of it selected.
@@ -742,20 +739,8 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let partly_turned = reading.partly_turned.as_ref().map(as_turned);
     let spokes = reading.spokes.as_ref().map(|sp| ScanSpokes { count: sp.count, faces: sp.faces.clone(), share: sp.share });
     let body = found.scan.clone();
-    let plug = view.selected() && bool_(p, "plug").unwrap_or(false);
-    let mut proposals: Vec<Value> = proposals(reading, built.is_some())
-        .iter()
-        // Read as a plug, only its prisms are built: each cut from the body (a pocket).
-        .filter(|k| !plug || matches!(k, Proposal::Extrude(_)))
-        .map(|k| {
-            let mut params = k.params(&body, view.selected());
-            if let (true, Some(map)) = (plug, params.as_object_mut()) {
-                map.insert("plug".into(), Value::Bool(true));
-                map.insert("cut".into(), Value::Bool(true));
-            }
-            json!({"command": k.command(), "params": params})
-        })
-        .collect();
+    let mut proposals: Vec<Value> =
+        proposals(reading, built.is_some()).iter().map(|p| json!({"command": p.command(), "params": p.params(&body, view.selected())})).collect();
     // No route to a body on the whole scan (no prism, no turned part, nothing built): wrap it, the
     // freeform route, so there is always a model to judge.
     if proposals.is_empty() && built.is_none() && !view.selected() {
@@ -1197,14 +1182,7 @@ pub(super) fn material_profiles(s: &mut Session, id: u64) -> Option<Vec<usize>> 
 fn into_params(s: &Session, scan: &str, p: &Value, cmd: &str) -> Result<(Value, String, &'static str)> {
     let named = str_(p, "into").filter(|b| !b.trim().is_empty()).map(str::to_owned);
     let state = s.model.state();
-    if bool_(p, "cut").unwrap_or(false) {
-        let target = named.unwrap_or_else(|| built_name(scan));
-        let body = state.body(&target).ok_or_else(|| bad(cmd, format!("there is no `{target}` to cut: build the part first")))?;
-        if body.body.is_mesh() {
-            return Err(bad(cmd, format!("`{target}` is a mesh: cut a solid body")));
-        }
-        return Ok((json!({"operation": "cut", "targets": [target]}), target, "cut"));
-    }
+
     match named {
         Some(into) => {
             let body = state.body(&into).ok_or_else(|| bad(cmd, format!("no body `{into}` to join")))?;

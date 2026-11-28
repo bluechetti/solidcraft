@@ -2141,26 +2141,12 @@ impl Region {
 /// winding cannot tell; sizes are the whole part's. `None` for a selection of fewer than 50
 /// triangles.
 pub fn read_region(scan: &Scan, outcome: &Outcome, selected: &[bool]) -> Option<Region> {
-    region_signed(scan, outcome, selected, 1.0)
-}
-
-/// [`read_region`], the selection read as the plug that would fill it: its triangles turned over
-/// and out of the material the other way. A pocket's walls and floor face into its empty space,
-/// so read this way they are the outside of the prism that fills the pocket, to cut.
-pub fn read_region_inside(scan: &Scan, outcome: &Outcome, selected: &[bool]) -> Option<Region> {
-    region_signed(scan, outcome, selected, -1.0)
-}
-
-fn region_signed(scan: &Scan, outcome: &Outcome, selected: &[bool], way: f64) -> Option<Region> {
     let mut index = vec![u32::MAX; scan.triangle_count()];
     let mut triangles = Vec::new();
     for (t, slot) in index.iter_mut().enumerate() {
         if selected.get(t).copied().unwrap_or(false) && scan.corners(t).is_some() {
             *slot = triangles.len() as u32;
-            // A plug's triangles turned over too, so its slices bound its material (a profile's
-            // material side is its triangles' winding), not the pocket round it.
-            let [a, b, c] = scan.triangles[t];
-            triangles.push(if way < 0.0 { [a, c, b] } else { [a, b, c] });
+            triangles.push(scan.triangles[t]);
         }
     }
     if triangles.len() < REGION_LEAST {
@@ -2186,7 +2172,7 @@ fn region_signed(scan: &Scan, outcome: &Outcome, selected: &[bool], way: f64) ->
     let in_shapes = shaped.iter().map(|s| s.area).sum::<f64>() / total.max(1e-300);
     shaped.extend(freeform);
     let outcome = Outcome { segments: shaped, noise: outcome.noise, tolerance: outcome.tolerance, in_shapes, cancelled: outcome.cancelled };
-    let reading = read_signed(&part, &outcome, way * outward(scan));
+    let reading = read_signed(&part, &outcome, outward(scan));
     Some(Region { triangles, outcome, reading })
 }
 

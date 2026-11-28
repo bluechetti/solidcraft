@@ -333,6 +333,46 @@ fn piece(span: &Span, points: &[Vec2], from: Vec2, to: Vec2) -> Piece {
     }
 }
 
+/// `raw`, a run of points in order, as the lines between them: each point a corner, except those
+/// within `tolerance` of the line through their neighbours. For a cut too sparse to tell noise
+/// from shape (a clean CAD mesh's few vertices), where a circle through three or four points
+/// always fits and would round a rectangle's corners. `None` for fewer than two points.
+pub fn polyline(raw: &[Vec2], closed: bool, tolerance: f64) -> Option<Outline> {
+    // Points within the tolerance of the one before are one: a section near a face's edge has
+    // points a hair from each corner, which would otherwise hide it from the collinearity test.
+    let mut points: Vec<Vec2> = Vec::new();
+    for &p in raw {
+        if p.x.is_finite() && p.y.is_finite() && points.last().is_none_or(|l: &Vec2| l.dist(p) > tolerance) {
+            points.push(p);
+        }
+    }
+    if closed && points.len() > 1 && points[0].dist(points[points.len() - 1]) <= tolerance {
+        points.pop();
+    }
+    if points.len() < 2 || (closed && points.len() < 3) {
+        return None;
+    }
+    let off = |a: Vec2, p: Vec2, b: Vec2| {
+        let ab = b - a;
+        let len = ab.len();
+        if len > 0.0 { ((p - a).cross(ab) / len).abs() } else { f64::INFINITY }
+    };
+    // Corners only: drop a point that lies on its neighbours' line.
+    let n = points.len();
+    let keep: Vec<Vec2> = (0..n)
+        .filter(|&i| !closed && (i == 0 || i + 1 == n) || off(points[(i + n - 1) % n], points[i], points[(i + 1) % n]) > tolerance)
+        .map(|i| points[i])
+        .collect();
+    if keep.len() < 2 || (closed && keep.len() < 3) {
+        return None;
+    }
+    let mut pieces: Vec<Piece> = keep.windows(2).map(|w| Piece::Line { from: w[0], to: w[1] }).collect();
+    if closed {
+        pieces.push(Piece::Line { from: keep[keep.len() - 1], to: keep[0] });
+    }
+    Some(Outline::Chain(pieces))
+}
+
 /// `raw`, a run of points in order, as lines and arcs each within `tolerance` of its points, end
 /// to end (a closed run ends where it starts; one a circle fits is that circle). `None` for fewer
 /// than three points.
