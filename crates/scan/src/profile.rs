@@ -1751,7 +1751,7 @@ pub fn prism_plane(prism: &Prism) -> Plane {
 /// drafted prism, at its `low` end, extruded along its direction with the walls leaning in.
 pub fn prism_sketch_plane(prism: &Prism) -> Plane {
     let plane = prism_plane(prism);
-    if prism.draft == 0.0 {
+    if !prism.drafted() {
         return plane;
     }
     Plane { origin: prism.origin + prism.direction * prism.low, ..plane }
@@ -1897,7 +1897,7 @@ pub(crate) fn prism_profile_from(
     // at each one's own level would leave their sides a few thousandths of a millimetre apart,
     // which the kernel's join cannot merge. (Same in-plane axes: the profile's coordinates do not
     // change.)
-    let walls_at = if prism.draft == 0.0 {
+    let walls_at = if !prism.drafted() {
         let d = sketch.normal();
         Plane { origin: sketch.origin - d * sketch.origin.dot(d), ..sketch }
     } else {
@@ -1923,7 +1923,7 @@ pub(crate) fn prism_profile_from(
     let tolerance = outcome.tolerance;
     let step = OTHER_LEVELS * prism.depth();
     // A drafted prism's outline at another level is this much in or out of the middle one's.
-    let level_reach = (4.0 * tolerance).max(reach) + step * prism.draft.abs().tan();
+    let level_reach = (4.0 * tolerance).max(reach) + step * prism.most_lean().tan();
     // The outlines the slice at `level` (along the prism from halfway) gives, and how many of the
     // prism's walls they run on. A run of the cut whose ends nearly meet is a loop too: the
     // outline is drawn from the walls' own crossings, so it needs the order the cut meets the
@@ -1950,10 +1950,10 @@ pub(crate) fn prism_profile_from(
             Vec::new()
         };
         let cut: Vec<(&[Vec2], &[usize])> = runs.iter().map(|r| (r.points.as_slice(), r.triangles.as_slice())).collect();
-        let along = runs_along(scan, &cut, prism.direction, prism.draft, &others, level_reach);
+        let along = runs_along(scan, &cut, prism.direction, prism.most_lean(), &others, level_reach);
         // A drafted prism is sliced halfway up but drawn at its low end, where its walls stand
         // further out than the slice by the draft: the slice does not say how a gap runs there.
-        let fill = (prism.draft == 0.0).then_some(Fill { tolerance, along: &along });
+        let fill = (!prism.drafted()).then_some(Fill { tolerance, along: &along });
         // Which side of each loop the material is on, from the scan's own winding.
         let slice = at(0.0);
         let sides: Option<Vec<bool>> = runs.iter().map(|r| material_inside(scan, &slice, &r.points, &r.triangles)).collect();
@@ -1966,7 +1966,7 @@ pub(crate) fn prism_profile_from(
     // level, so the levels on either side are tried and the one that runs on most walls kept:
     // the nearest halfway among equals.
     let (mut outlines, mut most) = sliced(0.0);
-    if most < prism.walls.len() && prism.draft == 0.0 {
+    if most < prism.walls.len() && !prism.drafted() {
         let depth = prism.high - prism.low;
         for share in TRY_LEVELS {
             let (found, count) = sliced(share * depth);
@@ -1980,6 +1980,19 @@ pub(crate) fn prism_profile_from(
     }
     if outlines.is_empty() {
         return Err("no loop of the scan's slice halfway along the prism runs round its walls".into());
+    }
+    // A prism whose walls lean by two drafts (a drafted shell's outside and cavity) is tapered loop
+    // by loop: each loop must run on planes of one draft.
+    if let Some((other, _)) = &prism.other {
+        let planes = |o: &Outline| -> Vec<usize> {
+            o.faces.iter().flatten().copied().filter(|&k| faces.get(k).is_some_and(|f| matches!(f.shape, Shape::Plane { .. }))).collect()
+        };
+        if outlines.iter().any(|o| {
+            let on = planes(o);
+            on.iter().any(|k| other.contains(k)) && on.iter().any(|k| !other.contains(k))
+        }) {
+            return Err("a loop of the prism's profile runs on walls that lean by two drafts".into());
+        }
     }
     Ok((sketch, outlines))
 }

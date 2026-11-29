@@ -433,6 +433,43 @@ fn a_box_of_walls_of_several_thicknesses_is_hollowed_by_its_cavity() {
     assert!((at.z - 22.0).abs() < 0.05, "the top's underside is 22 mm up, not {}", at.z);
 }
 
+/// The open-bottom box above cast: its outside narrows 3° up, and its cavity (the same 2, 4 and
+/// 3 mm walls at the bottom) is cut tapered by `cavity` degrees, scanned with noise 0.02. The
+/// outside's walls and the cavity's lean by two drafts (opposite ways, or the cavity square), so
+/// one mean lean held neither: Reconstruct read the walls square or not at all and built the top
+/// plate alone (6,481 of 19,551 mm³ at 3°). Each loop now leans by its own: the outside is
+/// extruded tapered, the cavity cut tapered by its own draft, and Scan to CAD rebuilds the part
+/// within 1 % of its volume, the top's underside 22 mm up.
+fn a_drafted_cover_is_rebuilt_with_its_cavity(cavity: f64, tag: &str) {
+    let mut part = Session::default();
+    run(&mut part, "sketch.create", json!({"plane": "XY"}));
+    run(&mut part, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 40]}));
+    run(&mut part, "sketch.finish", json!({}));
+    run(&mut part, "solid.extrude", json!({"distance": 25, "taper": -3, "body_name": "Part"}));
+    run(&mut part, "sketch.create", json!({"plane": "XY"}));
+    run(&mut part, "sketch.rectangle.two_point", json!({"p0": [2, 4], "p1": [58, 36]}));
+    run(&mut part, "sketch.finish", json!({}));
+    run(&mut part, "solid.extrude", json!({"distance": 22, "taper": cavity, "operation": "cut", "targets": ["Part"]}));
+    let truth = volume(&part, "Part");
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, tag);
+    let done = run(&mut s, "scan.to_cad", json!({}));
+    let built = format!("{scan} Reconstructed");
+    let v = volume(&s, &built);
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    let at = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, -5.0), Vec3::new(0.0, 0.0, 1.0), 30.0).expect("the probe meets the top");
+    assert!((at.z - 22.0).abs() < 0.05, "the top's underside is 22 mm up, not {}", at.z);
+}
+
+#[test]
+fn a_drafted_cover_whose_cavity_leans_the_other_way_is_rebuilt() {
+    a_drafted_cover_is_rebuilt_with_its_cavity(-3.0, "drafted-cover");
+}
+
+#[test]
+fn a_drafted_cover_with_a_square_cavity_is_rebuilt() {
+    a_drafted_cover_is_rebuilt_with_its_cavity(0.0, "drafted-cover-square");
+}
+
 /// The scan benchmark's flange (tests/scan-cases/flange): a disc Ø 60 × 8, a hub Ø 20 × 30 and
 /// four bolt holes Ø 6 on a 44 circle, scanned with noise 0.1 and built as the benchmark builds
 /// it (Survey's tidying, Reconstruct's steps, Reconstruct Rest). A bolt hole is 8 deep: read

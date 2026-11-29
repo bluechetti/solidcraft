@@ -732,6 +732,8 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
             ends: prism.ends,
             open: prism.open,
             draft: prism.draft.to_degrees(),
+            other_walls: prism.other.as_ref().map(|(walls, _)| walls.clone()),
+            other_draft: prism.other.as_ref().map(|(_, d)| d.to_degrees()),
             rotational,
         })
         .collect();
@@ -1419,6 +1421,27 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
         }
         (plane, outlines)
     };
+    // A drafted shell's outside and its cavity lean by two drafts (Reconstruct read each loop on
+    // walls of one): the outline, and every loop leaning with it, is extruded tapered by its own,
+    // and each loop that leans by the other is cut through that afterwards, tapered by its own.
+    let lean = |o: &Outline| match &prism.other {
+        Some((walls, other)) if o.faces.iter().flatten().any(|k| walls.contains(k)) => *other,
+        _ => prism.draft,
+    };
+    let outer = outlines.first().map_or(prism.draft, lean);
+    let (mut kept, mut cavities) = (Vec::new(), Vec::new());
+    for (k, o) in outlines.into_iter().enumerate() {
+        if k == 0 || lean(&o) == outer {
+            kept.push(o);
+        } else {
+            let by = lean(&o);
+            cavities.push((o, by));
+        }
+    }
+    let outlines = kept;
+    // Sketched at the low end and extruded tapered (by 0 too, an outside square round a drafted
+    // cavity): any lean, not only the outside's.
+    let tapered = prism.drafted();
     let (operation, solid, how) = into_params(s, &found.scan, p, cmd)?;
     // A prism joined to the body that touches it only along an edge (a cylinder head's boss
     // meeting its flange at a corner) is kept in the one body, not made a body of its own.
@@ -1427,27 +1450,26 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     // corners within the scan's tolerance of the body's put on it.
     let mut outlines = outlines;
     if how == "join" {
-        snap_to_body(s, &solid, &plane, &mut outlines, view.outcome().tolerance, prism.draft == 0.0);
+        snap_to_body(s, &solid, &plane, &mut outlines, view.outcome().tolerance, !tapered);
     }
     let mut drawn = Drawn::default();
     // Sizes within a quarter of the scan's tolerance of a round size are read as designed, as
     // Hole It reads a hole's.
     let round = solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance;
     let depth = solidcraft_scan::hole_form::snapped(prism.depth(), round);
-    let (draft, name) = (prism.draft, format!("Extrude It {}", index + 1));
+    let (draft, name) = (outer, format!("Extrude It {}", index + 1));
     // A pocket cut as the plug read off its open walls (one end with no face: the walls stop short
     // of the body's face they open on, where the body explains the scan) runs on through that
     // face, as far as the body goes there: cut only as far as the walls were read, it left a skin
     // over the pocket.
-    let (plane, depth) = match (how == "cut" && prism.open && draft == 0.0).then(|| out_of_body(s, &solid, prism, view.outcome().tolerance)).flatten()
-    {
+    let (plane, depth) = match (how == "cut" && prism.open && !tapered).then(|| out_of_body(s, &solid, prism, view.outcome().tolerance)).flatten() {
         Some((toward, by)) => (Plane { origin: plane.origin + toward * (0.5 * by), ..plane }, depth + by),
         None => (plane, depth),
     };
     // A straight prism that starts a body is edited by its size: its depth is a parameter, `thickness` for a
     // plate (shallower than its outline is wide), `length` otherwise. A joined prism, a drafted one and a
     // part the scan has no outline for keep a plain number.
-    let distance = (draft == 0.0 && how == "new")
+    let distance = (!tapered && how == "new")
         .then(|| {
             // The outline's extent, an arc counted as the whole circle it is part of (a round plate has one corner).
             let mut points: Vec<Vec2> = Vec::new();
@@ -1480,7 +1502,7 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     // The outlines sketched and extruded.
     let build = |s: &mut Session, outlines: &[Outline], drawn: &mut Drawn| -> Result<(u64, Value)> {
         let sketch = sketch_outlines(s, &plane, &format!("Prism Profile {}", index + 1), outlines, &|_, _, _| None, drawn, round, false)?;
-        let mut extrude = if draft == 0.0 {
+        let mut extrude = if !tapered {
             json!({"sketch": sketch, "distance": distance, "direction": "symmetric", "name": name})
         } else {
             // Sketched at the low end, the walls leaning in (a positive draft) as it goes up.
@@ -1496,7 +1518,7 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     // A prism whose outline repeats round its middle (a gear, a knob, a spline) is its tip circle
     // extruded, the gap between two teeth cut through it and the cut patterned round, so that the
     // count is a number in the design; as its whole outline when the kernel refuses any of that.
-    let repeat = (draft == 0.0 && how == "new" && bool_(p, "pattern").unwrap_or(true))
+    let repeat = (!tapered && how == "new" && bool_(p, "pattern").unwrap_or(true))
         .then(|| outlines.first().and_then(|o| profile::repeated(o, view.outcome().tolerance, |r| solidcraft_scan::hole_form::snapped(r, round))))
         .flatten();
     let mut count = None;
@@ -1588,11 +1610,31 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => None,
     };
-    let plain = patterned.is_none() && sharply.is_none() && draft == 0.0;
+    let plain = patterned.is_none() && sharply.is_none() && !tapered;
     let (sketch, feature) = match patterned.or(sharply) {
         Some(made) => made,
         None => build(s, &outlines, &mut drawn)?,
     };
+    // Each cavity leaning by its own draft, cut from the same low end as deep, its walls leaning
+    // as the scan's: a hole's outline grows as the material round it narrows (a positive draft).
+    for (k, (cavity, by)) in cavities.iter().enumerate() {
+        let cut = sketch_outlines(
+            s,
+            &plane,
+            &format!("Prism Profile {} Cavity {}", index + 1, k + 1),
+            std::slice::from_ref(cavity),
+            &|_, _, _| None,
+            &mut drawn,
+            round,
+            false,
+        )?;
+        run(
+            s,
+            "solid.extrude",
+            json!({"sketch": cut, "distance": depth, "direction": "positive", "taper": format!("{} deg", drafted(*by)),
+                "corner": "preserve_curvature", "operation": "cut", "targets": [solid], "name": format!("{name} Cavity {}", k + 1)}),
+        )?;
+    }
     // Standing where its thickness parameters say, not at a world number: see `anchor`.
     if plain {
         anchor::anchor_prism(s, sketch, &solid, depth, view.outcome().tolerance);
@@ -1691,12 +1733,12 @@ pub(super) fn nest(s: &mut Session, p: &Value) -> Result<Value> {
         .prisms
         .get(index)
         .ok_or_else(|| bad(cmd, format!("there are {} prisms: `prism` is 0 to {}", reading.prisms.len(), reading.prisms.len() - 1)))?;
-    if prism.draft != 0.0 {
+    if prism.drafted() {
         return Err(bad(
             cmd,
             format!(
                 "prism {index} has drafted walls ({:.1} deg), and a nest's pocket is cut square: extrude its sketch tapered by hand",
-                drafted(prism.draft)
+                drafted(prism.most_lean())
             ),
         ));
     }

@@ -127,9 +127,32 @@ pub struct Prism {
     /// How far its walls lean in, in radians: positive where the section shrinks from `low` to
     /// `high` (a moulded part's draft), 0 for walls square to its ends.
     pub draft: f64,
+    /// The walls that lean by another draft than `draft`, and that draft: a drafted shell's
+    /// cavity, whose walls lean the other way (or stand square) while its outside leans by
+    /// `draft`. Each loop of the profile runs on walls of one draft only, and is tapered by its
+    /// own.
+    pub other: Option<(Vec<usize>, f64)>,
 }
 
 impl Prism {
+    /// Whether any of its walls lean: it is then sketched at its low end and extruded tapered.
+    pub fn drafted(&self) -> bool {
+        self.draft != 0.0 || self.other.is_some()
+    }
+
+    /// The most any of its walls lean (radians).
+    pub fn most_lean(&self) -> f64 {
+        self.other.as_ref().map_or(self.draft.abs(), |(_, d)| self.draft.abs().max(d.abs()))
+    }
+
+    /// The draft wall `k` leans by: `other`'s when it is one of those walls, else `draft`.
+    pub fn lean_of(&self, k: usize) -> f64 {
+        match &self.other {
+            Some((walls, d)) if walls.contains(&k) => *d,
+            _ => self.draft,
+        }
+    }
+
     /// How long it is, end to end.
     pub fn depth(&self) -> f64 {
         self.high - self.low
@@ -834,29 +857,29 @@ fn stacked(
     };
     let runs_of: Vec<(usize, f64, f64)> = walls.iter().map(|&(k, a, b)| (k, low_end(a), high_end(b))).collect();
     // Each slab's section, the walls right across it, where they are enough to bound anything.
-    let sections: Vec<Option<(Vec<usize>, f64)>> = levels
+    let sections: Vec<Option<Section>> = levels
         .windows(2)
         .map(|pair| {
             let (low, high) = (pair[0].at, pair[1].at);
             let across: Vec<usize> = runs_of.iter().filter(|w| w.1 <= low && w.2 >= high).map(|w| w.0).collect();
-            let (across, draft) = section_of(faces, &across, direction, sign, drafts);
-            let cylinders = across.iter().any(|&k| matches!(faces[k].shape, Shape::Cylinder { .. }));
-            (across.len() >= LEAST_WALLS || cylinders).then_some((across, draft))
+            let section = section_of(faces, &across, direction, sign, drafts);
+            let cylinders = section.0.iter().any(|&k| matches!(faces[k].shape, Shape::Cylinder { .. }));
+            (section.0.len() >= LEAST_WALLS || cylinders).then_some(section)
         })
         .collect();
     let mut found = Vec::new();
     let mut start = 0;
     while start < sections.len() {
-        let Some((section, draft)) = &sections[start] else {
+        let Some(section) = &sections[start] else {
             start += 1;
             continue;
         };
         let mut end = start + 1;
-        while end < sections.len() && sections[end].as_ref().is_some_and(|(w, d)| w == section && d == draft) {
+        while end < sections.len() && sections[end].as_ref() == Some(section) {
             end += 1;
         }
         let goes_on = (start > 0 && sections[start - 1].is_some(), end < sections.len() && sections[end].is_some());
-        if let Some(extrusion) = extrusion(faces, direction, (&levels[start], &levels[end]), goes_on, (section, *draft), &runs_of) {
+        if let Some(extrusion) = extrusion(faces, direction, (&levels[start], &levels[end]), goes_on, section, &runs_of) {
             found.push(extrusion);
         }
         start = end;
@@ -873,9 +896,10 @@ fn extrusion(
     direction: Vec3,
     (low, high): (&Level, &Level),
     goes_on: (bool, bool),
-    (section, draft): (&[usize], f64),
+    (section, draft, other): &Section,
     runs: &[(usize, f64, f64)],
 ) -> Option<(Prism, Vec<(usize, f64)>)> {
+    let draft = *draft;
     let out = |level: &Level, up: bool| -> Vec<usize> {
         level.caps.iter().copied().filter(|&k| plane(&faces[k]).is_some_and(|(_, n)| (n.dot(direction) > 0.0) == up)).collect()
     };
@@ -911,8 +935,8 @@ fn extrusion(
     // the axes it keeps its own direction (the kernel shells a tapered body there as it does on
     // them). A square one is put on one direction with the prisms it stacks with once all are
     // read ([`shared`]).
-    let direction = if draft != 0.0 { on_grid(direction) } else { direction };
-    Some((Prism { direction, origin, low: from - at, high: to - at, ends, walls: section.to_vec(), open, draft }, shares))
+    let direction = if draft != 0.0 || other.is_some() { on_grid(direction) } else { direction };
+    Some((Prism { direction, origin, low: from - at, high: to - at, ends, walls: section.clone(), open, draft, other: other.clone() }, shares))
 }
 
 /// How far a face leans from running along `direction`, when it is near enough to be a wall: for
@@ -934,24 +958,53 @@ fn lean(face: &Face, direction: Vec3, sign: f64) -> Option<Option<f64>> {
     }
 }
 
-/// The walls `across` a slab as a prism takes them, and its draft: when the planes among them lean
+/// A slab's walls as a prism takes them, how far they lean ([`Prism::draft`]), and the walls that
+/// lean by another draft, with it ([`Prism::other`]).
+type Section = (Vec<usize>, f64, Option<(Vec<usize>, f64)>);
+
+/// The walls `across` a slab as a prism takes them, and their draft: when the planes among them lean
 /// alike (each within [`SAME_DRAFT`] of their mean by area, the mean at least [`LEAST_DRAFT`]),
-/// all of them with the rounds between them, leaning by that mean; else only the walls along
-/// `direction` ([`is_wall`]), square. A shelled part's outside and inside lean opposite ways, so
-/// its walls together are square or nothing, as before drafts were read.
-fn section_of(faces: &[Face], across: &[usize], direction: Vec3, sign: f64, drafts: bool) -> (Vec<usize>, f64) {
+/// all of them with the rounds between them, leaning by that mean. A drafted shell's outside and
+/// its cavity lean by two drafts (opposite ways, or the one square): when the planes fall in two
+/// groups that each lean alike, split where their leans are furthest apart, the larger group by
+/// area leans by the prism's draft and the other by its own ([`Prism::other`]); which loop of the
+/// profile runs on which is checked when it is read. Else only the walls along `direction`
+/// ([`is_wall`]), square.
+fn section_of(faces: &[Face], across: &[usize], direction: Vec3, sign: f64, drafts: bool) -> Section {
+    let square = || (across.iter().copied().filter(|&k| is_wall(&faces[k], direction)).collect(), 0.0, None);
     if !drafts {
-        return (across.iter().copied().filter(|&k| is_wall(&faces[k], direction)).collect(), 0.0);
+        return square();
     }
-    let leans: Vec<(usize, f64)> = across.iter().filter_map(|&k| lean(&faces[k], direction, sign).flatten().map(|l| (k, l))).collect();
-    let weight: f64 = leans.iter().map(|&(k, _)| faces[k].area).sum();
-    if weight > 0.0 {
-        let mean = leans.iter().map(|&(k, l)| faces[k].area * l).sum::<f64>() / weight;
-        if mean.abs() >= LEAST_DRAFT && leans.iter().all(|&(_, l)| (l - mean).abs() <= SAME_DRAFT) {
-            return (across.to_vec(), mean);
+    let mut leans: Vec<(usize, f64)> = across.iter().filter_map(|&k| lean(&faces[k], direction, sign).flatten().map(|l| (k, l))).collect();
+    let area = |group: &[(usize, f64)]| group.iter().map(|&(k, _)| faces[k].area).sum::<f64>();
+    let mean = |group: &[(usize, f64)]| {
+        let weight = area(group);
+        (weight > 0.0).then(|| group.iter().map(|&(k, l)| faces[k].area * l).sum::<f64>() / weight)
+    };
+    let alike = |group: &[(usize, f64)], mean: f64| group.iter().all(|&(_, l)| (l - mean).abs() <= SAME_DRAFT);
+    if let Some(m) = mean(&leans)
+        && m.abs() >= LEAST_DRAFT
+        && alike(&leans, m)
+    {
+        return (across.to_vec(), m, None);
+    }
+    leans.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    let split = (1..leans.len()).max_by(|&i, &j| (leans[i].1 - leans[i - 1].1).total_cmp(&(leans[j].1 - leans[j - 1].1)));
+    // Two drafts only where the groups lie further apart than walls leaning alike may: noise on
+    // square walls spreads their leans, it does not part them.
+    if let Some(split) = split.filter(|&i| leans[i].1 - leans[i - 1].1 > SAME_DRAFT) {
+        let (low, high) = leans.split_at(split);
+        if let (Some(a), Some(b)) = (mean(low), mean(high))
+            && alike(low, a)
+            && alike(high, b)
+            && a.abs().max(b.abs()) >= LEAST_DRAFT
+        {
+            let as_read = |m: f64| if m.abs() < LEAST_DRAFT { 0.0 } else { m };
+            let ((_, main), (group, other)) = if area(low) >= area(high) { ((low, a), (high, b)) } else { ((high, b), (low, a)) };
+            return (across.to_vec(), as_read(main), Some((group.iter().map(|&(k, _)| k).collect(), as_read(other))));
         }
     }
-    (across.iter().copied().filter(|&k| is_wall(&faces[k], direction)).collect(), 0.0)
+    square()
 }
 
 /// Whether a face runs along `direction`: a plane square to the ends, or a cylinder along it.
@@ -2431,11 +2484,16 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     }
     // Drafts read where they make a prism Extrude It can build that explains more than the square
     // walls do: on a noisy scan, square walls can lean alike by chance into a drafted section whose
-    // slice no profile goes round, which would hide the square prism there.
+    // slice no profile goes round, which would hide the square prism there. Where the drafted
+    // reading explains within [`LEAST_NEW`] of as much, the one in fewer prisms: a drafted cover's
+    // square cavity is one slab along its draft (13,200 mm² held), where its square walls alone
+    // read as five prisms across it (13,252 mm², a few slivers more) that leave the outside's lean
+    // out and build it 6 % too big.
     let (prisms, read_prisms) = chosen.unwrap_or_else(|| {
         let square = usable(extrusions(&faces, &span_of, &open_of, size, &ignored, &unscored, sign, false));
         let drafted = usable(extrusions(&faces, &span_of, &open_of, size, &ignored, &unscored, sign, true));
-        if explains(&drafted.0) > explains(&square.0) { drafted } else { square }
+        let (d, q) = (explains(&drafted.0), explains(&square.0));
+        if d > q || (d >= (1.0 - LEAST_NEW) * q && !drafted.0.is_empty() && drafted.0.len() < square.0.len()) { drafted } else { square }
     });
     let unread_prisms = read_prisms - prisms.len();
     let prisms = shared(prisms, &faces, outcome.tolerance);
@@ -2542,7 +2600,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     // A part of sections lofted (a blade) is locally a drafted prism at each flat end: a cap and
     // the walls leaning in from it. Such prisms, each with one end only and leaning walls, that
     // together hold less than half of the scan give way to the loft when the scan reads as one.
-    let weak = !prisms.is_empty() && prisms.iter().all(|p| p.open && p.draft != 0.0) && {
+    let weak = !prisms.is_empty() && prisms.iter().all(|p| p.open && p.drafted()) && {
         let held: BTreeSet<usize> = prisms.iter().flat_map(|p| p.walls.iter().chain(&p.ends)).copied().collect();
         let (held, all) = (held.iter().map(|&k| faces[k].area).sum::<f64>(), faces.iter().map(|f| f.area).sum::<f64>());
         held < MOST_WEAK_SHARE * all
@@ -2602,6 +2660,7 @@ pub fn prism_repeats(faces: &[Face], prisms: &[Prism]) -> Vec<Repeat> {
             && (a.depth() - b.depth()).abs() <= SAME_DEPTH * a.depth().max(b.depth())
             && a.walls.len() == b.walls.len()
             && a.draft == b.draft
+            && a.other == b.other
             && (walls_area(a) - walls_area(b)).abs() <= SAME_AREA * walls_area(a).max(walls_area(b))
     };
     let mut grouped = vec![false; prisms.len()];
@@ -2713,6 +2772,7 @@ mod tests {
             walls,
             open: false,
             draft: 0.0,
+            other: None,
         };
         let main = prism(Vec3::Z, vec![0, 1, 2, 3], [4, 5]);
         let side = prism(Vec3::X, vec![0, 1, 4, 5, 6, 7], [2, 3]);
@@ -2821,8 +2881,17 @@ mod tests {
         // The main body, then four tabs 3 deep along Z, 12 apart along X, and one tab unlike them.
         let wall = |x: f64| plane_at(Vec3::new(x, 0.0, 0.0), Vec3::X, 30.0);
         let mut faces = vec![plane_at(Vec3::ZERO, Vec3::Z, 1000.0)];
-        let mut prisms =
-            vec![Prism { direction: Vec3::Z, origin: Vec3::ZERO, low: -5.0, high: 0.0, ends: [0, 0], walls: vec![0], open: false, draft: 0.0 }];
+        let mut prisms = vec![Prism {
+            direction: Vec3::Z,
+            origin: Vec3::ZERO,
+            low: -5.0,
+            high: 0.0,
+            ends: [0, 0],
+            walls: vec![0],
+            open: false,
+            draft: 0.0,
+            other: None,
+        }];
         for (k, x) in [0.0, 12.0, 24.0, 36.0, 60.0].into_iter().enumerate() {
             faces.push(wall(x));
             faces.push(wall(x + 2.0));
@@ -2836,6 +2905,7 @@ mod tests {
                 walls: vec![faces.len() - 2, faces.len() - 1],
                 open: false,
                 draft: 0.0,
+                other: None,
             });
         }
         let found = prism_repeats(&faces, &prisms);

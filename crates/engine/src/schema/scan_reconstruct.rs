@@ -142,6 +142,13 @@ pub struct ScanPrism {
     /// How far its walls lean in from its low end to its high end, in degrees (a moulded part's
     /// draft): Extrude It sketches it at its low end and extrudes it tapered. 0 for square walls.
     pub draft: f64,
+    /// The walls that lean by another draft than `draft` (a drafted shell's cavity, its walls
+    /// leaning the other way or square), and that draft in degrees: Extrude It cuts each loop on
+    /// them tapered by its own. Left out when every wall leans by `draft`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_walls: Option<Vec<usize>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_draft: Option<f64>,
     /// When its outline repeats round its middle (a gear's teeth, a knob's lobes): how.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotational: Option<ScanRotational>,
