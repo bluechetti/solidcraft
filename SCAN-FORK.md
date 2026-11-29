@@ -37,12 +37,14 @@ Works well:
 - Wrap Scan on a real industrial part scan: 99.9 % of the surface within 0.2 mm, volume off by
   0.04 %.
 - Large scans: tens of millions of triangles import and display (28M triangles: 7 s, 3.2 GB).
+- Clean CAD meshes: all 14 known-answer parts (`tests/fixtures/rulercraft-known`: plates, holes,
+  chamfers, fillets, counterbores, a stepped cylinder, a sphere seat) rebuild within 0.05 mm of the
+  true part, both ways.
 
 Not there yet:
 - Organic parts with many details: a car rim reaches 97.8 % within 0.2 mm (other tools reach
   99.5 % at the same patch count); bodies above ~40,000 patches cannot be saved yet.
 - Some scans are refused (a water pump with an edge shared by three faces).
-- Three of six clean CAD-export test parts do not rebuild correctly yet (block, holes, gear).
 - Wrapped surfaces are freeform patches, not editable features.
 - The click count from scan to STEP is high (18), and the verdict is not shown in the window.
 

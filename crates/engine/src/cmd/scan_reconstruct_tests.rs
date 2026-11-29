@@ -2094,14 +2094,54 @@ fn scan_to_cad_rebuilds_the_known_parts_to_their_volume() {
 const KNOWN_DESIGNS: [&str; 10] =
     ["bracket", "chamfer", "counterbore", "countersink", "fillet", "l-chamfer", "l-fillet", "l-plate", "round-plate", "window"];
 
+/// The known-answer parts `generate_known.py` makes (their answer a `<name>.json` of bounds and
+/// fits, not a design), each as the commands that make the exact part its STL facets: read off the
+/// script, which never changes the answers.
+const KNOWN_MADE: [(&str, &str); 4] = [
+    // A 60 × 30 × 10 block, through holes R 1.5, 2.5 and 4 at x 10, 30 and 50 on y 15.
+    (
+        "hole-block",
+        r#"[["solid.box", {"length": 60, "width": 30, "height": 10, "body_name": "Part"}],
+            ["solid.cylinder", {"radius": 1.5, "height": 12, "base": [10, 15, -1], "operation": "cut", "targets": ["Part"]}],
+            ["solid.cylinder", {"radius": 2.5, "height": 12, "base": [30, 15, -1], "operation": "cut", "targets": ["Part"]}],
+            ["solid.cylinder", {"radius": 4, "height": 12, "base": [50, 15, -1], "operation": "cut", "targets": ["Part"]}]]"#,
+    ),
+    // The U of corners (0, 0), (40, 0), (40, 20), (32, 20), (32, 8), (8, 8), (8, 20), (0, 20) in
+    // x and z, 20 deep along y: a block with a slot 24 wide and 12 deep through it.
+    (
+        "parallel-bracket",
+        r#"[["solid.box", {"length": 40, "width": 20, "height": 20, "body_name": "Part"}],
+            ["solid.box", {"corner": [8, -1, 8], "length": 24, "width": 22, "height": 13, "operation": "cut", "targets": ["Part"]}]]"#,
+    ),
+    // A disc R 15 from z -3 to 6, a bowl of the ball R 12 about (0, 0, 12) cut in its top.
+    (
+        "sphere-seat",
+        r#"[["solid.cylinder", {"radius": 15, "height": 9, "base": [0, 0, -3], "body_name": "Part"}],
+            ["solid.sphere", {"radius": 12, "center": [0, 0, 12], "operation": "cut", "targets": ["Part"]}]]"#,
+    ),
+    // R 10 from z 0 to 10, then R 6 to 20.
+    (
+        "stepped-cylinder",
+        r#"[["solid.cylinder", {"radius": 10, "height": 10, "base": [0, 0, 0], "body_name": "Part"}],
+            ["solid.cylinder", {"radius": 6, "height": 10, "base": [0, 0, 10], "operation": "join", "targets": ["Part"]}]]"#,
+    ),
+];
+
 /// The true part of a known-answer design, made from its commands in a session of its own and kept
 /// as a STEP file at the returned path.
 fn known_part_truth(name: &str) -> std::path::PathBuf {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/rulercraft-known/{name}.solidcraft.json"));
-    let design: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let mut truth = Session::default();
-    for step in design["commands"].as_array().unwrap() {
-        run(&mut truth, step["command"].as_str().unwrap(), step["params"].clone());
+    if let Some((_, steps)) = KNOWN_MADE.iter().find(|(n, _)| *n == name) {
+        let steps: Value = serde_json::from_str(steps).unwrap();
+        for step in steps.as_array().unwrap() {
+            run(&mut truth, step[0].as_str().unwrap(), step[1].clone());
+        }
+    } else {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/rulercraft-known/{name}.solidcraft.json"));
+        let design: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for step in design["commands"].as_array().unwrap() {
+            run(&mut truth, step["command"].as_str().unwrap(), step["params"].clone());
+        }
     }
     let dir = std::env::temp_dir().join(format!("solidcraft-known-truth-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -2110,7 +2150,8 @@ fn known_part_truth(name: &str) -> std::path::PathBuf {
     out
 }
 
-/// Scan to CAD on each known-answer design is held to the part itself, both ways: nowhere farther
+/// Scan to CAD on each known-answer part, the ten designs and the four `generate_known.py` makes
+/// ([`KNOWN_MADE`]), is held to the part itself, both ways: nowhere farther
 /// off than 0.05 mm, the `position` bar `tests/scan-bench.toml` holds a prismatic part to at its
 /// least noise (sigma 0.02). These scans have no noise at all (their points lie on the part; only
 /// the facets between them cut its curves), so they meet at least the least-noise bar. Volume alone
@@ -2118,7 +2159,7 @@ fn known_part_truth(name: &str) -> std::path::PathBuf {
 #[test]
 fn scan_to_cad_rebuilds_the_known_designs_where_the_part_is() {
     let mut off = Vec::new();
-    for name in KNOWN_DESIGNS {
+    for name in KNOWN_DESIGNS.into_iter().chain(KNOWN_MADE.map(|(n, _)| n)) {
         let truth = known_part_truth(name);
         let (mut s, built, _) = known_part_rebuilt(name);
         if s.model.state().body(&built).is_none() {
