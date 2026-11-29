@@ -2478,12 +2478,14 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     // From the tori Find All fitted to the wire; else, where it fitted none, from the scan's
     // normals alone.
     let coil = crate::coil::read(&faces, &corners_of, outcome.tolerance).or_else(|| crate::coil::read_by_motion(scan, &faces, outcome.tolerance));
-    // A thread's flanks: Find All reads each turn of a flank as a torus, or leaves it freeform.
+    // A thread's flanks: Find All reads each turn of a flank as a torus on a scan, a sphere on a
+    // CAD mesh's facets, a cone, or leaves it freeform; whatever is not on the helix the reading
+    // fits away.
     let thread = if coil.is_some() {
         None
     } else {
         let flanks: Vec<(usize, Vec<usize>)> = (0..faces.len())
-            .filter(|&k| !piece(k) && matches!(faces[k].shape, Shape::Torus { .. }))
+            .filter(|&k| !piece(k) && matches!(faces[k].shape, Shape::Torus { .. } | Shape::Sphere { .. } | Shape::Cone { .. }))
             .map(|k| (k, whole(k).triangles.clone()))
             .chain(outcome.segments.iter().skip(shaped.len()).filter(|s| s.shape.is_none()).map(|s| (usize::MAX, s.triangles.clone())))
             .collect();

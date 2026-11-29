@@ -298,8 +298,51 @@ pub struct Thread {
     pub to: f64,
     /// In a bore (the material round the teeth) rather than on a shank.
     pub internal: bool,
+    /// Where round the axis its teeth lie ([`helix_phase`] of the flanks' points).
+    pub phase: f64,
     /// The faces of its flanks.
     pub faces: BTreeSet<usize>,
+}
+
+/// Where round a thread's axis (through `point` along `axis`) the teeth stand whose flanks the
+/// triangles `samples` (each its middle and its area) lie on, as an angle: the circular mean, by
+/// area, of `2π h / pitch − θ` (`+ θ` for a left hand) over those between a quarter and three
+/// quarters of the teeth's depth (each flank's middle), `h` and `θ` the height along the axis and
+/// the angle round it, in the frame [`in_plane`] gives the axis. By area, not by point: a CAD
+/// mesh's vertices bunch where its flanks curve, and counted one each they moved the mean by
+/// 0.6 rad from a scan's of the same thread. Two threads of one pitch and hand whose phases differ
+/// by `φ` are one turned by `φ` about the axis. `None` for too few samples there.
+pub fn helix_phase(samples: &[(Vec3, f64)], point: Vec3, axis: Vec3, pitch: f64, right: bool, root: f64, crest: f64) -> Option<f64> {
+    let (u, v) = in_plane(axis);
+    let (low, high) = (root + 0.25 * (crest - root), root + 0.75 * (crest - root));
+    let way = if right { 1.0 } else { -1.0 };
+    let (mut cs, mut sn, mut n) = (0.0, 0.0, 0usize);
+    for &(q, w) in samples {
+        let d = q - point;
+        let h = d.dot(axis);
+        let r = d - axis * h;
+        let radius = r.len();
+        if !(radius >= low && radius <= high && w > 0.0) {
+            continue;
+        }
+        let phase = TAU * h / pitch - way * r.dot(v).atan2(r.dot(u));
+        cs += w * phase.cos();
+        sn += w * phase.sin();
+        n += 1;
+    }
+    (n >= 12 && (cs * cs + sn * sn).sqrt() > 0.0).then(|| sn.atan2(cs))
+}
+
+/// Each triangle of a mesh as its middle and its area, for [`helix_phase`].
+pub fn triangle_samples(positions: &[Vec3], triangles: &[[u32; 3]]) -> Vec<(Vec3, f64)> {
+    triangles
+        .iter()
+        .filter_map(|t| {
+            let [a, b, c] = t.map(|k| positions.get(k as usize).copied());
+            let (a, b, c) = (a?, b?, c?);
+            Some(((a + b + c) / 3.0, (b - a).cross(c - a).len() / 2.0))
+        })
+        .collect()
 }
 
 /// Rounds of fitting the motion again to the samples it fits.
@@ -366,7 +409,7 @@ pub fn read_thread(scan: &crate::Scan, faces: &[Face], pieces: &[(usize, Vec<usi
     let kept: Vec<(usize, Vec3, Vec3, f64)> = samples.iter().filter(fitting((point, axis, pitch))).copied().collect();
     let area = |list: &[(usize, Vec3, Vec3, f64)]| list.iter().map(|s| s.3).sum::<f64>();
     let share = area(&kept) / area(&samples).max(1e-300);
-    if !(share >= LEAST_THREAD_SHARE && pitch.abs() > 4.0 * tolerance) {
+    if !(share >= LEAST_THREAD_SHARE) {
         return None;
     }
     // The teeth's sizes off the flanks' own triangles' corners, which lie on the surface.
@@ -385,9 +428,12 @@ pub fn read_thread(scan: &crate::Scan, faces: &[Face], pieces: &[(usize, Vec<usi
         v.get(((v.len() as f64 - 1.0) * share).round() as usize).copied()
     };
     let (root, crest) = (at(&mut radial, 0.02)?, at(&mut radial, 0.98)?);
-    let (from, to) = (at(&mut heights, 0.0)?, at(&mut heights, 1.0)?);
+    // The ends a hundredth in: past them lie the last slivers of a tooth fading out.
+    let (from, to) = (at(&mut heights, 0.01)?, at(&mut heights, 0.99)?);
     let depth = crest - root;
-    let deep_enough = depth >= THREAD_DEPTH.0 * pitch.abs() && depth <= THREAD_DEPTH.1 * pitch.abs();
+    // Teeth that stand out of the tolerance's band (a CAD mesh's is its long facets', not a
+    // noise: 0.43 mm on an exported M10 x 1.5, whose teeth are 0.92 deep).
+    let deep_enough = depth >= THREAD_DEPTH.0 * pitch.abs() && depth <= THREAD_DEPTH.1 * pitch.abs() && depth > tolerance;
     if !(deep_enough && crest > 2.0 * pitch.abs() && to - from >= LEAST_TURNS * pitch.abs()) {
         return None;
     }
@@ -415,6 +461,8 @@ pub fn read_thread(scan: &crate::Scan, faces: &[Face], pieces: &[(usize, Vec<usi
             r.normalized().map_or(0.0, |r| r.dot(n) * w)
         })
         .sum();
+    let middles: Vec<(Vec3, f64)> = kept.iter().map(|s| (s.1, s.3)).collect();
+    let phase = helix_phase(&middles, point, axis, pitch.abs(), pitch > 0.0, root, crest)?;
     Some(Thread {
         point,
         axis,
@@ -425,6 +473,7 @@ pub fn read_thread(scan: &crate::Scan, faces: &[Face], pieces: &[(usize, Vec<usi
         from,
         to,
         internal: outward < 0.0,
+        phase,
         faces: pieces.iter().map(|(k, _)| *k).collect(),
     })
 }

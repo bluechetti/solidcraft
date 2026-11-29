@@ -350,6 +350,10 @@ pub(super) fn coil_it(s: &mut Session, p: &Value) -> Result<Value> {
     built(&view, Some(sketch), feature, solid, how, Some(coil.pitch * coil.turns), 0, 1)
 }
 
+/// A thread cut is in phase with the scan's when their phases are this near (radians: a thousandth
+/// of a turn, 0.0015 mm of a 1.5 mm pitch).
+const PHASE_HELD: f64 = 0.006;
+
 /// ISO 261's diameters of metric screw threads (first, second and third choice), mm.
 const METRIC_SIZES: [f64; 38] = [
     1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 27.0,
@@ -364,14 +368,17 @@ const METRIC_PITCHES: [f64; 24] =
 /// within 5 %. A thread's crests are flattened and its scan's sag rounds them, so its major
 /// diameter reads a little under the size. `None` when no size is that near.
 pub(super) fn metric_designation(t: &solidcraft_scan::coil::Thread) -> Option<String> {
-    let across = t.major;
+    let (d, p) = metric_size(t)?;
+    let number = |x: f64| if x.fract() == 0.0 { format!("{x:.0}") } else { format!("{x}") };
+    Some(format!("M{}x{}", number(d), number(p)))
+}
+
+/// [`metric_designation`]'s diameter and pitch, mm.
+fn metric_size(t: &solidcraft_scan::coil::Thread) -> Option<(f64, f64)> {
     let near = |list: &[f64], v: f64, slack: f64| {
         list.iter().copied().min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).filter(|x| (x - v).abs() <= slack)
     };
-    let d = near(&METRIC_SIZES, across, (0.03 * across).max(0.15))?;
-    let p = near(&METRIC_PITCHES, t.pitch, 0.05 * t.pitch)?;
-    let number = |x: f64| if x.fract() == 0.0 { format!("{x:.0}") } else { format!("{x}") };
-    Some(format!("M{}x{}", number(d), number(p)))
+    Some((near(&METRIC_SIZES, t.major, (0.03 * t.major).max(0.15))?, near(&METRIC_PITCHES, t.pitch, 0.05 * t.pitch)?))
 }
 
 /// The reading's thread as the reply lists it.
@@ -441,28 +448,124 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let (start, lo, hi) = if high - to <= from - low { (high, from, high) } else { (low, low, to) };
     let length = hi - lo;
-    // A shank's threaded stretch is all flanks, which no prism reads: the blank the thread is cut
-    // in, a cylinder of the body's over the stretch, joined where the body has no material there.
     let on_axis = |h: f64| origin + axis * h;
-    let solid_at = |s: &Session, h: f64| {
+    let across = axis.any_perp().normalized().unwrap_or(Vec3::X) * radius;
+    let hand = if thread.right { "right" } else { "left" };
+    let thread_on = |s: &mut Session, face: Vec3, from: Vec3| {
+        run(
+            s,
+            "solid.thread",
+            json!({"face": at(face), "designation": designation, "modeled": true, "length": format!("{:.3} mm", length.max(thread.pitch)), "from": at(from), "hand": hand}),
+        )
+        .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not cut the thread the scan shows", &e.to_string()))
+    };
+    if thread.internal {
+        let feature = thread_on(s, on_axis(0.5 * (lo + hi)) + across, on_axis(start) + across)?;
+        return built(&view, None, feature, solid, "thread", Some(length), 0, 0);
+    }
+    // A shank's thread is cut in a blank of its own, a cylinder of the body's over the stretch,
+    // turned about the axis until its teeth lie where the scan's do, and joined: Thread It sets no
+    // angle its groove starts at, and cut out of phase it put teeth where the scan has grooves
+    // (an exported M10 rebuilt to its volume with half the scan 1 mm off). The body's own
+    // material over the stretch (a turned reading revolves the teeth into rings) is cut away
+    // first, past the free end.
+    let margin = (0.5 * (thread.major - thread.minor)).max(0.5);
+    let inside_at = |s: &Session, h: f64| {
         s.model.state().body(&solid).is_some_and(|b| matches!(b.body.classify_point(on_axis(h)), Ok(solidcraft_kernel::PointClass::Inside)))
     };
-    if !thread.internal && !(solid_at(s, lo + 0.25 * length) && solid_at(s, hi - 0.25 * length)) {
+    // Anywhere along the stretch, its inner end too: a shank read a few tenths into the teeth.
+    let inner_end = if start == hi { lo + 0.1 * margin } else { hi - 0.1 * margin };
+    if inside_at(s, inner_end) || (1..=5).any(|k| inside_at(s, lo + length * k as f64 / 6.0)) {
+        let (from, to) = if start == hi { (lo, hi + margin) } else { (lo - margin, hi) };
         run(
             s,
             "solid.cylinder",
-            json!({"radius": radius, "height": hi - lo, "base": at(on_axis(lo)), "axis": at(axis), "operation": "join", "targets": [solid], "name": "Thread It Blank"}),
+            json!({"radius": radius + margin, "height": to - from, "base": at(on_axis(from)), "axis": at(axis), "operation": "cut", "targets": [solid], "name": "Thread It Clear"}),
         )
-        .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not lay the blank the thread is cut in", &e.to_string()))?;
+        .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not clear the stretch the thread is cut on", &e.to_string()))?;
     }
-    let across = axis.any_perp().normalized().unwrap_or(Vec3::X) * radius;
-    let feature = run(
+    let taken: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
+    let blank = (1..).map(|k| format!("Thread It Blank {k}")).find(|n| !taken.contains(n)).unwrap_or_else(|| "Thread It Blank".into());
+    // Begun at the body's own end face nearest the teeth's inner end (a plane square to the axis
+    // facing the stretch: the shank's end, or the face the clearing left), exactly, so the two
+    // meet face to face: a CAD mesh's prism read ends a few tenths before the teeth, which left the
+    // blank a body of its own, and run on into the shank the blank's cylinder lay on the shank's,
+    // which the kernel refuses.
+    let toward = if start == hi { 1.0 } else { -1.0 };
+    let inner = if start == hi { lo } else { hi };
+    let end_face = {
+        let state = s.model.state();
+        state.body(&solid).and_then(|b| {
+            b.body
+                .record()
+                .faces
+                .iter()
+                .filter_map(|f| match &f.surface {
+                    solidcore_record::brep::Surface::Plane { origin: o, u_axis, v_axis } => {
+                        let [o, u, v] = [*o, *u_axis, *v_axis].map(|a| Vec3::new(a[0], a[1], a[2]));
+                        let n = u.cross(v).normalized()?;
+                        (n.dot(axis).abs() >= 0.9999).then(|| (o - origin).dot(axis))
+                    }
+                    _ => None,
+                })
+                .filter(|h| (h - inner) * toward <= margin && (inner - h) * toward <= 3.0 * margin)
+                .min_by(|a, b| (a - inner).abs().total_cmp(&(b - inner).abs()))
+        })
+    };
+    let base_at = end_face.unwrap_or(inner);
+    let (base, height) = if start == hi { (base_at, hi - base_at) } else { (lo, base_at - lo) };
+    run(
         s,
-        "solid.thread",
-        json!({"face": at(on_axis(0.5 * (lo + hi)) + across), "designation": designation, "modeled": true,
-            "length": format!("{:.3} mm", length.max(thread.pitch)), "from": at(on_axis(start) + across),
-            "hand": if thread.right { "right" } else { "left" }}),
+        "solid.cylinder",
+        json!({"radius": radius, "height": height, "base": at(on_axis(base)), "axis": at(axis), "body_name": blank, "name": "Thread It Blank"}),
     )
-    .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not cut the thread the scan shows", &e.to_string()))?;
+    .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not lay the blank the thread is cut in", &e.to_string()))?;
+    let feature = thread_on(s, on_axis(0.5 * (lo + hi)) + across, on_axis(start) + across)?;
+    // Its teeth where the scan's are: the blank turned about the axis by the difference of the two
+    // phases, each read at the pitch cut (the scan's own reads a little off it: 1.4933 for an
+    // M10 x 1.5, which over ten turns moves the phase by a third of a radian, the more the further
+    // its points lie from the middle) over one stretch, a pitch in from each end of the teeth.
+    // Measured again after the turn, and turned back twice as far when it went the wrong way round
+    // (the phase is read in its own frame, the turn in the design's).
+    let pitch = metric_size(&thread).map_or(thread.pitch, |(_, p)| p);
+    let phase_in = |positions: &[Vec3], triangles: &[[u32; 3]]| {
+        let samples: Vec<(Vec3, f64)> = solidcraft_scan::coil::triangle_samples(positions, triangles)
+            .into_iter()
+            .filter(|(q, _)| {
+                let h = (*q - thread.point).dot(thread.axis);
+                h >= thread.from + pitch && h <= thread.to - pitch
+            })
+            .collect();
+        solidcraft_scan::coil::helix_phase(&samples, thread.point, thread.axis, pitch, thread.right, 0.5 * thread.minor, 0.5 * thread.major)
+    };
+    let scan_phase = super::super::shown_mesh(s, &view.found.scan).and_then(|m| phase_in(&m.positions, &m.triangles));
+    let phase_of = |s: &Session| {
+        let state = s.model.state();
+        let mesh = state
+            .body(&blank)
+            .and_then(|b| b.body.mesh(&solidcraft_kernel::MeshTolerance { chord: 0.01 * pitch, angle: Some(5f64.to_radians()) }).ok());
+        mesh.and_then(|m| phase_in(&m.positions, &m.triangles))
+    };
+    let apart = |a: f64, b: f64| {
+        let d = (a - b).rem_euclid(std::f64::consts::TAU);
+        d.min(std::f64::consts::TAU - d)
+    };
+    let turn_by = |s: &mut Session, angle: f64| -> Result<()> {
+        run(s, "solid.move", json!({"bodies": [blank], "axis": at(thread.axis), "angle": angle.to_degrees(), "origin": at(thread.point)}))?;
+        Ok(())
+    };
+    if let (Some(cut), Some(want)) = (phase_of(s), scan_phase) {
+        let turn = cut - want;
+        if apart(cut, want) > PHASE_HELD {
+            turn_by(s, turn)?;
+            // Turned the wrong way round, the teeth are about twice as far off as before; the
+            // right way, as near as the meshes read them (a hundredth of a radian).
+            if phase_of(s).is_some_and(|now| apart(now, want) > 0.5 * apart(cut, want)) {
+                turn_by(s, -2.0 * turn)?;
+            }
+        }
+    }
+    run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread It Join"}))
+        .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not join the threaded stretch to the body", &e.to_string()))?;
     built(&view, None, feature, solid, "thread", Some(length), 0, 0)
 }

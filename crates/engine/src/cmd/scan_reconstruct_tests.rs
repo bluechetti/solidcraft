@@ -337,7 +337,9 @@ fn a_pocket_read_without_its_rim_is_cut_through_the_face_it_opens_on() {
 /// and Reconstruct read only the rod; the flanks are swept by one helical motion about the rod's
 /// axis, their teeth as deep as a thread's for that pitch, so it reads the thread: M10x1.5, right
 /// hand, its teeth along about 20 mm. Its proposals build the rod and Thread It cuts the thread
-/// on it, modelled: the part's volume within 1 %.
+/// on it, modelled and turned until its teeth lie where the scan's do: the part's volume within
+/// 1 %, and 95 % of the scan within its tolerance of the model (cut wherever the groove happened
+/// to start, half the scan lay a millimetre off with the volume right).
 #[test]
 fn a_threaded_rod_is_read_and_threaded_back() {
     let mut part = Session::default();
@@ -362,6 +364,33 @@ fn a_threaded_rod_is_read_and_threaded_back() {
     }
     let v = volume(&s, &format!("{scan} Reconstructed"));
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}");
+    // The teeth where the scan's are, not half a turn round: the scan within its tolerance of
+    // the model.
+    let verdict = run(&mut s, "scan.verdict", json!({"body": scan, "model": format!("{scan} Reconstructed")}));
+    let within = verdict["scan_within"].as_f64().unwrap();
+    assert!(within >= 0.95, "{within} of the scan within the tolerance of the model: {verdict}");
+}
+
+/// The same rod's own CAD mesh, its facets as the kernel draws them: Find All reads each turn of the
+/// flanks as a sphere, and the tolerance its long facets give (0.43 mm) is past a third of the
+/// pitch. Scan to CAD turns the rod and Thread It cuts the thread in phase on a blank of its own
+/// over the stretch the turned reading left as rings: the part's volume within 1 % and 95 % of the
+/// mesh within its tolerance.
+#[test]
+fn a_cad_mesh_of_a_threaded_rod_is_threaded_back() {
+    let mut part = Session::default();
+    run(&mut part, "solid.cylinder", json!({"radius": 5, "height": 30, "base": [0, 0, 0], "body_name": "Rod"}));
+    run(&mut part, "solid.thread", json!({"face": [5, 0, 15], "designation": "M10x1.5", "modeled": true, "length": 20, "from": [5, 0, 30]}));
+    let truth = volume(&part, "Rod");
+    let (mut s, scan) = scanned(&part, "Rod", 0, "threaded-rod-cad");
+    let done = run(&mut s, "scan.to_cad", json!({}));
+    let commands: Vec<&str> =
+        done["steps"].as_array().unwrap().iter().filter(|x| x["kept"] == true).map(|x| x["command"].as_str().unwrap()).collect();
+    assert!(commands.contains(&"scan.thread_it"), "{done}");
+    let v = volume(&s, &format!("{scan} Reconstructed"));
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}");
+    let within = done["verdict"]["scan_within"].as_f64().unwrap();
+    assert!(within >= 0.95, "{within} of the mesh within the tolerance of the model: {done}");
 }
 
 /// An L bracket with a hole (a plate 60 × 40 × 10, an upright 10 × 40 × 30, a hole Ø 8) scanned in
