@@ -234,11 +234,16 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
         return Ok((first, false, 1.0, wanted));
     }
     // Triangles fall about as 1 / scale (a held edge grows as √budget across a curved face): start
-    // at the scale that estimate gives, then correct by the same law, keeping the largest result
-    // that fits. Two or three reductions where doubling took up to a dozen (10M triangles: each
-    // reduction is minutes).
+    // at the scale that estimate gives, keeping the largest result that fits. How fast they fall
+    // depends on the scan (as 1 / scale² on a finely bumped blob, where correcting by 1 / scale
+    // swung between 590 and 5,800 patches for a cap of 2,000 and kept 590), so once two tries lie
+    // either side of the cap the next is where the line through them in log-log meets it. Two or
+    // three reductions where doubling took up to a dozen (10M triangles: each reduction is minutes).
+    let aim = (NEAR_CAP * 0.5 + 0.5) * cap as f64;
     let mut scale = (count(&first) as f64 / cap as f64) * 1.05;
     let mut best: Option<(f64, reduce::Reduced)> = None;
+    // The nearest tries under and over the cap: (scale, patches).
+    let (mut under, mut over): (Option<(f64, usize)>, Option<(f64, usize)>) = (None, Some((1.0, wanted)));
     for _ in 0..FIT_TRIES {
         let r = at(scale)?;
         let n = count(&r);
@@ -250,10 +255,23 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
             if n as f64 >= NEAR_CAP * cap as f64 {
                 break;
             }
+            if under.is_none_or(|(s, _)| scale < s) {
+                under = Some((scale, n));
+            }
+        } else if over.is_none_or(|(s, _)| scale > s) {
+            over = Some((scale, n));
         }
-        // Next scale by the same law, bounded so one wrong guess cannot run away.
-        let ratio = (n.max(1) as f64 / (NEAR_CAP * 0.5 + 0.5) / cap as f64).clamp(0.25, 4.0);
-        scale *= ratio;
+        scale = match (under, over) {
+            (Some((s1, n1)), Some((s2, n2))) if n1 > 0 && n2 > n1 && s1 > s2 => {
+                let (l1, l2) = (s1.ln(), s2.ln());
+                let (m1, m2) = ((n1 as f64).ln(), (n2 as f64).ln());
+                let at_aim = l1 + (aim.ln() - m1) * (l2 - l1) / (m2 - m1);
+                // Kept inside the bracket, so it closes in even where the line is a poor guess.
+                at_aim.exp().clamp(s2 + 0.05 * (s1 - s2), s1 - 0.05 * (s1 - s2))
+            }
+            // One side only: by the 1 / scale law, bounded so one wrong guess cannot run away.
+            _ => scale * (n.max(1) as f64 / aim).clamp(0.25, 4.0),
+        };
     }
     match best {
         Some((k, r)) => Ok((r, true, k, wanted)),
@@ -2556,6 +2574,29 @@ mod tests {
             assert!(wrap(&scan, &Settings { tolerance: tol, ..Settings::default() }).is_err());
         }
         assert!(wrap(&scan, &Settings { share: 1.5, ..Settings::default() }).is_err());
+    }
+
+    /// The blob below with bumps three times as fine (21 to 39 across), 0.05 mm of noise, wrapped
+    /// at 0.05 mm with the patches capped at 2,000. Its triangles fall as about 1 / scale² of the
+    /// budgets the cap scales them by; corrected by 1 / scale, the tries swung between 590 and
+    /// 5,800 patches and the wrap kept 590 (12.7 % of the scan within the tolerance). It lays at least
+    /// 85 % of the cap.
+    #[test]
+    fn a_capped_wrap_lays_nearly_as_many_patches_as_its_cap() {
+        let (mut p, t) = sphere(20.0, 180, 360);
+        for q in p.iter_mut() {
+            let r = q.len();
+            let th = (q.z / r).clamp(-1.0, 1.0).acos();
+            let ph = q.y.atan2(q.x);
+            let k = 1.0 + 0.06 * (21.0 * th).sin() * (27.0 * ph).cos() + 0.04 * (33.0 * ph).sin() * th.sin() + 0.03 * (39.0 * th).cos();
+            let i = (q.x * 1000.0).to_bits() ^ (q.y * 977.0).to_bits() ^ (q.z * 1013.0).to_bits();
+            let noise = ((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.05;
+            *q = *q * k + *q / r * noise;
+        }
+        let scan = Scan::new(&p, &t);
+        let w = wrap(&scan, &Settings { tolerance: 0.05, max_patches: 2000, ..Settings::default() }).expect("wrapped");
+        assert!(w.coarse.capped, "{:?}", w.coarse.rounds);
+        assert!((1700..=2000).contains(&w.faces.len()), "{} patches for a cap of 2,000", w.faces.len());
     }
 
     /// A closed blob (a sphere R 20 with bumps of 6, 4 and 3 % of its radius, seven to thirteen
