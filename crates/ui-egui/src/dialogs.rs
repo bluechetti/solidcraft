@@ -612,6 +612,7 @@ crate::dialog_descriptor::dialog_descriptors! {
             ScanEdgeCurve(crate::dialogs_scan_edge::EdgeCurve),
             ScanReconstruct(crate::dialogs_scan_reconstruct::Reconstruct),
             ScanSurvey(crate::dialogs_scan_survey::Survey),
+            ScanVerdict(crate::dialogs_scan_verdict::Verdict),
             ScanAlignChoose(crate::dialogs_scan_align_passes::AlignChoose),
             ScanRun(crate::dialogs_scan_run::ScanRun),
             /// End caps on frame members (`dialogs_end_cap`).
@@ -1528,6 +1529,7 @@ impl Dialog {
                     .or_else(|| crate::dialogs_scan_flatten::start(app, id))
                     .or_else(|| crate::dialogs_scan_template::start(app, id))
                     .or_else(|| crate::dialogs_scan_survey::start(app, id))
+                    .or_else(|| crate::dialogs_scan_verdict::start(app, id))
                     .or_else(|| crate::dialogs_scan_patches::start(app, id))
                     .or_else(|| crate::dialogs_scan_reconstruct::start(app, id))
                     .or_else(|| crate::dialogs_scan_run::start(app, id))
@@ -3771,6 +3773,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::ScanEdgeCurve(_) => "CURVE FROM SELECTION EDGE",
         Kind::ScanReconstruct(_) => "RECONSTRUCT",
         Kind::ScanSurvey(_) => "SURVEY SCAN",
+        Kind::ScanVerdict(_) => "ui.scan_verdict_title",
         Kind::ScanAlignChoose(_) => "ALIGN",
         Kind::ScanRun(k) => k.title(),
         Kind::EndCap(_) => "ui.end_cap_title",
@@ -5518,7 +5521,7 @@ fn scan_card(kind: &Kind) -> bool {
 /// says what it does.
 pub(crate) fn action_labels(kind: &Kind) -> (&'static str, &'static str) {
     match kind {
-        Kind::Measure { .. } | Kind::ScanSurvey(_) | Kind::ScanAlignChoose(_) => ("", "Close"),
+        Kind::Measure { .. } | Kind::ScanSurvey(_) | Kind::ScanVerdict(_) | Kind::ScanAlignChoose(_) => ("", "Close"),
         Kind::ConfirmDelete { .. } => ("Delete", "Cancel"),
         Kind::SaveMesh(k) => (crate::dialogs_save_mesh::button(k), "Cancel"),
         Kind::UrdfExport(_) => ("Export URDF…", "Cancel"),
@@ -5642,7 +5645,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     };
     let frame = crate::ui_kit::Panel::feature_frame(ctx, app.ui.layout, side);
     // OK is offered once the inputs make a feature.
-    let has_ok = !matches!(d.kind, Kind::Sketch | Kind::Measure { .. } | Kind::ScanSurvey(_) | Kind::ScanAlignChoose(_));
+    let has_ok = !matches!(d.kind, Kind::Sketch | Kind::Measure { .. } | Kind::ScanSurvey(_) | Kind::ScanVerdict(_) | Kind::ScanAlignChoose(_));
     let valid = match &d.kind {
         Kind::Sketch => false,
         // Nothing picked is an answer too: OK adds no pill.
@@ -6046,6 +6049,10 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if applied && !apply_again && matches!(d.kind, Kind::ScanFreeForm(_) | Kind::ScanWrapSurface(_)) {
         then_start = Some("scan.edit_surface");
     }
+    // Scan to CAD ends on its verdict: what is done and what is not, and where.
+    if applied && !apply_again && matches!(&d.kind, Kind::ScanRun(k) if k.id == "scan.to_cad") {
+        then_start = Some("scan.verdict");
+    }
     if applied && d.editing.is_none() {
         remember(app, &d);
         if let Some(distance) = remembered_extrude_distance(app, &d) {
@@ -6339,8 +6346,10 @@ fn make_new_body(d: &mut Dialog) {
 }
 
 fn enter_applies(d: &Dialog) -> bool {
-    !matches!(d.kind, Kind::Sketch | Kind::Measure { .. } | Kind::ConfirmDelete { .. } | Kind::ScanSurvey(_) | Kind::ScanAlignChoose(_))
-        && !matches!(&d.kind, Kind::Motion(k) if k.wide())
+    !matches!(
+        d.kind,
+        Kind::Sketch | Kind::Measure { .. } | Kind::ConfirmDelete { .. } | Kind::ScanSurvey(_) | Kind::ScanVerdict(_) | Kind::ScanAlignChoose(_)
+    ) && !matches!(&d.kind, Kind::Motion(k) if k.wide())
         && !matches!(&d.kind, Kind::Material { editor, .. } if editor.editing())
 }
 
@@ -8971,7 +8980,7 @@ fn dialog_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, S
         Kind::ScanSelect(k) => return crate::dialogs_scan_select::commands(k),
         Kind::ScanEdgeCurve(k) => return crate::dialogs_scan_edge::commands(k),
         Kind::ScanReconstruct(k) => return crate::dialogs_scan_reconstruct::commands(app, k),
-        Kind::ScanSurvey(_) | Kind::ScanAlignChoose(_) => return Ok(Vec::new()),
+        Kind::ScanSurvey(_) | Kind::ScanVerdict(_) | Kind::ScanAlignChoose(_) => return Ok(Vec::new()),
         Kind::ScanRun(k) => return crate::dialogs_scan_run::commands(app, k, &d.inputs),
         Kind::EndCap(k) => return crate::dialogs_end_cap::commands(app, k, &d.inputs, &d.extra),
         Kind::Weld(k) => return crate::dialogs_weld::params(k).map(|p| vec![("weld.create".into(), p)]),

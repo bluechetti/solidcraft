@@ -152,6 +152,11 @@ pub(crate) fn computed_whole(id: &str) -> bool {
             | "scan.reconstruct"
             // A first look reads every triangle: seconds on ten million.
             | "scan.survey"
+            // The automatic route (Survey's tidying, Find All, Reconstruct, its steps, the rest
+            // rounds): seconds to minutes. The verdict measures the scan against the model both
+            // ways. What each reads comes back with the copy.
+            | "scan.to_cad"
+            | "scan.verdict"
             | "scan.remesh"
             | "scan.remove_and_fill"
             | "scan.mesh_from_points"
@@ -568,8 +573,15 @@ impl SolveApp {
             let copy = self.session.scratch();
             let commands = vec![command.clone()];
             let (tx, rx) = std::sync::mpsc::channel();
+            // Watched, so its row shows the step a scan command is on, and Cancel (or the job
+            // dropped) stops it at its next check: Scan to CAD runs for minutes, and a cancelled
+            // one left running kept a core busy beside the next.
+            let progress = std::sync::Arc::new(solidcraft_engine::doc::progress::Progress::default());
+            let watching = progress.clone();
             let spawned = std::thread::Builder::new().name("scan".into()).spawn(move || {
-                let _ = tx.send(copy.compute_commands(&commands, None).map_err(|e| e.to_string()));
+                // A command cancelled while it runs returns no result (`EngineError::Cancelled`).
+                let computed = solidcraft_engine::doc::progress::watch(watching, || copy.compute_commands(&commands, None));
+                let _ = tx.send(computed.map_err(|e| e.to_string()));
             });
             if spawned.is_err() {
                 return Start::Now(None, None);
@@ -588,7 +600,7 @@ impl SolveApp {
                 started: crate::now_ms(),
                 command,
                 revision: self.session.revision,
-                progress: Default::default(),
+                progress,
                 serial,
                 kept: None,
                 whole: Some(rx),

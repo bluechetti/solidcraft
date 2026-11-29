@@ -45,6 +45,7 @@ pub const COMMANDS: &[&str] = &[
     "scan.refit",
     "scan.reconstruct_rest",
     "scan.roll_onto_scan",
+    "scan.to_cad",
 ];
 
 /// The tools whose OK moves scans: where they go is worked out and shown before OK. The others show
@@ -139,8 +140,10 @@ pub struct ScanRun {
     pub meet: usize,
     /// Refit to Scan: the hand edits are dropped and the surface fitted afresh.
     pub discard: bool,
-    /// Reconstruct the Rest: the most pieces it tries.
+    /// Reconstruct the Rest: the most pieces it tries; Scan to CAD: the rounds after its steps (0: none).
     pub rounds: usize,
+    /// Scan to CAD: the clean steps Survey names are run first.
+    pub clean: bool,
     /// Roll onto Scan: the Flat Patterns the design keeps (sketch id and name), and the one chosen.
     pub patterns: Vec<(u64, String)>,
     pub pattern: usize,
@@ -173,6 +176,7 @@ impl ScanRun {
             meet: 0,
             discard: false,
             rounds: 6,
+            clean: true,
             patterns: Vec::new(),
             pattern: 0,
             area: crate::scan_area::Area::clean(),
@@ -210,6 +214,7 @@ impl ScanRun {
             "scan.make_flat" => "MAKE FLAT",
             "scan.refit" => "REFIT TO SCAN",
             "scan.roll_onto_scan" => "ROLL ONTO SCAN",
+            "scan.to_cad" => "ui.scan_to_cad_title",
             _ => "RECONSTRUCT THE REST",
         }
     }
@@ -260,7 +265,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     let inputs = match id {
         // Remesh's second input: a click on the scan, for its area.
         "scan.remesh" | "scan.remove_and_fill" => vec![input("Body", false, the_scan()), SelInput::new("Point", crate::selection::FACES, false)],
-        "scan.repair" | "scan.reconstruct_rest" => vec![input("Body", false, the_scan())],
+        "scan.repair" | "scan.reconstruct_rest" | "scan.to_cad" => vec![input("Body", false, the_scan())],
         // The cloud is the design's only one; there is nothing to choose yet.
         "scan.mesh_from_points" => Vec::new(),
         "scan.combine" | "scan.align_all" => {
@@ -358,6 +363,11 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInp
         "scan.reconstruct_rest" => {
             form_row(ui, tr("ui.scan_run_rounds"), |ui| ui_kit::number_field(ui, &mut k.rounds, 1..=20, 0.2, ""));
         }
+        "scan.to_cad" => {
+            form_row(ui, tr("ui.scan_to_cad_clean"), |ui| check(ui, &mut k.clean));
+            form_row(ui, tr("ui.scan_run_rounds"), |ui| ui_kit::number_field(ui, &mut k.rounds, 0..=20, 0.2, ""));
+            ui_kit::text(ui, tr("ui.scan_to_cad_hint"), ui_kit::Text::Hint("scan_to_cad_hint"));
+        }
         "scan.roll_onto_scan" => {
             if k.patterns.is_empty() {
                 ui_kit::text(ui, tr("ui.scan_run_no_pattern"), ui_kit::Text::Report("scan_run_no_pattern", true));
@@ -408,6 +418,9 @@ fn preview_command(app: &SolveApp, k: &ScanRun, inputs: &[SelInput]) -> (Option<
             (laid(), large)
         }
         "scan.register" | "scan.align_all" | "scan.align_to_model" => (Some((id, p)), None),
+        // The whole route takes seconds to minutes: worked out again on every change of choice,
+        // and with no Cancel on a preview, it would keep a core busy. OK works it out, watched.
+        "scan.to_cad" => (None, None),
         _ if large.is_some() => (None, large),
         _ => (Some((id, p)), None),
     }
@@ -757,6 +770,7 @@ pub fn commands(app: &SolveApp, k: &ScanRun, inputs: &[SelInput]) -> Result<Vec<
             p
         }
         "scan.reconstruct_rest" => json!({"body": need(0, "ui.scan_run_pick_scan")?, "rounds": k.rounds}),
+        "scan.to_cad" => json!({"body": need(0, "ui.scan_run_pick_scan")?, "clean": k.clean, "rest": k.rounds}),
         "scan.mesh_from_points" => json!({"trim": if k.sparse == 0 { 0.0 } else { 0.3 }}),
         "scan.combine" | "scan.align_all" => {
             let names = items(inputs, 0).body_names();

@@ -99,6 +99,7 @@ mod tests {
             "scan.fill_holes",
             "scan.stand_on_base",
             "scan.align_scans",
+            "scan.to_cad",
             "scan.reconstruct",
             "scan.find_all",
             "scan.fit_plane",
@@ -110,6 +111,7 @@ mod tests {
             "scan.curve_on_scan",
             "scan.flat_template",
             "scan.deviation",
+            "scan.verdict",
             "scan.align_to_model",
         ] {
             assert!(crate::scenario::handle_at(&format!("button:{id}")).is_some(), "{id} is a button on the Scan tab");
@@ -211,6 +213,7 @@ mod tests {
             "scan.wrap_scan",
             "scan.to_cad",
             "scan.known_size",
+            "scan.thread_it",
         ];
         for c in specs.iter().filter(|c| c.id.starts_with("scan.")) {
             if built.contains(&c.id) {

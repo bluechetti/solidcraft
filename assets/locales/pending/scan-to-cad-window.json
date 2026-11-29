@@ -1,0 +1,80 @@
+{
+  "ar": {
+    "cmd.scan_verdict": "حكم المسح",
+    "ui.scan_to_cad_clean": "رتّب المسح أولًا",
+    "ui.scan_to_cad_hint": "يبني النموذج من ميزات، ثم يعرض حكمه. على مسح كبير يستغرق ذلك دقائق: تبقى النافذة متاحة، ويمكن إلغاء العملية.",
+    "ui.scan_to_cad_title": "من المسح إلى CAD",
+    "ui.scan_verdict_changed": "تغيّر التصميم منذ قراءة الحكم.",
+    "ui.scan_verdict_nothing_next": "لا شيء آخر لاقتراحه: النموذج يحقق الهدف.",
+    "ui.scan_verdict_reading": "جارٍ قراءة الحكم…",
+    "ui.scan_verdict_title": "حكم المسح"
+  },
+  "de": {
+    "ui.scan_to_cad_clean": "Scan zuerst aufräumen",
+    "ui.scan_to_cad_hint": "Baut das Modell aus Features und zeigt dann sein Urteil. Bei einem großen Scan dauert das Minuten: Das Fenster bleibt frei, und der Vorgang lässt sich abbrechen.",
+    "ui.scan_to_cad_title": "SCAN ZU CAD",
+    "ui.scan_verdict_changed": "Das Design hat sich geändert, seit das Urteil gelesen wurde.",
+    "ui.scan_verdict_nothing_next": "Nichts weiter vorzuschlagen: Das Modell erreicht das Ziel.",
+    "ui.scan_verdict_reading": "Urteil wird gelesen…",
+    "ui.scan_verdict_title": "SCAN-URTEIL"
+  },
+  "en": {
+    "ui.scan_to_cad_clean": "Tidy the scan first",
+    "ui.scan_to_cad_hint": "Builds the model as features, then shows its verdict. On a big scan this takes minutes: the window stays free, and the operation can be cancelled.",
+    "ui.scan_to_cad_title": "SCAN TO CAD",
+    "ui.scan_verdict_changed": "The design has changed since the verdict was read.",
+    "ui.scan_verdict_nothing_next": "Nothing more to suggest: the model meets the target.",
+    "ui.scan_verdict_reading": "Reading the verdict…",
+    "ui.scan_verdict_title": "SCAN VERDICT"
+  },
+  "he": {
+    "cmd.scan_verdict": "פסק דין הסריקה",
+    "ui.scan_to_cad_clean": "סדר את הסריקה קודם",
+    "ui.scan_to_cad_hint": "בונה את המודל מתכונות, ואז מציג את פסק הדין שלו. בסריקה גדולה זה לוקח דקות: החלון נשאר פנוי, ואפשר לבטל את הפעולה.",
+    "ui.scan_to_cad_title": "מסריקה ל-CAD",
+    "ui.scan_verdict_changed": "התכן השתנה מאז שפסק הדין נקרא.",
+    "ui.scan_verdict_nothing_next": "אין עוד מה להציע: המודל עומד ביעד.",
+    "ui.scan_verdict_reading": "קורא את פסק הדין…",
+    "ui.scan_verdict_title": "פסק דין הסריקה"
+  },
+  "ja": {
+    "cmd.scan_verdict": "スキャン判定",
+    "ui.scan_to_cad_clean": "先にスキャンを整える",
+    "ui.scan_to_cad_hint": "モデルをフィーチャーとして作り、その判定を表示します。大きなスキャンでは数分かかります。ウィンドウはそのまま使え、操作は取り消せます。",
+    "ui.scan_to_cad_title": "スキャンからCAD",
+    "ui.scan_verdict_changed": "判定を読んだ後にデザインが変わりました。",
+    "ui.scan_verdict_nothing_next": "これ以上の提案はありません。モデルは目標を満たしています。",
+    "ui.scan_verdict_reading": "判定を読んでいます…",
+    "ui.scan_verdict_title": "スキャン判定"
+  },
+  "ko": {
+    "cmd.scan_verdict": "스캔 판정",
+    "ui.scan_to_cad_clean": "먼저 스캔 정리",
+    "ui.scan_to_cad_hint": "모델을 피처로 만든 다음 그 판정을 보여 줍니다. 큰 스캔에서는 몇 분이 걸립니다. 창은 계속 쓸 수 있고 작업은 취소할 수 있습니다.",
+    "ui.scan_to_cad_title": "스캔을 CAD로",
+    "ui.scan_verdict_changed": "판정을 읽은 뒤 디자인이 바뀌었습니다.",
+    "ui.scan_verdict_nothing_next": "더 제안할 것이 없습니다. 모델이 목표를 충족합니다.",
+    "ui.scan_verdict_reading": "판정을 읽는 중…",
+    "ui.scan_verdict_title": "스캔 판정"
+  },
+  "vi": {
+    "cmd.scan_verdict": "Kết luận bản quét",
+    "ui.scan_to_cad_clean": "Dọn bản quét trước",
+    "ui.scan_to_cad_hint": "Dựng mô hình bằng các tính năng, rồi hiện kết luận của nó. Với bản quét lớn việc này mất vài phút: cửa sổ vẫn dùng được, và có thể hủy thao tác.",
+    "ui.scan_to_cad_title": "TỪ BẢN QUÉT SANG CAD",
+    "ui.scan_verdict_changed": "Thiết kế đã thay đổi từ khi đọc kết luận.",
+    "ui.scan_verdict_nothing_next": "Không còn gì để gợi ý: mô hình đạt mục tiêu.",
+    "ui.scan_verdict_reading": "Đang đọc kết luận…",
+    "ui.scan_verdict_title": "KẾT LUẬN BẢN QUÉT"
+  },
+  "zh": {
+    "cmd.scan_verdict": "扫描结论",
+    "ui.scan_to_cad_clean": "先整理扫描",
+    "ui.scan_to_cad_hint": "将模型建成特征，然后显示其结论。扫描很大时需要几分钟：窗口仍可使用，操作可以取消。",
+    "ui.scan_to_cad_title": "扫描转 CAD",
+    "ui.scan_verdict_changed": "读取结论后设计已更改。",
+    "ui.scan_verdict_nothing_next": "没有更多建议：模型已达到目标。",
+    "ui.scan_verdict_reading": "正在读取结论…",
+    "ui.scan_verdict_title": "扫描结论"
+  }
+}

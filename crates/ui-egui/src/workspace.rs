@@ -975,8 +975,10 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: "SCAN",
         panel: "RECONSTRUCT",
-        promoted: 3,
+        promoted: 4,
         ids: &[
+            // The automatic route in one step, ending on its verdict.
+            "scan.to_cad",
             "scan.reconstruct",
             "scan.find_all",
             "scan.fit_plane",
@@ -1038,9 +1040,11 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: "SCAN",
         panel: "CHECK",
-        promoted: 2,
+        promoted: 3,
         ids: &[
             "scan.deviation",
+            // Whether the model is done: both ways against the plan's target, with the worst places.
+            "scan.verdict",
             "scan.align_to_model",
             // The inspection plan: checks picked on the model, measured on the scan.
             "inspect.check_add",

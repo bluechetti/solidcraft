@@ -4357,6 +4357,7 @@ impl Session {
         let replies = prepared.steps.into_iter().map(|step| (step.id, step.reply)).collect();
         let shapes = prepared.computed.scan_shapes.take();
         let survey = prepared.computed.scan_survey.take();
+        let verdict = prepared.computed.scan_verdict.take();
         // What the commands did to the scan's view state on the copy (a deviation map measured or
         // taken away, a selection made or cleared, the base a scan was stood on) they did here
         // too; what they left alone stays as the window has it now.
@@ -4400,6 +4401,11 @@ impl Session {
         // The survey a copy read (Survey Scan computed beside the window), of the scan as it is.
         if let Some(survey) = survey.filter(|k| k.current(self)) {
             self.scan_survey = Some(survey);
+        }
+        // The verdict a copy read (Scan Verdict, or Scan to CAD reading it last, beside the
+        // window), of the design as it is: for the Scan Verdict dialog and the agent chat's card.
+        if let Some(verdict) = verdict.filter(|k| k.current(self)) {
+            self.scan_verdict = Some(verdict);
         }
         if let Some(deviation) = deviation {
             self.scan_deviation = deviation;

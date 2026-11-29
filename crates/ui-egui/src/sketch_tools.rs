@@ -379,6 +379,10 @@ pub fn start_hook(app: &mut SolveApp, id: &str) -> bool {
     if id == "scan.survey" && !crate::dialogs_scan_survey::read_first(app) {
         return false;
     }
+    // Scan Verdict reads the verdict (unless one was read on the design as it is) before its card shows.
+    if id == "scan.verdict" && !crate::dialogs_scan_verdict::read_first(app) {
+        return false;
+    }
     if id == "inspect.section" && app.preferences.viewport_section_status && !app.session.section.is_empty() {
         let _ = app.run(id, json!({"clear":true}));
         return false;

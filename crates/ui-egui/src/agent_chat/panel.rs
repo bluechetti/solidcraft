@@ -2980,53 +2980,15 @@ fn part_strip(chat: &mut AgentChat, strip: &ScanStrip, ui: &mut egui::Ui) {
     }
 }
 
-/// The scan verdict card: done or not, the two shares against the target, what is open, and
-/// each worst place with Show (turn the view to it) and Fix this (ask the agent to fix it).
+/// The scan verdict card ([`crate::scan_verdict_card`]), with Fix this (ask the agent to fix the
+/// place) while it was read on the design as it is.
 #[cfg(not(target_arch = "wasm32"))]
 fn verdict_card(ui: &mut egui::Ui, n: usize, reply: &serde_json::Value, current: bool) -> Option<PanelAction> {
-    let t = Tokens::get();
-    let met = reply.get("verdict").and_then(serde_json::Value::as_str) == Some("met");
-    let share = |k: &str| reply.get(k).and_then(serde_json::Value::as_f64).map_or_else(|| "?".to_owned(), |v| format!("{:.0} %", v * 100.0));
-    let tolerance = reply.get("tolerance").and_then(serde_json::Value::as_f64).map_or_else(|| "?".to_owned(), |v| format!("{v} mm"));
-    let mut action = None;
-    let tone = if met { ui_kit::AssistantTone::Success } else { ui_kit::AssistantTone::Warning };
-    ui_kit::assistant_banner(ui, tone, |ui| {
-        let title = if met { tr("ui.agent_chat_verdict_met") } else { tr("ui.agent_chat_verdict_not_done") };
-        ui.label(RichText::new(title).strong().color(t.text));
-        let shares = trf(
-            "ui.agent_chat_verdict_shares",
-            &[("scan", &share("scan_within")), ("model", &share("model_within")), ("tolerance", &tolerance), ("target", &share("target"))],
-        );
-        ui.add(egui::Label::new(RichText::new(shares).color(t.text_dim).size(t.font_caption)).wrap());
-        if !current {
-            ui.label(RichText::new(tr("ui.agent_chat_verdict_stale")).color(t.text_dim).size(t.font_caption));
-        }
-        for issue in reply.get("issues").and_then(serde_json::Value::as_array).into_iter().flatten().take(3) {
-            if let Some(detail) = issue.get("detail").and_then(serde_json::Value::as_str) {
-                ui.add(egui::Label::new(RichText::new(format!("• {detail}")).color(t.text_dim).size(t.font_caption)).wrap());
-            }
-        }
-        for (i, place) in reply.get("places").and_then(serde_json::Value::as_array).into_iter().flatten().take(3).enumerate() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(super::verdict_place(place)).color(t.text).size(t.font_caption));
-                let show = ui_kit::button(ui, tr("ui.agent_chat_verdict_show"), ui_kit::Button::Normal)
-                    .backing_on_hover_text(tr("ui.agent_chat_verdict_show_tip"));
-                solidcraft_ui_registry::publish_handle(&format!("agent_chat:verdict:{n}:show:{i}"), show.rect.center());
-                if show.clicked() {
-                    action = Some(PanelAction::LookAtPlace(place.clone()));
-                }
-                if current {
-                    let fix = ui_kit::button(ui, tr("ui.agent_chat_verdict_fix"), ui_kit::Button::Normal)
-                        .backing_on_hover_text(tr("ui.agent_chat_verdict_fix_tip"));
-                    solidcraft_ui_registry::publish_handle(&format!("agent_chat:verdict:{n}:fix:{i}"), fix.rect.center());
-                    if fix.clicked() {
-                        action = Some(PanelAction::FixPlace(place.clone()));
-                    }
-                }
-            });
-        }
-    });
-    action
+    use crate::scan_verdict_card::PlaceAction;
+    crate::scan_verdict_card::card(ui, &format!("agent_chat:verdict:{n}"), reply, current, true).map(|action| match action {
+        PlaceAction::Show(place) => PanelAction::LookAtPlace(place),
+        PlaceAction::Fix(place) => PanelAction::FixPlace(place),
+    })
 }
 
 /// A new chat's short introduction and the hint to type in the message box, at the bottom of the
