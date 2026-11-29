@@ -13,8 +13,9 @@
 //!   not scanned   outside only the part's own bars, and only where the scan holds nothing near:
 //!                 what the model lacks the scanner never saw (no command could build it)
 //!
-//! The numbers of every run are compared with `tests/scan-bench.lock.json` (`--bless` writes it):
-//! the benchmark is seeded, and a number that moves is a change in what SolidCraft builds. It
+//! The numbers of every run are compared with `tests/scan-bench.lock.json`, or on macOS arm64 with
+//! `tests/scan-bench.lock.macos-aarch64.json` (`--bless` writes it; see [`LOCK`]): the benchmark
+//! is seeded, and a number that moves is a change in what SolidCraft builds. It
 //! writes `target/parity/report.json` and `docs/parity/report.md`, and fails on a silently wrong
 //! run, a crashed one, or a number that differs from the lock.
 //!
@@ -30,7 +31,13 @@ use serde_json::{Value, json};
 
 const CASES: &str = "tests/scan-cases";
 const CONFIG: &str = "tests/scan-bench.toml";
-const LOCK: &str = "tests/scan-bench.lock.json";
+/// The numbers each run gave when last blessed, one lock for each platform: the platforms' maths
+/// libraries round `ln` and `cos` (the scan's seeded noise) and the fits after them a last bit
+/// apart, and a scan read that close to a threshold builds differently. At the commit the Linux
+/// lock was blessed at (26989d1948, x86_64), macOS on arm64 gave 26 of its 42 runs other numbers
+/// and 5 another status; nothing in SolidCraft had changed.
+const LOCK: &str =
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) { "tests/scan-bench.lock.macos-aarch64.json" } else { "tests/scan-bench.lock.json" };
 const MATRIX: &str = "tests/parity/matrix.toml";
 const REPORT: &str = "docs/parity/report.md";
 

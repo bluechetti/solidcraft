@@ -1,0 +1,724 @@
+{
+  "bracket/s0.02": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.extrude_it",
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.003833,
+      "model to scan: max": 0.156614,
+      "model to scan: within": 0.999506,
+      "part to model: max": 0.000923,
+      "scan to model: max": 0.084751,
+      "scan to model: rms": 0.019877,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "bracket/s0.02-missing-10": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it",
+      "scan.extrude_it",
+      "scan.cut_it"
+    ],
+    "status": "fail",
+    "values": {
+      "model to part: max": 1.949102,
+      "part to model: max": 0.002054,
+      "scan to model: max": 1.998078,
+      "scan to model: rms": 0.230499,
+      "scan to model: within": 0.3653,
+      "volume": 0.671455
+    }
+  },
+  "bracket/s0.02-missing-30": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it",
+      "scan.extrude_it"
+    ],
+    "status": "fail",
+    "values": {
+      "model to part: max": 1.998499,
+      "part to model: max": 1.99945,
+      "scan to model: max": 1.964156,
+      "scan to model: rms": 0.066859,
+      "scan to model: within": 0.993786,
+      "volume": 0.014364
+    }
+  },
+  "bracket/s0.02-specks": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.extrude_it",
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.003833,
+      "model to scan: max": 0.156614,
+      "model to scan: within": 0.999506,
+      "part to model: max": 0.000923,
+      "scan to model: max": 0.084751,
+      "scan to model: rms": 0.019877,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "bracket/s0.02-turned-25": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.extrude_it",
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to scan: max": 0.148107,
+      "model to scan: within": 0.999303,
+      "scan to model: max": 0.09708,
+      "scan to model: rms": 0.024448,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "bracket/s0.1": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.extrude_it",
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.035497,
+      "model to scan: max": 0.315422,
+      "model to scan: within": 0.999997,
+      "part to model: max": 0.034268,
+      "scan to model: max": 0.422178,
+      "scan to model: rms": 0.099434,
+      "scan to model: within": 0.996468,
+      "volume": 0.0
+    }
+  },
+  "bracket/s0.3": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it",
+      "scan.cut_it"
+    ],
+    "status": "fail",
+    "values": {
+      "model to part: max": 1.996645,
+      "model to scan: max": 3.374497,
+      "model to scan: within": 0.994742,
+      "part to model: max": 1.997681,
+      "scan to model: max": 4.998231,
+      "scan to model: rms": 0.575438,
+      "scan to model: within": 0.970525,
+      "volume": 0.014364
+    }
+  },
+  "chamfered-prism/s0.02": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.chamfer_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.000139,
+      "model to scan: max": 0.139767,
+      "model to scan: within": 0.999877,
+      "part to model: max": 0.000145,
+      "scan to model: max": 0.086558,
+      "scan to model: rms": 0.019987,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "chamfered-prism/s0.02-missing-10": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it",
+      "scan.chamfer_it"
+    ],
+    "status": "missed pass",
+    "values": {
+      "model to part: max": 0.000677,
+      "part to model: max": 0.000681,
+      "scan to model: max": 0.08968,
+      "scan to model: rms": 0.019933,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "chamfered-prism/s0.02-missing-30": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it",
+      "scan.chamfer_it"
+    ],
+    "status": "missed pass",
+    "values": {
+      "model to part: max": 0.000677,
+      "part to model: max": 0.00071,
+      "scan to model: max": 0.083859,
+      "scan to model: rms": 0.019896,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "chamfered-prism/s0.02-specks": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.chamfer_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.000139,
+      "model to scan: max": 0.139767,
+      "model to scan: within": 0.999877,
+      "part to model: max": 0.000145,
+      "scan to model: max": 0.086558,
+      "scan to model: rms": 0.019987,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "chamfered-prism/s0.02-turned-25": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.chamfer_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to scan: max": 0.130553,
+      "model to scan: within": 0.999926,
+      "scan to model: max": 0.109794,
+      "scan to model: rms": 0.023651,
+      "scan to model: within": 0.999947,
+      "volume": 0.0
+    }
+  },
+  "chamfered-prism/s0.1": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.chamfer_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.003413,
+      "model to scan: max": 0.269045,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.003452,
+      "scan to model: max": 0.435924,
+      "scan to model: rms": 0.09994,
+      "scan to model: within": 0.996247,
+      "volume": 0.0
+    }
+  },
+  "chamfered-prism/s0.3": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it",
+      "scan.fillet_it",
+      "scan.chamfer_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.300773,
+      "model to scan: max": 0.571401,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.31359,
+      "scan to model: max": 1.292375,
+      "scan to model: rms": 0.300192,
+      "scan to model: within": 0.992364,
+      "volume": 0.0003
+    }
+  },
+  "drilled-shaft/s0.02": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.020688,
+      "model to scan: max": 0.349082,
+      "model to scan: within": 0.99685,
+      "part to model: max": 0.020352,
+      "scan to model: max": 0.084736,
+      "scan to model: rms": 0.020026,
+      "scan to model: within": 1.0
+    }
+  },
+  "drilled-shaft/s0.02-missing-10": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "missed pass",
+    "values": {
+      "model to part: max": 0.03371,
+      "part to model: max": 0.033749,
+      "scan to model: max": 0.094373,
+      "scan to model: rms": 0.020418,
+      "scan to model: within": 1.0
+    }
+  },
+  "drilled-shaft/s0.02-missing-30": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "fail",
+    "values": {
+      "model to part: max": 1.99969,
+      "part to model: max": 1.998829,
+      "scan to model: max": 1.99714,
+      "scan to model: rms": 0.231691,
+      "scan to model: within": 0.92768
+    }
+  },
+  "drilled-shaft/s0.02-specks": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.020572,
+      "model to scan: max": 0.35355,
+      "model to scan: within": 0.996826,
+      "part to model: max": 0.019974,
+      "scan to model: max": 0.084739,
+      "scan to model: rms": 0.020014,
+      "scan to model: within": 1.0
+    }
+  },
+  "drilled-shaft/s0.02-turned-25": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to scan: max": 0.32427,
+      "model to scan: within": 0.996817,
+      "scan to model: max": 0.092912,
+      "scan to model: rms": 0.020153,
+      "scan to model: within": 1.0
+    }
+  },
+  "drilled-shaft/s0.1": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.073625,
+      "model to scan: max": 0.304427,
+      "model to scan: within": 0.999996,
+      "part to model: max": 0.073856,
+      "scan to model: max": 0.423934,
+      "scan to model: rms": 0.099737,
+      "scan to model: within": 0.995102
+    }
+  },
+  "drilled-shaft/s0.3": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.36032,
+      "model to scan: max": 0.610009,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.336578,
+      "scan to model: max": 1.269287,
+      "scan to model: rms": 0.300448,
+      "scan to model: within": 0.993261
+    }
+  },
+  "flange/s0.02": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.008337,
+      "model to scan: max": 0.234402,
+      "model to scan: within": 0.998189,
+      "part to model: max": 0.005879,
+      "scan to model: max": 0.082867,
+      "scan to model: rms": 0.019921,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "flange/s0.02-missing-10": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "missed pass",
+    "values": {
+      "model to part: max": 0.006402,
+      "part to model: max": 0.003838,
+      "scan to model: max": 0.085121,
+      "scan to model: rms": 0.019921,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "flange/s0.02-missing-30": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "fail",
+    "values": {
+      "model to part: max": 1.999611,
+      "part to model: max": 1.95429,
+      "scan to model: max": 1.994395,
+      "scan to model: rms": 0.112665,
+      "scan to model: within": 0.919926,
+      "volume": 0.167474
+    }
+  },
+  "flange/s0.02-specks": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.008337,
+      "model to scan: max": 0.234402,
+      "model to scan: within": 0.998189,
+      "part to model: max": 0.005879,
+      "scan to model: max": 0.082867,
+      "scan to model: rms": 0.019921,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "flange/s0.02-turned-25": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to scan: max": 0.218358,
+      "model to scan: within": 0.99817,
+      "scan to model: max": 0.08602,
+      "scan to model: rms": 0.019987,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "flange/s0.1": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.pattern_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.02143,
+      "model to scan: max": 0.32619,
+      "model to scan: within": 0.999988,
+      "part to model: max": 0.01909,
+      "scan to model: max": 0.415883,
+      "scan to model: rms": 0.099443,
+      "scan to model: within": 0.994918,
+      "volume": 0.0
+    }
+  },
+  "flange/s0.3": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.revolve_it",
+      "scan.cut_it",
+      "scan.cut_it",
+      "scan.cut_it",
+      "scan.cut_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.060458,
+      "model to scan: max": 0.527931,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.065054,
+      "scan to model: max": 1.27504,
+      "scan to model: rms": 0.297939,
+      "scan to model: within": 0.994067,
+      "volume": 0.0
+    }
+  },
+  "plate-holes/s0.02": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.003919,
+      "model to scan: max": 0.213944,
+      "model to scan: within": 0.999626,
+      "part to model: max": 0.001637,
+      "scan to model: max": 0.084369,
+      "scan to model: rms": 0.019809,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "plate-holes/s0.02-missing-10": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "missed pass",
+    "values": {
+      "model to part: max": 0.005731,
+      "part to model: max": 0.003525,
+      "scan to model: max": 0.090248,
+      "scan to model: rms": 0.019785,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "plate-holes/s0.02-missing-30": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "not scanned",
+    "values": {
+      "model to part: max": 1.994678,
+      "part to model: max": 1.999989,
+      "scan to model: max": 0.08975,
+      "scan to model: rms": 0.019775,
+      "scan to model: within": 1.0,
+      "volume": 0.02186
+    }
+  },
+  "plate-holes/s0.02-specks": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.003919,
+      "model to scan: max": 0.213944,
+      "model to scan: within": 0.999626,
+      "part to model: max": 0.001637,
+      "scan to model: max": 0.084369,
+      "scan to model: rms": 0.019809,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "plate-holes/s0.02-turned-25": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to scan: max": 0.200099,
+      "model to scan: within": 0.999664,
+      "scan to model: max": 0.087635,
+      "scan to model: rms": 0.020841,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "plate-holes/s0.1": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.006266,
+      "model to scan: max": 0.272419,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.004269,
+      "scan to model: max": 0.42191,
+      "scan to model: rms": 0.099046,
+      "scan to model: within": 0.996535,
+      "volume": 0.0
+    }
+  },
+  "plate-holes/s0.3": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.077283,
+      "model to scan: max": 0.617098,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.077516,
+      "scan to model: max": 1.264677,
+      "scan to model: rms": 0.296592,
+      "scan to model: within": 0.993952,
+      "volume": 0.0
+    }
+  },
+  "rounded-block/s0.02": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.004754,
+      "model to scan: max": 0.188065,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.003467,
+      "scan to model: max": 0.084798,
+      "scan to model: rms": 0.019736,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "rounded-block/s0.02-missing-10": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "missed pass",
+    "values": {
+      "model to part: max": 0.003627,
+      "part to model: max": 0.002265,
+      "scan to model: max": 0.080194,
+      "scan to model: rms": 0.019736,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "rounded-block/s0.02-missing-30": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "missed pass",
+    "values": {
+      "model to part: max": 0.00271,
+      "part to model: max": 0.000958,
+      "scan to model: max": 0.080103,
+      "scan to model: rms": 0.019664,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "rounded-block/s0.02-specks": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.004607,
+      "model to scan: max": 0.188076,
+      "model to scan: within": 0.998927,
+      "part to model: max": 0.003315,
+      "scan to model: max": 0.084878,
+      "scan to model: rms": 0.019733,
+      "scan to model: within": 1.0,
+      "volume": 0.0
+    }
+  },
+  "rounded-block/s0.02-turned-25": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to scan: max": 0.191375,
+      "model to scan: within": 0.998834,
+      "scan to model: max": 0.09212,
+      "scan to model: rms": 0.019782,
+      "scan to model: within": 1.0,
+      "volume": 0.000197
+    }
+  },
+  "rounded-block/s0.1": {
+    "in_app_passes": true,
+    "ran": [
+      "scan.extrude_it"
+    ],
+    "status": "pass",
+    "values": {
+      "model to part: max": 0.049958,
+      "model to scan: max": 0.273262,
+      "model to scan: within": 1.0,
+      "part to model: max": 0.047821,
+      "scan to model: max": 0.4498,
+      "scan to model: rms": 0.099074,
+      "scan to model: within": 0.995792,
+      "volume": 0.000721
+    }
+  },
+  "rounded-block/s0.3": {
+    "in_app_passes": false,
+    "ran": [
+      "scan.extrude_it",
+      "scan.extrude_it"
+    ],
+    "status": "fail",
+    "values": {
+      "model to part: max": 1.999648,
+      "model to scan: max": 3.237647,
+      "model to scan: within": 0.675828,
+      "part to model: max": 1.999649,
+      "scan to model: max": 4.214377,
+      "scan to model: rms": 1.945648,
+      "scan to model: within": 0.590166,
+      "volume": 0.312547
+    }
+  }
+}
