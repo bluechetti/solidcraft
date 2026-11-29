@@ -4341,6 +4341,40 @@ fn a_thin_slabs_wrap_has_no_place_deeper_than_it_lies_off_the_scan() {
     }
 }
 
+/// A sphere R 20 scanned in 145,200 triangles, wrapped at 0.0005 mm with up to 60,000 patches: past
+/// 36,000 patches, whose record (about 110 items a patch) is past the 4 million items a record read
+/// from outside may hold. The wrap is kept as STEP text and read back, and was refused when the
+/// feature was added (`portable B-rep: item budget`); its STEP file's entities now bound it. It is
+/// one solid, and saved and opened again it is the same body, face for face. Heavy: a minute in
+/// release (`.config/nextest.toml`).
+#[test]
+fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
+    let (mut s, scan) = session_with_triangles("wrap-36k", &sphere_triangles(20.0, 110));
+    let r = run(&mut s, "scan.wrap_scan", json!({"body": scan, "tolerance": 0.0005, "max_patches": 60_000}));
+    assert_eq!(r["solid"].as_bool(), Some(true), "{r}");
+    let patches = r["patches"].as_u64().unwrap();
+    assert!(patches > 36_000, "{patches} patches: past the record budget a fixed cap gave");
+    let surface = r["surface"].as_str().unwrap().to_string();
+    let faces_and_volume = |s: &Session| {
+        let state = s.model.state();
+        let body = state.body(&surface).unwrap_or_else(|| panic!("no {surface}"));
+        (body.body.record().faces.len(), body.body.volume_at(1e-3).unwrap())
+    };
+    let (faces, volume) = faces_and_volume(&s);
+    let ball = 4.0 / 3.0 * std::f64::consts::PI * 20f64.powi(3);
+    assert!((volume - ball).abs() < 1e-3 * ball, "{volume} against the ball's {ball}");
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-wrap-36k-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("wrapped.solidcraft");
+    run(&mut s, "file.save", json!({"path": path.to_string_lossy()}));
+    let mut opened = Session::default();
+    run(&mut opened, "doc.open", json!({"path": path.to_string_lossy()}));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (faces_after, volume_after) = faces_and_volume(&opened);
+    assert_eq!(faces_after, faces, "the same faces opened");
+    assert!((volume_after - volume).abs() < 1e-9 * volume, "{volume_after} opened, {volume} saved");
+}
+
 /// A plate 20 × 20 × 1 mm with a 1 × 1 mm hole through it (a tunnel through a thin wall), its scan
 /// the surface of 0.25 mm cells. Wrap Scan with tunnels up to 5 mm closed closes the one tunnel
 /// before wrapping (its lining within 0.5 mm of the caps, so a 0.6 mm tolerance); without, none.
