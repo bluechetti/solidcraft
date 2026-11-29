@@ -364,6 +364,25 @@ fn a_threaded_rod_is_read_and_threaded_back() {
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}");
 }
 
+/// An L bracket with a hole (a plate 60 × 40 × 10, an upright 10 × 40 × 30, a hole Ø 8) scanned in
+/// triangles 0.1 mm long with 0.1 mm of noise: as large as the triangles, whose normals are then
+/// mostly noise. Find All found nothing on it, nor on its smoothed copy (all of it at 0.2 mm
+/// triangles); read on a copy reduced to triangles three times the noise, each of the scan's
+/// triangles taking the shape of the copy's nearest it and every shape fitted again on the scan,
+/// it finds the part's nine faces and nine tenths of it in them.
+#[test]
+fn find_all_reads_a_scan_whose_noise_is_as_large_as_its_triangles() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 10, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [0, 0, 10], "length": 10, "width": 40, "height": 30, "operation": "join", "targets": ["Part"]}));
+    run(&mut part, "solid.cylinder", json!({"base": [40, 20, -1], "radius": 4, "height": 12, "operation": "cut", "targets": ["Part"]}));
+    let (mut s, _) = scanned_finely(&part, "Part", 0.1, 0.1, "noise-as-large-as-triangles");
+    let found = run(&mut s, "scan.find_all", json!({}));
+    let in_shapes = found["in_shapes"].as_f64().unwrap();
+    assert!(in_shapes >= 0.9, "{in_shapes} of the scan in shapes");
+    assert_eq!(found["shapes"].as_array().map(Vec::len), Some(9), "{found}");
+}
+
 /// The scan benchmark's flange (tests/scan-cases/flange): a disc Ø 60 × 8, a hub Ø 20 × 30 and
 /// four bolt holes Ø 6 on a 44 circle, scanned with noise 0.1 and built as the benchmark builds
 /// it (Survey's tidying, Reconstruct's steps, Reconstruct Rest). A bolt hole is 8 deep: read

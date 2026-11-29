@@ -707,8 +707,67 @@ pub fn find_all(scan: &Scan, options: &Options, cancelled: &dyn Fn() -> bool) ->
                 _ => plain,
             }
         }
-        Coarse::Not => read(scan, options, cancelled),
+        Coarse::Not => {
+            let plain = read(scan, options, cancelled);
+            if plain.cancelled || plain.in_shapes >= READ_WELL {
+                return plain;
+            }
+            match coarser(scan, options, &plain, cancelled) {
+                Some(found) if found.cancelled || found.in_shapes > plain.in_shapes => found,
+                _ => plain,
+            }
+        }
     }
+}
+
+/// A scan whose noise is this share of its typical edge or more has triangles too fine to read it
+/// by: their normals are mostly noise.
+const COARSEN_ABOVE: f64 = 0.6;
+/// The coarser copy's triangles are about this many times the noise long.
+const COARSE_EDGE_NOISES: f64 = 3.0;
+
+/// Find All on a copy of `scan` reduced to triangles a few times its noise long
+/// ([`COARSE_EDGE_NOISES`]), when the noise is as large against its own triangles as
+/// [`COARSEN_ABOVE`] (a bracket at 0.1 mm of noise in 0.1 mm triangles: nothing found, against all
+/// of it at 0.2 mm, and its smoothed copy no better): the reduction averages many points into each
+/// of the copy's, and its normals follow the surface. Each triangle of the scan takes the shape of
+/// the copy's triangle nearest it, every shape is fitted again on the scan's own triangles, and they
+/// are judged at the scan's noise (`plain`'s reading). `None` when the scan is not that noisy, or
+/// the copy would not be much coarser.
+fn coarser(scan: &Scan, options: &Options, plain: &Outcome, cancelled: &dyn Fn() -> bool) -> Option<Outcome> {
+    let edge = crate::remesh::typical_edge(scan);
+    if !(edge > 0.0 && plain.noise >= COARSEN_ABOVE * edge) {
+        return None;
+    }
+    let area: f64 = (0..scan.triangle_count()).filter_map(|t| scan.corners(t)).map(|[a, b, c]| (b - a).cross(c - a).len() / 2.0).sum();
+    let long = COARSE_EDGE_NOISES * plain.noise;
+    // An equilateral triangle `long` on a side covers √3 / 4 of its square.
+    let target = (area / (0.433 * long * long)).ceil() as usize;
+    if !(target >= 4 && 2 * target <= scan.triangle_count()) {
+        return None;
+    }
+    let reduced = crate::reduce::reduce(scan, crate::reduce::Settings { target, max_error: 0.0, keep_rim: true })?;
+    let copy = Scan::new(&reduced.positions, &reduced.triangles);
+    let found = read(&copy, options, cancelled);
+    // Each of the copy's triangles' segment, and each of the scan's the one nearest its middle.
+    let mut label = vec![u32::MAX; copy.triangle_count()];
+    for (index, segment) in found.segments.iter().enumerate().filter(|(_, s)| s.shape.is_some()) {
+        for &t in &segment.triangles {
+            if let Some(slot) = label.get_mut(t) {
+                *slot = index as u32;
+            }
+        }
+    }
+    let tree = solidcraft_geom::compare::TriangleTree::of(copy.positions, copy.triangles);
+    let mut regions: Vec<Vec<usize>> = vec![Vec::new(); found.segments.len()];
+    for t in 0..scan.triangle_count() {
+        let Some([a, b, c]) = scan.corners(t) else { continue };
+        let Some((_, near)) = tree.nearest((a + b + c) / 3.0) else { continue };
+        if let Some(region) = label.get(near as usize).and_then(|&k| regions.get_mut(k as usize)) {
+            region.push(t);
+        }
+    }
+    Some(refitted_on(scan, &found.segments, regions, plain.noise, plain.tolerance, found.cancelled, options))
 }
 
 /// A triangle whose longest edge is more than this share of the scan's size is coarse: fewer of
@@ -782,12 +841,26 @@ fn carried_back(scan: &Scan, finer: &crate::subdivide::Finer, found: Outcome, op
             regions[index].push(t);
         }
     }
-    let mut reading = Reading::new(*scan);
     // Each shape fitted again to its own triangles of the scan: a CAD model's corners lie on the
     // surface and the flat of its triangles inside it, so the points the cut added would draw a
     // shape in (a cylinder of 48 sides by two thirds of its sag).
-    let shapes: Vec<(Shape, Vec<usize>)> = found
-        .segments
+    refitted_on(scan, &found.segments, regions, found.noise, found.tolerance, found.cancelled, options)
+}
+
+/// The shapes of `segments` (found on a copy of `scan`), each on its `regions` of the scan's own
+/// triangles and fitted again to them (kept as found where that fits them no closer); what no
+/// shape takes is freeform, measured on the scan, at `noise` and `tolerance`.
+fn refitted_on(
+    scan: &Scan,
+    segments: &[Segment],
+    regions: Vec<Vec<usize>>,
+    noise: f64,
+    tolerance: f64,
+    cancelled: bool,
+    options: &Options,
+) -> Outcome {
+    let mut reading = Reading::new(*scan);
+    let shapes: Vec<(Shape, Vec<usize>)> = segments
         .iter()
         .zip(regions)
         .filter_map(|(segment, region)| Some((segment.shape?, region)).filter(|(_, r)| !r.is_empty()))
@@ -804,7 +877,7 @@ fn carried_back(scan: &Scan, finer: &crate::subdivide::Finer, found: Outcome, op
     }
     let total: f64 = reading.areas.iter().sum();
     // Slivers are told by area alone: the scan's own triangles are few.
-    finished(&mut reading, shapes, found.noise, found.tolerance, 0, options.minimum_area_share * total, found.cancelled)
+    finished(&mut reading, shapes, noise, tolerance, 0, options.minimum_area_share * total, cancelled)
 }
 
 /// Find All on `scan` as it is.
