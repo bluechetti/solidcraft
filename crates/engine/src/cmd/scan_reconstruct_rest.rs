@@ -44,21 +44,33 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
             break;
         }
         let area = pieces.get(skip).and_then(|k| k.get("area")).and_then(Value::as_f64).unwrap_or(0.0);
-        // Scan inside the body (a pocket the body fills) is read as the plug that would fill it,
-        // and cut; scan outside it, as what is missing, and joined.
-        let plug = pieces.get(skip).and_then(|k| k.get("side")).and_then(Value::as_str) == Some("extra");
-        let read = |s: &mut Session| match run(s, "scan.reconstruct_selection", json!({"body": scan, "plug": plug})) {
+        // Scan inside the body that the piece's own reading builds nothing from (a pocket the
+        // body fills: its walls and floor face into its empty space, which reads as no prism) is
+        // read again as the plug that would fill it, and that cut. A hole inside the body reads
+        // as a hole as it is, and is cut as one.
+        let inside = pieces.get(skip).and_then(|k| k.get("side")).and_then(Value::as_str) == Some("extra");
+        let read = |s: &mut Session, plug: bool| match run(s, "scan.reconstruct_selection", json!({"body": scan, "plug": plug})) {
             Ok(read) => (
                 read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
                 read.get("note").and_then(Value::as_str).map(str::to_owned),
             ),
             Err(e) => (Vec::new(), Some(e.to_string())),
         };
-        let (mut proposals, mut note) = read(s);
+        let read_both = |s: &mut Session| {
+            let (proposals, note) = read(s, false);
+            if proposals.is_empty() && inside {
+                let (plugged, plug_note) = read(s, true);
+                if !plugged.is_empty() {
+                    return (plugged, plug_note);
+                }
+            }
+            (proposals, note)
+        };
+        let (mut proposals, mut note) = read_both(s);
         // Grown, the piece takes in a ring of the face it stands on, which reads as a floor its
         // prism cannot stand on: read again as it is.
         if proposals.is_empty() && run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 0}})).is_ok() {
-            (proposals, note) = read(s);
+            (proposals, note) = read_both(s);
         }
         let mut round = ScanRestRound { piece: skip, area, proposed: Vec::new(), kept: Vec::new(), note };
         for step in proposals {

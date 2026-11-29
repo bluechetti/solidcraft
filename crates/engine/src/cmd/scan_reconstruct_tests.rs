@@ -271,6 +271,30 @@ fn a_brackets_plates_the_l_already_holds_add_nothing_and_both_holes_are_cut() {
     assert_eq!(rest["verdict"]["verdict"], "met", "{rest}");
 }
 
+/// A block 60 × 40 × 20 with a pocket 20 × 16 × 8 deep in its top, scanned with noise 0.02, and the
+/// first body built without the pocket (the block alone, as a reading that missed it would build).
+/// The pocket's scan lies inside that body, where the rest rounds used to look only for scan
+/// outside it, so nothing was ever cut back. Read as the plug that fills it, the pocket is cut: the
+/// body comes out at the part's 48,000 − 2,560 = 45,440 mm³ within 0.2 %, and a probe down the
+/// pocket's middle meets its floor 8 mm below the top, not the top.
+#[test]
+fn reconstruct_rest_cuts_a_pocket_the_body_fills() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [20, 12, 12], "length": 20, "width": 16, "height": 10, "operation": "cut", "targets": ["Part"]}));
+    let truth = 60.0 * 40.0 * 20.0 - 20.0 * 16.0 * 8.0;
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "pocket-filled");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": built}));
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({}));
+    assert!(rest["kept"].as_u64().unwrap_or(0) >= 1, "the pocket is cut: {rest}");
+    let v = volume(&s, &built);
+    assert!((v - truth).abs() < 2e-3 * truth, "{v} mm³ against the part's {truth}: {rest}");
+    let at = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, 30.0), Vec3::new(0.0, 0.0, -1.0), 25.0).expect("the probe meets the block");
+    assert!((at.z - 12.0).abs() < 0.05, "the pocket's floor is 12 mm up, not {}", at.z);
+}
+
 /// The scan benchmark's flange (tests/scan-cases/flange): a disc Ø 60 × 8, a hub Ø 20 × 30 and
 /// four bolt holes Ø 6 on a 44 circle, scanned with noise 0.1 and built as the benchmark builds
 /// it (Survey's tidying, Reconstruct's steps, Reconstruct Rest). A bolt hole is 8 deep: read

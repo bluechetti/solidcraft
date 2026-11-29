@@ -2141,12 +2141,27 @@ impl Region {
 /// winding cannot tell; sizes are the whole part's. `None` for a selection of fewer than 50
 /// triangles.
 pub fn read_region(scan: &Scan, outcome: &Outcome, selected: &[bool]) -> Option<Region> {
+    region_as(scan, outcome, selected, false)
+}
+
+/// [`read_region`], the selection read as the plug that would fill it: a pocket's floor and walls
+/// face into its empty space, out of the material round it, so turned over they are the outside of
+/// the prism that fills the pocket, to cut from the body. Its triangles are turned over (a slice's
+/// material side is its triangles' winding) and so are its planes (Find All faces each one out of
+/// the material, and Reconstruct reads a prism's ends by which way they face); the sign that turns
+/// the winding out of the material stays the whole scan's, as the triangles carry the turn.
+pub fn read_region_inside(scan: &Scan, outcome: &Outcome, selected: &[bool]) -> Option<Region> {
+    region_as(scan, outcome, selected, true)
+}
+
+fn region_as(scan: &Scan, outcome: &Outcome, selected: &[bool], plug: bool) -> Option<Region> {
     let mut index = vec![u32::MAX; scan.triangle_count()];
     let mut triangles = Vec::new();
     for (t, slot) in index.iter_mut().enumerate() {
         if selected.get(t).copied().unwrap_or(false) && scan.corners(t).is_some() {
             *slot = triangles.len() as u32;
-            triangles.push(scan.triangles[t]);
+            let [a, b, c] = scan.triangles[t];
+            triangles.push(if plug { [a, c, b] } else { [a, b, c] });
         }
     }
     if triangles.len() < REGION_LEAST {
@@ -2163,7 +2178,11 @@ pub fn read_region(scan: &Scan, outcome: &Outcome, selected: &[bool]) -> Option<
             continue;
         }
         let area: f64 = inside.iter().map(|&t| area_of(t)).sum();
-        let kept = Segment { triangles: inside, shape: segment.shape, area, rms: segment.rms };
+        let shape = match segment.shape {
+            Some(Shape::Plane { point, normal }) if plug => Some(Shape::Plane { point, normal: -normal }),
+            shape => shape,
+        };
+        let kept = Segment { triangles: inside, shape, area, rms: segment.rms };
         match segment.shape {
             Some(_) if kept.triangles.len() >= REGION_SHAPE_LEAST && area >= REGION_SHAPE_SHARE * total => shaped.push(kept),
             _ => freeform.push(Segment { shape: None, rms: 0.0, ..kept }),
