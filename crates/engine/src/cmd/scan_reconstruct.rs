@@ -2438,15 +2438,30 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
     // of a degree off leaves the kernel ellipses it cannot convert within its tolerance.
     let inward = (hole.bottom - hole.mouth).normalized().ok_or_else(|| bad(cmd, "the hole has no depth on the scan"))?;
     let inward = solidcraft_scan::reconstruct::on_grid(square_to_entry(s, &solid, hole.mouth, inward, hole.depth(), view.outcome().tolerance));
-    // Started a little outside the mouth, so the cut begins clear of the material.
-    let margin = (0.01 * reading.size).max(0.5);
+    // The rest of a bore the body already has part of (a blind hole a prism's outline holds down
+    // to a step, its last stretch left): cut on that bore's own axis at its own radius. Read again
+    // off the scan it came out 0.0008 mm narrower and a hair off the axis, and the kernel refused
+    // two faces that close.
+    // It starts where the bore's material starts along its axis (the step the bore stops at), not
+    // inside the bore: there two cylinders of one radius would lie on each other, which the kernel
+    // refuses as well.
+    let bore = on_bore(s, &solid, hole.mouth, inward, hole.radius, view.outcome().tolerance).and_then(|(origin, along, radius)| {
+        let onto = |p: Vec3| origin + along * (p - origin).dot(along);
+        let (mouth, bottom) = (onto(hole.mouth), onto(hole.bottom));
+        let start = entry_on_body(s, &solid, mouth, along, (bottom - mouth).dot(along).max(0.0) + view.outcome().tolerance)?;
+        Some((onto(start), bottom, along, radius))
+    });
+    let (mouth, bottom, inward, radius) = bore.unwrap_or((hole.mouth, hole.bottom, inward, hole.radius));
+    // Started a little outside the mouth, so the cut begins clear of the material; a bore's rest
+    // right at the step its bore stops at.
+    let margin = if bore.is_some() { 0.0 } else { (0.01 * reading.size).max(0.5) };
     let (x, y) = {
         let x = inward.any_perp().normalized().unwrap_or(Vec3::X);
         (x, inward.cross(x))
     };
-    let plane = Plane { origin: hole.mouth - inward * margin, x, y };
+    let plane = Plane { origin: mouth - inward * margin, x, y };
     let circle = Outline {
-        corners: vec![Vec2::new(hole.radius, 0.0), Vec2::new(-hole.radius, 0.0)],
+        corners: vec![Vec2::new(radius, 0.0), Vec2::new(-radius, 0.0)],
         pieces: vec![Piece::Arc { center: Vec2::ZERO, ccw: true }; 2],
         faces: vec![None; 2],
     };
@@ -2463,8 +2478,8 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
         .model
         .state()
         .body(&solid)
-        .is_some_and(|b| matches!(b.body.classify_point(hole.bottom + inward * skin), Ok(solidcraft_kernel::PointClass::Outside)));
-    let depth = hole.depth() + margin + if through { skin + margin } else { 0.0 };
+        .is_some_and(|b| matches!(b.body.classify_point(bottom + inward * skin), Ok(solidcraft_kernel::PointClass::Outside)));
+    let depth = (bottom - mouth).dot(inward) + margin + if through { skin + margin } else { 0.0 };
     let feature = run(
         s,
         "solid.extrude",
@@ -2597,6 +2612,25 @@ fn parallel_to_the_bore(s: &Session, solid: &str, mouth: Vec3, radius: f64, layo
     let out = mouth - centre;
     let reach = (out - axis * out.dot(axis)).len();
     if bore.cross(axis).len() * reach <= tolerance { Layout::Circular { centre, axis: bore, angle } } else { layout }
+}
+
+/// The bore of `solid` a hole read at `mouth` along `inward` with `radius` continues: a cylinder of
+/// the body's within `tolerance` of that radius whose axis runs along `inward` (within the
+/// tolerance over the radius) and passes within the tolerance of the mouth. Its axis' point and
+/// direction (pointing along `inward`) and its radius.
+fn on_bore(s: &Session, solid: &str, mouth: Vec3, inward: Vec3, radius: f64, tolerance: f64) -> Option<(Vec3, Vec3, f64)> {
+    let state = s.model.state();
+    let body = state.body(solid)?;
+    body.body.record().faces.iter().find_map(|f| match &f.surface {
+        solidcore_record::brep::Surface::Cylinder { frame, radius: r } if (r - radius).abs() <= tolerance && *r > 0.0 => {
+            let [x, y, o] = [frame.x_axis, frame.y_axis, frame.origin].map(|a| Vec3::new(a[0], a[1], a[2]));
+            let along = x.cross(y).normalized()?;
+            let along = if along.dot(inward) < 0.0 { -along } else { along };
+            let off = mouth - o;
+            (along.cross(inward).len() * r <= tolerance && (off - along * off.dot(along)).len() <= tolerance).then_some((o, along, *r))
+        }
+        _ => None,
+    })
 }
 
 /// Feature `feature_name` repeated `count` times as `layout` lays them out.
