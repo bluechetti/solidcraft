@@ -27,6 +27,46 @@ literature for the fixes.
 
 ---
 
+## Work on 2026-11-29: every item, what was found and what was done
+
+Measured on this Mac with synthetic parts. The rim and the pump are still on the Linux machine.
+Each fix is its own commit on `scan-gaps`, with a regression test that fails without it.
+
+| # | Item | What was found | What was done |
+|---|---|---|---|
+| 1 | The failing test (`a_cut_opens…`) | A blind hole's last stretch read again was 0.0008 mm narrower and a hair off the bore a prism holds; the kernel refused the two near faces | Cut It finishes a bore on that bore's own axis and radius, from the step (`d55569b458`) |
+| 2 | Wraps past 36k patches | No test | A heavy test: 58,770 patches, kept, saved, opened (`964465ae25`, `d9827d8bc5`) |
+| 3 | Four known parts checked by volume only | Their exact parts can be read off `generate_known.py` | All 14 held within 0.05 mm both ways (`3508879ea0`) |
+| 4 | Pocket read with no ring | Three readings tied; one with an open U won on 1e-13 of rounding | Ties go to the reading whose walls go round, and a plug's open end is cut through (`18d42964b3`) |
+| 5 | Patch corners near 0° | 40 thin-wall cases (slabs 0.05–1 mm, a 0.2 mm tube, 0.3 mm vanes; two noise levels; four tolerances) all sew | Watched, no failing case, not changed |
+| 6 | Rim accuracy | A G1 penalty across sides lowered "within" at every weight (blob 99.97 → 99.89 %, torus 99.67 → 99.08 % at weight 1). The cap search swung between 590 and 5,800 patches on a fine blob and kept 590 (12.7 % within) | G1 not kept. Cap search by log-log secant: 1,804 patches (33.8 %); torus 1,968 (`c73ad60e2a`) |
+| 7 | The pump | Needs the Linux machine | — |
+| 8 | Slow opening of a big wrap | Not the format: the save keeps no model while the parts' background check runs (46 s for 58,770 patches). Opening then takes 38 s; with the model, 1.6 s. A blocking wait in `file.save` would freeze the window when an agent drives the app | The wrap says so, with how long (`d9827d8bc5`) |
+| 9 | Stacked-prism join | Exact stacks join (24,000 and 22,724.5 mm³); the refusal came from levels read thousandths apart, which `reconstruct::shared` now snaps | No kernel case left to file |
+| 10 | Snapping read features | Already there: `profile::as_designed` (0.5° square or parallel, rounds within 1.5 % one radius), `hole_form::snapped`, `shared` | Nothing to add |
+| 11 | Threads and other helices | A thread's flanks are swept by one helical motion: M10 × 1.5 read as pitch 1.516 after refitting, axis to 0.0006. Cut wherever its groove starts, the thread was half a pitch off the scan with the volume right | `coil::read_thread` and `scan.thread_it` (`fba9aa3acd`); then a blank of its own turned into phase (area-weighted helix phase, at the pitch cut) and joined face to face; flanks read as spheres on CAD meshes taken too. Noisy scan: 96.6 % within; CAD mesh: 0.011 mm mean from the part |
+| 12 | Shells without paired inner faces | An open box of 2, 4 and 3 mm walls is read as stacked prisms, the cavity their inner loop: rebuilt within 1 % | Held by a test (`e8d2cbc620`); a drafted shell of uneven walls is still the open case |
+| 13 | Find All, fine noisy | Noise as large as the triangles: nothing found (all of it at 0.2 mm triangles) | Read on a copy reduced to three times the noise: 96 % in shapes, all 9 faces (`e60ece087f`) |
+| 13 | Find All, CAD meshes | All 14 known parts and 3 more CAD meshes: everything in shapes in 0.1–0.4 s | No separate path needed |
+| 14 | The window | `scan.to_cad` and `scan.verdict` are on no ribbon. Ribbon commands run on the window thread, and Scan to CAD takes seconds to minutes | Designed, not built: run it on a copy of the session beside the window (`feature_edit.rs` does this), then show the verdict as a card in the Scan workspace. Needs UI scenarios and screenshots |
+
+**New findings to act on**
+- **A CAD mesh of a thread reads as noisy in Find All alone.** `rod.stl`, an exported modelled
+  M10, gets 0.17 mm of noise and a 0.43 mm tolerance from Find All's own reading (Survey reads it
+  right, 0.0027 mm, and Scan to CAD uses that). Thread It no longer depends on it: a thread is read
+  when its teeth stand out of the tolerance's band.
+- **Thread It's scan limit.** At 0.5 mm triangles (three a pitch for M10), only 68 % of the flanks
+  fit one helix and the pitch reads 1.35, so no thread is read. A scan has to resolve the teeth,
+  about a quarter of the pitch per triangle.
+- **Scan benchmark (all 12 pass).** Eight runs moved from the lock. The largest is bracket at
+  σ = 0.1, model to part 0.007 → 0.035 mm (the bar is 0.15). It reads the same at d73464f129, before
+  any of today's commits: the drift predates them (the lock is from 11-21). Bless it only with its
+  own cause found.
+- **Tooling.** The `target/fast` profile folder disappeared during the session (a release CLI
+  stands in), and clippy and xtask twice ran stale builds until their sources were touched.
+
+---
+
 ## Status on 2026-11-28, and what to do next
 
 Re-checked on `scan-gaps` at d73464f129 (after the v0.51.2 merge). Part of each fix below already
