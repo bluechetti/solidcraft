@@ -1414,6 +1414,15 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     let round = solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance;
     let depth = solidcraft_scan::hole_form::snapped(prism.depth(), round);
     let (draft, name) = (prism.draft, format!("Extrude It {}", index + 1));
+    // A pocket cut as the plug read off its open walls (one end with no face: the walls stop short
+    // of the body's face they open on, where the body explains the scan) runs on through that
+    // face, as far as the body goes there: cut only as far as the walls were read, it left a skin
+    // over the pocket.
+    let (plane, depth) = match (how == "cut" && prism.open && draft == 0.0).then(|| out_of_body(s, &solid, prism, view.outcome().tolerance)).flatten()
+    {
+        Some((toward, by)) => (Plane { origin: plane.origin + toward * (0.5 * by), ..plane }, depth + by),
+        None => (plane, depth),
+    };
     // A straight prism that starts a body is edited by its size: its depth is a parameter, `thickness` for a
     // plate (shallower than its outline is wide), `length` otherwise. A joined prism, a drafted one and a
     // part the scan has no outline for keep a plain number.
@@ -2612,6 +2621,29 @@ fn parallel_to_the_bore(s: &Session, solid: &str, mouth: Vec3, radius: f64, layo
     let out = mouth - centre;
     let reach = (out - axis * out.dot(axis)).len();
     if bore.cross(axis).len() * reach <= tolerance { Layout::Circular { centre, axis: bore, angle } } else { layout }
+}
+
+/// The way out of `prism`'s open end (along its direction, away from its end face) and how far its
+/// outline's middle there runs on in `solid` before it leaves it, plus the `tolerance`: steps of the
+/// tolerance, up to a quarter of the body's size. `None` when it does not leave it that soon.
+fn out_of_body(s: &Session, solid: &str, prism: &reconstruct::Prism, tolerance: f64) -> Option<(Vec3, f64)> {
+    use solidcraft_kernel::PointClass;
+    let state = s.model.state();
+    let body = &state.body(solid)?.body;
+    let d = prism.direction.normalized()?;
+    // The end with the face lies at the prism's origin; the open one at the other.
+    let (toward, open) = if prism.low.abs() <= prism.high.abs() { (d, prism.high) } else { (-d, prism.low) };
+    let at = prism.middle() + d * (open - 0.5 * (prism.low + prism.high));
+    let step = tolerance.max(1e-3);
+    let reach = 0.25 * body.size();
+    let mut by = 0.0;
+    while by <= reach {
+        if body.classify_point(at + toward * by).ok()? == PointClass::Outside {
+            return Some((toward, by + step));
+        }
+        by += step;
+    }
+    None
 }
 
 /// The bore of `solid` a hole read at `mouth` along `inward` with `radius` continues: a cylinder of

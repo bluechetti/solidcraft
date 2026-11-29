@@ -502,6 +502,11 @@ pub fn extrusions(
     // holding fewer is the part as modelled (a block with rounded top edges stands upright, its
     // rounds filleted, rather than lying on its side with two of them in its profile).
     let held = |shares: &[(usize, f64)]| shares.iter().filter(|(k, _)| unscored.contains(k)).count();
+    // Of two that explain as much, one whose walls go round (`goes_round`) before one whose walls
+    // leave a side open: a pocket's floor and walls read as its plug explain as much along the
+    // pocket's depth as across it, but across it the floor and two walls make a U whose slice no
+    // loop closes, which no profile builds.
+    let round: Vec<bool> = candidates.iter().map(|(p, _)| goes_round(p, faces, sign)).collect();
     // Chosen greedily, the most new area first; a side view chosen (`side_views`) is left out and
     // the choice made again, so the main direction's own prisms take what it had held (T-LESS 19's
     // box between its pockets and its back, held by two side views, was never built).
@@ -513,12 +518,16 @@ pub fn extrusions(
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| !left_out.contains(i) && !order.contains(i))
-                .map(|(i, c)| (i, gain(&c.1, &explained), held(&c.1)))
-                .fold(None, |best: Option<(usize, f64, usize)>, (i, g, h)| match best {
-                    Some((_, b, bh)) if b >= g + TIE * total || (b + TIE * total > g && (bh < h || (bh == h && b >= g))) => best,
-                    _ => Some((i, g, h)),
+                .map(|(i, c)| (i, gain(&c.1, &explained), held(&c.1), round[i]))
+                .fold(None, |best: Option<(usize, f64, usize, bool)>, (i, g, h, r)| match best {
+                    Some((_, b, bh, br))
+                        if b >= g + TIE * total || (b + TIE * total > g && ((br && !r) || (br == r && (bh < h || (bh == h && b >= g))))) =>
+                    {
+                        best
+                    }
+                    _ => Some((i, g, h, r)),
                 });
-            let Some((i, _, _)) = best.filter(|b| b.1 >= LEAST_NEW * total) else { break };
+            let Some((i, _, _, _)) = best.filter(|b| b.1 >= LEAST_NEW * total) else { break };
             for &(k, s) in &candidates[i].1 {
                 explained[k] = (explained[k] + s).min(1.0);
             }
@@ -537,6 +546,43 @@ pub fn extrusions(
         left_out.extend(sides.iter().filter_map(|&s| order.get(s).copied()));
     }
 }
+
+/// Whether `prism`'s walls go round it: a round wall (a cylinder or a cone) does, and planes do when
+/// their outward normals (the winding times `sign`), seen along the prism, leave no gap of
+/// [`OPEN_SIDE`] or more between two neighbours. A closed outline's normals turn all the way round;
+/// three sides of a box (a U) leave a half turn with none, the side the outline is open on.
+fn goes_round(prism: &Prism, faces: &[Face], sign: f64) -> bool {
+    let d = unit(prism.direction);
+    let (x, y) = {
+        let x = unit(d.any_perp());
+        (x, d.cross(x))
+    };
+    let mut angles = Vec::new();
+    for &k in &prism.walls {
+        match faces.get(k).map(|f| f.shape) {
+            Some(Shape::Cylinder { .. } | Shape::Cone { .. }) => return true,
+            Some(Shape::Plane { normal, .. }) => {
+                let n = unit(normal) * sign;
+                let (u, v) = (n.dot(x), n.dot(y));
+                if u.hypot(v) > 0.5 {
+                    angles.push(v.atan2(u));
+                }
+            }
+            _ => {}
+        }
+    }
+    if angles.len() < 3 {
+        return false;
+    }
+    angles.sort_by(f64::total_cmp);
+    let wrap = angles.first().copied().unwrap_or(0.0) + std::f64::consts::TAU - angles.last().copied().unwrap_or(0.0);
+    let widest = angles.windows(2).map(|w| w[1] - w[0]).fold(wrap, f64::max);
+    widest < OPEN_SIDE
+}
+
+/// The widest turn between two neighbouring walls' normals a closed outline has: just short of a
+/// half turn (175°). An outline's corner of 5° or less (a needle) would leave as much.
+const OPEN_SIDE: f64 = 175.0 * std::f64::consts::PI / 180.0;
 
 /// Which of `prisms` are side views of the part that hold its edge rounds: a prism along a
 /// direction [`SIDE_VIEW_APART`] from the main one (the direction whose prisms hold the most of the

@@ -295,6 +295,36 @@ fn reconstruct_rest_cuts_a_pocket_the_body_fills() {
     assert!((at.z - 12.0).abs() < 0.05, "the pocket's floor is 12 mm up, not {}", at.z);
 }
 
+/// The same pocket selected as Reconstruct the Rest finds it, with no ring of the top grown on: its
+/// floor and walls only, the walls stopping half a millimetre short of the top, where the block
+/// explains the scan. As the plug it reads three ways alike (along its depth, and across it each way
+/// with the floor and two walls a U); across, no slice's loop closes and it read no prism. Along its
+/// depth the walls go round, its far end open, and Extrude It cuts it on through the top: the
+/// part's 45,440 mm³ within 0.2 %, and a probe down the pocket's middle meets its floor, no skin
+/// over it.
+#[test]
+fn a_pocket_read_without_its_rim_is_cut_through_the_face_it_opens_on() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [20, 12, 12], "length": 20, "width": 16, "height": 10, "operation": "cut", "targets": ["Part"]}));
+    let truth = 60.0 * 40.0 * 20.0 - 20.0 * 16.0 * 8.0;
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "pocket-no-rim");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": built}));
+    run(&mut s, "scan.select", json!({"body": scan, "unexplained": {"body": built, "piece": 0, "grow": 0}}));
+    let read = run(&mut s, "scan.reconstruct_selection", json!({"body": scan, "plug": true}));
+    let prism = &read["prisms"][0];
+    assert_eq!((prism["open"].as_bool(), prism["walls"].as_array().map(Vec::len)), (Some(true), Some(4)), "along the pocket's depth: {read}");
+    for step in read["proposals"].as_array().unwrap() {
+        run(&mut s, step["command"].as_str().unwrap(), step["params"].clone());
+    }
+    let v = volume(&s, &built);
+    assert!((v - truth).abs() < 2e-3 * truth, "{v} mm³ against the part's {truth}");
+    let at = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, 30.0), Vec3::new(0.0, 0.0, -1.0), 25.0).expect("the probe meets the block");
+    assert!((at.z - 12.0).abs() < 0.05, "the pocket's floor is 12 mm up, not {}", at.z);
+}
+
 /// The scan benchmark's flange (tests/scan-cases/flange): a disc Ø 60 × 8, a hub Ø 20 × 30 and
 /// four bolt holes Ø 6 on a 44 circle, scanned with noise 0.1 and built as the benchmark builds
 /// it (Survey's tidying, Reconstruct's steps, Reconstruct Rest). A bolt hole is 8 deep: read
