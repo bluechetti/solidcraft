@@ -27,6 +27,186 @@ literature for the fixes.
 
 ---
 
+## Status on 2026-11-28, and what to do next
+
+Re-checked on `scan-gaps` at d73464f129 (after the v0.51.2 merge). Part of each fix below already
+landed in a0cfe24749. This section says what is **in and verified**, what is **in but not
+verified**, and what is **still open**, with a concrete next step for each open item. The sections
+after it are the 11-27 research. Where they are now out of date, it is noted there.
+
+**Already failing before any of this:** `a_cut_opens_on_the_face_it_opened_on_when_the_plate_is_made_thicker`
+fails on d73464f129 with the working tree stashed. It is not in `tests/KNOWN_FAILING_TESTS`.
+
+**Tests run today (release):**
+- `solidcraft-scan`: all 19 `wrap_scan` and `coil` tests pass (5 s). Among them:
+  `a_wall_thinner_than_the_tolerance_leaves_no_side_of_more_than_two_faces` and
+  `the_whole_network_fitted_at_once_holds_the_scan_at_a_capped_patch_count`.
+- `solidcraft-engine`: these pass (294 s in all):
+  - `wrap_scan_sews_a_wall_thinner_than_its_tolerance`, which alone takes over 60 s;
+  - `a_drafted_housing_off_the_grids_axes_is_built_back_along_its_own_direction`;
+  - `scan_to_cad_rebuilds_the_known_parts_to_their_volume`;
+  - `scan_to_cad_rebuilds_the_known_designs_where_the_part_is`;
+  - `a_spring_is_wound_back_with_coil_it`.
+
+**New measurement: thin slabs.** 40 × 30 mm slabs at six thicknesses (0.05 to 1.0 mm), gridded
+at 0.25 mm, f32, plus 0.01 and 0.03 mm noise on the 0.05 and 0.3 mm slabs. Each was wrapped at
+0.2 mm, first with `wrap_bench` (wrap only), then with `solidcraft-cli` `scan.wrap_scan`, which
+sews and certifies.
+- **All 10 sew into one solid.** None has an edge of three or more faces. In every one, 99.98–100 %
+  of the scan is within 0.2 mm.
+- The 11-27 "0.3 mm: patch 213 folds over itself" no longer happens on these slabs.
+- Patches with near-degenerate corners are still made: 0.0° on the 0.05 mm slab with 0.01 mm noise,
+  0.3–2.5° on several others, and up to 179° at the other end. They passed the sewing's check here,
+  but they are the next thing to break. The generator is
+  `/private/tmp/claude-501/-Users-bluechetti-Projects-SolidCraft/33ae95d0-cb74-4c58-afd0-0a085fe63638/scratchpad/gen_slab.py`;
+  copy it somewhere durable to keep it.
+- **Fixed later on 11-28: the verdict reported "missing" places along a thin wall's rim** that the
+  wrap does not have. On the 0.3 mm slabs it gives depths of 1.6–1.9 mm (more than five times the wall's own
+  thickness) at the rims (x = 0, y = 0, y = 30, z = 0.3). Meanwhile the wrap's own scan-to-patches
+  maximum is 0.16 mm. Three of the ten verdicts read `not_done` for this reason. The likely cause
+  is not a ray. Traced: `deviation::facing` measures each point beyond the tolerance again, to the
+  nearest model face facing the way the scan does there. It then spreads outward from every point
+  that came out beyond. A sharp rim corner's normal leans halfway between the top and the side, and
+  the nearest patch facing that way lay 1.2–1.9 mm along the rim. The fix: keep a re-measured
+  distance only when the point lies square off the face it found (`SQUARE_OFF`, 25°), as a dent's
+  floor lies under the face the material left. Test:
+  `a_thin_slabs_wrap_has_no_place_deeper_than_it_lies_off_the_scan`, which fails without the fix
+  (a place 1.18 mm deep, the wrap within 0.18 mm).
+
+| # | In and verified | In, not verified | Still open: next step |
+|---|---|---|---|
+| 1 | Whole-network least-squares refit with foot-point parameter correction (`refit`, `solve_network`, `wrap_scan.rs:911`): 97.9 → 99.5 % on a bumpy-sphere test, no patch folds | The car rim (on Linux) | Measure the rim; then G1 penalty; then inner knots |
+| 2 | Item budget follows the input: `validate_read` (STEP: 64 items an entity; native file: `MAX_VALUES`) | No test past 36k patches; no hostile test for the STEP bound | End-to-end slow test; hostile test; native body in place of STEP |
+| 3 | Flips check the edges made in the same pass (`tidy`); a round with an overfull side is retried, else `WrapError::Sides` names the place | The pump (on Linux) | Make the on-scan check facing-aware; degenerate patch corners; rim verdict (above) |
+| 4 | Two-way check of 0.05 mm against the true part for 10 known designs | 4 parts with no `.solidcraft.json` are held to volume only | Name the "six CAD-export parts" or drop the line in `SCAN-FORK.md` |
+| 5 | Fixed later on 11-28: a pocket the body fills is read as a plug and cut, when its own reading proposes nothing (test `reconstruct_rest_cuts_a_pocket_the_body_fills`) | — | Kernel case for the stacked-prism join; a pocket read with no ring grown reads no prism |
+| 6 | Spring from normals alone (`coil::read_by_motion`) | — | Threads, twisted bars, non-round sweeps, curved-spine lofts |
+| 7 | Drafted prism off the grid keeps its own direction (tested 5° off) | — | Cavity subtraction for imperfect shells |
+| 8 | — | — | Faceted-CAD path; coarse copy for fine noisy scans |
+
+### 1. Wrap accuracy: what to do next
+1. **Measure first.** Run `wrap_bench` on the car rim at 10,910 patches on the Linux machine. The
+   99.5 % comes from a synthetic blob, so the rim result decides whether to do anything more. Time
+   the refit too. It runs 3 rounds of up to 400 conjugate-gradient steps with a Jacobi
+   (diagonal-only) preconditioner, and nobody has timed it at 36k–60k patches. If it is slow, the
+   cheap improvement is a block-Jacobi preconditioner (each patch's 16 × 16 block inverted)
+   before reaching for a sparse Cholesky.
+2. **G1, as a linear soft penalty in the same solve.** Across each shared side, take the
+   boundary point `b_i` and the next row in on both patches, `p_i` and `q_i`. Add the row
+   `(p_i − b_i) + α (q_i − b_i) = 0`, weighted, with α fixed per side from the current net
+   (|p − b| / |q − b|). This keeps the system linear (Eck & Hoppe get G1 by construction; a
+   penalty is what a scan's tolerance needs). `network.rs` `tangency_across` already builds such rows.
+   - Skip crease sides (the faces' dihedral past `CREASE`).
+   - At corners where other than four patches meet, exact G1 with bicubics is impossible (the
+     vertex enclosure problem; Peters, arXiv 1703.06717). The penalty just leaves a small residual
+     there, which is fine at a scan's tolerance, but don't assert exact G1 in tests.
+3. **Inner knots** (5 × 5 points, one inner knot each way) only after 1–2, and only if the rim
+   still falls short. Two costs:
+   - Neighbours must agree on a shared side's knots, so the refinement has to be uniform, or
+     spread along whole strips of quads.
+   - It costs about 1.5× the record items a patch, which eats into item 2's headroom.
+
+### 2. Large wraps: what is left
+- The new ceilings are about 78k patches (native file: 20M values at 257 a patch) and about 93k
+  (256 MB). `MOST_PATCHES` = 60k fits under both.
+- **Opening is still slow.** Re-reading the STEP costs about 1.3 ms a patch, so a 60k wrap with
+  no cache takes about 80 s on every open.
+- **Next:**
+  1. A slow end-to-end test past 36k patches: wrap, save, open, and compare body for body.
+  2. A hostile test: a short STEP that claims many items is refused.
+  3. Then keep a `ScanSurface` as a native body blob, with STEP written only on export. The
+     pattern exists: `Import` already holds `records` with empty `step`. But
+     `step_in/records.rs:429` still calls `validate` with the 4M cap, so it would need
+     `validate_read` too. This is a design-format change, so it needs its own file in
+     `crates/doc/src/format/pending/`.
+
+### 3. Thin walls: what is left
+- **The on-scan check in `tidy` does not look at which way the scan faces** (`wrap_scan.rs:1113`
+  is nearest distance only). On a thin wall the far skin passes it, which is how the two skins get
+  joined. The fix is a nearest-facing query: the nearest scan triangle whose normal is within
+  `FACING` of the coarse face's.
+- `Under::under` has the opposite problem. It takes the nearest triangle, and if that one faces
+  away it gives `None` rather than looking for the nearest one that faces the right way. On a wall
+  thinner than the tolerance, places then fail. The same nearest-facing query fixes both.
+- **Correction to 11-27:** `fair_corners` does not have `tidy`'s stale-map bug. After each change
+  it marks every face round the changed points as touched, so a second flip cannot make the same
+  edge in one pass. `overfull_side` catches it anyway.
+- **Tried and not kept (11-28):** the facing-aware check in `tidy`, `fair_corners` and the
+  collapses. It changed nothing on the ten slabs (both versions left 0 edges of three faces). With
+  the stale-map fix turned off, the thin-wall test still passed with and without it, because the
+  retry of a round with an overfull side hides the difference. With no case where it changes the
+  result, and an extra search on every check, it was backed out. Bring it back with a case it
+  fixes, such as the pump.
+- **Next:**
+  1. A minimum patch-corner angle in `fair_corners`'s acceptance, or a split, aimed at the
+     0–2.5° corners measured above.
+  2. Then the pump.
+
+### 4. Known parts: what is left
+`hole-block`, `parallel-bracket`, `sphere-seat` and `stepped-cylinder` have only a `.json` answer,
+no `.solidcraft.json`, so they are held to volume alone. Either write their designs as commands
+(10 minutes each) so the 0.05 mm two-way check covers all 14, or check against the answer's
+dimensions. In `SCAN-FORK.md`, replace "Three of six clean CAD-export test parts" with what is
+true now, or name that set.
+
+### 5. Multi-feature prisms: what is left
+1. **Correction, and done.** The table row above was wrong this morning.
+   - aa35bd9190 had taken the plug reading back out. The rest rounds and the schema still passed
+     `plug`, but nothing read it.
+   - Why it read no prism: the selection's triangles and the sign were both turned over, but the
+     planes were not. Find All faces every plane out of the material (`segment.rs:1083`), so the
+     pocket's floor still faced up into the plug and was never its bottom.
+   - Now `read_region_inside` turns over the triangles and the planes, and keeps the whole scan's
+     sign.
+   - The rest rounds read an inside piece as it is first. A missing hole is also scan inside the
+     body, and reads as a hole, so it would otherwise be lost: forced to a plug, it broke four
+     tests. Only when that reading proposes nothing is the piece read again as a plug.
+   - Test: `reconstruct_rest_cuts_a_pocket_the_body_fills`.
+   - Still open: read with no ring grown, the pocket reads no prism ("no slice halfway goes round
+     them"). With the ring grown it reads one, along Y, and cuts the right pocket.
+2. **Stacked-prism join.** The refusal is the boolean's "upstream status" code
+   (`scan_refusal.rs:23` maps it to words). Save the two prisms of the counterbore plate as STEP,
+   reproduce the join with plain `solid.*` commands, and file it in
+   `tests/kernel-cases/booleans/`. Under the kernel rules a valid join must not be refused, so it
+   is a kernel fix, not a scan workaround.
+3. **There is no beautify step.** `constrain.rs` is the Free Form editor's point constraints, not
+   a cleanup of rebuilt features. Reconstruct only snaps levels (`reconstruct.rs:650`) and groups
+   lines within 5° (`:946`). Snapping near-parallel or square walls, equal radii and coaxial holes
+   (Benkő et al. [6], Martin et al. [7]) is new work.
+4. **Recent work worth reading for its methods:**
+   - MiCADangelo (arXiv 2510.23429, 2025): constrained sketch-extrude sequences from scans, with
+     the scan's fine detail kept.
+   - Point2Primitive (arXiv 2505.02043): sketch curves predicted directly from point clouds.
+   - CADFit (arXiv 2605.01171): optimises a construction sequence for volume overlap. It builds
+     on an LGPL kernel: read the paper only, never its code.
+
+### 6. Helical and swept parts: what is left
+- `read_by_motion` reads only a whole spring: at least 90 % of the surface on one motion
+  (`LEAST_MOTION_SHARE`), with a round wire.
+- Run the same `motion` fit **per region** (Find All's freeform regions) to read threads, augers
+  and twisted bars.
+- For sweeps whose section is not round, and lofts along a curved spine: place slicing planes from
+  a skeleton (Krissler et al., JCDE 2017), fit each section with `profile.rs`, and sweep or loft
+  through them.
+- Zhao (Applied Sciences 2024, 14(14):6183) treats extrude, revolve, sweep and loft as one family
+  of swept bodies driven by a section and a path. That is a good frame for one reader in place of
+  four. It too uses an LGPL kernel: read the paper only.
+
+### 8. Find All: correction and next step
+The 11-27 description is out of date. Since 2026-11-20 (42e6ebfa05), the noise patch grows to
+`NOISE_TRIANGLES` = 80 triangles (out to four times the reach), and seeds fit up to
+`PATCH_POINTS` = 3,000 points. The causes and fixes still stand.
+- `survey::cad_drawn` exists and `fit.rs` uses it, but `find_all` never does. The faceted-CAD path
+  (fix 2) is therefore a new branch at the top of `find_all`.
+- Its method is in Váša et al. (GRAPP 2019): CAD-exported vertices lie exactly on their surfaces.
+  Sandia's SAND2018 STL-to-B-rep report has the same "maximal same-surface triangle sets" step.
+
+### Not researched yet
+The other `SCAN-FORK.md` gaps were not looked at: 18 clicks from scan to STEP, the verdict not
+shown in the window, and wrapped faces that are not editable features.
+
+---
+
 ## 1. Organic parts: Wrap Scan 97.8 % within 0.2 mm on the car rim, others 99.5 % at the same patch count
 
 **What it does now** (`crates/scan/src/wrap_scan.rs`)
@@ -467,7 +647,12 @@ kept.
 12. [Andrews, Séquin: Generalized, basis-independent kinematic surface fitting (CAD 2013); Andrews' thesis](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2013/EECS-2013-103.pdf)
 13. [Reverse 3D modeling of swept components from meshes (CAD 2012, Purdue)](https://engineering.purdue.edu/cdesign/wp/wp-content/uploads/2012/05/reverse_3d_modeling_cad2012.pdf)
 14. [Mitra, Nguyen: Estimating surface normals in noisy point cloud data](https://graphics.stanford.edu/courses/cs348n-22-winter/PapersReferenced/normal_estimation_ijcga_04.pdf)
-15. [Analytic surface detection in CAD exported models (GRAPP 2019)](https://www.scitepress.org/Papers/2019/73967/73967.pdf)
+15. [Analytic surface detection in CAD exported models (GRAPP 2019)](https://www.scitepress.org/Papers/2019/73967/73967.pdf); [Sandia SAND2018 STL to B-rep](https://www.osti.gov/servlets/purl/1508703)
 16. [Bénière et al.: A comprehensive process of reverse engineering from 3D meshes to CAD models (CAD 2013)](https://hal-lirmm.ccsd.cnrs.fr/lirmm-00857347/document)
 17. [Schnabel, Wahl, Klein: Efficient RANSAC for point-cloud shape detection (CGF 2007)](https://cg.cs.uni-bonn.de/backend/v1/files/publications/schnabel-2007-efficient.pdf)
 18. [Attene, Falcidieno, Spagnuolo: Hierarchical mesh segmentation based on fitting primitives (Visual Computer 2006)](https://doi.org/10.1007/s00371-006-0375-x)
+19. [G1-smooth splines on quad meshes with 4-split macro-patch elements (arXiv 1703.06717)](https://arxiv.org/pdf/1703.06717)
+20. [MiCADangelo: fine-grained reconstruction of constrained CAD models from 3D scans (arXiv 2510.23429)](https://arxiv.org/html/2510.23429v1)
+21. [Point2Primitive (arXiv 2505.02043)](https://arxiv.org/html/2505.02043v3); [CADFit (arXiv 2605.01171)](https://arxiv.org/html/2605.01171)
+22. [Zhao: Reconstructing solid CAD features from a segmented manifold triangular mesh (Applied Sciences 2024)](https://doaj.org/article/dab903749f8f41eea2931451a6da0d85)
+23. [Krissler et al.: cross-sectional shape recovery of 3D branching structures from point clouds (JCDE 2017)](https://www.bohrium.com/paper-details/automated-cross-sectional-shape-recovery-of-3d-branching-structures-from-point-cloud/813085619252101121-3918); [Purdue swept components (CAD 2012)](https://engineering.purdue.edu/cdesign/wp/wp-content/uploads/2012/05/reverse_3d_modeling_cad2012.pdf)
