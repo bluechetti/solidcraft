@@ -40,7 +40,7 @@ Each fix is its own commit on `scan-gaps`, with a regression test that fails wit
 | 4 | Pocket read with no ring | Three readings tied; one with an open U won on 1e-13 of rounding | Ties go to the reading whose walls go round, and a plug's open end is cut through (`18d42964b3`) |
 | 5 | Patch corners near 0° | 40 thin-wall cases (slabs 0.05–1 mm, a 0.2 mm tube, 0.3 mm vanes; two noise levels; four tolerances) all sew | Watched, no failing case, not changed |
 | 6 | Rim accuracy | A G1 penalty across sides lowered "within" at every weight (blob 99.97 → 99.89 %, torus 99.67 → 99.08 % at weight 1). The cap search swung between 590 and 5,800 patches on a fine blob and kept 590 (12.7 % within) | G1 not kept. Cap search by log-log secant: 1,804 patches (33.8 %); torus 1,968 (`c73ad60e2a`) |
-| 7 | The pump | Needs the Linux machine | — |
+| 7 | The pump | Needs the Linux machine (later the same day: both scans found on this Mac, see below) | — |
 | 8 | Slow opening of a big wrap | Not the format: the save keeps no model while the parts' background check runs (46 s for 58,770 patches). Opening then takes 38 s; with the model, 1.6 s. A blocking wait in `file.save` would freeze the window when an agent drives the app | The wrap says so, with how long (`d9827d8bc5`) |
 | 9 | Stacked-prism join | Exact stacks join (24,000 and 22,724.5 mm³); the refusal came from levels read thousandths apart, which `reconstruct::shared` now snaps | No kernel case left to file |
 | 10 | Snapping read features | Already there: `profile::as_designed` (0.5° square or parallel, rounds within 1.5 % one radius), `hole_form::snapped`, `shared` | Nothing to add |
@@ -64,6 +64,112 @@ Each fix is its own commit on `scan-gaps`, with a regression test that fails wit
   own cause found.
 - **Tooling.** The `target/fast` profile folder disappeared during the session (a release CLI
   stands in), and clippy and xtask twice ran stale builds until their sources were touched.
+
+---
+
+## The four items: fixed and measured, evening of 2026-11-29
+
+| Item | Found | Done |
+|---|---|---|
+| Benchmark drift | The lock's own commit (26989d1948), run on this Mac, gives the same drift: 26 of 42 runs differ from the Linux lock and 5 change status (bracket σ 0.3 pass → fail, four missing-surface runs missed pass → fail). The platform is the cause, not a commit | The lock is per platform: `tests/scan-bench.lock.macos-aarch64.json` on macOS arm64, `tests/scan-bench.lock.json` stays Linux x86_64 (`LOCK` in `xtask/src/scan_bench.rs`), blessed on the working tree with the fixes below |
+| What the commits since 11-21 changed (Mac against Mac) | 23 of 42 runs move; one changes status, chamfered prism σ 0.3 fail → pass; the largest move is drilled shaft σ 0.3, part to model 0.25 → 0.36 mm, still a pass | Nothing to undo |
+| Drafted shell with uneven walls | `section_of` took one mean lean per slab | Each slab may have two drafts (`Prism::other`): split at the widest gap between the walls' leans, the gap more than `SAME_DRAFT`, each group alike; the profile refuses a loop on walls of both; Extrude It tapers the outside by its own draft and cuts each cavity tapered by its own. A drafted reading within `LEAST_NEW` of the square one's area, in fewer prisms, is taken (the square cavity: 13,200 against 13,252 mm², 2 prisms against 5). Tests: `a_drafted_cover_whose_cavity_leans_the_other_way_is_rebuilt`, `a_drafted_cover_with_a_square_cavity_is_rebuilt`. On the benchmark it moved one run, flange turned 25°, still a pass with the same steps |
+| Verdict met at a coarse tolerance | 276-triangle CAD box: Survey set 13.12 mm, the model was 29 % short, verdict met | The coarse rule (2.5 % of the part's size) is in `verdict.rs` once, used by the verdict (`coarse_tolerance` issue, next: Scan Tolerance) and by Scan to CAD's note. Test: `a_tolerance_too_coarse_to_see_features_is_not_done`. No benchmark run changed |
+| Scan to CAD and the verdict in the window | Cancel on a scan command computed whole beside the window dropped the job, but its thread ran on | The worker runs under the job's `Progress` (Cancel stops it, its row shows the step). Scan to CAD is a Scan Run dialog (the scan, Tidy the scan first, Pieces to try), OK computed beside the window and cancellable, and not previewed. Then the Scan Verdict dialog opens on the verdict it read, which now comes back with the copy. Scan Verdict is a dialog of its own (card shared with the agent chat: `scan_verdict_card.rs`, Show turns the view to a place, next steps open their tools). Both on the ribbon: Scan to CAD first in RECONSTRUCT, Scan Verdict in CHECK |
+| The pump | — | Wrapped with the defaults (`solidcraft-cli`, `scan.wrap_scan {}`): **one closed solid**, 11,592 patches, no edge of three faces. Only 27.7 % within the scan's 0.1 mm tolerance: it asks for about 71,000 patches, more than a wrap may have; 99 % within 6.85 mm. 25 min, 17 GB peak. Next: tolerance 0.2 and `max_patches` 60,000 |
+| The rim | — | `wrap_bench car-rim.stl 0.2 10910`: **98.75 % within 0.2 mm** (was 97.8 %) at 9,716 patches, p99 0.217 mm, worst 1.41 mm; no edge of three faces; 137 s, 2.1 GB. Still short of the 99.5 % the other parts reach |
+| In the running app | — | Driven over the control channel on the 3°/3° drafted cover: Scan to CAD on the ribbon, its dialog, OK as an operation, the model built with its cavity cut, Scan Verdict opened on "done", 100 % both ways. Screenshots: `~/Projects/scan-audit/results/2026-11-29-window/`. Not shown there: Cancel on a long run (the part took a second) |
+
+The benches read memory from `/proc`; on macOS they print 0 and run on: `/usr/bin/time -l` gives the peak.
+
+Older and not from this work: `schema::scan_reconstruct::tests::schemas_and_the_key_check_agree` fails at 6c0c29140d (`plug` in the schema, not in the key check). `scan.thread_it` was missing from the Scan tab test's built list (added).
+
+## The four items still open: research, later on 2026-11-29
+
+Nothing in the code was changed for this. The drafted-shell numbers below come from
+`target/ci/solidcraft-cli`, built from `scan-gaps` at 02:00 on 11-29.
+
+### Item 7, the rim and the pump: no longer blocked
+- Both scans are on this Mac, restored from the T7 by the Scan audit:
+  `~/Projects/scan-audit/corpus-restore/Projects/scan-test-corpus/artec-open/car-rim.stl` and
+  `water-pump.ply`.
+- Checked intact:
+  - the rim's 2,500,000 triangles match its size, (125,000,084 − 84) / 50;
+  - the pump's header (4,070,884 vertices, 8,146,012 faces) adds up to its 154,749,032 bytes.
+- What stands in the way is small. `wrap_bench` and `find_all_bench` read memory from
+  `/proc/self/status`, which only Linux has. On macOS the peak can come from `getrusage`.
+  Without that change, the CLI can run `scan.wrap_scan` on the pump as it is.
+- **Next:**
+  1. Wrap the pump. Is `sew: nonmanifold edge contact` gone since the stale-map fix?
+  2. Run `wrap_bench` on the rim at 10,910 patches. Did the whole-network refit raise it from
+     97.8 %? That decides whether more accuracy work is needed (G1 was already not kept).
+
+### Item 14, Scan to CAD and the verdict in the window: most of it exists
+- **The background job is already there.** `computed_whole` in `crates/ui-egui/src/deferred.rs`
+  runs Survey, Find All, Reconstruct and the aligning tools on a copy of the design beside the
+  window: a row in the operations panel, and the design takes the copy once it is in.
+  `scan.to_cad` and `scan.verdict` go on that list.
+- **The dialog is already there.** `dialogs_scan_run.rs` is the small "name what it works on, OK
+  runs it" dialog. Scan to CAD fits it, with its choices: clean, rest rounds, tolerance.
+- **The verdict card follows the Survey dialog.** Survey keeps its reply on the session (current
+  while the design is unchanged) and lists next steps as buttons. The card shows:
+  - met or not done;
+  - the scan's and the model's shares within, against the target;
+  - the worst three places, each one framing the view on its `at`;
+  - `next` as buttons.
+- **A real gap: Cancel does not stop the work.** For a `computed_whole` job, `cancel_computing`
+  drops the job, but the `scan` thread runs on to the end: unlike the history and delete-check
+  threads, it has no `Progress` watch. For a job of minutes it needs one. Otherwise a cancelled
+  run keeps a core busy, and a second run can start beside it.
+- **On the web** there is no worker thread (`begin_deferred` runs at once on wasm), so it
+  freezes there. Decide whether to hide it on the web or accept that.
+- Then: put `scan.to_cad` on the RECONSTRUCT panel and `scan.verdict` on CHECK. Add UI scenarios
+  and screenshots.
+
+### A drafted shell with uneven walls: cause confirmed
+Five 60 × 40 × 25 mm open-bottom parts, each:
+- built as an extrude from the XY sketch (`taper` −3°, narrowing upward), with a 22 mm cavity cut
+  from a rectangle at x 2–58, y 4–36 (walls of 2, 4 and 3 mm);
+- exported, remeshed with `scan.remesh {cell: 0.5, sharp: true}` (about 106k triangles), and put
+  through `scan.to_cad`.
+
+| Part | True volume (mm³) | Built (mm³) | Within | Verdict |
+|---|---|---|---|---|
+| Uneven walls, no draft | 20,576 | 20,576 | 100 % | met |
+| Outside drafted 3°, no cavity | 56,782 | 56,782 | 100 % | met |
+| Outside 3°, square cavity | 17,358 | 18,755 | 76 % | not done |
+| Outside 3°, cavity 3° | 19,551 | 6,481 (the top plate only) | 34 % | not done |
+| Outside 3°, cavity 5° | 20,975 | 18,707 | 39 % | not done |
+
+- **Cause.** Draft alone works and uneven walls alone work; only the two together fail.
+  `section_of` (`reconstruct.rs`) takes one mean lean for all the walls of a slab, and its own
+  note says so: "a shelled part's outside and inside lean opposite ways, so its walls together are
+  square or nothing."
+- **Fix.** Give each wall loop of a slab its own draft: the outside one way, each cavity its own,
+  each loop's walls within `SAME_DRAFT` of their own mean. Extrude It then builds a tapered
+  extrude of the outside and a tapered cut for each cavity. The kernel builds both, as the parts
+  above were built with exactly these commands.
+- **Test.** The 3° / 3° and 3° / square cases, next to
+  `a_box_of_walls_of_several_thicknesses_is_hollowed_by_its_cavity`.
+- **A second problem found.** On the uneven-wall box's raw CAD mesh (276 triangles, before
+  remeshing), Survey set a 13.12 mm tolerance. Scan to CAD built 14,590 of 20,576 mm³ and the
+  verdict said **met**. The `coarse_tolerance` loss was in the losses, but a met verdict on a part
+  29 % short is the silently wrong result the benchmark forbids. The verdict should not say met
+  when the tolerance is that coarse.
+
+### Benchmark drift: the most likely cause not tested yet
+- The lock was last written on 11-21 at 26989d1948, when the benches ran on the Linux PC (x86).
+  The runs that differ were on this Mac (arm64). Nobody has run the lock's own commit here.
+- The noise is made with the platform's `ln` and `cos` (`crates/testkit/src/scan_degrade.rs`,
+  `gaussian`): glibc on Linux, Apple's libm here. These can differ in the last bit. The lock is
+  compared exactly, to 6 decimals, so a last-bit change in the noise can flip a fitting decision,
+  as bracket's 0.007 → 0.035 mm looks like.
+- **Test:** in a worktree at 26989d1948, `cargo xtask scan-bench --cases bracket`.
+  - The same drift there: the platform is the cause. Make the noise platform-independent (a
+    pure-Rust `ln` and `cos` in testkit; the pipeline's own maths still differs), or keep one lock
+    for each platform.
+  - The lock's numbers there: bisect the 113 first-parent commits from 26989d1948 to d73464f129
+    (about seven runs).
 
 ---
 
