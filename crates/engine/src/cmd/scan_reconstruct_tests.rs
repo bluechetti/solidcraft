@@ -383,6 +383,27 @@ fn find_all_reads_a_scan_whose_noise_is_as_large_as_its_triangles() {
     assert_eq!(found["shapes"].as_array().map(Vec::len), Some(9), "{found}");
 }
 
+/// An open-bottom box 60 × 40 × 25 whose walls are not one thickness (2 mm at the ends, 4 mm at the
+/// sides, a 3 mm top), scanned with noise 0.02: its inner faces pair with the outer at three
+/// thicknesses, which no one Shell makes. Reconstruct needs none: along its height the walls are
+/// read as stacked prisms, the cavity's walls the inner loop of the ones below the top, and Scan
+/// to CAD builds them: the part's 60,000 − 39,424 = 20,576 mm³ within 1 %, and a probe up the
+/// middle meets the top's underside 22 mm up.
+#[test]
+fn a_box_of_walls_of_several_thicknesses_is_hollowed_by_its_cavity() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 25, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [2, 4, -1], "length": 56, "width": 32, "height": 23, "operation": "cut", "targets": ["Part"]}));
+    let truth = 60.0 * 40.0 * 25.0 - 56.0 * 32.0 * 22.0;
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "box-of-walls");
+    let done = run(&mut s, "scan.to_cad", json!({}));
+    let built = format!("{scan} Reconstructed");
+    let v = volume(&s, &built);
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    let at = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, -5.0), Vec3::new(0.0, 0.0, 1.0), 30.0).expect("the probe meets the top");
+    assert!((at.z - 22.0).abs() < 0.05, "the top's underside is 22 mm up, not {}", at.z);
+}
+
 /// The scan benchmark's flange (tests/scan-cases/flange): a disc Ø 60 × 8, a hub Ø 20 × 30 and
 /// four bolt holes Ø 6 on a 44 circle, scanned with noise 0.1 and built as the benchmark builds
 /// it (Survey's tidying, Reconstruct's steps, Reconstruct Rest). A bolt hole is 8 deep: read
