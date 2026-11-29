@@ -325,6 +325,9 @@ pub struct ScanReconstructResult {
     /// A coil spring, which Coil It winds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coil: Option<ScanCoil>,
+    /// A screw thread on a shank or in a bore, which Thread It cuts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ScanThread>,
     /// A bar bent along a flat path, which Pipe It sweeps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipe: Option<ScanPipe>,
@@ -437,6 +440,30 @@ pub struct ScanCoil {
     /// A left-hand coil.
     pub clockwise: bool,
     /// The shapes it is read from, by Find All's numbers.
+    pub faces: Vec<usize>,
+}
+
+/// A screw thread as Reconstruct reads it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ScanThread {
+    /// A point on its axis and the axis' direction.
+    pub point: [f64; 3],
+    pub axis: [f64; 3],
+    /// The climb per turn, in mm.
+    pub pitch: f64,
+    /// right or left.
+    pub hand: String,
+    /// The diameters over the crests and at the roots, in mm.
+    pub major: f64,
+    pub minor: f64,
+    /// How far along its axis the teeth run, in mm.
+    pub length: f64,
+    /// In a bore rather than on a shank.
+    pub internal: bool,
+    /// The ISO metric size it is (`M10x1.5`), when it is one: what Thread It cuts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub designation: Option<String>,
+    /// The shapes its flanks are, by Find All's numbers.
     pub faces: Vec<usize>,
 }
 

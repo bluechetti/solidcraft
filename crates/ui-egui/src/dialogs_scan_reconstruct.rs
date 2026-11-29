@@ -120,6 +120,10 @@ fn label(app: &SolveApp, reading: &Reading, step: &Proposal) -> String {
             let (pitch, turns) = reading.coil.as_ref().map_or((0.0, 0.0), |c| (c.pitch, c.turns));
             solidcraft_ui_text::format("ui.scan_reconstruct_coil", &[("pitch", &mm(pitch)), ("turns", &format!("{turns}"))])
         }
+        Proposal::Thread => {
+            let size = reconstruct::thread_designation(reading).unwrap_or_default();
+            solidcraft_ui_text::format("ui.scan_reconstruct_thread", &[("size", &size)])
+        }
         Proposal::Pipe => {
             let diameter = reading.pipe.as_ref().map_or(0.0, |p| 2.0 * p.radius);
             let bends = reconstruct::pipe_bends(reading);

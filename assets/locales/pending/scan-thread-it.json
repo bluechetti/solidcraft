@@ -1,0 +1,42 @@
+{
+  "en": {
+    "cmd.scan_thread_it": "Thread It",
+    "help.scan.thread_it": "Cuts the screw thread Reconstruct reads as a modelled ISO metric thread on the part's shank or bore, at the size, pitch, length and hand the scan shows.",
+    "ui.scan_reconstruct_thread": "Thread It: {size}"
+  },
+  "de": {
+    "cmd.scan_thread_it": "Gewinde schneiden",
+    "help.scan.thread_it": "Schneidet das von „Rekonstruieren“ erkannte Gewinde als modelliertes metrisches ISO-Gewinde auf den Schaft oder in die Bohrung, in Größe, Steigung, Länge und Gangrichtung des Scans.",
+    "ui.scan_reconstruct_thread": "Gewinde: {size}"
+  },
+  "ja": {
+    "cmd.scan_thread_it": "ねじにする",
+    "help.scan.thread_it": "再構築が読み取ったねじを、スキャンのサイズ、ピッチ、長さ、巻き方向で、軸または穴にモデル化した ISO メートルねじとして切ります。",
+    "ui.scan_reconstruct_thread": "ねじ: {size}"
+  },
+  "ko": {
+    "cmd.scan_thread_it": "나사 만들기",
+    "help.scan.thread_it": "재구성이 읽은 나사를 스캔의 크기, 피치, 길이, 감김 방향대로 축이나 구멍에 모델링된 ISO 미터 나사로 깎습니다.",
+    "ui.scan_reconstruct_thread": "나사: {size}"
+  },
+  "zh": {
+    "cmd.scan_thread_it": "生成螺纹",
+    "help.scan.thread_it": "按扫描中的尺寸、螺距、长度和旋向，在零件的轴或孔上切出重建识别出的螺纹，作为建模的 ISO 公制螺纹。",
+    "ui.scan_reconstruct_thread": "螺纹：{size}"
+  },
+  "ar": {
+    "cmd.scan_thread_it": "قطع اللولب",
+    "help.scan.thread_it": "يقطع اللولب الذي تقرأه إعادة البناء لولبًا متريًا وفق ISO مُنمذجًا على عمود القطعة أو في ثقبها، بالمقاس والخطوة والطول والاتجاه كما في المسح.",
+    "ui.scan_reconstruct_thread": "لولب: {size}"
+  },
+  "he": {
+    "cmd.scan_thread_it": "חיתוך הברגה",
+    "help.scan.thread_it": "חותך את ההברגה ששחזור מזהה כהברגה מטרית ISO ממודלת על הציר או בקדח של החלק, בגודל, בפסיעה, באורך ובכיוון שבסריקה.",
+    "ui.scan_reconstruct_thread": "הברגה: {size}"
+  },
+  "vi": {
+    "cmd.scan_thread_it": "Tạo ren",
+    "help.scan.thread_it": "Cắt ren mà Tái dựng đọc được thành ren hệ mét ISO được mô hình hóa trên trục hoặc trong lỗ của chi tiết, theo cỡ, bước, chiều dài và chiều xoắn như bản quét.",
+    "ui.scan_reconstruct_thread": "Ren: {size}"
+  }
+}

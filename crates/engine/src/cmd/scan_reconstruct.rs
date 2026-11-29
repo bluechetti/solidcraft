@@ -128,6 +128,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&SHAPE_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
         .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the coil spring scan.reconstruct reads (its `coil`: tori alike round one axis, each leaning by the helix's angle; the pitch that lines the wire up on one helix, the turns the scan's height holds, the hand): the wire's circle sketched where it starts, on the plane through the axis, and wound with Coil; one undo step → sketch, feature, solid, operation, depth (the height wound), fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+    CommandSpec::new("scan.thread_it", "Thread It", crate::checked!("scan.thread_it", fitted_thread_it))
+        .icon("thread")
+        .contract(&SHAPE_IT_CONTRACT)
+        .output(output_schema_for::<ScanBuildResult>)
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to thread (default: `<scan> Reconstructed`): the screw thread scan.reconstruct reads (its `thread`: the flanks swept by one helical motion about the axis of a cylinder of the part, as deep as a thread's teeth for their pitch; its pitch, diameters, length and hand), cut as a modelled ISO metric thread (its `designation`, the nearest size within the scan's reading) on the body's cylinder about that axis, from the free end the teeth start at; one undo step → feature, solid, operation, depth (the thread's length), fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.pattern_it", "Pattern It", crate::checked!("scan.pattern_it", fitted_pattern_it))
         .icon("pattern_circ")
         .contract(&PATTERN_IT_CONTRACT)
@@ -503,6 +508,8 @@ pub enum Proposal {
     Fillet,
     /// A coil spring, wound.
     Coil,
+    /// A screw thread, cut.
+    Thread,
     /// A bar bent along a flat path, swept.
     Pipe,
     /// Round tubes bent through space, each swept.
@@ -525,6 +532,7 @@ impl Proposal {
             Proposal::Pattern(_) | Proposal::PatternPrism(_) => "scan.pattern_it",
             Proposal::Fillet => "scan.fillet_it",
             Proposal::Coil => "scan.coil_it",
+            Proposal::Thread => "scan.thread_it",
             Proposal::Pipe => "scan.pipe_it",
             Proposal::Tubes => "scan.tubes_it",
             Proposal::Loft => "scan.loft_it",
@@ -542,6 +550,7 @@ impl Proposal {
             | Proposal::Chamfer
             | Proposal::Shell
             | Proposal::Coil
+            | Proposal::Thread
             | Proposal::Pipe
             | Proposal::Tubes
             | Proposal::Loft => {
@@ -600,6 +609,11 @@ pub fn proposals(reading: &Reading, built: bool) -> Vec<Proposal> {
             out.push(Proposal::Pattern(k));
         }
     }
+    // A thread once the shank or bore it is cut on is built (an ISO metric size: Thread It cuts no
+    // other).
+    if reading.thread.as_ref().is_some_and(|t| shapes::metric_designation(t).is_some()) {
+        out.push(Proposal::Thread);
+    }
     if !reading.fillets.is_empty() {
         out.push(Proposal::Fillet);
     }
@@ -607,6 +621,12 @@ pub fn proposals(reading: &Reading, built: bool) -> Vec<Proposal> {
         out.push(Proposal::Chamfer);
     }
     out
+}
+
+/// The ISO metric size of the screw thread Reconstruct reads (`M10x1.5`), when it reads one of an
+/// ISO size.
+pub fn thread_designation(reading: &Reading) -> Option<String> {
+    reading.thread.as_ref().and_then(shapes::metric_designation)
 }
 
 /// How many bends the bar Reconstruct reads bent along a path has (none without one).
@@ -834,6 +854,7 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
         shell: reading.shell.as_ref().map(|w| ScanShell { thickness: w.thickness, inner: w.inner.clone(), open: w.open.clone() }),
         prism_repeats: reading.prism_repeats.iter().map(scan_repeat).collect(),
         coil: reading.coil.as_ref().map(shapes::coil_of),
+        thread: reading.thread.as_ref().map(shapes::thread_of),
         pipe: reading.pipe.as_ref().map(shapes::pipe_of),
         tubes: reading.tubes.iter().map(shapes::tube_of).collect(),
         loft: reading.loft.as_ref().map(shapes::loft_of),
@@ -2951,6 +2972,7 @@ fitted!(
     fitted_pipe_it => pipe_it,
     fitted_tubes_it => tubes_it,
     fitted_coil_it => coil_it,
+    fitted_thread_it => thread_it,
     fitted_pattern_it => pattern_it,
     fitted_fillet_it => fillet_it,
     fitted_chamfer_it => chamfer_it,
@@ -2959,7 +2981,7 @@ fitted!(
 
 #[path = "scan_reconstruct_shapes.rs"]
 mod shapes;
-use shapes::{coil_it, loft_it, pipe_it, tubes_it};
+use shapes::{coil_it, loft_it, pipe_it, thread_it, tubes_it};
 
 #[path = "scan_reconstruct_rest.rs"]
 mod rest;

@@ -279,6 +279,159 @@ pub fn motion(samples: &[(Vec3, Vec3, f64)]) -> Option<(Vec3, Vec3, f64, f64)> {
     (point.x.is_finite() && climb.is_finite()).then_some((point, dir, TAU * climb, fits / total))
 }
 
+/// A screw thread on a shank or in a bore: its flanks swept by one helical motion about the axis
+/// of a cylinder of the part's, as deep as a thread's teeth are for its pitch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thread {
+    /// A point on the axis and its unit direction; heights are measured from the point along it.
+    pub point: Vec3,
+    pub axis: Vec3,
+    /// The climb per turn, and whether it is right-handed (climbs along `axis` turning
+    /// anticlockwise about it).
+    pub pitch: f64,
+    pub right: bool,
+    /// The diameters over the crests and at the roots.
+    pub major: f64,
+    pub minor: f64,
+    /// How far along the axis the teeth run, least and most.
+    pub from: f64,
+    pub to: f64,
+    /// In a bore (the material round the teeth) rather than on a shank.
+    pub internal: bool,
+    /// The faces of its flanks.
+    pub faces: BTreeSet<usize>,
+}
+
+/// Rounds of fitting the motion again to the samples it fits.
+const THREAD_REFITS: usize = 4;
+/// The share of the pieces read as a thread's flanks that must fit one helical motion: half (the
+/// rest the teeth's run-out, the chamfer they start from, pieces joined across a crest).
+const LEAST_THREAD_SHARE: f64 = 0.5;
+/// The fewest turns a thread's flanks that fit run along its axis.
+const LEAST_TURNS: f64 = 2.0;
+/// The fewest triangles a thread's flanks are read from.
+const LEAST_THREAD_TRIANGLES: usize = 200;
+/// A thread's teeth are this deep against its pitch, crest to root (an ISO metric thread's are
+/// 0.61; a trapezoidal one's 0.5; a whitworth's 0.64), with room for a scan's noise and a crest
+/// rounded off.
+const THREAD_DEPTH: (f64, f64) = (0.3, 0.9);
+
+/// A screw thread off the flank faces `pieces` (Find All's faces of the flanks: tori, each a piece
+/// of a flank turned once, and freeform pieces, as their triangles of `scan`), when they are swept
+/// by one helical motion ([`motion`]), their teeth as deep for their pitch as a thread's
+/// ([`THREAD_DEPTH`]), on or in a cylinder of `faces` about the same axis whose radius lies
+/// between the teeth's roots and crests. `sign` turns the scan's winding out of the material.
+/// `None` for anything else: a spring (read first, by [`read`]) has no such cylinder, a knurl or a
+/// gear no one helical motion.
+pub fn read_thread(scan: &crate::Scan, faces: &[Face], pieces: &[(usize, Vec<usize>)], sign: f64, tolerance: f64) -> Option<Thread> {
+    let triangles: Vec<usize> = pieces.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+    if triangles.len() < LEAST_THREAD_TRIANGLES {
+        return None;
+    }
+    let step = (triangles.len() / MOTION_SAMPLES).max(1);
+    // (triangle, middle, normal out of the material, area)
+    let samples: Vec<(usize, Vec3, Vec3, f64)> = triangles
+        .iter()
+        .step_by(step)
+        .filter_map(|&t| {
+            let [a, b, c] = scan.corners(t)?;
+            let cross = (b - a).cross(c - a);
+            Some((t, (a + b + c) / 3.0, cross.normalized()? * sign, cross.len() / 2.0))
+        })
+        .filter(|s| s.3 > 0.0)
+        .collect();
+    let as_motion = |list: &[(usize, Vec3, Vec3, f64)]| -> Vec<(Vec3, Vec3, f64)> { list.iter().map(|s| (s.1, s.2, s.3)).collect() };
+    let fitting = |(point, axis, pitch): (Vec3, Vec3, f64)| {
+        let climb = pitch / TAU;
+        move |s: &&(usize, Vec3, Vec3, f64)| {
+            let v = axis * climb + axis.cross(s.1 - point);
+            let len = v.len();
+            len > 0.0 && (v.dot(s.2) / len).abs() <= MOTION_FITS
+        }
+    };
+    // Fitted again to the samples the motion fits, a few rounds: the pieces hold more than the
+    // flanks (the teeth's run-out and the chamfer they start from, pieces Find All joined across a
+    // crest at a coarse scan's tolerance), which pull one fit of them all off the flanks' pitch
+    // (1.61 for an M10 × 1.5 at 0.2 mm triangles; 1.516 fitted again).
+    let (mut point, mut axis, mut pitch, _) = motion(&as_motion(&samples))?;
+    let mut kept: Vec<(usize, Vec3, Vec3, f64)> = samples.clone();
+    for _ in 0..THREAD_REFITS {
+        let next: Vec<(usize, Vec3, Vec3, f64)> = samples.iter().filter(fitting((point, axis, pitch))).copied().collect();
+        if next.len() < LEAST_THREAD_TRIANGLES / 2 || next.len() == kept.len() {
+            break;
+        }
+        (point, axis, pitch, _) = motion(&as_motion(&next))?;
+        kept = next;
+    }
+    let kept: Vec<(usize, Vec3, Vec3, f64)> = samples.iter().filter(fitting((point, axis, pitch))).copied().collect();
+    let area = |list: &[(usize, Vec3, Vec3, f64)]| list.iter().map(|s| s.3).sum::<f64>();
+    let share = area(&kept) / area(&samples).max(1e-300);
+    if !(share >= LEAST_THREAD_SHARE && pitch.abs() > 4.0 * tolerance) {
+        return None;
+    }
+    // The teeth's sizes off the flanks' own triangles' corners, which lie on the surface.
+    let mut radial: Vec<f64> = Vec::new();
+    let mut heights: Vec<f64> = Vec::new();
+    for s in &kept {
+        for q in scan.corners(s.0).into_iter().flatten() {
+            let d = q - point;
+            let h = d.dot(axis);
+            radial.push((d - axis * h).len());
+            heights.push(h);
+        }
+    }
+    let at = |v: &mut Vec<f64>, share: f64| -> Option<f64> {
+        v.sort_by(f64::total_cmp);
+        v.get(((v.len() as f64 - 1.0) * share).round() as usize).copied()
+    };
+    let (root, crest) = (at(&mut radial, 0.02)?, at(&mut radial, 0.98)?);
+    let (from, to) = (at(&mut heights, 0.0)?, at(&mut heights, 1.0)?);
+    let depth = crest - root;
+    let deep_enough = depth >= THREAD_DEPTH.0 * pitch.abs() && depth <= THREAD_DEPTH.1 * pitch.abs();
+    if !(deep_enough && crest > 2.0 * pitch.abs() && to - from >= LEAST_TURNS * pitch.abs()) {
+        return None;
+    }
+    let slack = (2.0 * tolerance).max(0.05 * depth);
+    let on_cylinder = faces.iter().any(|f| match f.shape {
+        Shape::Cylinder { point: c, axis: a, radius } => {
+            let a = unit(a);
+            let off = point - c;
+            a.dot(axis).abs() >= COAXIAL_COS
+                && (off - a * off.dot(a)).len() <= slack.max(0.02 * crest)
+                && radius >= root - slack
+                && radius <= crest + slack
+        }
+        _ => false,
+    });
+    if !on_cylinder {
+        return None;
+    }
+    // On a shank the flanks face away from the axis, in a bore toward it.
+    let outward: f64 = kept
+        .iter()
+        .map(|&(_, p, n, w)| {
+            let d = p - point;
+            let r = d - axis * d.dot(axis);
+            r.normalized().map_or(0.0, |r| r.dot(n) * w)
+        })
+        .sum();
+    Some(Thread {
+        point,
+        axis,
+        pitch: pitch.abs(),
+        right: pitch > 0.0,
+        major: 2.0 * crest,
+        minor: 2.0 * root,
+        from,
+        to,
+        internal: outward < 0.0,
+        faces: pieces.iter().map(|(k, _)| *k).collect(),
+    })
+}
+
+/// A cylinder runs along a thread's axis when their directions are this near (a cosine: 2°).
+const COAXIAL_COS: f64 = 0.9994;
+
 /// A normal fits the motion when it is within this of square to its velocity (a sine: about 6°).
 pub const MOTION_FITS: f64 = 0.1;
 /// The share of a spring's surface that must fit one helical motion for it to be read from its

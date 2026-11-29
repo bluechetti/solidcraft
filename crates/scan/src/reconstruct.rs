@@ -1963,6 +1963,9 @@ pub struct Reading {
     pub prism_repeats: Vec<Repeat>,
     /// A coil spring the tori make, for Coil It.
     pub coil: Option<crate::coil::Coil>,
+    /// A screw thread on a shank or in a bore (its flanks, tori and freeform pieces, swept by one
+    /// helical motion), for Thread It.
+    pub thread: Option<crate::coil::Thread>,
     /// A bar bent along a flat path (cylinders and the tori of its bends), for Pipe It.
     pub pipe: Option<crate::pipe::Pipe>,
     /// With no pipe, coil or turned part read: round tubes bent through space (a manifold's
@@ -2475,6 +2478,21 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     // From the tori Find All fitted to the wire; else, where it fitted none, from the scan's
     // normals alone.
     let coil = crate::coil::read(&faces, &corners_of, outcome.tolerance).or_else(|| crate::coil::read_by_motion(scan, &faces, outcome.tolerance));
+    // A thread's flanks: Find All reads each turn of a flank as a torus, or leaves it freeform.
+    let thread = if coil.is_some() {
+        None
+    } else {
+        let flanks: Vec<(usize, Vec<usize>)> = (0..faces.len())
+            .filter(|&k| !piece(k) && matches!(faces[k].shape, Shape::Torus { .. }))
+            .map(|k| (k, whole(k).triangles.clone()))
+            .chain(outcome.segments.iter().skip(shaped.len()).filter(|s| s.shape.is_none()).map(|s| (usize::MAX, s.triangles.clone())))
+            .collect();
+        let mut thread = crate::coil::read_thread(scan, &faces, &flanks, sign, outcome.tolerance);
+        if let Some(t) = thread.as_mut() {
+            t.faces.remove(&usize::MAX);
+        }
+        thread
+    };
     let pipe = if coil.is_some() {
         None
     } else {
@@ -2563,6 +2581,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
         size,
         prism_repeats,
         coil,
+        thread,
         pipe,
         tubes,
         loft,

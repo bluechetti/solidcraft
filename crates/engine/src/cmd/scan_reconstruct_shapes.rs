@@ -12,7 +12,7 @@ use solidcraft_scan::tubes::PathPiece;
 
 use super::{View, at, into_params, merged, reply, run, view};
 use crate::params::bad;
-use crate::schema::scan_reconstruct::{ScanBuildResult, ScanCoil, ScanLoft, ScanLoftStation, ScanPipe, ScanTube};
+use crate::schema::scan_reconstruct::{ScanBuildResult, ScanCoil, ScanLoft, ScanLoftStation, ScanPipe, ScanThread, ScanTube};
 use crate::{EngineError, Result, Session};
 
 fn in_plane(plane: &Plane, p: Vec3) -> [f64; 2] {
@@ -348,4 +348,121 @@ pub(super) fn coil_it(s: &mut Session, p: &Value) -> Result<Value> {
     )
     .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not wind the coil the scan shows", &e.to_string()))?;
     built(&view, Some(sketch), feature, solid, how, Some(coil.pitch * coil.turns), 0, 1)
+}
+
+/// ISO 261's diameters of metric screw threads (first, second and third choice), mm.
+const METRIC_SIZES: [f64; 38] = [
+    1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 27.0,
+    30.0, 33.0, 36.0, 39.0, 42.0, 45.0, 48.0, 52.0, 56.0, 60.0, 64.0,
+];
+/// ISO 261's pitches, coarse and fine, mm.
+const METRIC_PITCHES: [f64; 24] =
+    [0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0];
+
+/// The ISO metric size a thread read off a scan is (`M10x1.5`): the nearest diameter within 3 %
+/// (at least 0.15 mm) of its major diameter (a shank's crests, a bore's roots), the nearest pitch
+/// within 5 %. A thread's crests are flattened and its scan's sag rounds them, so its major
+/// diameter reads a little under the size. `None` when no size is that near.
+pub(super) fn metric_designation(t: &solidcraft_scan::coil::Thread) -> Option<String> {
+    let across = t.major;
+    let near = |list: &[f64], v: f64, slack: f64| {
+        list.iter().copied().min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).filter(|x| (x - v).abs() <= slack)
+    };
+    let d = near(&METRIC_SIZES, across, (0.03 * across).max(0.15))?;
+    let p = near(&METRIC_PITCHES, t.pitch, 0.05 * t.pitch)?;
+    let number = |x: f64| if x.fract() == 0.0 { format!("{x:.0}") } else { format!("{x}") };
+    Some(format!("M{}x{}", number(d), number(p)))
+}
+
+/// The reading's thread as the reply lists it.
+pub(super) fn thread_of(t: &solidcraft_scan::coil::Thread) -> ScanThread {
+    ScanThread {
+        point: at(t.point),
+        axis: at(t.axis),
+        pitch: t.pitch,
+        hand: if t.right { "right" } else { "left" }.into(),
+        major: t.major,
+        minor: t.minor,
+        length: t.to - t.from,
+        internal: t.internal,
+        designation: metric_designation(t),
+        faces: t.faces.iter().copied().collect(),
+    }
+}
+
+/// Thread It: the thread read cut as a modelled ISO metric thread on the body's cylinder about its
+/// axis, from the free end its teeth start at, as long as they run.
+pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "scan.thread_it";
+    let view = view(s, p, cmd, false)?;
+    let thread = view.reading().thread.clone().ok_or_else(|| bad(cmd, "Reconstruct reads no screw thread"))?;
+    let designation = metric_designation(&thread).ok_or_else(|| {
+        bad(
+            cmd,
+            format!(
+                "the thread reads Ø {:.2} at a pitch of {:.3}, no ISO metric size: cut it with solid.thread and its own designation",
+                thread.major, thread.pitch
+            ),
+        )
+    })?;
+    let solid = crate::params::str_(p, "into").filter(|b| !b.trim().is_empty()).map_or_else(|| super::built_name(&view.found.scan), str::to_owned);
+    // The body's cylinder about the thread's axis, the one the thread is cut on: its own axis
+    // and radius, so a blank laid beside it lies on it exactly.
+    let (origin, axis, radius) = {
+        let state = s.model.state();
+        let body = state.body(&solid).ok_or_else(|| bad(cmd, format!("there is no `{solid}` to thread: build the part first")))?;
+        body.body
+            .record()
+            .faces
+            .iter()
+            .filter_map(|f| match &f.surface {
+                solidcore_record::brep::Surface::Cylinder { frame, radius } => {
+                    let [x, y, o] = [frame.x_axis, frame.y_axis, frame.origin].map(|a| Vec3::new(a[0], a[1], a[2]));
+                    let along = x.cross(y).normalized()?;
+                    let along = if along.dot(thread.axis) < 0.0 { -along } else { along };
+                    let off = thread.point - o;
+                    (along.dot(thread.axis) >= 0.9994
+                        && (off - along * off.dot(along)).len() <= 0.05 * radius
+                        && (*radius - 0.5 * thread.major).abs() <= 0.2 * thread.major)
+                        .then_some((o, along, *radius))
+                }
+                _ => None,
+            })
+            .min_by(|a, b| (a.2 - 0.5 * thread.major).abs().total_cmp(&(b.2 - 0.5 * thread.major).abs()))
+            .ok_or_else(|| bad(cmd, format!("`{solid}` has no cylinder about the thread's axis to cut it on: build its shank or bore first")))?
+    };
+    // Heights along that axis from its origin.
+    let shift = (thread.point - origin).dot(axis);
+    let (from, to) = (thread.from + shift, thread.to + shift);
+    // The free end the teeth start at: the end of the scan along the axis nearer them.
+    let (low, high) = {
+        let shown = super::super::shown_mesh(s, &view.found.scan).ok_or_else(|| bad(cmd, format!("`{}` is not a scan", view.found.scan)))?;
+        shown.positions.iter().map(|q| (*q - origin).dot(axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)))
+    };
+    let (start, lo, hi) = if high - to <= from - low { (high, from, high) } else { (low, low, to) };
+    let length = hi - lo;
+    // A shank's threaded stretch is all flanks, which no prism reads: the blank the thread is cut
+    // in, a cylinder of the body's over the stretch, joined where the body has no material there.
+    let on_axis = |h: f64| origin + axis * h;
+    let solid_at = |s: &Session, h: f64| {
+        s.model.state().body(&solid).is_some_and(|b| matches!(b.body.classify_point(on_axis(h)), Ok(solidcraft_kernel::PointClass::Inside)))
+    };
+    if !thread.internal && !(solid_at(s, lo + 0.25 * length) && solid_at(s, hi - 0.25 * length)) {
+        run(
+            s,
+            "solid.cylinder",
+            json!({"radius": radius, "height": hi - lo, "base": at(on_axis(lo)), "axis": at(axis), "operation": "join", "targets": [solid], "name": "Thread It Blank"}),
+        )
+        .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not lay the blank the thread is cut in", &e.to_string()))?;
+    }
+    let across = axis.any_perp().normalized().unwrap_or(Vec3::X) * radius;
+    let feature = run(
+        s,
+        "solid.thread",
+        json!({"face": at(on_axis(0.5 * (lo + hi)) + across), "designation": designation, "modeled": true,
+            "length": format!("{:.3} mm", length.max(thread.pitch)), "from": at(on_axis(start) + across),
+            "hand": if thread.right { "right" } else { "left" }}),
+    )
+    .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not cut the thread the scan shows", &e.to_string()))?;
+    built(&view, None, feature, solid, "thread", Some(length), 0, 0)
 }

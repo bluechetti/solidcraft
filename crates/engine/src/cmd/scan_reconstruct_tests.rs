@@ -83,6 +83,11 @@ fn scanned_where(s: &Session, body: &str, levels: u32, tag: &str, seen: impl Fn(
 /// way, every point moved along the surface's normal by noise of standard deviation `sigma` (the
 /// testkit's seeded degrader), inserted as the only body of a new design.
 fn scanned_with_noise(s: &Session, body: &str, sigma: f64, tag: &str) -> (Session, String) {
+    scanned_finely(s, body, sigma, 0.5, tag)
+}
+
+/// [`scanned_with_noise`], its triangles about `edge` long each way.
+fn scanned_finely(s: &Session, body: &str, sigma: f64, edge: f64, tag: &str) -> (Session, String) {
     use solidcraft_testkit::scan_degrade::{Degrade, Scan, degraded};
     let mesh = {
         let state = s.model.state();
@@ -90,7 +95,7 @@ fn scanned_with_noise(s: &Session, body: &str, sigma: f64, tag: &str) -> (Sessio
         b.body.mesh(&solidcraft_kernel::MeshTolerance { chord: 0.002, angle: None }).unwrap()
     };
     let clean = Scan { points: mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(), triangles: mesh.triangles.clone() };
-    let scan = degraded(&clean, &Degrade { seed: 20_261_118, edge: 0.5, sigma, ..Degrade::default() });
+    let scan = degraded(&clean, &Degrade { seed: 20_261_118, edge, sigma, ..Degrade::default() });
     let dir = std::env::temp_dir().join(format!("solidcraft-reconstruct-noise-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -323,6 +328,40 @@ fn a_pocket_read_without_its_rim_is_cut_through_the_face_it_opens_on() {
     assert!((v - truth).abs() < 2e-3 * truth, "{v} mm³ against the part's {truth}");
     let at = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, 30.0), Vec3::new(0.0, 0.0, -1.0), 25.0).expect("the probe meets the block");
     assert!((at.z - 12.0).abs() < 0.05, "the pocket's floor is 12 mm up, not {}", at.z);
+}
+
+/// A rod Ø 10 × 30 with an M10 × 1.5 thread modelled down 20 mm from its top end, scanned with
+/// 0.01 mm of noise in triangles 0.2 mm long (a scan has to resolve the teeth: at 0.5 mm, three
+/// triangles a pitch, the flanks' normals average across the crests and only 68 % of them fit one
+/// helix). Find All reads each turn of the flanks as a torus and the roots as a cylinder,
+/// and Reconstruct read only the rod; the flanks are swept by one helical motion about the rod's
+/// axis, their teeth as deep as a thread's for that pitch, so it reads the thread: M10x1.5, right
+/// hand, its teeth along about 20 mm. Its proposals build the rod and Thread It cuts the thread
+/// on it, modelled: the part's volume within 1 %.
+#[test]
+fn a_threaded_rod_is_read_and_threaded_back() {
+    let mut part = Session::default();
+    run(&mut part, "solid.cylinder", json!({"radius": 5, "height": 30, "base": [0, 0, 0], "body_name": "Rod"}));
+    run(&mut part, "solid.thread", json!({"face": [5, 0, 15], "designation": "M10x1.5", "modeled": true, "length": 20, "from": [5, 0, 30]}));
+    let truth = volume(&part, "Rod");
+    let (mut s, scan) = scanned_finely(&part, "Rod", 0.01, 0.2, "threaded-rod");
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    let thread = &read["thread"];
+    assert_eq!(
+        (thread["designation"].as_str(), thread["hand"].as_str(), thread["internal"].as_bool()),
+        (Some("M10x1.5"), Some("right"), Some(false)),
+        "{read}"
+    );
+    let length = thread["length"].as_f64().unwrap();
+    assert!((length - 20.0).abs() <= 1.5, "the teeth run about 20 mm: {length}");
+    let commands: Vec<&str> = read["proposals"].as_array().unwrap().iter().map(|p| p["command"].as_str().unwrap()).collect();
+    assert!(commands.contains(&"scan.thread_it"), "{commands:?}");
+    for step in read["proposals"].as_array().unwrap() {
+        let done = run(&mut s, step["command"].as_str().unwrap(), step["params"].clone());
+        assert_ne!(done["fit"]["verdict"], "worse", "{done}");
+    }
+    let v = volume(&s, &format!("{scan} Reconstructed"));
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}");
 }
 
 /// The scan benchmark's flange (tests/scan-cases/flange): a disc Ø 60 × 8, a hub Ø 20 × 30 and
@@ -799,6 +838,7 @@ fn reconstruct_proposes_no_cut_with_nothing_to_cut() {
         size: 60.0,
         prism_repeats: Vec::new(),
         coil: None,
+        thread: None,
         pipe: None,
         tubes: Vec::new(),
         loft: None,
