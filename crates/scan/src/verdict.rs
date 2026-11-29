@@ -35,6 +35,21 @@ pub struct Reading {
     /// The places the plan leaves out on purpose: each skipped or inferred region's point and how
     /// far round it the region reaches. A feature-sized place within one is accounted for.
     pub accounted: Vec<(Vec3, f64)>,
+    /// The tolerance everything is read against, and the part's size across (mm); 0 when not
+    /// known.
+    pub tolerance: f64,
+    pub size: f64,
+}
+
+/// A tolerance this share of the part's size or more hides features: Find All holds no shape
+/// closer than it, and every check reads against it (a 5 mm tolerance on a 67 mm plate smoothed
+/// its 3 and 5 mm holes away, and a 13 mm one on a 76 mm box left out 29 % of it), so the
+/// verdict, read at that tolerance, cannot say the model is done.
+pub const COARSE_SHARE: f64 = 0.025;
+
+/// Whether `tolerance` is too coarse to judge a part `size` across by ([`COARSE_SHARE`]).
+pub fn coarse(tolerance: f64, size: f64) -> bool {
+    size > 0.0 && tolerance.is_finite() && tolerance >= COARSE_SHARE * size
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,6 +131,17 @@ pub fn judge(r: &Reading) -> Verdict {
                 worst.at.x,
                 worst.at.y,
                 worst.at.z
+            ),
+        });
+    }
+    if coarse(r.tolerance, r.size) {
+        issues.push(Issue {
+            code: "coarse_tolerance",
+            detail: format!(
+                "the tolerance is {:.2} mm, {} of the part's {:.0} mm across: a feature smaller than that is seen by no check, so the model cannot be called done at it (give the scanner's accuracy with scan.tolerance)",
+                r.tolerance,
+                percent(r.tolerance / r.size),
+                r.size
             ),
         });
     }
@@ -205,6 +231,20 @@ mod tests {
         assert!(judge(&held).met, "a skipped region round it holds it");
         let small = Reading { feature_area: 200.0, ..r };
         assert!(judge(&small).met, "smaller than a feature");
+    }
+
+    /// A tolerance of 2.5 % of the part's size or more is not done, whatever the shares: Survey
+    /// gave a 13.12 mm one to a 276-triangle CAD mesh of a 60 × 40 × 25 box (76.3 mm across,
+    /// 17 %), and the model read met at it was 29 % short. 1.9 mm on that box is 2.49 %: still
+    /// read. With no size known, nothing is said.
+    #[test]
+    fn a_tolerance_too_coarse_to_see_features_is_not_done() {
+        let across = (60f64 * 60.0 + 40.0 * 40.0 + 25.0 * 25.0).sqrt();
+        let v = judge(&Reading { tolerance: 13.12, size: across, ..done() });
+        assert!(!v.met && codes(&v) == ["coarse_tolerance"], "{v:?}");
+        assert!(v.issues[0].detail.contains("13.12 mm"), "{v:?}");
+        assert!(judge(&Reading { tolerance: 1.9, size: across, ..done() }).met);
+        assert!(judge(&Reading { tolerance: 13.12, size: 0.0, ..done() }).met);
     }
 
     /// The places named are the worst three by depth times area.

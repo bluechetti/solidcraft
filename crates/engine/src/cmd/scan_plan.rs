@@ -451,6 +451,8 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
                 .map(|r| (solidcore_record::Vec3::new(r.at[0], r.at[1], r.at[2]), reach))
                 .collect()
         },
+        tolerance: tolerance::of(s, &scan),
+        size: super::shown_mesh(s, &scan).map(|m| solidcraft_scan::Scan::new(&m.positions, &m.triangles).extent()).unwrap_or(0.0),
     };
     let mut v = judge(&reading);
     // Sizes the user holds: measured on the model's exact faces where each is.
@@ -484,6 +486,11 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
             }
             "rolled_back" => Some(("timeline.rollback", "build the features after the history marker", json!({"position": "end"}))),
             "no_plan" => Some(("scan.plan", "say how the part was made, so the target is the part's", json!({"body": scan}))),
+            "coarse_tolerance" => Some((
+                "scan.tolerance",
+                "set the tolerance to the scanner's accuracy (a few times the scan's noise), then build and read the verdict again",
+                json!({"body": scan}),
+            )),
             _ => None,
         };
         if let Some((command, why, params)) = step

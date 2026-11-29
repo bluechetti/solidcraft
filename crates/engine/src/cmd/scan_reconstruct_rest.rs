@@ -111,11 +111,6 @@ fn record(command: &str, kept: bool, why: Option<String>) -> ScanToCadStep {
     ScanToCadStep { command: command.to_owned(), kept, verdict: None, explained: None, why }
 }
 
-/// A tolerance this share of the part's size or more hides features: Find All holds no shape closer than it, and
-/// every check reads against it (a 5 mm tolerance on a 67 mm plate smoothed its 3 and 5 mm holes away, and the
-/// verdict, read at that tolerance, saw nothing wrong).
-const COARSE_TOLERANCE_SHARE: f64 = 0.025;
-
 fn loss(code: &str, severity: &str, subject: impl Into<String>, message: impl Into<String>) -> ScanLoss {
     ScanLoss { code: code.to_owned(), severity: severity.to_owned(), subject: subject.into(), message: message.into(), area: None, at: None }
 }
@@ -133,7 +128,7 @@ pub(super) fn subject_of(command: &str, params: &Value) -> String {
 
 /// The loss, when the tolerance every step and check read against is a large share of the part's size.
 pub(super) fn coarse_tolerance(tolerance: f64, size: f64) -> Option<ScanLoss> {
-    (size > 0.0 && tolerance.is_finite() && tolerance >= COARSE_TOLERANCE_SHARE * size).then(|| {
+    solidcraft_scan::verdict::coarse(tolerance, size).then(|| {
         loss(
             "coarse_tolerance",
             "note",
