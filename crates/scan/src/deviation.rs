@@ -82,6 +82,10 @@ pub fn measure(points: &[Vec3], model: &Mesh, tolerance: f64, reach: f64) -> Dev
 /// of each other (a cosine: 45° from the middle of one of the 26 ways the faces are sorted by).
 const SAME_WAY: f64 = 0.707;
 
+/// A scan point lies square off a model face when the line from its foot on the face to it is
+/// within this of the face's normal (a cosine: about 25°).
+const SQUARE_OFF: f64 = 0.9;
+
 /// Each scan point's distance for measuring what was worn off or added: as `values` (from
 /// [`measure`]: the nearest of the model's surface), but for a point beyond `tolerance`, to the
 /// nearest model face that faces the way the scan does there. Beside a wall or a step the nearest
@@ -136,12 +140,24 @@ pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &Mesh, values: 
             if !(distance <= reach) || best.is_some_and(|(d, _)| d <= distance) {
                 continue;
             }
-            // Above or below that face.
-            let side = faces
+            let Some((m, foot)) = faces
                 .get(t as usize)
                 .and_then(face)
                 .and_then(|[a, b, c]| Some(((b - a).cross(c - a).normalized()?, closest_on_triangle(p, a, b, c))))
-                .map_or(1.0, |(m, foot)| if (p - foot).dot(m) < 0.0 { -1.0 } else { 1.0 });
+            else {
+                continue;
+            };
+            // Only a face the point lies square off (within [`SQUARE_OFF`]), as a dent's floor lies
+            // under the face the material left. One reached past its edge is another part of the
+            // surface facing that way: a thin slab's rim corner, its normal halfway between the top
+            // and the side, found a patch 1.9 mm along the rim that way, six times the slab's
+            // thickness, where the nearest surface was 0.16 mm off.
+            let off = p - foot;
+            if off.len() > 1e-9 && off.dot(m).abs() < SQUARE_OFF * off.len() {
+                continue;
+            }
+            // Above or below that face.
+            let side = if off.dot(m) < 0.0 { -1.0 } else { 1.0 };
             best = Some((distance, side));
         }
         // A point clearly in or out of the material (beyond the tolerance of the nearest surface)
