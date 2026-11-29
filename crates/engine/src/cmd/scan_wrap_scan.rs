@@ -63,6 +63,10 @@ fn patch_face(net: &[solidcore_record::Vec3; 16]) -> solidcraft_kernel::FaceSpec
 
 /// Most patches allowed, and the fewest a cap may ask for.
 const MOST_PATCHES: u64 = 60_000;
+/// A wrap of this many patches or more says how long its parts' background check takes, and
+/// [`CHECK_SECONDS_A_PATCH`] how long a patch takes (58,770 patches: 46 s, on an M-series laptop).
+const BACKGROUND_CHECK_NOTE: usize = 10_000;
+const CHECK_SECONDS_A_PATCH: f64 = 0.0008;
 const FEWEST_PATCHES: u64 = 300;
 
 fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
@@ -196,6 +200,15 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         notes.push(format!("built to {tolerance} mm, looser than the scan's {scan_tolerance} mm, which the verdict reads it at"));
     }
     notes.extend(planes_note);
+    // A large wrap's parts are checked on in the background, as an imported file's are (about
+    // 0.8 ms a patch: 46 s for 58,770), and a save while that runs keeps no model, so the design
+    // reads the wrap again on every open (38 s for that one, 1.6 s with the model kept).
+    if patch_count >= BACKGROUND_CHECK_NOTE {
+        notes.push(format!(
+            "its {patch_count} patches are checked in the background for about {:.0} s more: save after that, or the design reads them again each time it opens",
+            (patch_count as f64 * CHECK_SECONDS_A_PATCH).ceil()
+        ));
+    }
     let warning = (!notes.is_empty()).then(|| notes.join("; "));
     // The verdict on the model, as scan.verdict gives it: the only judgement of whether it is done.
     // A capped wrap's first next step is the same wrap with the patches the tolerance asks for;

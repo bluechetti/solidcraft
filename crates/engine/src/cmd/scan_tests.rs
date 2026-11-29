@@ -4345,8 +4345,9 @@ fn a_thin_slabs_wrap_has_no_place_deeper_than_it_lies_off_the_scan() {
 /// 36,000 patches, whose record (about 110 items a patch) is past the 4 million items a record read
 /// from outside may hold. The wrap is kept as STEP text and read back, and was refused when the
 /// feature was added (`portable B-rep: item budget`); its STEP file's entities now bound it. It is
-/// one solid, and saved and opened again it is the same body, face for face. Heavy: a minute in
-/// release (`.config/nextest.toml`).
+/// one solid, says its parts are checked in the background, and saved once that ends it keeps its
+/// model and opens as the same body, face for face. Heavy: about two minutes in release
+/// (`.config/nextest.toml`).
 #[test]
 fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
     let (mut s, scan) = session_with_triangles("wrap-36k", &sphere_triangles(20.0, 110));
@@ -4354,6 +4355,7 @@ fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
     assert_eq!(r["solid"].as_bool(), Some(true), "{r}");
     let patches = r["patches"].as_u64().unwrap();
     assert!(patches > 36_000, "{patches} patches: past the record budget a fixed cap gave");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("checked in the background")), "{r}");
     let surface = r["surface"].as_str().unwrap().to_string();
     let faces_and_volume = |s: &Session| {
         let state = s.model.state();
@@ -4366,7 +4368,15 @@ fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
     let dir = std::env::temp_dir().join(format!("solidcraft-scan-wrap-36k-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("wrapped.solidcraft");
-    run(&mut s, "file.save", json!({"path": path.to_string_lossy()}));
+    // Saved once the parts' background check ends, the file keeps the model: opening reads no
+    // STEP (38 s for this wrap without it).
+    let waited = std::time::Instant::now();
+    while s.model.checking_imports() && waited.elapsed().as_secs() < 600 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    s.settle_import_checks();
+    let saved = run(&mut s, "file.save", json!({"path": path.to_string_lossy()}));
+    assert!(saved.get("cache_not_saved").is_none(), "{saved}");
     let mut opened = Session::default();
     run(&mut opened, "doc.open", json!({"path": path.to_string_lossy()}));
     let _ = std::fs::remove_dir_all(&dir);
