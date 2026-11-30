@@ -2203,6 +2203,12 @@ pub struct ScanSectionParams {
     /// level (to cut clear of a handle, a spoke or a keyway). Default: 0.
     #[serde(default)]
     pub angle: Option<f64>,
+    /// Which loops of the cut are drawn: `all` (default); `main`, the largest closed loop and
+    /// the loops right inside it (its holes), so what is seen through a hole (an impeller in a
+    /// pump's opening) and loops apart from it (bosses elsewhere) are left out; or points
+    /// `[[x, y, z], ...]`, each the smallest closed loop round it and the loops right inside it.
+    #[serde(default)]
+    pub loops: Option<Value>,
 }
 
 /// The axis `scan.section_sketch` cuts a half profile about.
@@ -2248,6 +2254,9 @@ pub struct ScanSectionResult {
     pub closed_on_axis: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_open: Option<usize>,
+    /// With `loops`: how many loops of the cut were left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<usize>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,

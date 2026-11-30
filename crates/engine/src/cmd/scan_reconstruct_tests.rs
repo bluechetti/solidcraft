@@ -2517,3 +2517,25 @@ fn stack_it_stacks_a_part_with_no_axis_along_its_walls() {
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
     assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 slabs")), "one slab: {done}");
 }
+
+/// A plate with a hole, a pin standing in the hole clear of its wall (a pump's impeller seen
+/// through its opening) and a boss apart from it: cut through, Section to Sketch draws all four
+/// loops, and each became a body when the cut was extruded (2026-11-29: a disc in the adaptor
+/// plate's opening and five stray bodies). `loops: main` draws the plate and its hole alone;
+/// `loops` at a point on the pin draws the pin.
+#[test]
+fn section_to_sketch_draws_the_main_loop_and_its_holes_or_the_loops_picked() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"corner": [0, 0, 0], "length": 60, "width": 40, "height": 8, "body_name": "Part"}));
+    run(&mut part, "solid.cylinder", json!({"base": [20, 20, -1], "radius": 10, "height": 10, "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.cylinder", json!({"base": [20, 20, 0], "radius": 4, "height": 8, "operation": "join", "targets": ["Part"]}));
+    run(&mut part, "solid.cylinder", json!({"base": [80, 20, 0], "radius": 3, "height": 8, "operation": "join", "targets": ["Part"]}));
+    let (mut s, scan) = scanned(&part, "Part", 1, "section-loops");
+    let all = run(&mut s, "scan.section_sketch", json!({"body": scan, "plane": "XY", "offset": 4}));
+    assert_eq!(all["outlines"], 4, "{all}");
+    let main = run(&mut s, "scan.section_sketch", json!({"body": scan, "plane": "XY", "offset": 4, "loops": "main"}));
+    assert!(main["outlines"] == 2 && main["left_out"] == 2, "the plate and its hole: {main}");
+    let picked = run(&mut s, "scan.section_sketch", json!({"body": scan, "plane": "XY", "offset": 4, "loops": [[20, 20, 4]]}));
+    assert!(picked["outlines"] == 1 && picked["circles"] == 1, "the pin: {picked}");
+    assert!(s.execute("scan.section_sketch", &json!({"body": scan, "plane": "XY", "offset": 4, "loops": "some"})).is_err());
+}

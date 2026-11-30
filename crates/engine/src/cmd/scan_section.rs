@@ -358,6 +358,41 @@ fn unfold(sk: &mut Sketch, from: usize) -> usize {
     dropped
 }
 
+/// The closed runs of a cut to draw: with `picks`, for each the smallest closed loop round it;
+/// else the largest closed loop. Each loop kept takes the loops right inside it (its holes) along;
+/// what lies inside those (a pump's impeller, seen through its opening), loops apart from it (its
+/// bosses) and runs that do not close are left out (2026-11-29: a pump's adaptor plate came out
+/// with its impeller as a solid disc in the opening and five stray bodies).
+pub(super) fn kept_loops(runs: Vec<solidcraft_scan::section::Run>, picks: Option<&[solidcore_record::Vec2]>) -> Vec<solidcraft_scan::section::Run> {
+    use solidcraft_scan::profile::{area, contains};
+    // The closed runs, by their place in `runs`, with their areas.
+    let closed: Vec<(usize, f64)> =
+        runs.iter().enumerate().filter(|(_, r)| r.closed && r.points.len() >= 3).map(|(k, r)| (k, 0.5 * area(&r.points).abs())).collect();
+    let inside = |inner: (usize, f64), outer: (usize, f64)| {
+        inner.0 != outer.0 && inner.1 < outer.1 && runs[inner.0].points.first().is_some_and(|p| contains(&runs[outer.0].points, *p))
+    };
+    let chosen: Vec<(usize, f64)> = match picks {
+        None => closed.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).into_iter().collect(),
+        Some(points) => points
+            .iter()
+            .filter_map(|q| closed.iter().copied().filter(|c| contains(&runs[c.0].points, *q)).min_by(|a, b| a.1.total_cmp(&b.1)))
+            .collect(),
+    };
+    let mut keep: Vec<usize> = Vec::new();
+    for outer in chosen {
+        if !keep.contains(&outer.0) {
+            keep.push(outer.0);
+        }
+        // Right inside it: inside it, and inside no other loop that is inside it.
+        for &r in &closed {
+            if inside(r, outer) && !closed.iter().any(|&m| inside(m, outer) && inside(r, m)) && !keep.contains(&r.0) {
+                keep.push(r.0);
+            }
+        }
+    }
+    runs.into_iter().enumerate().filter(|(k, _)| keep.contains(k)).map(|(_, r)| r).collect()
+}
+
 /// A run of fewer points than this is a CAD mesh's few vertices, not a sampled curve.
 const SPARSE_RUN: usize = 16;
 
@@ -493,6 +528,37 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => (runs, None),
     };
+    // The loops asked for, in the sketch's plane.
+    let (runs, left_out) = match p.get("loops").filter(|v| !v.is_null()) {
+        None => (runs, None),
+        Some(v) if v.as_str() == Some("all") => (runs, None),
+        Some(v) => {
+            let picks: Option<Vec<solidcore_record::Vec2>> = if v.as_str() == Some("main") {
+                None
+            } else {
+                let state = s.model.state();
+                let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+                let points = v
+                    .as_array()
+                    .and_then(|a| a.iter().map(crate::params::vec3).collect::<Option<Vec<_>>>())
+                    .filter(|a| !a.is_empty())
+                    .ok_or_else(|| bad(cmd, "`loops` is all, main, or points [[x, y, z], ...] in the loops to keep"))?;
+                Some(
+                    points
+                        .into_iter()
+                        .map(|q| {
+                            let d = q - plane.origin;
+                            solidcore_record::Vec2::new(d.dot(plane.x), d.dot(plane.y))
+                        })
+                        .collect(),
+                )
+            };
+            let count = runs.len();
+            let kept = kept_loops(runs, picks.as_deref());
+            let left = count - kept.len();
+            (kept, Some(left))
+        }
+    };
     let mut outlines = fitted(&runs, tolerance);
     if half.is_some() {
         for (outline, _) in &mut outlines {
@@ -559,6 +625,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         outside,
         closed_on_axis: sides.map(|(closed, _)| closed),
         left_open: sides.map(|(_, open)| open),
+        left_out,
         param_warnings: Vec::new(),
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
