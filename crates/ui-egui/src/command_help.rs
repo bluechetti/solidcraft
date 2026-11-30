@@ -240,6 +240,7 @@ pub const DOCUMENTED: &[&str] = &[
     "scan.slice_surface",
     "scan.split",
     "scan.square_to_symmetry",
+    "scan.stack_it",
     "scan.stand_on_base",
     "scan.survey",
     "scan.symmetry",

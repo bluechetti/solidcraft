@@ -331,6 +331,12 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
+    // Stack It refused (or taken back) leaves no body: the freeform wrap, as before it was
+    // proposed, so there is still a model to judge.
+    if s.model.state().body(&solid).is_none() && steps.iter().any(|st| st.command == "scan.stack_it" && !st.kept) {
+        let done = run(s, "scan.wrap_scan", json!({"body": scan}));
+        steps.push(record("scan.wrap_scan", done.is_ok(), done.err().map(|e| e.to_string())));
+    }
     let built = s.model.state().body(&solid).is_some();
     let rest = (built && rest > 0)
         .then(|| run(s, "scan.reconstruct_rest", json!({"body": scan, "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()})));

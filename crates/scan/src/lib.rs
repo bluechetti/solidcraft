@@ -108,6 +108,7 @@ pub mod segment;
 pub mod selection;
 pub mod silhouette;
 pub mod split;
+pub mod stack;
 mod subdivide;
 pub mod surface;
 pub mod surface_check;

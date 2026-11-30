@@ -113,6 +113,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&SHAPE_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
         .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the part scan.reconstruct reads as sections lofted (its `loft`: no prism, turned part, pipe or coil read, every slice square to the direction it runs one closed loop; the direction two flat ends face apart along, else its longest): each section sketched as a closed fit-point spline through the slice's points, laid out from matching starts so the loft does not twist, and lofted end to end; one undo step → feature, solid, operation, depth (the length), fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+    CommandSpec::new("scan.stack_it", "Stack It", crate::checked!("scan.stack_it", fitted_stack_it))
+        .icon("extrude")
+        .contract(&SHAPE_IT_CONTRACT)
+        .output(output_schema_for::<ScanBuildResult>)
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the part read as slabs along the axis scan.reconstruct reads (`turned` or `partly_turned`), off the scan's own sections: sliced square to the axis from end to end, the slices whose outlines are alike (as many loops, the area within 4 %) one slab, each slab's middle slice fitted as Section to Sketch fits a cut (lines and arcs, its holes too), sketched at the slab's low end and extruded to its high end, the slabs joined into one body; for a part whose shapes make no prism and no turned profile Revolve It can build (a cast flange, a wheel's hub); one undo step → sketch (the last), feature (the last), solid, operation, lines, arcs, depth (the slabs' heights together), fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.pipe_it", "Pipe It", crate::checked!("scan.pipe_it", fitted_pipe_it))
         .icon("pipe")
         .contract(&SHAPE_IT_CONTRACT)
@@ -781,14 +786,21 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
         .collect();
     // No route to a body on the whole scan (no prism, no turned part, nothing built): wrap it, the
     // freeform route, so there is always a model to judge.
+    // A part with an axis (read as turned, its profile unreadable, or partly turned) is stacked
+    // first: slabs along the axis off its sections hold a flange, a hub and their holes, which a
+    // wrap only covers (2026-11-29: a 4-bolt flange housing and a wheel, both wrapped).
     if proposals.is_empty() && built.is_none() && !view.selected() {
-        proposals.push(json!({"command": "scan.wrap_scan", "params": {"body": body}}));
+        if reading.prisms.is_empty() && (reading.revolve.is_some() || reading.partly_turned.is_some()) {
+            proposals.push(json!({"command": "scan.stack_it", "params": {"body": body}}));
+        } else {
+            proposals.push(json!({"command": "scan.wrap_scan", "params": {"body": body}}));
+        }
     }
     let note = if reading.faces.is_empty() {
         Some("Find All found no shape on the scan: it is all freeform".to_string())
     } else if let (true, Some(why)) = (reading.prisms.is_empty(), &reading.turned_unread) {
         let route = reading.revolve.as_ref().map(|r| by_hand(&found.scan, &at(r.axis.point), &at(r.axis.direction))).unwrap_or_default();
-        Some(format!("the part turns about one axis, but Revolve It cannot read its profile: {why}{route}"))
+        Some(format!("the part turns about one axis, but Revolve It cannot read its profile: {why}. Stack It (`scan.stack_it`) builds it from its sections instead, as slabs along the axis{route}"))
     } else if let (Some(sp), Some(r)) = (&reading.spokes, &reading.revolve) {
         Some(format!(
             "a wheel: {} spokes (`spokes`) repeat round the turned part's axis, {:.0}% of the shapes; Revolve It turns the rim and hub, then cuts one opening between the spokes (read off the scan seen along the axis) and patterns it {} times round the axis (`solid.pattern.circular`, axis {{\"origin\": [{:.3}, {:.3}, {:.3}], \"dir\": [{:.4}, {:.4}, {:.4}]}}); its reply's `openings` says what was cut",
@@ -3011,6 +3023,7 @@ fitted!(
     fitted_cut_it => cut_it,
     fitted_hole_it => hole_it,
     fitted_loft_it => loft_it,
+    fitted_stack_it => stack_it,
     fitted_pipe_it => pipe_it,
     fitted_tubes_it => tubes_it,
     fitted_coil_it => coil_it,
@@ -3023,7 +3036,7 @@ fitted!(
 
 #[path = "scan_reconstruct_shapes.rs"]
 mod shapes;
-use shapes::{coil_it, loft_it, pipe_it, thread_it, tubes_it};
+use shapes::{coil_it, loft_it, pipe_it, stack_it, thread_it, tubes_it};
 
 #[path = "scan_reconstruct_rest.rs"]
 mod rest;

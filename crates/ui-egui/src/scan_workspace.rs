@@ -161,6 +161,7 @@ mod tests {
             "scan.extrude_it",
             "scan.revolve_it",
             "scan.loft_it",
+            "scan.stack_it",
             "scan.pipe_it",
             "scan.coil_it",
             "scan.shell_it",

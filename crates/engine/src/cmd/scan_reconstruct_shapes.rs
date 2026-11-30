@@ -140,6 +140,72 @@ pub(super) fn loft_of(l: &solidcraft_scan::loft::Loft) -> ScanLoft {
     ScanLoft { direction: at(l.direction), capped: l.capped, sections: l.sections.len(), length, stations }
 }
 
+/// Stack It: the part read as slabs along its axis off the scan's own sections
+/// ([`solidcraft_scan::stack`]), each slab's middle slice fitted as Section to Sketch fits a cut
+/// (lines and arcs, holes and all), sketched at the slab's low end and extruded to its high end,
+/// the first into the body asked (or a new one), the rest joined to it. For a part whose shapes
+/// make no prism and no turned profile Revolve It can build (a cast flange, a wheel's hub): read
+/// as turned, it was given up to a freeform wrap (2026-11-29).
+pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "scan.stack_it";
+    let view = view(s, p, cmd, false)?;
+    let reading = view.reading();
+    let axis = reading
+        .revolve
+        .as_ref()
+        .or(reading.partly_turned.as_ref())
+        .map(|r| r.axis)
+        .ok_or_else(|| bad(cmd, "Reconstruct reads no axis to stack the part along: no turned or partly turned part"))?;
+    let tolerance = view.outcome().tolerance;
+    let scan = view.found.scan.clone();
+    let stack = super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::stack::read(&view.scan(pos, tri), axis.point, axis.direction, tolerance))
+        .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
+        .map_err(|e| bad(cmd, format!("the part cannot be read as slabs along its axis: {e}")))?;
+    let (first_operation, solid, how) = into_params(s, &scan, p, cmd)?;
+    let (mut feature, mut sketch, mut made, mut lines, mut arcs, mut depth) = (Value::Null, None, 0usize, 0usize, 0usize, 0.0);
+    for (k, slab) in stack.slabs.iter().enumerate() {
+        // The middle slice's outline, sketched where the slab starts (the planes share their axes).
+        let runs = super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::section::section(&view.scan(pos, tri), &stack.plane_at(slab.middle)))
+            .unwrap_or_default();
+        let outlines = super::super::section::fitted(&runs, tolerance);
+        if outlines.is_empty() {
+            continue;
+        }
+        let id = open_sketch(s, &stack.plane_at(slab.low), &format!("Stack Slab {}", k + 1))?;
+        let mut added = super::super::section::Added::default();
+        if let Err(e) = super::super::super::sketch_store::update(s, id, |_, _, sk| super::super::section::draw(sk, &outlines, &mut added)) {
+            let _ = run(s, "sketch.cancel", json!({}));
+            return Err(e);
+        }
+        // Dimensioned as a profile drawn by hand is; left as drawn when it cannot be.
+        if super::super::section::finish_dimensioned(s, true, None).is_err() && super::super::super::sketch_store::active(s).is_some() {
+            run(s, "sketch.finish", json!({}))?;
+        }
+        let height = slab.high - slab.low;
+        let mut extrude = json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stack It {}", k + 1)});
+        if let Some(material) = super::material_profiles(s, id) {
+            extrude["profiles"] = json!(material);
+        }
+        let operation = if made == 0 { first_operation.clone() } else { json!({"operation": "join", "targets": [solid.clone()]}) };
+        feature = run(s, "solid.extrude", merged(extrude, operation))
+            .map_err(|e| super::super::refusal::refused(cmd, &format!("the kernel could not extrude slab {} of the stack", k + 1), &e.to_string()))?;
+        sketch = Some(id);
+        made += 1;
+        lines += added.lines;
+        arcs += added.arcs + added.circles;
+        depth += height;
+    }
+    if made == 0 {
+        return Err(bad(cmd, "no slab of the stack has an outline to sketch"));
+    }
+    let mut reply = built(&view, sketch, feature, solid, how, Some(depth), lines, arcs)?;
+    // The slabs, so what was stacked can be checked: each one's heights along the axis and loops.
+    let slabs: Vec<String> =
+        stack.slabs.iter().enumerate().map(|(k, sl)| format!("{}: {:.2} to {:.2} mm, {} loop(s), {:.0} mm²", k + 1, sl.low, sl.high, sl.loops, sl.area)).collect();
+    reply["note"] = json!(format!("{} slabs along the axis ({}): {}", stack.slabs.len(), solidcraft_scan::stack::describe(&stack), slabs.join("; ")));
+    Ok(reply)
+}
+
 /// Loft It: each section sketched as a closed spline through its points, lofted in order.
 pub(super) fn loft_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.loft_it";
