@@ -2435,3 +2435,66 @@ fn scan_to_cad_reports_no_losses_on_a_clean_rebuild_and_a_coarse_tolerance_on_a_
     let off = (volume(&s, &built) - scan_volume).abs() / scan_volume;
     assert!(off > 0.01, "the holes are lost at that tolerance ({off}), which the note names");
 }
+
+/// Stack It decides which of a slice's profiles are material from the cut itself (a point inside
+/// each lies inside an odd number of the cut's loops), not from which outline is another's hole.
+/// Two circles that cross make a lens and two crescents, none any other's hole: read by holes,
+/// all three were material, and a wheel's lip a slice grazed was extruded whole into a lid
+/// (2026-11-29). The lens, inside both loops, is not material.
+#[test]
+fn stack_its_slice_of_two_crossing_loops_keeps_the_crescents_and_not_the_lens() {
+    let mut s = Session::default();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Crossing"}));
+    let id = made["sketch"].as_u64().expect("a sketch id");
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 10}));
+    run(&mut s, "sketch.circle.center", json!({"center": [12, 0], "radius": 10}));
+    run(&mut s, "sketch.finish", json!({}));
+    let ring = |cx: f64| -> Vec<solidcore_record::Vec2> {
+        (0..64)
+            .map(|k| std::f64::consts::TAU * f64::from(k) / 64.0)
+            .map(|a| solidcore_record::Vec2::new(cx + 10.0 * a.cos(), 10.0 * a.sin()))
+            .collect()
+    };
+    s.refresh();
+    let areas: Vec<f64> = s.model.state().sketch(id).expect("the sketch").profiles.iter().map(|p| p.area).collect();
+    assert_eq!(areas.len(), 3, "a lens and two crescents: {areas:?}");
+    let material = super::shapes::material_in_section(&mut s, id, &[ring(0.0), ring(12.0)], 0.0);
+    let kept: Vec<f64> = material.iter().map(|&k| areas[k]).collect();
+    let lens = areas.iter().copied().fold(f64::INFINITY, f64::min);
+    assert_eq!(kept.len(), 2, "the two crescents: {kept:?} of {areas:?}");
+    assert!(kept.iter().all(|a| *a > lens), "not the lens: {kept:?} of {areas:?}");
+}
+
+/// A tube whose outside narrows 14° (Ø 60 to 50 over 20 mm) and whose bore widens 5.7° (Ø 40 to
+/// 44), scanned and stacked: one slab whose outline is extruded tapered by its own lean
+/// and whose bore is cut tapered by its own. Its sides are where the part's are at every height
+/// (within 0.05 mm), where slabs cut by a share of the part's size made seven straight steps
+/// standing up to 0.37 mm off (a wheel's 8° barrel, 2026-11-29: steps 2–4 mm off).
+#[test]
+fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
+    let mut part = Session::default();
+    run(&mut part, "sketch.create", json!({"plane": "XY"}));
+    run(&mut part, "sketch.circle.center", json!({"center": [0, 0], "radius": 30}));
+    run(&mut part, "sketch.finish", json!({}));
+    run(&mut part, "solid.extrude", json!({"distance": 20, "taper": -(0.25f64.atan().to_degrees()), "body_name": "Tube"}));
+    run(&mut part, "sketch.create", json!({"plane": "XY"}));
+    run(&mut part, "sketch.circle.center", json!({"center": [0, 0], "radius": 20}));
+    run(&mut part, "sketch.finish", json!({}));
+    run(&mut part, "solid.extrude", json!({"distance": 20, "taper": 0.1f64.atan().to_degrees(), "operation": "cut", "targets": ["Tube"]}));
+    let truth = volume(&part, "Tube");
+    let (mut s, scan) = scanned(&part, "Tube", 1, "stacked-tube");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan}));
+    let built = format!("{scan} Reconstructed");
+    let v = volume(&s, &built);
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 slabs")), "one slab: {done}");
+    for z in 1..20 {
+        let z = f64::from(z);
+        let (want_out, want_bore) = (30.0 - 0.25 * z, 20.0 + 0.1 * z);
+        // Each probe runs 2 mm either side of where the wall should be.
+        let outside = super::entry_on_body(&s, &built, Vec3::new(want_out, 0.0, z), Vec3::new(-1.0, 0.0, 0.0), 2.0).expect("the outside");
+        let bore = super::entry_on_body(&s, &built, Vec3::new(want_bore, 0.0, z), Vec3::new(1.0, 0.0, 0.0), 2.0).expect("the bore");
+        assert!((outside.x - want_out).abs() < 0.05, "outside at z {z}: {} against {want_out}: {done}", outside.x);
+        assert!((bore.x - want_bore).abs() < 0.05, "bore at z {z}: {} against {want_bore}: {done}", bore.x);
+    }
+}

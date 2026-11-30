@@ -23,6 +23,29 @@ pub struct Slab {
     pub area: f64,
     /// The closed loops of the middle slice (outlines and holes).
     pub loops: usize,
+    /// The height of its first slice, the one nearest `low`.
+    pub first: f64,
+    /// Each closed loop of the first slice and how it leans up the slab.
+    pub leans: Vec<Lean>,
+}
+
+impl Slab {
+    /// Whether any loop leans more over the slab's height than `tolerance`: then it is built
+    /// tapered, loop by loop, not as one straight extrude of its middle.
+    pub fn leans(&self, tolerance: f64) -> bool {
+        self.leans.iter().any(|l| (l.slope * (self.high - self.low)).abs() > tolerance)
+    }
+}
+
+/// One closed loop of a slab's first slice, and how it leans.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lean {
+    /// Its middle (the mean of its points) and the area it encloses, mm².
+    pub centre: Vec2,
+    pub area: f64,
+    /// How far it moves out (the area it encloses growing: a wider outline or a wider hole) for
+    /// each mm up the stack: the tangent of its draft; 0 for a wall square to the slices.
+    pub slope: f64,
 }
 
 /// The slabs along `direction`, heights measured from `origin`; slices lie in planes with axes
@@ -49,8 +72,8 @@ impl Stack {
 const MOST_SLICES: usize = 240;
 /// Fewest slices from end to end.
 const LEAST_SLICES: usize = 8;
-/// How much a slice's area may differ from the first of its slab and still be that slab.
-const AREA_CHANGE: f64 = 0.04;
+/// A loop may lean at most this much (the tangent of its draft) and still be one slab.
+const MOST_SLOPE: f64 = 1.0;
 /// A slab of fewer slices is a transition (a round, a chamfer between two steps): joined to the
 /// neighbour whose area is nearer.
 const LEAST_SLAB: usize = 2;
@@ -60,42 +83,120 @@ struct Slice {
     at: f64,
     area: f64,
     loops: usize,
+    rings: Vec<Ring>,
+}
+
+/// One closed loop of a slice: its middle, the area it encloses, its length and its box.
+#[derive(Clone, Debug)]
+struct Ring {
+    centre: Vec2,
+    area: f64,
+    length: f64,
     low: Vec2,
     high: Vec2,
 }
 
+impl Ring {
+    fn of(points: &[Vec2]) -> Option<Ring> {
+        let n = points.len();
+        if n < 3 {
+            return None;
+        }
+        let (mut low, mut high, mut sum) =
+            (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY), Vec2::new(0.0, 0.0));
+        for p in points {
+            low = Vec2::new(low.x.min(p.x), low.y.min(p.y));
+            high = Vec2::new(high.x.max(p.x), high.y.max(p.y));
+            sum += *p;
+        }
+        let length = (0..n).map(|k| points[k].dist(points[(k + 1) % n])).sum::<f64>();
+        let ring = Ring { centre: sum / n as f64, area: 0.5 * area(points).abs(), length, low, high };
+        (ring.area.is_finite() && ring.length > 0.0).then_some(ring)
+    }
+}
+
+/// Which ring of `b` each ring of `a` is: the nearest by middle and by size, each taken once;
+/// `None` when they are not as many.
+fn matched(a: &[Ring], b: &[Ring]) -> Option<Vec<usize>> {
+    if a.len() != b.len() {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..a.len()).collect();
+    order.sort_by(|&i, &j| a[j].area.total_cmp(&a[i].area));
+    let mut taken = vec![false; b.len()];
+    let mut to = vec![0usize; a.len()];
+    for i in order {
+        let cost = |j: usize| a[i].centre.dist(b[j].centre) + (a[i].area.sqrt() - b[j].area.sqrt()).abs();
+        let j = (0..b.len()).filter(|&j| !taken[j]).min_by(|&x, &y| cost(x).total_cmp(&cost(y)))?;
+        taken[j] = true;
+        to[i] = j;
+    }
+    Some(to)
+}
+
+/// How far ring `b` lies out from ring `a` (the area between them over their mean length: the
+/// radii's difference for two circles).
+fn moved_out(a: &Ring, b: &Ring) -> f64 {
+    (b.area - a.area) / (0.5 * (a.length + b.length))
+}
+
+/// Each ring of `run`'s first slice leaning up the run in a line: the line's (offset at the
+/// first, slope) fitted to how far the ring lies out in each slice, and how far the worst slice
+/// lies off it, out of line or off the box the line gives it. `None` when the slices' loops do
+/// not match.
+fn leaning(run: &[&Slice]) -> Option<(Vec<(f64, f64)>, f64)> {
+    let first = run.first()?;
+    let maps: Vec<Vec<usize>> = run.iter().map(|s| matched(&first.rings, &s.rings)).collect::<Option<_>>()?;
+    let mut lines = Vec::with_capacity(first.rings.len());
+    let mut worst = 0.0f64;
+    for (i, ring) in first.rings.iter().enumerate() {
+        let points: Vec<(f64, f64, &Ring)> =
+            run.iter().zip(&maps).map(|(s, m)| (s.at - first.at, moved_out(ring, &s.rings[m[i]]), &s.rings[m[i]])).collect();
+        let n = points.len() as f64;
+        let (st, sd) = points.iter().fold((0.0, 0.0), |(st, sd), (t, d, _)| (st + t, sd + d));
+        let (mt, md) = (st / n, sd / n);
+        let (stt, std) = points.iter().fold((0.0, 0.0), |(stt, std), (t, d, _)| (stt + (t - mt) * (t - mt), std + (t - mt) * (d - md)));
+        let slope = if stt > 0.0 { std / stt } else { 0.0 };
+        let offset = md - slope * mt;
+        for (t, d, other) in &points {
+            let out = offset + slope * t;
+            let off_box = other.low.dist(ring.low - Vec2::new(out, out)).max(other.high.dist(ring.high + Vec2::new(out, out)));
+            worst = worst.max(2.0 * (d - out).abs()).max(off_box / 2.0);
+        }
+        lines.push((offset, slope));
+    }
+    Some((lines, worst))
+}
+
 /// The material's area of the closed loops a plane cuts (each loop inside an even number of the
-/// others adds, inside an odd number takes away), how many loops, and their box; `None` where
-/// the plane cuts no closed loop longer than `least`.
-fn slice(rings: &[Vec<Vec2>]) -> Option<(f64, usize, Vec2, Vec2)> {
+/// others adds, inside an odd number takes away), how many loops, and each loop's middle, size
+/// and box; `None` where the plane cuts no closed loop.
+fn slice(rings: &[Vec<Vec2>]) -> Option<(f64, usize, Vec<Ring>)> {
     if rings.is_empty() {
         return None;
     }
     let mut total = 0.0;
-    let (mut low, mut high) = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
     for (k, ring) in rings.iter().enumerate() {
         let inside = rings.iter().enumerate().filter(|&(j, other)| j != k && ring.first().is_some_and(|p| contains(other, *p))).count();
         let a = 0.5 * area(ring).abs(); // area() is twice the area
         total += if inside % 2 == 0 { a } else { -a };
-        for p in ring {
-            low = Vec2::new(low.x.min(p.x), low.y.min(p.y));
-            high = Vec2::new(high.x.max(p.x), high.y.max(p.y));
-        }
     }
-    (total > 0.0).then_some((total, rings.len(), low, high))
+    let stats: Vec<Ring> = rings.iter().filter_map(|r| Ring::of(r)).collect();
+    (total > 0.0 && stats.len() == rings.len()).then_some((total, rings.len(), stats))
 }
 
-/// Whether slice `b` belongs to the slab slice `a` began: as many loops, the area within
-/// [`AREA_CHANGE`] (or a skin `tolerance` thick round the box), the box within `tolerance` and a
-/// hundredth of its size.
-fn alike(a: &Slice, b: &Slice, tolerance: f64) -> bool {
-    let size = (a.high - a.low).len().max((b.high - b.low).len()).max(tolerance);
-    let skin = tolerance * 2.0 * ((a.high.x - a.low.x) + (a.high.y - a.low.y));
-    let reach = 2.0 * tolerance + 0.01 * size;
-    a.loops == b.loops
-        && (a.area - b.area).abs() <= (AREA_CHANGE * a.area.max(b.area)).max(skin)
-        && a.low.dist(b.low) <= reach
-        && a.high.dist(b.high) <= reach
+/// Whether slice `s` belongs to the slab `run` began: as many loops, each loop of the slices
+/// leaning up them in a line within `tolerance` (its draft, the same all the way), its box where
+/// that line puts it within two tolerances, and no steeper than [`MOST_SLOPE`]. A cone's slices
+/// are one slab, built tapered: compared by a share of the part's size (1 %), a wheel's 8°
+/// barrel was cut into slabs 4.6 mm apart in radius and built as straight steps (2026-11-29).
+fn alike(run: &[Slice], s: &Slice, tolerance: f64) -> bool {
+    let Some(first) = run.first() else { return true };
+    if first.loops != s.loops {
+        return false;
+    }
+    let all: Vec<&Slice> = run.iter().chain(std::iter::once(s)).collect();
+    leaning(&all).is_some_and(|(lines, worst)| worst <= tolerance && lines.iter().all(|(_, slope)| slope.abs() <= MOST_SLOPE))
 }
 
 /// The scan read as slabs along `direction` (any length; through `origin`), sliced every two
@@ -108,7 +209,12 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
     }
     let x = d.any_perp().normalized().ok_or_else(|| "the direction has no square".to_string())?;
     let y = d.cross(x);
-    let (lo, hi) = scan.positions.iter().map(|p| (*p - origin).dot(d)).filter(|v| v.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+    let (lo, hi) = scan
+        .positions
+        .iter()
+        .map(|p| (*p - origin).dot(d))
+        .filter(|v| v.is_finite())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
     let length = hi - lo;
     if !(length > 4.0 * tolerance) {
         return Err(format!("the scan is only {length:.3} mm long along the direction"));
@@ -126,7 +232,7 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
                 .filter(|r| r.closed && r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() > least)
                 .map(|r| r.points)
                 .collect();
-            slice(&rings).map(|(area, loops, low, high)| Slice { at, area, loops, low, high })
+            slice(&rings).map(|(area, loops, rings)| Slice { at, area, loops, rings })
         })
         .collect();
     // Runs of alike slices; a gap (no closed slice) ends a slab.
@@ -135,7 +241,7 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
         match s {
             None => groups.push(Vec::new()),
             Some(s) => match groups.last_mut() {
-                Some(g) if g.first().is_some_and(|first| alike(first, &s, tolerance)) => g.push(s),
+                Some(g) if alike(g, &s, tolerance) => g.push(s),
                 _ => groups.push(vec![s]),
             },
         }
@@ -179,7 +285,25 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
         .filter_map(|g| {
             let (first, last) = (g.first()?, g.last()?);
             let mid = &g[g.len() / 2];
-            Some(Slab { low: (first.at - 0.5 * step).max(lo), high: (last.at + 0.5 * step).min(hi), middle: mid.at, area: mid.area, loops: mid.loops })
+            // A transition joined to it may have other loops: the lean is read on the slices
+            // that match the first.
+            let like: Vec<&Slice> = g.iter().filter(|s| s.loops == first.loops).collect();
+            let lines = leaning(&like).map(|(lines, _)| lines).unwrap_or_default();
+            let leans = first
+                .rings
+                .iter()
+                .enumerate()
+                .map(|(i, r)| Lean { centre: r.centre, area: r.area, slope: lines.get(i).map_or(0.0, |l| l.1) })
+                .collect();
+            Some(Slab {
+                low: (first.at - 0.5 * step).max(lo),
+                high: (last.at + 0.5 * step).min(hi),
+                middle: mid.at,
+                area: mid.area,
+                loops: mid.loops,
+                first: first.at,
+                leans,
+            })
         })
         .collect();
     if slabs.is_empty() {
@@ -208,7 +332,8 @@ mod tests {
                 if k & 4 == 0 { low.z } else { high.z },
             ));
         }
-        for t in [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]] {
+        for t in [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]]
+        {
             triangles.push([base + t[0], base + t[1], base + t[2]]);
         }
     }
@@ -228,6 +353,46 @@ mod tests {
         assert!((stack.slabs[0].high - 6.0).abs() <= stack.step && stack.slabs[0].low.abs() < 1e-9, "{heights:?}");
         assert!((stack.slabs[1].high - 20.0).abs() < 1e-9, "{heights:?}");
         assert!((stack.slabs[1].area - 400.0).abs() < 1.0, "{:?}", stack.slabs[1]);
+    }
+
+    /// A closed mesh of the closed profile `profile` ((radius, height) corners, no radius 0)
+    /// turned about Z in `segments` steps.
+    fn turned(profile: &[(f64, f64)], segments: u32, positions: &mut Vec<Vec3>, triangles: &mut Vec<[u32; 3]>) {
+        let base = positions.len() as u32;
+        let n = profile.len() as u32;
+        for k in 0..segments {
+            let a = std::f64::consts::TAU * f64::from(k) / f64::from(segments);
+            for &(r, z) in profile {
+                positions.push(Vec3::new(r * a.cos(), r * a.sin(), z));
+            }
+        }
+        let at = |k: u32, i: u32| base + (k % segments) * n + (i % n);
+        for k in 0..segments {
+            for i in 0..n {
+                let (a, b, c, d) = (at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i));
+                triangles.push([a, b, c]);
+                triangles.push([a, c, d]);
+            }
+        }
+    }
+
+    /// A tube whose outside narrows 14° (radius 30 to 25) and whose bore widens 5.7° (20 to 22)
+    /// over 20 mm is one slab, each loop leaning by its own draft: read against a share of the
+    /// part's size, it was seven straight steps.
+    #[test]
+    fn a_tube_drafted_both_ways_is_one_slab_whose_loops_lean_by_their_own_drafts() {
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        turned(&[(20.0, 0.0), (30.0, 0.0), (25.0, 20.0), (22.0, 20.0)], 256, &mut positions, &mut triangles);
+        let scan = Scan::new(&positions, &triangles);
+        let stack = read(&scan, Vec3::ZERO, Vec3::Z, 0.1).expect("a stack");
+        let heights: Vec<(f64, f64)> = stack.slabs.iter().map(|s| (s.low, s.high)).collect();
+        assert_eq!(stack.slabs.len(), 1, "{heights:?}");
+        let slab = &stack.slabs[0];
+        let mut slopes: Vec<(f64, f64)> = slab.leans.iter().map(|l| (l.area, l.slope)).collect();
+        slopes.sort_by(|a, b| b.0.total_cmp(&a.0));
+        assert_eq!(slopes.len(), 2, "{slopes:?}");
+        assert!((slopes[0].1 + 0.25).abs() < 0.005 && (slopes[1].1 - 0.1).abs() < 0.005, "outside -0.25, bore 0.1: {slopes:?}");
+        assert!(slab.leans(0.1) && (slab.first - slab.low - 0.5 * stack.step).abs() < 1e-9);
     }
 
     /// No length along the direction, no direction: an error, never a panic.
