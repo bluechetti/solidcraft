@@ -315,6 +315,39 @@ and are tapered. Six (4, 7, 10, 13, 14, 31) have loops the kernel would not tape
   the spokes curve, and the six slabs built straight. Fix b (revolve the turned part from a section
   through the axis, stack only the spokes) is the next step for wheels.
 
+### The rest, done on 2026-11-30
+Each fix again has a regression test that fails without it (run against the old code), unless
+said.
+
+| Item | Done | Measured |
+|---|---|---|
+| Fit Cylinder's sideways axis | `fit::cylinder` starts from each of the three ways the normals spread, keeps the closest whose normals lie square to its axis (mean \|n·axis\| ≤ sin 15°) | test: strips of a hole's wall 20–60° round, 4–15 mm deep, rough to 0.1 mm, fit along the hole or not at all. The old fit passed this test too: the synthetic strips do not reproduce the rim's case |
+| Holes read off cuts | `fit::hole_by_sections`: the axis tried square to the wall's normal along each way the normals round the point spread; the cut's loop round the point that is the roundest circle gives it; cuts either side of about the same size set the axis through their centres. Fit Cylinder falls back to it when the grown fit is refused at a point | test: a lug hole Ø 18.5 × 4 mm under a tapered seat, tilted: axis within 0.5°, radius within 0.05 mm. **The rim's stud hole:** clicked at four places round it, with and without `radius` 10: the old build refused four times and fitted four axes lying sideways (Ø 12.6–13.2); now all eight give Ø 18.51–18.53 along the hub's axis (within 2°), the axis through the same point within 0.2 mm. Sections at z 76–80 read Ø 18.48–18.87 |
+| Stack It with no axis | `stack::directions` (the way the walls stand, from the normals with the caps' left out; the normals' spread; the largest planes' normals), `stack::best` (fewest slabs for the length held); `scan.stack_it` takes `direction`; Reconstruct proposes it (not Wrap Scan) for a part with no prism and no axis, 30 % in shapes, its largest plane 10 % of them | tests: an L bracket turned 25° and 17° is one slab along its walls, within 1 % of its volume |
+| A sparse cut's corners | `chain::fitted`: a run that turns more than 45° between two chords each longer than two tolerances is no arc (a CAD mesh's cut has a point or two a side: an L's corner became a half circle of r 7.6, 7 % too much volume) | the bracket test above |
+| Stack It's speed | Every slab after the first is built as bodies of its own; specks (under 1 % of the stack, their box apart from every other's) removed; the rest joined in one `solid.combine` | **the rim: 113 s (was 405 s), booleans 49 s (were 311 s)**. But within 52.9 % (was 56.2 %) and the box reaches y 252.3 (the scan 248.5): a speck is now taken off only when nothing is near it, so slivers by the lip stay. Next: a speck test by volume against what it touches, not by boxes |
+| Which section loops | `scan.section_sketch` `loops`: `all` (default), `main` (the largest closed loop and the loops right inside it), or points (the smallest loop round each, with its holes); `left_out` in the reply | test: a plate, its hole, a pin in the hole and a boss apart: 4 outlines, `main` 2, the pin's point 1 |
+| Mesh from Points' tangles | `poisson::manifold` after the trim: Repair Mesh's rule for an edge of three or more triangles, pinches taken off (the smaller fans), and each piece wound one way (`wound_alike`, the way most of it was). A first try copied a pinched vertex per fan instead: Survey, Repair and Wrap weld the copies back, and the door kept all 48,538 | tests: two passes of a wavy plate 0.15 mm apart (12 overfull edges, 1,763 tangled, 12 pinches before; none after); a plate with three rim triangles wound backwards (24 tangled before, none after). **The door's cloud (5.4 M points): 48,538 tangled edges → 4,031**, rms to the points 0.21 mm as before, 103 s. The 4,031 left are not explained yet |
+| Offsets of a scan | **Already there:** `scan.remesh {"offset", "shell"}` makes a scan again off its surface, or a closed hollow part joined along open rims. The audit's agent offset a wrap face by face instead. The skill now routes it there (an `offset.rs` was written and removed as a duplicate) | **R3's limb (453 k triangles): `remesh {offset 1, shell 4}` 5.6 s, `wrap_scan {tolerance 0.3}` 26.8 s: one closed solid, 6,390 patches, all of the shell within 0.3 mm** (the kernel offset of a wrap ran 46 minutes and never finished). The wall's thickness at probes, and the trim line, not checked |
+| The wheel's clip | `doc_shots.py`: the wheel no longer unticks Fillet It, which Rebuild does not offer (it would stop the shot) | — |
+| Flat Template's test | After the sliver fix, a Box cut-out (four corners, which always lie on one circle) is four lines, not its circumscribed circle; the test found the outline as "the curves before the first circle". It now takes the largest profile's outer loop | — |
+
+**Benchmark** (full, run twice: after the hole and cylinder changes, and on the tree with every
+commit above): 28 pass, 6 fail, 7 missed pass, 1 not scanned, as locked; the first run moved one
+run's numbers (flange s0.02-turned-25, model to scan max 0.218 → 0.238 mm against a 0.4 bar, still
+a pass, the same steps), the second matched the lock.
+
+**Still open after this round:**
+- Find All's own scales (least area and seed reach a share of the part): the stud holes are now
+  read by Fit Cylinder's fallback and by sections, but Find All still misses them, so Reconstruct
+  builds no holes from them. A pass of the section hole reader over each plane Find All reads would
+  give Reconstruct the holes.
+- The rim: within 52.9 % with Stack It. The spokes are stacked straight; fix 3b (revolve the turned
+  part from a section through the axis, stack only the spokes) is the next step.
+- Quick Align square to the largest flat face, now that the bases list it.
+- The van panel's PDF layout, negative-gap fixings and the export folder.
+- The tour recording: the audit's `bin/` and `solidcraft-wt` must be rebuilt from this branch first.
+
 ### Suggested order
 1. Stack It fixes 1, 2 and 4: small and confirmed, and one rerun of the rim proves them. Then 3a.
 2. The van panel's seam score: a line or two and a test.
