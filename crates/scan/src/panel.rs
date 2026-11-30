@@ -72,6 +72,13 @@ const BESIDE_ROW: f64 = 20.0;
 /// The narrowest piece a seam may leave (mm).
 const NARROWEST_PIECE: f64 = 150.0;
 
+/// A seam by no row of holes is tried this far in from where a sheet laid from one side would
+/// end (mm), and counts this much more than a seam by a row (a seam is 1000): more than one more
+/// seam, as its edges have no batten found behind them, so it is taken only where no seams by
+/// rows fit.
+const SHEET_END_SPARE: f64 = 20.0;
+const PLAIN_SEAM: f64 = 1500.0;
+
 /// One of the frame's holes, on the panel's plane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hole {
@@ -1045,6 +1052,13 @@ fn lines_of(holes: &[Hole], upright: bool, least: usize, spread: f64) -> (f64, V
 
 /// Seams across (along the rows of holes) and up (along their columns), as few as keep each piece
 /// within `sheet`; and how far the longest piece is past the sheet when no choice fits.
+///
+/// A piece past the sheet cannot be cut, so no number of seams outweighs it: a layout is ranked
+/// by how far past first, then by its seams (scored together at 20 a millimetre against 1000 a
+/// seam, a van wall of 3964 mm took one seam and two pieces 2458 mm long on 2440 mm sheets over
+/// two seams that fit, 2026-11-29). Where no seams by rows of holes fit, seams are also tried
+/// where the sheet would end and evenly across, each counted worse than one more seam by a row
+/// (a seam away from a row of holes has no batten found behind it).
 fn seams_for(holes: &[Hole], e: &Edges, sheet: [f64; 2]) -> (Vec<Seam>, f64) {
     let (long, short) = (sheet[0].max(sheet[1]), sheet[0].min(sheet[1]));
     // The panel's long side along the sheet's.
@@ -1058,6 +1072,7 @@ fn seams_for(holes: &[Hole], e: &Edges, sheet: [f64; 2]) -> (Vec<Seam>, f64) {
         let (a0, a1, low, high, most) = if upright { (e.bottom, e.top, e.left, e.right, most_w) } else { (e.left, e.right, e.bottom, e.top, most_h) };
         // Candidates: (offset at 0 along, runs between two lines).
         let mut cands: Vec<(f64, bool)> = Vec::new();
+        let mut plain: Vec<f64> = Vec::new();
         for (k, (c, _)) in lines.iter().enumerate() {
             cands.push((c - BESIDE_ROW, false));
             cands.push((c + BESIDE_ROW, false));
@@ -1069,19 +1084,38 @@ fn seams_for(holes: &[Hole], e: &Edges, sheet: [f64; 2]) -> (Vec<Seam>, f64) {
         }
         // Where the seam is across the panel, at its two ends.
         let at = |c: f64, along: f64| c + slope * along;
-        let cands: Vec<(f64, bool)> = cands
+        // Seams by no row: where a sheet laid from either side ends, and evenly in two to four.
+        {
+            let (start, end) = (low.min(high), low.max(high));
+            let total = end - start;
+            let near = SHEET_END_SPARE.min(0.5 * most);
+            let mut add = |c: f64| plain.push(c - slope * (0.5 * (a0 + a1)));
+            add(start + most - near);
+            add(end - most + near);
+            for parts in 2..=4u32 {
+                for k in 1..parts {
+                    add(start + total * f64::from(k) / f64::from(parts));
+                }
+            }
+        }
+        let rows = cands.len();
+        cands.extend(plain.iter().map(|&c| (c, false)));
+        // Each candidate: (offset, between rows, by a row).
+        let cands: Vec<(f64, bool, bool)> = cands
             .into_iter()
-            .filter(|(c, _)| {
+            .enumerate()
+            .map(|(k, (c, between))| (c, between, k < rows))
+            .filter(|(c, _, _)| {
                 let (p, q) = (at(*c, a0), at(*c, a1));
                 p.min(q) >= low + NARROWEST_PIECE && p.max(q) <= high - NARROWEST_PIECE
             })
             .collect();
         // The longest piece across for a choice of seams (sorted).
-        let longest = |chosen: &[(f64, bool)]| -> f64 {
+        let longest = |chosen: &[(f64, bool, bool)]| -> f64 {
             let mut worst = 0.0f64;
             for along in [a0, a1] {
                 let mut prev = low;
-                for (c, _) in chosen {
+                for (c, _, _) in chosen {
                     let x = at(*c, along);
                     worst = worst.max(x - prev);
                     prev = x;
@@ -1091,22 +1125,25 @@ fn seams_for(holes: &[Hole], e: &Edges, sheet: [f64; 2]) -> (Vec<Seam>, f64) {
             worst
         };
         let total = high - low;
-        let mut best: Option<(f64, Vec<(f64, bool)>)> = None;
-        let mut consider = |chosen: Vec<(f64, bool)>| {
+        let mut best: Option<((f64, f64), Vec<(f64, bool, bool)>)> = None;
+        let mut consider = |chosen: Vec<(f64, bool, bool)>| {
             let past = (longest(&chosen) - most).max(0.0);
-            let between = chosen.iter().filter(|(_, b)| *b).count() as f64;
-            let score = 1000.0 * chosen.len() as f64 + 20.0 * past - 10.0 * between;
-            if best.as_ref().is_none_or(|(s, _)| score < *s) {
+            let between = chosen.iter().filter(|(_, b, _)| *b).count() as f64;
+            let by_none = chosen.iter().filter(|(_, _, by_row)| !*by_row).count() as f64;
+            // Past the sheet first (to a tenth of a millimetre), then the seams.
+            let score = ((10.0 * past).round(), 1000.0 * chosen.len() as f64 + PLAIN_SEAM * by_none - 10.0 * between);
+            if best.as_ref().is_none_or(|(s, _)| score.0 < s.0 || (score.0 == s.0 && score.1 < s.1)) {
                 best = Some((score, chosen));
             }
         };
         if total <= most {
             consider(Vec::new());
         } else {
-            let n = cands.len().min(40);
-            let mut sorted = cands[..n].to_vec();
+            // At most 30 seams by rows, and every plain one.
+            let mut sorted: Vec<(f64, bool, bool)> = cands.iter().filter(|c| c.2).take(30).chain(cands.iter().filter(|c| !c.2)).copied().collect();
+            let n = sorted.len();
             sorted.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
-            let apart = |s: &[(f64, bool)]| s.windows(2).all(|w| w[1].0 - w[0].0 >= NARROWEST_PIECE);
+            let apart = |s: &[(f64, bool, bool)]| s.windows(2).all(|w| w[1].0 - w[0].0 >= NARROWEST_PIECE);
             for i in 0..n {
                 consider(vec![sorted[i]]);
                 for j in i + 1..n {
@@ -1125,7 +1162,7 @@ fn seams_for(holes: &[Hole], e: &Edges, sheet: [f64; 2]) -> (Vec<Seam>, f64) {
         }
         if let Some((_, chosen)) = best {
             over = over.max((longest(&chosen) - most).max(0.0));
-            for (c, between_rows) in chosen.into_iter().take(MOST_SEAMS) {
+            for (c, between_rows, _) in chosen.into_iter().take(MOST_SEAMS) {
                 let (p, q) = (at(c, a0), at(c, a1));
                 let (from, to) = if upright { (Vec2::new(p, a0), Vec2::new(q, a1)) } else { (Vec2::new(a0, p), Vec2::new(a1, q)) };
                 seams.push(Seam { from, to, upright, between_rows });
@@ -2194,6 +2231,22 @@ mod tests {
         keep.moved[i].from.x += by;
         keep.moved[i].to.x += by;
         assert!(piece_sizes(&p, &keep).iter().all(|[w, h]| *w <= 2440.0 && *h <= 1220.0), "{:?}", piece_sizes(&p, &keep));
+    }
+
+    /// A wall 3964 mm long on 2440 mm sheets fits in pieces no longer than the sheet: with no row
+    /// of holes to seam beside (no seam was tried at all), and with one column of holes at
+    /// 1503 mm, where one seam beside it left a piece 2441 mm long and scored better than two
+    /// that fit (a van wall, 2026-11-29: pieces 2458 mm long on 2440 mm sheets).
+    #[test]
+    fn a_wall_longer_than_two_sheets_less_a_seam_is_cut_into_pieces_that_fit() {
+        let rect = vec![Vec2::new(0.0, 0.0), Vec2::new(3964.0, 0.0), Vec2::new(3964.0, 1000.0), Vec2::new(0.0, 1000.0)];
+        let made = template_of(rect);
+        let column: Vec<Hole> = (0..5).map(|k| Hole { at: Vec2::new(1503.0, 100.0 + 200.0 * f64::from(k)), diameter: 8.0, behind: 20.0 }).collect();
+        for holes in [Vec::new(), column] {
+            let p = propose(&made, &holes, None, &Options::default()).expect("proposal");
+            let sizes = piece_sizes(&p, &Keep::all(&p));
+            assert!(sizes.iter().all(|[w, h]| *w <= 2440.0 && *h <= 1220.0), "{sizes:?} with {} holes: {:?}", holes.len(), p.seams);
+        }
     }
 
     #[test]
