@@ -27,6 +27,38 @@ literature for the fixes.
 
 ---
 
+## Real parts, as people use them: audit of 2026-11-29, known failures
+
+Six real scans were each given the job a person would bring, worked over MCP with only the bundled
+skill, and recorded. The videos, the grading and every finding are outside the repo, in
+`~/Projects/scan-audit/` (`REAL-TASKS.md`, `FINDINGS.md`, `runs/real-2026-11-29/`).
+
+| Job | Before | After this round |
+|---|---|---|
+| Car rim (Artec), spacer: PCD, bore, hub face | Scan to CAD built nothing; done by hand with sections | Stack It builds a body with the hub's 6 stud holes and bore; 30 % within 0.2 mm (see caveats) |
+| Water pump, adaptor plate off the gasket face | Done by hand (rays, Fit Plane, Section to Sketch) | Unchanged |
+| Limb model, check socket | Failed: Offset Surface on a 3,174-patch wrap ran 46 min | Unchanged |
+| Van wall, sheet-cut panel | Mostly: pieces 2458 mm on 2440 mm sheets | Unchanged |
+| Car door (Rigil cloud), skin surface | Failed: Fit Patches rms 0.5–4 mm past 80 mm | Unchanged |
+| Flange housing (Artec), copy as scanned | Scan to CAD built nothing; Section to Sketch drew a 260 mm circle on a 92 mm part | Stack It: 89.2 % of the scan within 0.2 mm (target 90 %); the sketch is right |
+
+**Fixed in this round:**
+- **Section to Sketch's inside-out arc.** A short arc between long shallow ones, held tangent to them, was slid past its own end by the solve and drawn the long way round: the flange's 3° arc became a whole 260 mm circle, and its extrude a disc with the part as a hole in it. `unfold` (scan_section.rs) now drops the tangents of any arc the solve flips, as it drops folds. A fitted piece whose ends cross is also made a line (chain.rs).
+- **Scan to CAD gave up on mixed parts.** A part read as turned whose profile Revolve It cannot read, with no prism read, was handed to Wrap Scan. **Stack It** (`scan.stack_it`) is proposed instead: the part sliced along its axis, alike slices grouped into slabs, each slab's middle slice fitted as Section to Sketch fits it (holes included) and extruded over the slab. Scan to CAD falls back to Wrap Scan when Stack It is refused.
+
+**Known failures and caveats, still open:**
+- **Stack It on a part whose outline changes all along** (the rim's barrel): slabs of 4 % area change make a staircase, up to 4 mm proud of the scan, and the top of the rim's barrel came out capped, with two stray thin discs beside it. Being looked into; `note` in its reply lists the slabs.
+- **Stack It needs an axis**: only proposed when Reconstruct reads a turned or partly turned part. A cast part with no round shapes still goes to Wrap Scan.
+- **Find All misses small holes on big scans** (the rim's stud holes, the pump's bolt holes): it reads 24–38 % of those scans.
+- **Fit Cylinder and Fit Cone on a small or tapered hole** fit a sideways axis; every failed fit leaves a construction item behind.
+- **Stand on Base** lists only resting positions, never a part's largest flat face; Quick Align leaves a casting's gasket face 7.6° off.
+- **Section to Sketch makes every loop a body**: a section through a part with an impeller or other bosses gives stray bodies and filled discs; there is no way to pick the loops.
+- **Offset Surface / Thicken on a wrap of thousands of patches** runs for tens of minutes on one core; Cancel takes 2–3 minutes to act and shows nothing meanwhile.
+- **Flat Template's panel** lays out pieces longer than its sheet (2458 on 2440 mm), its PDF text overlaps, some fixing points have a negative gap, and Export does not create its folder.
+- **Mesh from Points** leaves tens of thousands of tangled edges Repair does not fix; Fit Patches spills past a panel's edges and gets worse with region size.
+- **MCP script mode (the default)** gives no scan guidance and says to call a `pending` tool it does not have.
+- **The demo shots' new checks** (NO PREVIEW, SILENT, SLOW, COLOUR LOST, DIALOG MOVED, MISSED CLICK, and Rebuild's steps unticked by command) are not yet run on a full recording.
+
 ## Work on 2026-11-29: every item, what was found and what was done
 
 Measured on this Mac with synthetic parts. The rim and the pump are still on the Linux machine.
