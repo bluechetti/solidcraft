@@ -121,7 +121,7 @@ struct Shown {
 }
 
 /// The colouring's id among the clouds the viewport draws.
-const SHADE_CLOUD_ID: u64 = u64::MAX - 8;
+const SHADE_CLOUD_ID: u64 = u64::MAX - 14;
 
 pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::SelInput>)> {
     match id {
