@@ -986,6 +986,79 @@ fn surface_nets(
     Ok((positions, triangles))
 }
 
+/// Each vertex's triangles grouped into fans: connected across the edges that run from the vertex.
+fn fans(count: usize, triangles: &[[u32; 3]]) -> Vec<Vec<Vec<usize>>> {
+    let mut around: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (t, tri) in triangles.iter().enumerate() {
+        for &v in tri {
+            if let Some(list) = around.get_mut(v as usize) {
+                list.push(t);
+            }
+        }
+    }
+    around
+        .iter()
+        .enumerate()
+        .map(|(v, list)| {
+            let v = v as u32;
+            let mut group: Vec<usize> = (0..list.len()).collect();
+            let find = |group: &mut Vec<usize>, mut k: usize| {
+                while group[k] != k {
+                    group[k] = group[group[k]];
+                    k = group[k];
+                }
+                k
+            };
+            for a in 0..list.len() {
+                for b in a + 1..list.len() {
+                    let (ta, tb) = (triangles[list[a]], triangles[list[b]]);
+                    // They share an edge from v: another corner in common.
+                    if ta.iter().any(|&x| x != v && tb.contains(&x)) {
+                        let (ra, rb) = (find(&mut group, a), find(&mut group, b));
+                        group[ra] = rb;
+                    }
+                }
+            }
+            let mut by_root: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (k, &t) in list.iter().enumerate() {
+                let root = find(&mut group, k);
+                by_root.entry(root).or_default().push(t);
+            }
+            let mut out: Vec<Vec<usize>> = by_root.into_values().collect();
+            out.sort_by_key(|f| f.first().copied());
+            out
+        })
+        .collect()
+}
+
+/// The trimmed surface made manifold: an edge of three or more triangles keeps the two that run
+/// it opposite ways and bend least (Repair Mesh's rule), and a vertex shared by triangles in more
+/// than one fan is copied, one copy for each fan. Surface nets puts one vertex in each cell, so
+/// two sheets through one cell meet at it; and trimming vertex by vertex leaves parts that touch
+/// only at a vertex. Either way the open edges no longer close into rings, and a car door's cloud
+/// came out with 48 k such tangled edges that Repair could not undo (2026-11-29).
+fn manifold(mut positions: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    let scan = crate::Scan::new(&positions, &triangles);
+    let repaired = crate::repair::repair(&scan, false);
+    let (kept_positions, mut triangles) = (repaired.positions, repaired.triangles);
+    positions = kept_positions;
+    let grouped = fans(positions.len(), &triangles);
+    for (v, groups) in grouped.iter().enumerate() {
+        for fan in groups.iter().skip(1) {
+            let copy = positions.len() as u32;
+            positions.push(positions[v]);
+            for &t in fan {
+                for corner in triangles[t].iter_mut() {
+                    if *corner == v as u32 {
+                        *corner = copy;
+                    }
+                }
+            }
+        }
+    }
+    (positions, triangles)
+}
+
 /// How far `points` are from the surface: every point, or [`MEASURED`] of them spread evenly.
 fn distances(points: &[Vec3], positions: &[Vec3], triangles: &[[u32; 3]]) -> Distances {
     let mesh = solidcraft_geom::Mesh { positions: positions.to_vec(), triangles: triangles.to_vec(), ..Default::default() };
@@ -1088,6 +1161,10 @@ pub fn reconstruct(points: &[Vec3], normals: Option<&[Vec3]>, settings: &Setting
     if kept.is_empty() {
         return Err(PoissonError::Empty("the density trim left no surface: lower the trim"));
     }
+    let (kept_positions, kept) = manifold(kept_positions, kept);
+    if kept.is_empty() {
+        return Err(PoissonError::Empty("the density trim left no surface: lower the trim"));
+    }
     let distances = distances(&points, &kept_positions, &kept);
     Ok(Surface {
         positions: kept_positions,
@@ -1182,6 +1259,45 @@ mod tests {
         assert!(settings.depth > 9, "depth {}", settings.depth);
         assert!(cell_size(4400.0, settings.depth) <= 4.0, "cell {}", cell_size(4400.0, settings.depth));
         assert!(Settings::suggested(50.0, 0.4).depth <= 9, "a small part keeps the depth it had");
+    }
+
+    /// Each vertex of `triangles` with its triangles in one fan (connected across the edges at
+    /// the vertex), and every edge of at most two triangles: the open edges then close into rings.
+    fn tangled(positions: &[Vec3], triangles: &[[u32; 3]]) -> (usize, usize, usize) {
+        let mut edges: HashMap<u64, usize> = HashMap::new();
+        for t in triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges.entry((u64::from(a.min(b)) << 32) | u64::from(a.max(b))).or_default() += 1;
+            }
+        }
+        let overfull = edges.values().filter(|&&n| n > 2).count();
+        let scan = crate::Scan::new(positions, triangles);
+        let unfillable = crate::holes::survey(&scan).unfillable_edges;
+        let apart = fans(positions.len(), triangles).iter().filter(|f| f.len() > 1).count();
+        (overfull, apart, unfillable)
+    }
+
+    /// Two scan passes of a wavy plate 0.15 mm apart (a layer the cells see as two sheets in
+    /// places), trimmed where the points stop: no edge of three triangles, no vertex two fans
+    /// share, every open edge in a ring. A car door's cloud made this way came out with 48 k
+    /// tangled edges that Repair could not undo (2026-11-29).
+    #[test]
+    fn a_trimmed_surface_of_two_passes_has_no_tangled_edges() {
+        let mut points = Vec::new();
+        for (pass, lift) in [(0u32, 0.0), (1, 0.15)] {
+            for i in 0..220u32 {
+                for j in 0..160u32 {
+                    let (x, y) = (f64::from(i) * 0.5 + 0.17 * f64::from(pass), f64::from(j) * 0.5 + 0.11 * f64::from(pass));
+                    // A ragged rim, as a scan's: the points stop at a wavy line.
+                    if x + 6.0 * (y * 0.3).sin() > 100.0 {
+                        continue;
+                    }
+                    points.push(Vec3::new(x, y, 3.0 * (x * 0.05).sin() * (y * 0.07).cos() + lift));
+                }
+            }
+        }
+        let made = reconstruct(&points, None, &Settings { depth: 9, trim: DEFAULT_TRIM }).unwrap();
+        assert_eq!(tangled(&made.positions, &made.triangles), (0, 0, 0), "{} triangles", made.triangles.len());
     }
 
     #[test]
