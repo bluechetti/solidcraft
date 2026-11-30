@@ -790,9 +790,14 @@ pub(super) fn coil_it(s: &mut Session, p: &Value) -> Result<Value> {
     built(&view, Some(sketch), feature, solid, how, Some(coil.pitch * coil.turns), 0, 1)
 }
 
-/// A thread cut is in phase with the scan's when their phases are this near (radians: a thousandth
-/// of a turn, 0.0015 mm of a 1.5 mm pitch).
-const PHASE_HELD: f64 = 0.006;
+/// A thread cut is in phase with the scan's when their phases are this near (radians: 0.012 mm
+/// along a 1.5 mm pitch). A scan with 0.01 mm of noise in 0.2 mm triangles reads 0.02 rad off the
+/// thread it was made from, so a nearer turn follows the noise.
+const PHASE_HELD: f64 = 0.05;
+/// Rays a pitch along the axis that Thread It reads its blank's teeth with.
+const PHASE_RAYS_A_PITCH: f64 = 24.0;
+/// Rays round the axis at each step along it that Thread It reads its blank's teeth with.
+const PHASE_RAY_ANGLES: usize = 24;
 
 /// ISO 261's diameters of metric screw threads (first, second and third choice), mm.
 const METRIC_SIZES: [f64; 38] = [
@@ -954,6 +959,55 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let base_at = end_face.unwrap_or(inner);
     let (base, height) = if start == hi { (base_at, hi - base_at) } else { (lo, base_at - lo) };
+    // Its teeth where the scan's are: the blank threaded, then turned about the axis by the
+    // difference of the two phases (Thread It sets no angle its groove starts at: neither the
+    // points it is given nor a turned blank cylinder move it), each read at the pitch cut (the
+    // scan's own reads a little off it: 1.4933 for an M10 x 1.5, which over ten turns moves the
+    // phase by a third of a radian, the more the further its points lie from the middle) over one
+    // stretch, a pitch in from each end of the teeth. Measured again after the turn, and turned
+    // back twice as far when it went the wrong way round (the phase is read in its own frame, the
+    // turn in the design's).
+    let pitch = metric_size(&thread).map_or(thread.pitch, |(_, p)| p);
+    let teeth_only = |samples: Vec<(Vec3, f64)>| -> Vec<(Vec3, f64)> {
+        samples
+            .into_iter()
+            .filter(|(q, _)| {
+                let h = (*q - thread.point).dot(thread.axis);
+                h >= thread.from + pitch && h <= thread.to - pitch
+            })
+            .collect()
+    };
+    let scan_phase = super::super::with_shown(s, &view.found.scan, |positions, triangles| {
+        solidcraft_scan::coil::tooth_phase(&teeth_only(solidcraft_scan::coil::triangle_samples(positions, triangles)), thread.point, thread.axis, pitch, thread.right, 0.5 * thread.minor, 0.5 * thread.major)
+    })
+    .flatten();
+    // The blank's teeth read on its exact faces: rays in toward the axis over two pitches in the
+    // middle of the stretch, each hit a point of the flanks (a step of a ray in angle and a step
+    // along the axis cover alike areas of either flank, so the points weigh alike).
+    let phase_of = |s: &Session| {
+        let state = s.model.state();
+        let body = &state.body(&blank)?.body;
+        let (u, v) = (thread.axis.any_perp().normalized()?, thread.axis.cross(thread.axis.any_perp()).normalized()?);
+        let outside = 0.5 * thread.major + margin;
+        let middle = 0.5 * (thread.from + thread.to);
+        let (low, high) = ((middle - pitch).max(thread.from + pitch), (middle + pitch).min(thread.to - pitch));
+        let steps = ((high - low) / pitch * PHASE_RAYS_A_PITCH).ceil().max(1.0) as usize;
+        let samples: Vec<(Vec3, f64)> = (0..=steps)
+            .flat_map(|i| (0..PHASE_RAY_ANGLES).map(move |k| (i, k)))
+            .filter_map(|(i, k)| {
+                let turn = std::f64::consts::TAU * k as f64 / PHASE_RAY_ANGLES as f64;
+                let out = u * turn.cos() + v * turn.sin();
+                let from = thread.point + thread.axis * (low + (high - low) * i as f64 / steps as f64) + out * outside;
+                let (d, _) = body.raycast_face(from, -out)?;
+                (d < outside).then(|| (from - out * d, 1.0))
+            })
+            .collect();
+        solidcraft_scan::coil::tooth_phase(&samples, thread.point, thread.axis, pitch, thread.right, 0.5 * thread.minor, 0.5 * thread.major)
+    };
+    let apart = |a: f64, b: f64| {
+        let d = (a - b).rem_euclid(std::f64::consts::TAU);
+        d.min(std::f64::consts::TAU - d)
+    };
     run(
         s,
         "solid.cylinder",
@@ -961,51 +1015,35 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
     )
     .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not lay the blank the thread is cut in", &e.to_string()))?;
     let feature = thread_on(s, on_axis(0.5 * (lo + hi)) + across, on_axis(start) + across)?;
-    // Its teeth where the scan's are: the blank turned about the axis by the difference of the two
-    // phases, each read at the pitch cut (the scan's own reads a little off it: 1.4933 for an
-    // M10 x 1.5, which over ten turns moves the phase by a third of a radian, the more the further
-    // its points lie from the middle) over one stretch, a pitch in from each end of the teeth.
-    // Measured again after the turn, and turned back twice as far when it went the wrong way round
-    // (the phase is read in its own frame, the turn in the design's).
-    let pitch = metric_size(&thread).map_or(thread.pitch, |(_, p)| p);
-    let phase_in = |positions: &[Vec3], triangles: &[[u32; 3]]| {
-        let samples: Vec<(Vec3, f64)> = solidcraft_scan::coil::triangle_samples(positions, triangles)
-            .into_iter()
-            .filter(|(q, _)| {
-                let h = (*q - thread.point).dot(thread.axis);
-                h >= thread.from + pitch && h <= thread.to - pitch
-            })
-            .collect();
-        solidcraft_scan::coil::helix_phase(&samples, thread.point, thread.axis, pitch, thread.right, 0.5 * thread.minor, 0.5 * thread.major)
-    };
-    let scan_phase = super::super::shown_mesh(s, &view.found.scan).and_then(|m| phase_in(&m.positions, &m.triangles));
-    let phase_of = |s: &Session| {
-        let state = s.model.state();
-        let mesh = state
-            .body(&blank)
-            .and_then(|b| b.body.mesh(&solidcraft_kernel::MeshTolerance { chord: 0.01 * pitch, angle: Some(5f64.to_radians()) }).ok());
-        mesh.and_then(|m| phase_in(&m.positions, &m.triangles))
-    };
-    let apart = |a: f64, b: f64| {
-        let d = (a - b).rem_euclid(std::f64::consts::TAU);
-        d.min(std::f64::consts::TAU - d)
-    };
     let turn_by = |s: &mut Session, angle: f64| -> Result<()> {
         run(s, "solid.move", json!({"bodies": [blank], "axis": at(thread.axis), "angle": angle.to_degrees(), "origin": at(thread.point)}))?;
         Ok(())
     };
+    let join = |s: &mut Session| run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread It Join"}));
+    let unturned = s.checkpoint();
+    let mut turned = false;
     if let (Some(cut), Some(want)) = (phase_of(s), scan_phase) {
         let turn = cut - want;
         if apart(cut, want) > PHASE_HELD {
             turn_by(s, turn)?;
+            turned = true;
             // Turned the wrong way round, the teeth are about twice as far off as before; the
-            // right way, as near as the meshes read them (a hundredth of a radian).
+            // right way, as near as the scan and the rays read them (a hundredth of a radian).
             if phase_of(s).is_some_and(|now| apart(now, want) > 0.5 * apart(cut, want)) {
                 turn_by(s, -2.0 * turn)?;
             }
         }
     }
-    run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread It Join"}))
-        .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not join the threaded stretch to the body", &e.to_string()))?;
+    // A turned blank meets the body's end face in a join the kernel sometimes refuses (an M10 x
+    // 1.5 blank turned 0.05, 0.1 or 0.22 rad was refused, 0.42 joined): then it is joined as it
+    // was cut, its teeth where the kernel started them, rather than not at all.
+    let joined = match join(s) {
+        Err(_) if turned => {
+            s.restore_checkpoint(unturned)?;
+            join(s)
+        }
+        done => done,
+    };
+    joined.map_err(|e| super::super::refusal::refused(cmd, "the kernel could not join the threaded stretch to the body", &e.to_string()))?;
     built(&view, None, feature, solid, "thread", Some(length), 0, 0)
 }

@@ -333,6 +333,43 @@ pub fn helix_phase(samples: &[(Vec3, f64)], point: Vec3, axis: Vec3, pitch: f64,
     (n >= 12 && (cs * cs + sn * sn).sqrt() > 0.0).then(|| sn.atan2(cs))
 }
 
+/// Where round a thread's axis the crests of its teeth stand, read from points `samples` (each a
+/// point and its weight) on the thread's surface: the angle of the first harmonic, along the
+/// helix's `2π h / pitch − θ` (`+ θ` for a left hand), of how far each lies past the middle of
+/// the teeth's depth, over the points from a little below the root to a little past the crest.
+/// [`helix_phase`] averages the flanks alone, and on a 60° thread their two sides nearly cancel,
+/// so how a surface is sampled turns its answer: on an M10 x 1.5 blank cut as the thread a scan
+/// was made from, it read the blank's facets 0.42 rad from the scan; this reads the facets, and
+/// exact points on the blank, within 0.02 rad of it. Here the crests pull one way and the roots
+/// the other.
+/// `None` for too few points there.
+pub fn tooth_phase(samples: &[(Vec3, f64)], point: Vec3, axis: Vec3, pitch: f64, right: bool, root: f64, crest: f64) -> Option<f64> {
+    let (u, v) = in_plane(axis);
+    let depth = crest - root;
+    let (middle, low, high) = (0.5 * (root + crest), root - TOOTH_BAND * depth, crest + TOOTH_BAND * depth);
+    let way = if right { 1.0 } else { -1.0 };
+    let (mut cs, mut sn, mut n) = (0.0, 0.0, 0usize);
+    for &(q, w) in samples {
+        let d = q - point;
+        let h = d.dot(axis);
+        let r = d - axis * h;
+        let radius = r.len();
+        if !(radius >= low && radius <= high && w > 0.0) {
+            continue;
+        }
+        let phase = TAU * h / pitch - way * r.dot(v).atan2(r.dot(u));
+        let pull = w * (radius - middle);
+        cs += pull * phase.cos();
+        sn += pull * phase.sin();
+        n += 1;
+    }
+    (n >= 12 && (cs * cs + sn * sn).sqrt() > 0.0).then(|| sn.atan2(cs))
+}
+
+/// How far below a thread's root and past its crest, as a share of its depth, [`tooth_phase`]
+/// still takes a point: the root and crest a fit reads are a little off the surface's.
+const TOOTH_BAND: f64 = 0.25;
+
 /// Each triangle of a mesh as its middle and its area, for [`helix_phase`].
 pub fn triangle_samples(positions: &[Vec3], triangles: &[[u32; 3]]) -> Vec<(Vec3, f64)> {
     triangles
