@@ -125,14 +125,103 @@ pub fn bases(scan: &Scan) -> Vec<Base> {
     let mut ranked: Vec<(Base, f64)> = faces.chain(resting).collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
     let ends = turned_about(scan).map(|(on, axis)| end_bases(on, axis, &points, centroid, tolerance)).unwrap_or_default();
+    // The largest flat face wherever it lies, when no flat face on the outside is as large: a
+    // casting's gasket face, with the impeller and bosses standing past it, was never offered
+    // (a water pump, 2026-11-29: only resting poses and axes, its 6,779 mm² face flat to 0.05 mm
+    // found by hand). Standing on it lays the part square to it.
+    let largest = planes_anywhere(scan, extent).into_iter().find(|face| {
+        !ranked.iter().any(|(b, _)| b.kind == BaseKind::Flat && b.area >= face.area * (1.0 - NEAR_BEST) && b.normal.dot(face.normal) > same_way())
+    });
+    let largest = largest.map(|mut face| {
+        face.tip = rest(face.normal, &points, centroid, tolerance).map_or(0.0, |r| r.tip);
+        face
+    });
+    // Ranked by how steady it stands, as the other flat faces are; where a resting pose already
+    // stands the part that way, the face takes its place: the same way of standing, square to the
+    // face itself.
+    if let Some(face) = largest {
+        let score = face.score();
+        let at = ranked.iter().position(|(_, s)| *s < score).unwrap_or(ranked.len());
+        ranked.insert(at, (face, score));
+    }
     let mut kept: Vec<Base> = Vec::new();
     let same = same_way();
     for base in ends.into_iter().chain(ranked.into_iter().map(|(b, _)| b)).chain(axis_bases(&samples, centroid, extent)) {
-        if kept.len() < MAX_BASES && !kept.iter().any(|k| k.normal.dot(base.normal) > same) {
-            kept.push(base);
+        match kept.iter().position(|k| k.normal.dot(base.normal) > same) {
+            Some(k) if largest == Some(base) && kept[k].kind == BaseKind::Resting => kept[k] = base,
+            Some(_) => {}
+            None if kept.len() < MAX_BASES => kept.push(base),
+            None => {}
         }
     }
     kept
+}
+
+/// Triangles read for [`planes_anywhere`], at most; how many of its largest bins are grown into
+/// faces; and the least share of the scan's area a face found so must be.
+const PLANE_SAMPLE: usize = 200_000;
+const PLANE_SEEDS: usize = 12;
+const PLANE_LEAST_SHARE: f64 = 0.005;
+
+/// The scan's largest flat faces, wherever they lie (inside a recess, behind what stands proud of
+/// them), largest first, each [`BaseKind::Flat`] with its area, share and flatness (`rms`).
+/// Triangles are binned by the way they face (about 5° wide) and by where along it they lie (four
+/// touch tolerances), and the largest bins grown from their largest triangle into faces
+/// ([`grow_face`]), each a plane once. A face is flat by `grow_face`'s test (its normals turn no
+/// more than its noise across it).
+pub fn planes_anywhere(scan: &Scan, extent: f64) -> Vec<Base> {
+    let count = scan.triangle_count();
+    let tolerance = touch_tolerance(extent);
+    if count == 0 || !(tolerance > 0.0) {
+        return Vec::new();
+    }
+    let step = (count / PLANE_SAMPLE).max(1);
+    let mut bins: std::collections::HashMap<(i32, i32, i32, i64), (f64, usize, f64)> = std::collections::HashMap::new();
+    for t in (0..count).step_by(step) {
+        let Some([a, b, c]) = scan.corners(t) else { continue };
+        let cross = (b - a).cross(c - a);
+        let twice = cross.len();
+        if !(twice > 0.0 && twice.is_finite()) {
+            continue;
+        }
+        let n = cross / twice;
+        let q = |x: f64| (x * 12.0).round() as i32;
+        let way = (q(n.x), q(n.y), q(n.z));
+        let snapped = Vec3::new(f64::from(way.0), f64::from(way.1), f64::from(way.2)).normalized().unwrap_or(n);
+        let along = (((a + b + c) / 3.0).dot(snapped) / (4.0 * tolerance)).round();
+        if !along.is_finite() {
+            continue;
+        }
+        let bin = bins.entry((way.0, way.1, way.2, along as i64)).or_insert((0.0, t, 0.0));
+        bin.0 += twice / 2.0;
+        if twice / 2.0 > bin.2 {
+            (bin.1, bin.2) = (t, twice / 2.0);
+        }
+    }
+    let mut largest: Vec<(f64, usize)> = bins.into_values().map(|(area, seed, _)| (area, seed)).collect();
+    largest.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let neighbours = edge_neighbours(scan);
+    let total = surface_area(scan);
+    let mut found: Vec<Base> = Vec::new();
+    for (_, seed) in largest.into_iter().take(PLANE_SEEDS) {
+        let Ok((mut face, triangles)) = grow_face_with(scan, seed, &neighbours, total) else { continue };
+        // Out the way the scan's triangles are wound there: a face with something standing past it
+        // (a plate's top under a tall boss) has more of the scan on its outer side than behind it,
+        // which `grow_face` reads as its inside.
+        let wound = triangles.iter().filter_map(|&t| scan.corners(t)).fold(Vec3::ZERO, |sum, [a, b, c]| sum + (b - a).cross(c - a));
+        if wound.dot(face.normal) < 0.0 {
+            face.normal = -face.normal;
+        }
+        let same_plane =
+            |b: &Base| b.normal.dot(face.normal) > (2.0 * PI / 180.0).cos() && (b.anchor - face.anchor).dot(face.normal).abs() <= tolerance;
+        if face.share < PLANE_LEAST_SHARE || found.iter().any(same_plane) {
+            continue;
+        }
+        face.kind = BaseKind::Flat;
+        found.push(face);
+    }
+    found.sort_by(|a, b| b.area.total_cmp(&a.area));
+    found
 }
 
 /// The share of the area of a scan's sides whose normals must pass the axis for it to be a turned
@@ -733,11 +822,20 @@ pub fn through(scan: &Scan, at: &[Vec3]) -> Option<Base> {
 
 /// [`grow`], with the face's triangles (the seed first), to show which face it is.
 pub fn grow_face(scan: &Scan, seed: usize) -> Result<(Base, Vec<usize>), GrowError> {
+    grow_face_with(scan, seed, &edge_neighbours(scan), surface_area(scan))
+}
+
+/// The scan's whole area, mm².
+fn surface_area(scan: &Scan) -> f64 {
+    (0..scan.triangle_count()).filter_map(|t| scan.corners(t)).map(|[a, b, c]| (b - a).cross(c - a).len() / 2.0).sum()
+}
+
+/// [`grow_face`] with the scan's edge neighbours and whole area already worked out.
+fn grow_face_with(scan: &Scan, seed: usize, neighbours: &EdgeNeighbours, total: f64) -> Result<(Base, Vec<usize>), GrowError> {
     let seed_corners = scan.corners(seed).ok_or(GrowError::NotOnTheScan)?;
     let [a, b, c] = seed_corners;
     let seed_normal = (b - a).cross(c - a).normalized().ok_or(GrowError::NotOnTheScan)?;
     let tolerance = touch_tolerance(scan.extent());
-    let neighbours = edge_neighbours(scan);
     // Moments about the seed, so that a scan far from the origin keeps its precision.
     let origin = (a + b + c) / 3.0;
     let local = |[a, b, c]: [Vec3; 3]| [a - origin, b - origin, c - origin];
@@ -818,7 +916,6 @@ pub fn grow_face(scan: &Scan, seed: usize) -> Result<(Base, Vec<usize>), GrowErr
     }
     let outermost = triangles.iter().filter_map(|&t| scan.corners(t)).flatten().map(|p| p.dot(outward)).fold(f64::NEG_INFINITY, f64::max);
     let anchor = middle + outward * (outermost - middle.dot(outward));
-    let total: f64 = (0..scan.triangle_count()).filter_map(|t| scan.corners(t)).map(|[a, b, c]| (b - a).cross(c - a).len() / 2.0).sum();
     let share = if total > 0.0 { area / total } else { 0.0 };
     Ok((Base { kind: BaseKind::Grown, normal: outward, anchor, area, share, tip: 0.0, rms: plane.spread.sqrt() }, triangles))
 }
@@ -888,6 +985,21 @@ mod tests {
     use crate::test_meshes::{cuboid, fine_cuboid, turned};
 
     /// Standing on a slab's broad face, the triangles of that face touch the ground and nothing else does.
+    /// A plate's top with a boss standing 40 mm past it is not on the outside, so it was never
+    /// offered, however large (a water pump's gasket face, 2026-11-29: only resting poses and
+    /// axes). The largest flat face wherever it lies is offered, square to the face.
+    #[test]
+    fn the_largest_flat_face_is_offered_with_a_boss_standing_past_it() {
+        let (mut positions, mut triangles) = fine_cuboid(Vec3::ZERO, Vec3::new(100.0, 80.0, 10.0), 8);
+        let (boss, boss_triangles) = fine_cuboid(Vec3::new(40.0, 30.0, 10.0), Vec3::new(60.0, 50.0, 50.0), 4);
+        let base = positions.len() as u32;
+        positions.extend(boss);
+        triangles.extend(boss_triangles.into_iter().map(|t| t.map(|i| i + base)));
+        let found = bases(&Scan::new(&positions, &triangles));
+        let top = found.iter().find(|b| b.kind == BaseKind::Flat && b.normal.dot(Vec3::Z) > 0.999);
+        assert!(top.is_some_and(|b| b.area > 7000.0 && b.rms < 1e-6), "{found:?}");
+    }
+
     #[test]
     fn the_triangles_touching_the_ground_are_the_base_face() {
         let (positions, triangles) = fine_cuboid(Vec3::ZERO, Vec3::new(80.0, 50.0, 10.0), 4);
