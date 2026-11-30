@@ -1439,7 +1439,7 @@ def scan_stand_on_base(d):
 def scan_quick_align(d):
     """Align, Quick Align on T-LESS 5 at an angle: longest along X, thinnest along Z, about the origin."""
     d.caption("Align: choose how the scan is laid")
-    d.tool("scan.align")
+    d.tool("scan.align_scans")
     d.settle_camera()
     d.wait(1.5)
     d.caption("Quick Align: longest along X, thinnest along Z, its middle at the origin")
@@ -1472,7 +1472,7 @@ def scan_align_to_scan(d):
     """Align to Scan: the bunny's second pass, scanned from 45° round, laid onto the first."""
     d.caption("Two passes of one part, each where its scanner saw it")
     d.wait(1.5)
-    d.tool("scan.align")
+    d.tool("scan.align_scans")
     d.settle_camera()
     d.caption("Align to Scan lays one pass onto the other")
     d.click(d.at(handle="dialog:button::Align to Scan"), dur=0.6, settle=0.6)
@@ -2050,7 +2050,7 @@ def scan_align_all(d):
     """Align All Scans: three passes of the bunny laid together at once."""
     d.caption("Three passes of one part, each where its scanner saw it")
     d.wait(1.0)
-    d.tool("scan.align")
+    d.tool("scan.align_scans")
     d.settle_camera()
     d.caption("Align All Scans fits every overlapping pair at once")
     d.click(d.at(handle="dialog:button::Align All Scans"), dur=0.6, settle=0.6)
@@ -2350,7 +2350,7 @@ def scan_split_envelope(d):
 def scan_quick_align_canteen(d):
     """Quick Align on a CC0 scan of a flat canteen, arrived at an angle."""
     d.caption("A canteen, scanned lying at an angle: Align, Quick Align")
-    d.tool("scan.align")
+    d.tool("scan.align_scans")
     d.settle_camera()
     d.click(d.at(handle="dialog:button::Quick Align"), dur=0.6, settle=0.6)
     d.ui("ui.view", {"view": "fit"})
@@ -2589,14 +2589,99 @@ def short_commands(cmds):
     return " ; ".join(out)
 
 
+# What a person sees, checked on every tour step (flags added to the ones above):
+#   NO PREVIEW    a value or choice changed and the 3D view did not (the dialog's own area left out);
+#   SILENT        the tool opened with no readout, hint or waiting note, and the view did not change;
+#   SLOW          the step took more than SLOW_STEP seconds to settle;
+#   COLOUR LOST   the view had a coloured map (deviation, Find All's shapes) and it went;
+#   DIALOG MOVED  the dialog jumped (its handles' box moved by more than DIALOG_JUMP points);
+#   MISSED CLICK  a handle moved between being aimed at and clicked (the click went where it is now).
+VIEW_CHANGED = 0.002  # share of the view's pixels that must change for a preview to count
+SLOW_STEP = 3.0
+DIALOG_JUMP = 20.0
+COLOURED = 0.05  # share of strongly coloured pixels that makes a coloured map
+
+
+def dialog_box(d):
+    """The box round the open dialog's handles, in window points, a margin added; None with none."""
+    pts = [(h["x"], h["y"]) for h in d.ui("ui.handles") if h["name"].startswith("dialog:")]
+    if not pts:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return (min(xs) - 40, min(ys) - 40, max(xs) + 40, max(ys) + 40)
+
+
+def view_pixels(d):
+    """The 3D view as the window shows it now, small, as a PIL image with its scale (pixels per
+    window point) and the view's top left in points; None when the window can't be captured."""
+    from PIL import Image
+
+    view = d.ui("ui.inspect").get("viewport")
+    if not view:
+        return None
+    path = Path(tempfile.gettempdir()) / f"tour-view-{os.getpid()}.png"
+    try:
+        d.ui("ui.screenshot", {"path": str(path)})
+        img = Image.open(path).convert("RGB")
+    except (RuntimeError, OSError):
+        return None
+    scale = img.width / SIZE[0]
+    l, t, w, h = view
+    crop = img.crop((int(l * scale), int(t * scale), int((l + w) * scale), int((t + h) * scale)))
+    small = 320 / max(1, crop.width)
+    return crop.resize((320, max(1, int(crop.height * small)))), scale * small, (l, t)
+
+
+def view_change(a, b, masks):
+    """The share of the view's pixels that differ between shots `a` and `b` ([`view_pixels`]),
+    leaving out the boxes in `masks` (window points)."""
+    if not a or not b or a[0].size != b[0].size:
+        return None
+    (ia, s, (l, t)), ib = a, b[0]
+    w, h = ia.size
+    out = [(int((m[0] - l) * s), int((m[1] - t) * s), int((m[2] - l) * s), int((m[3] - t) * s)) for m in masks if m]
+    pa, pb = ia.load(), ib.load()
+    changed = total = 0
+    for y in range(0, h, 2):
+        for x in range(0, w, 2):
+            if any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in out):
+                continue
+            total += 1
+            if max(abs(pa[x, y][k] - pb[x, y][k]) for k in range(3)) > 16:
+                changed += 1
+    return changed / total if total else None
+
+
+def coloured_share(shot):
+    """The share of the view's pixels that are strongly coloured (a deviation map, Find All's
+    shapes), not the greys and blues of a plain scan and the background."""
+    if not shot:
+        return 0.0
+    img = shot[0]
+    w, h = img.size
+    px = img.load()
+    hits = sum(1 for y in range(0, h, 3) for x in range(0, w, 3) if max(px[x, y]) - min(px[x, y]) > 90)
+    return hits / max(1, len(range(0, h, 3)) * len(range(0, w, 3)))
+
+
 def tour_step(d, caption, act=None, hold=2.0, change=True, timeout=120):
     """Caption the step, do it, wait for the dialog and note what it shows. `change`: the step must
-    change the readout or what OK runs (flagged NO EFFECT when neither changed)."""
+    change the readout or what OK runs (flagged NO EFFECT when neither changed) and the view
+    (NO PREVIEW). The checks of what a person sees are listed above [`VIEW_CHANGED`]."""
     d.caption(caption)
     before = d.tour[-1]["state"] if d.tour else None
+    shot_before = getattr(d, "tour_shot", None) or view_pixels(d)
+    box_before = dialog_box(d)
+    missed_before = len(getattr(d, "missed", []))
+    started = time.time()
     if act:
         act()
     st = tour_settle(d, timeout)
+    took = time.time() - started
+    shot_after = view_pixels(d)
+    d.tour_shot = shot_after
+    box_after = dialog_box(d)
+    moved = view_change(shot_before, shot_after, [box_before, box_after])
     flags = []
     if st.get("error"):
         flags.append(f"REFUSED: {st['error']}")
@@ -2606,7 +2691,22 @@ def tour_step(d, caption, act=None, hold=2.0, change=True, timeout=120):
         flags.append(f"STUCK: still working after {timeout} s")
     if change and before and not st.get("closed") and not before.get("closed") and (st.get("rows"), st.get("commands")) == (before.get("rows"), before.get("commands")):
         flags.append("NO EFFECT: readout and what OK runs unchanged")
-    d.tour.append({"step": caption, "state": st, "flags": flags})
+    open_now = not st.get("closed") and before is not None and not before.get("closed")
+    if change and open_now and moved is not None and moved < VIEW_CHANGED:
+        flags.append(f"NO PREVIEW: the view did not change ({100 * moved:.2f} % of it)")
+    if before is None and not st.get("closed") and not st.get("rows") and not st.get("hints") and not st.get("waiting") and (moved is None or moved < VIEW_CHANGED):
+        flags.append("SILENT: no readout, hint or note, and nothing in the view")
+    if took > SLOW_STEP and not st.get("stuck"):
+        flags.append(f"SLOW: {took:.1f} s before it settled")
+    if coloured_share(shot_before) > COLOURED and coloured_share(shot_after) < 0.2 * COLOURED:
+        flags.append("COLOUR LOST: the coloured map in the view went")
+    if box_before and box_after:
+        jump = max(abs(box_after[0] - box_before[0]), abs(box_after[1] - box_before[1]))
+        if jump > DIALOG_JUMP:
+            flags.append(f"DIALOG MOVED: by {jump:.0f} points")
+    for handle, by in getattr(d, "missed", [])[missed_before:]:
+        flags.append(f"MISSED CLICK: {handle} moved {by} points while the pointer went to it")
+    d.tour.append({"step": caption, "state": st, "flags": flags, "seconds": round(took, 2), "view_changed": moved})
     if flags:
         d.caption(f"⚠ {flags[0][:110]}")
     d.wait(hold)
@@ -3037,9 +3137,34 @@ def no_dialog(d, timeout=240):
     d.settle_camera()
 
 
+def ok_runs(d):
+    """The command ids the open dialog's OK would run."""
+    cmds = (d.ui("ui.inspect").get("dialog") or {}).get("commands") or []
+    return [c.get("command") if isinstance(c, dict) else c for c in cmds]
+
+
+def untick_step(d, command):
+    """Untick Reconstruct's step that runs `command` (`scan.fillet_it`, ...). Its step boxes have no
+    names: each is tried, and kept unticked only if that took `command` out of what OK runs. A
+    dialog that offers no such step stops the shot, rather than ticking whatever box sits in that
+    row (the wheel's clip, 2026-11-29: "Fillet It unticked" ticked "Then reconstruct what is still
+    missing", Rebuild no longer offering Fillet It)."""
+    if command not in ok_runs(d):
+        raise RuntimeError(f"Reconstruct offers no {command} step to untick; it runs {ok_runs(d)}")
+    for h in [h for h in d.ui("ui.handles") if h["name"] == "dialog:"]:
+        d.click((h["x"], h["y"]), dur=0.5, settle=0.6)
+        dialog_ready(d)
+        if command not in ok_runs(d):
+            return
+        d.click((h["x"], h["y"]), dur=0.2, settle=0.6)
+        dialog_ready(d)
+    raise RuntimeError(f"no step box of Reconstruct takes {command} out of what OK runs")
+
+
 def e2e(scan, what, first, edit=None, untick=()):
     """Find All, Rebuild and OK, the solid alone, then Scan Deviation; `edit` (caption, parameter's
-    feature, its input, new value) changes one reconstructed size and checks again."""
+    feature, its input, new value) changes one reconstructed size and checks again; `untick`
+    (command, caption) takes a step Rebuild offers out first."""
 
     def run(d):
         d.caption(f"A scan of {what}: only triangles, no features yet")
@@ -3052,12 +3177,9 @@ def e2e(scan, what, first, edit=None, untick=()):
         d.tool("scan.reconstruct")
         dialog_ready(d, timeout=600)
         d.wait(3.5)
-        for row, why in untick:
+        for step, why in untick:
             d.caption(why)
-            # Reconstruct's step boxes have no name of their own: the row'th unnamed one.
-            boxes = [(h["x"], h["y"]) for h in d.ui("ui.handles") if h["name"] == "dialog:"]
-            d.click(boxes[row], dur=0.5, settle=0.6)
-            dialog_ready(d)
+            untick_step(d, step)
             d.wait(2.0)
         d.caption("OK builds each step as a feature: sketches dimensioned, sizes as parameters")
         ok_and_wait(d, hold=1.5)
@@ -3094,7 +3216,7 @@ shot("scan-e2e/housing", "clip", setup=scan_open(HOUSING, origin=False))(
     e2e("housing", "a drafted, shelled housing", "Rebuild lists the steps: an extrude with its draft, the shell, the fillets"))
 shot("scan-e2e/wheel", "clip", setup=scan_open(RIM, origin=False))(
     e2e("rim_left_scan", "a car's wheel rim (DrivAerML, 1.2M triangles)", "Rebuild reads a wheel: turned about its axis, 5 spokes; Revolve It cuts the openings",
-        untick=[(1, "Fillet It unticked: none of its rounds fits better than a sharp edge, and it would stop OK")]))
+        untick=[("scan.fillet_it", "Fillet It unticked: none of its rounds fits better than a sharp edge, and it would stop OK")]))
 
 
 @shot("scan-tour/curve", "clip", setup=scan_open(BLADE, origin=False))
@@ -3395,7 +3517,7 @@ shot("scan-range/deviation", "clip")(scan_range("scan.deviation", None, [
 
 
 def quick_align_use(d, case):
-    d.tool("scan.align")
+    d.tool("scan.align_scans")
     d.settle_camera()
     d.click(d.at(handle="dialog:button::Quick Align"), dur=0.6, settle=0.6)
     if d.ui("ui.inspect").get("dialog"):

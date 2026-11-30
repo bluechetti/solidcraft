@@ -85,6 +85,8 @@ class Demo:
             r = control(self.port, "ui.at", where)
             if r.get("ok", False):
                 p = r["result"]
+                # Remembered, so a click aimed here can check the handle is still there.
+                self.aimed = (where, (p[0], p[1]))
                 return (p[0], p[1])
             if attempt + 1 < 50 and "handle" in where:
                 time.sleep(0.1)
@@ -106,6 +108,19 @@ class Demo:
 
     def click(self, to, dur=0.3, settle=0.2):
         self.glide(to, dur)
+        # A click aimed at a handle: if the handle moved while the pointer travelled (a dialog
+        # that re-anchored, a list that scrolled), note it and click where it is now, as a person
+        # would; tours flag it MISSED CLICK.
+        aimed, self.aimed = getattr(self, "aimed", None), None
+        if aimed and aimed[1] == tuple(to) and "handle" in aimed[0]:
+            r = control(self.port, "ui.at", aimed[0])
+            if r.get("ok", False):
+                now = (r["result"][0], r["result"][1])
+                moved = ((now[0] - to[0]) ** 2 + (now[1] - to[1]) ** 2) ** 0.5
+                if moved > 3.0:
+                    self.missed = getattr(self, "missed", []) + [(aimed[0]["handle"], round(moved, 1))]
+                    to = now
+                    self.glide(to, 0.15)
         self.ui("ui.click", {"x": to[0], "y": to[1]})
         self.mark(cursor=list(to), click=True)
         self.wait(settle)
