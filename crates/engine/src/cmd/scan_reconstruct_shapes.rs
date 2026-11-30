@@ -196,7 +196,9 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     // Each slab after the first is built as bodies of its own, all joined to the body at the end
     // in one step: joined slab by slab, each join measured the whole growing body again, 311 of a
     // wheel's 405 s (2026-11-29).
-    let mut pieces: Vec<String> = Vec::new();
+    let mut pieces: Vec<(String, Option<usize>)> = Vec::new();
+    // The slab the body itself was built from: the first one built.
+    let mut first_slab = 0;
     for (k, slab) in stack.slabs.iter().enumerate() {
         let own = format!("{solid} Stack {}", k + 1);
         let (operation, target) =
@@ -206,7 +208,9 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
             match lean_slab(s, &view, &scan, &stack, k, tolerance, &operation, &target)? {
                 LeanSlab::Built(built) => {
                     if made > 0 {
-                        pieces.extend(built.bodies.iter().cloned());
+                        pieces.extend(built.bodies.iter().map(|b| (b.clone(), Some(k))));
+                    } else {
+                        first_slab = k;
                     }
                     (feature, sketch) = (built.feature, Some(built.sketch));
                     made += 1;
@@ -258,9 +262,10 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
         feature = run(s, "solid.extrude", merged(extrude, operation))
             .map_err(|e| super::super::refusal::refused(cmd, &format!("the kernel could not extrude slab {} of the stack", k + 1), &e.to_string()))?;
         if made > 0 {
-            pieces.extend(created(&feature).into_iter().filter(|b| *b != solid));
+            pieces.extend(created(&feature).into_iter().filter(|b| *b != solid).map(|b| (b, Some(k))));
         } else {
             let _ = target;
+            first_slab = k;
         }
         sketch = Some(id);
         made += 1;
@@ -276,13 +281,13 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     // are taken away; the rest joined to the body in one step.
     let mut made_now: Vec<String> =
         s.model.state().bodies.iter().filter(|b| !before.contains(&b.name) && b.name != solid && !b.body.is_mesh()).map(|b| b.name.clone()).collect();
-    made_now.retain(|b| !pieces.contains(b));
-    pieces.extend(made_now);
-    let dropped = specks(s, &solid, &pieces, tolerance);
+    made_now.retain(|b| !pieces.iter().any(|(p, _)| p == b));
+    pieces.extend(made_now.into_iter().map(|b| (b, None)));
+    let dropped = specks(s, (&solid, first_slab), &pieces);
     if !dropped.is_empty() {
         feature = run(s, "solid.remove", json!({"bodies": dropped.clone(), "name": "Stack It Specks"}))?;
     }
-    let joined: Vec<String> = pieces.iter().filter(|b| !dropped.contains(b)).cloned().collect();
+    let joined: Vec<String> = pieces.into_iter().map(|(b, _)| b).filter(|b| !dropped.contains(b)).collect();
     if !joined.is_empty() {
         feature = run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": joined, "name": "Stack It Join"}))
             .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not join the slabs into one body", &e.to_string()))?;
@@ -512,33 +517,67 @@ fn created(feature: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Of `pieces`, those under [`SPECK_SHARE`] of the whole stack's volume whose box no other piece's
-/// (nor `solid`'s) comes within two tolerances of: nothing holds them to the part.
-fn specks(s: &Session, solid: &str, pieces: &[String], tolerance: f64) -> Vec<String> {
+/// Of `pieces` (each with the slab it was built from, when known), those under [`SPECK_SHARE`]
+/// of the whole stack's volume that no chain of touching pieces holds to `solid` (built from slab
+/// `solid.1`) or to a larger piece: a sliver of a lip a slice grazed, with nothing under it. Two
+/// pieces touch when their exact boxes meet and the kernel's union of them is one piece; only
+/// pieces of neighbouring slabs can, so only those are tried (a piece whose slab is not known is
+/// tried against every other). A union the kernel cannot make counts as touching: material is
+/// kept, never taken away on a doubt. Decided by boxes alone, a wheel's slivers by its lip were all
+/// kept: every slab is a ring, and a ring's box holds the whole disc (2026-11-30: the stack 4 mm
+/// past the scan).
+fn specks(s: &Session, solid: (&str, usize), pieces: &[(String, Option<usize>)]) -> Vec<String> {
+    struct Piece<'a> {
+        name: &'a str,
+        slab: Option<usize>,
+        body: &'a solidcraft_kernel::Body,
+        volume: f64,
+    }
     let state = s.model.state();
-    let measured: Vec<(String, f64, solidcraft_geom::Aabb3)> = std::iter::once(solid)
-        .chain(pieces.iter().map(String::as_str))
-        .filter_map(|name| {
-            let m = solidcraft_kernel::measure(&state.body(name)?.body).ok()?;
-            Some((name.to_owned(), m.volume, m.bbox))
+    let all: Vec<Piece<'_>> = std::iter::once((solid.0, Some(solid.1)))
+        .chain(pieces.iter().map(|(name, slab)| (name.as_str(), *slab)))
+        .filter_map(|(name, slab)| {
+            let body = &state.body(name)?.body;
+            let volume = solidcraft_kernel::measure(body).ok()?.volume;
+            Some(Piece { name, slab, body, volume })
         })
         .collect();
-    let total: f64 = measured.iter().map(|m| m.1.max(0.0)).sum();
-    let reach = 2.0 * tolerance;
-    let touch = |a: &solidcraft_geom::Aabb3, b: &solidcraft_geom::Aabb3| {
-        a.min.x <= b.max.x + reach
-            && b.min.x <= a.max.x + reach
-            && a.min.y <= b.max.y + reach
-            && b.min.y <= a.max.y + reach
-            && a.min.z <= b.max.z + reach
-            && b.min.z <= a.max.z + reach
+    let total: f64 = all.iter().map(|p| p.volume.max(0.0)).sum();
+    let mut held: Vec<bool> = all.iter().map(|p| p.name == solid.0 || p.volume >= SPECK_SHARE * total).collect();
+    let near = |a: &Piece<'_>, b: &Piece<'_>| match (a.slab, b.slab) {
+        (Some(x), Some(y)) => x.abs_diff(y) == 1,
+        _ => true,
     };
-    measured
-        .iter()
-        .filter(|(name, volume, _)| name != solid && *volume < SPECK_SHARE * total)
-        .filter(|(name, _, b)| !measured.iter().any(|(other, _, o)| other != name && touch(b, o)))
-        .map(|(name, _, _)| name.clone())
-        .collect()
+    let touch = |a: &Piece<'_>, b: &Piece<'_>| {
+        if solidcraft_kernel::apart(a.body, b.body).unwrap_or(false) {
+            return false;
+        }
+        match solidcraft_kernel::boolean(a.body, b.body, solidcraft_kernel::BoolOp::Union) {
+            Ok(Some(union)) => union.lumps().map_or(true, |lumps| lumps.len() == 1),
+            _ => true,
+        }
+    };
+    // Held grows from the body and the larger pieces, a round at a time, until a round adds none.
+    let mut tried: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    loop {
+        let mut grew = false;
+        for i in 0..all.len() {
+            if held[i] {
+                continue;
+            }
+            for j in 0..all.len() {
+                if held[j] && near(&all[i], &all[j]) && tried.insert((i, j)) && touch(&all[i], &all[j]) {
+                    held[i] = true;
+                    grew = true;
+                    break;
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    all.iter().zip(held).filter(|(_, held)| !held).map(|(p, _)| p.name.to_owned()).collect()
 }
 
 /// Loft It: each section sketched as a closed spline through its points, lofted in order.
