@@ -29,10 +29,44 @@ const LEAST_OPENING: f64 = 0.004;
 /// ... and openings alike are within this share of each other's area.
 const ALIKE_AREA: f64 = 0.3;
 
-/// The largest of the openings between a wheel's spokes, when the scan seen along `axis` has at
-/// least `count` alike, each enclosed (not the outside, not the bore at the middle). `None` when it
-/// has fewer, or the scan is empty.
-pub fn opening(scan: &Scan, axis: &Axis, count: usize) -> Option<Opening> {
+/// The scan seen along an axis: which cells of a grid square to it the scan covers, and the empty
+/// pieces between (each a list of cells), those touching the grid's edge (the outside) or holding
+/// its middle (the bore) left out.
+struct LookedThrough {
+    x: Vec3,
+    y: Vec3,
+    front: f64,
+    back: f64,
+    /// How far the scan reaches from the axis: the grid spans twice this, a cell of margin round it.
+    reach: f64,
+    cell: f64,
+    /// Cells along each side of the grid.
+    n: usize,
+    pieces: Vec<Vec<usize>>,
+}
+
+impl LookedThrough {
+    /// The middle of a cell, in the plane about the axis.
+    fn at(&self, c: usize) -> Vec2 {
+        let (i, j) = (c % self.n, c / self.n);
+        Vec2::new((i as f64 - 1.0 + 0.5) * self.cell - self.reach, (j as f64 - 1.0 + 0.5) * self.cell - self.reach)
+    }
+
+    /// The area of a whole disc as far as the scan reaches, in cells.
+    fn disc() -> f64 {
+        (CELLS * CELLS) as f64 * std::f64::consts::FRAC_PI_4
+    }
+
+    /// A piece's middle, and how far its farthest cell lies from that middle.
+    fn middle(&self, cells: &[usize]) -> (Vec2, f64) {
+        let middle = cells.iter().fold(Vec2::ZERO, |s, &c| s + self.at(c)) / cells.len().max(1) as f64;
+        let far = cells.iter().map(|&c| self.at(c).dist(middle)).fold(0.0, f64::max) + 0.5 * self.cell;
+        (middle, far)
+    }
+}
+
+/// The scan seen along `axis` ([`LookedThrough`]); `None` for a scan with no extent about it.
+fn looked_through(scan: &Scan, axis: &Axis) -> Option<LookedThrough> {
     let direction = axis.direction.normalized()?;
     let (x, y) = crate::in_plane(direction);
     let flat = |p: Vec3| {
@@ -47,7 +81,7 @@ pub fn opening(scan: &Scan, axis: &Axis, count: usize) -> Option<Opening> {
         front = front.max(t);
         back = back.min(t);
     }
-    if !(reach > 0.0) || count < 2 {
+    if !(reach > 0.0 && reach.is_finite()) {
         return None;
     }
     // The grid: CELLS + 2 across, a cell of margin round the wheel.
@@ -105,19 +139,117 @@ pub fn opening(scan: &Scan, axis: &Axis, count: usize) -> Option<Opening> {
         let (i, j) = (c % n, c / n);
         i == 0 || j == 0 || i + 1 == n || j + 1 == n
     };
-    let disc = (CELLS * CELLS) as f64 * std::f64::consts::FRAC_PI_4;
-    let mut openings: Vec<&Vec<usize>> = pieces
-        .iter()
-        .filter(|cells| !cells.contains(&middle) && !cells.iter().any(|&c| edge(c)) && cells.len() as f64 >= LEAST_OPENING * disc)
-        .collect();
+    pieces.retain(|cells| !cells.contains(&middle) && !cells.iter().any(|&c| edge(c)));
+    Some(LookedThrough { x, y, front, back, reach, cell, n, pieces })
+}
+
+/// The largest of the openings between a wheel's spokes, when the scan seen along `axis` has at
+/// least `count` alike, each enclosed (not the outside, not the bore at the middle). `None` when it
+/// has fewer, or the scan is empty.
+pub fn opening(scan: &Scan, axis: &Axis, count: usize) -> Option<Opening> {
+    let seen = looked_through(scan, axis)?;
+    if count < 2 {
+        return None;
+    }
+    let mut openings: Vec<&Vec<usize>> = seen.pieces.iter().filter(|cells| cells.len() as f64 >= LEAST_OPENING * LookedThrough::disc()).collect();
     openings.sort_by_key(|cells| std::cmp::Reverse(cells.len()));
     let largest = openings.first()?;
     let alike = openings.iter().filter(|cells| (cells.len() as f64) >= (1.0 - ALIKE_AREA) * largest.len() as f64).count();
     if alike < count {
         return None;
     }
-    let outline = trace(largest, n, cell, reach)?;
-    Some(Opening { outline, x, y, front, back, alike })
+    let outline = trace(largest, seen.n, seen.cell, seen.reach)?;
+    Some(Opening { outline, x: seen.x, y: seen.y, front: seen.front, back: seen.back, alike })
+}
+
+/// A wheel's spokes as the scan seen along its axis shows them: `count` windows alike between
+/// them, at `windows` (radians about the axis, in [`crate::in_plane`]'s directions, low to high).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeenSpokes {
+    pub count: usize,
+    pub windows: Vec<f64>,
+}
+
+/// A window is round, a hole and not the space between two spokes, when it fills at least this
+/// share of the circle round its middle that holds it (a disc fills it all, a square 64 %).
+const ROUND: f64 = 0.75;
+/// Windows alike lie this share of the largest's distance from the axis apart at most ...
+const ALIKE_REACH: f64 = 0.15;
+/// ... and each step round the axis between neighbours is within this share of an even step.
+const EVEN_STEP: f64 = 0.15;
+/// The most spokes a wheel is read with.
+const MOST_SPOKES: usize = 24;
+
+/// The spokes of a wheel seen along `axis`: three or more openings alike (as [`opening`] counts
+/// them), none of them round, at about one distance from the axis and evenly round it. A wheel whose
+/// barrel and hub hold most of the shapes is read as turned, and its spokes, freeform, are no faces
+/// Find All reads (a car wheel, 2026-11-30: five windows seen along the axis, none read as spokes).
+/// `None` for a part with no such openings (a turned part, a flange with round holes).
+pub fn spokes_seen(scan: &Scan, axis: &Axis) -> Option<SeenSpokes> {
+    let seen = looked_through(scan, axis)?;
+    let mut windows: Vec<(usize, f64, f64)> = seen
+        .pieces
+        .iter()
+        .filter(|cells| cells.len() as f64 >= LEAST_OPENING * LookedThrough::disc())
+        .filter_map(|cells| {
+            let (middle, far) = seen.middle(cells);
+            let area = cells.len() as f64 * seen.cell * seen.cell;
+            let round = area >= ROUND * std::f64::consts::PI * far * far;
+            (!round).then_some((cells.len(), middle.len(), middle.y.atan2(middle.x).rem_euclid(std::f64::consts::TAU)))
+        })
+        .collect();
+    windows.sort_by_key(|w| std::cmp::Reverse(w.0));
+    let &(largest, radius, _) = windows.first()?;
+    let mut angles: Vec<f64> = windows
+        .iter()
+        .filter(|w| (w.0 as f64) >= (1.0 - ALIKE_AREA) * largest as f64 && (w.1 - radius).abs() <= ALIKE_REACH * radius)
+        .map(|w| w.2)
+        .collect();
+    let count = angles.len();
+    if !(3..=MOST_SPOKES).contains(&count) {
+        return None;
+    }
+    angles.sort_by(f64::total_cmp);
+    let step = std::f64::consts::TAU / count as f64;
+    let even = (0..count).all(|k| {
+        let next = if k + 1 < count { angles[k + 1] } else { angles[0] + std::f64::consts::TAU };
+        ((next - angles[k]) - step).abs() <= EVEN_STEP * step
+    });
+    even.then_some(SeenSpokes { count, windows: angles })
+}
+
+/// A round hole through the part along an axis, as the scan seen along it shows it: on the plane
+/// through the axis's point square to it, its middle, and its radius as its area gives it (read
+/// small by up to a cell of the look's grid: found, not sized).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeenHole {
+    pub middle: Vec3,
+    pub radius: f64,
+}
+
+/// A hole seen along the axis is this many cells across at least.
+const LEAST_HOLE_CELLS: f64 = 3.0;
+
+/// The round holes through the part seen along `axis`: the openings of the scan looked through
+/// along it ([`opening`]'s look) that are round, the bore at the middle left out, largest first.
+/// A wheel's stud holes, too small for Find All on a scan its size, show as six round openings
+/// on their circle (2026-11-30).
+pub fn holes_seen(scan: &Scan, axis: &Axis) -> Vec<SeenHole> {
+    let Some(seen) = looked_through(scan, axis) else { return Vec::new() };
+    let least = std::f64::consts::FRAC_PI_4 * LEAST_HOLE_CELLS * LEAST_HOLE_CELLS;
+    let mut holes: Vec<SeenHole> = seen
+        .pieces
+        .iter()
+        .filter(|cells| cells.len() as f64 >= least)
+        .filter_map(|cells| {
+            let (middle, far) = seen.middle(cells);
+            let area = cells.len() as f64 * seen.cell * seen.cell;
+            (area >= ROUND * std::f64::consts::PI * far * far)
+                .then(|| SeenHole { middle: axis.point + seen.x * middle.x + seen.y * middle.y, radius: (area / std::f64::consts::PI).sqrt() })
+        })
+        .collect();
+    holes.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+    holes
 }
 
 /// Whether `p` lies inside the triangle `a`, `b`, `c` (either way round).
@@ -191,10 +323,9 @@ fn trace(cells: &[usize], n: usize, cell: f64, reach: f64) -> Option<Vec<Vec2>> 
 mod tests {
     use super::*;
 
-    /// A flat wheel face: a ring of rim and a hub joined by four spokes, as triangles in the XY
-    /// plane, looked at along Z: four openings alike, the outline of one between two spokes.
-    #[test]
-    fn the_openings_between_four_spokes_are_found() {
+    /// A flat wheel face in the XY plane: a ring of rim (R 90 to 100) and a hub (R 15 to 30), in 72
+    /// steps round, joined by `spokes` spokes 12 wide from hub to rim, the first along X.
+    fn flat_wheel(spokes: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let mut positions: Vec<Vec3> = Vec::new();
         let mut triangles: Vec<[u32; 3]> = Vec::new();
         let mut quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
@@ -206,18 +337,24 @@ mod tests {
             let (s, c) = deg.to_radians().sin_cos();
             Vec3::new(r * c, r * s, 0.0)
         };
-        // The rim (R 90 to 100) and the hub (R 15 to 30), in 72 steps round.
         for k in 0..72 {
             let (a, b) = (5.0 * f64::from(k), 5.0 * f64::from(k + 1));
             quad(polar(90.0, a), polar(100.0, a), polar(100.0, b), polar(90.0, b));
             quad(polar(15.0, a), polar(30.0, a), polar(30.0, b), polar(15.0, b));
         }
-        // Four spokes 12 wide from hub to rim.
-        for deg in [0.0, 90.0, 180.0, 270.0] {
-            let (s, c) = f64::to_radians(deg).sin_cos();
+        for k in 0..spokes {
+            let (s, c) = (360.0 * k as f64 / spokes as f64).to_radians().sin_cos();
             let (along, side) = (Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0));
             quad(along * 29.0 - side * 6.0, along * 91.0 - side * 6.0, along * 91.0 + side * 6.0, along * 29.0 + side * 6.0);
         }
+        (positions, triangles)
+    }
+
+    /// A flat wheel face: a ring of rim and a hub joined by four spokes, as triangles in the XY
+    /// plane, looked at along Z: four openings alike, the outline of one between two spokes.
+    #[test]
+    fn the_openings_between_four_spokes_are_found() {
+        let (positions, triangles) = flat_wheel(4);
         let scan = Scan::new(&positions, &triangles);
         let axis = Axis { point: Vec3::ZERO, direction: Vec3::Z };
         let found = opening(&scan, &axis, 4).expect("four openings");
@@ -229,5 +366,58 @@ mod tests {
         assert!(middle.len() > 40.0 && middle.len() < 75.0, "{middle:?}");
         // Five spokes asked of a wheel with four openings: none.
         assert!(opening(&scan, &axis, 5).is_none());
+    }
+
+    /// A wheel of five spokes seen along its axis: five windows, 72° apart, halfway between the
+    /// spokes (the first along X), so the spokes lie halfway between them. A disc with six round
+    /// holes on a circle (a flange, a hub's stud holes) has no spokes, nor has a plain ring.
+    #[test]
+    fn spokes_are_seen_as_the_windows_between_them() {
+        let (positions, triangles) = flat_wheel(5);
+        let scan = Scan::new(&positions, &triangles);
+        let axis = Axis { point: Vec3::ZERO, direction: Vec3::Z };
+        let seen = spokes_seen(&scan, &axis).expect("five spokes");
+        assert_eq!(seen.count, 5);
+        let (x, y) = crate::in_plane(Vec3::Z);
+        let spoke = Vec3::X.dot(y).atan2(Vec3::X.dot(x));
+        for (k, w) in seen.windows.iter().enumerate() {
+            let off = (w - spoke - std::f64::consts::TAU / 10.0).rem_euclid(std::f64::consts::TAU / 5.0);
+            let off = off.min(std::f64::consts::TAU / 5.0 - off);
+            assert!(off < 3f64.to_radians(), "window {k} at {:.1}°, the spokes at {:.1}° + 72° steps", w.to_degrees(), spoke.to_degrees());
+        }
+        let between = crate::profile::between_spokes(&seen.windows);
+        assert_eq!(between.len(), 5);
+
+        // A disc R 15 to 100 with six round holes of R 12 on a circle of R 60.
+        let mut positions: Vec<Vec3> = Vec::new();
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let holes: Vec<Vec3> = (0..6)
+            .map(|k| {
+                let (s, c) = (60.0 * f64::from(k)).to_radians().sin_cos();
+                Vec3::new(60.0 * c, 60.0 * s, 0.0)
+            })
+            .collect();
+        let (steps, rings) = (360u32, 170u32);
+        let at = |i: u32, j: u32| {
+            let (s, c) = (f64::from(i) * 360.0 / f64::from(steps)).to_radians().sin_cos();
+            let r = 15.0 + 85.0 * f64::from(j) / f64::from(rings);
+            Vec3::new(r * c, r * s, 0.0)
+        };
+        for i in 0..steps {
+            for j in 0..rings {
+                let corners = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                let middle = corners.iter().fold(Vec3::ZERO, |s, p| s + *p) / 4.0;
+                if holes.iter().any(|h| h.dist(middle) < 12.0) {
+                    continue;
+                }
+                let k = positions.len() as u32;
+                positions.extend(corners);
+                triangles.extend([[k, k + 1, k + 2], [k, k + 2, k + 3]]);
+            }
+        }
+        let flange = Scan::new(&positions, &triangles);
+        assert!(spokes_seen(&flange, &axis).is_none(), "round holes are no windows between spokes");
+        let (positions, triangles) = flat_wheel(0);
+        assert!(spokes_seen(&Scan::new(&positions, &triangles), &axis).is_none(), "a ring and a hub with nothing between: no spokes");
     }
 }

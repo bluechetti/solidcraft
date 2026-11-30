@@ -526,6 +526,34 @@ fn a_flanges_bolt_holes_read_through_noise_are_cut_square_to_the_disc() {
     assert!(bores.iter().all(|a| *a <= 0.05), "each bore within 0.05° of square: {bores:?}");
 }
 
+/// A wheel's centre: a disc R 250 × 6 with a hub R 50 standing 20 off it and a bore R 30, and six
+/// stud holes Ø 18.5 through the disc on a 139.7 circle. Find All leaves out a shape under 0.1 % of
+/// the part's area (here about 400 mm²), and a stud hole's wall is 349 mm², so it reads none; seen
+/// along the axis the six are round openings, each read off cuts square to its wall: a car wheel's
+/// stud holes, none of them cut by Reconstruct (2026-11-30). One hole, Ø 18.5, repeated six times.
+#[test]
+fn a_wheels_stud_holes_too_small_for_find_all_are_read_along_its_axis() {
+    let mut part = Session::default();
+    run(&mut part, "solid.cylinder", json!({"radius": 250, "height": 6, "body_name": "Wheel"}));
+    run(&mut part, "solid.cylinder", json!({"radius": 50, "height": 20, "base": [0, 0, 6], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 30, "height": 26, "operation": "cut", "targets": ["Wheel"]}));
+    run(
+        &mut part,
+        "solid.cylinder",
+        json!({"base": [69.85, 0, 0], "radius": 9.25, "height": 6, "operation": "cut", "targets": ["Wheel"], "name": "Stud"}),
+    );
+    run(&mut part, "solid.pattern.circular", json!({"features": ["Stud"], "axis": "Z", "count": 6}));
+    let (mut s, _) = scanned(&part, "Wheel", 1, "wheel-studs");
+    run(&mut s, "scan.find_all", json!({}));
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    let holes = read["holes"].as_array().unwrap();
+    let studs: Vec<&Value> = holes.iter().filter(|h| (h["radius"].as_f64().unwrap() - 9.25).abs() < 0.1).collect();
+    assert_eq!(studs.len(), 1, "one stud hole, repeated: {read}");
+    assert_eq!(studs[0]["repeat"].as_u64(), Some(6), "six round the axis: {read}");
+    let mouth: Vec<f64> = studs[0]["mouth"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!((mouth[0].hypot(mouth[1]) - 69.85).abs() < 0.2, "on the 139.7 circle: {mouth:?}");
+}
+
 /// A block 40 × 30 × 10 with its four upright edges rounded R 5: Find All finds its two ends,
 /// four sides and four rounds; Reconstruct reads one prism, and Extrude It builds it back as a
 /// sketch of lines and arcs extruded, the part's own volume.

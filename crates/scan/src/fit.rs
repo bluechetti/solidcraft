@@ -422,6 +422,49 @@ pub fn hole_by_sections(scan: &Scan, at: Vec3, tolerance: f64) -> Result<Fitted,
     Ok(fitted)
 }
 
+/// The wall of the hole `band` was read off ([`hole_by_sections`]: the triangles one cut crosses),
+/// grown over its cylinder: the triangles reached across edges from the band whose corners all lie
+/// within `tolerance` of it and that face square to its axis (within [`WALL_LEAN`]), none of
+/// `taken`. `None` when the band is no cylinder.
+pub(crate) fn hole_wall(scan: &Scan, neighbours: &crate::base::EdgeNeighbours, band: &Fitted, tolerance: f64, taken: &[bool]) -> Option<Fitted> {
+    let shape = band.shape;
+    let Shape::Cylinder { axis, .. } = shape else { return None };
+    let axis = axis.normalized()?;
+    let on = |t: usize| {
+        !taken.get(t).copied().unwrap_or(true)
+            && scan.corners(t).is_some_and(|[a, b, c]| {
+                let square = (b - a).cross(c - a).normalized().is_some_and(|n| n.dot(axis).abs() <= WALL_LEAN.sin());
+                square && [a, b, c].iter().all(|&p| shape.distance(p).abs() <= tolerance)
+            })
+    };
+    let mut seen = vec![false; scan.triangle_count()];
+    let mut wall: Vec<usize> = band.triangles.iter().copied().filter(|&t| on(t)).collect();
+    for &t in &wall {
+        if let Some(s) = seen.get_mut(t) {
+            *s = true;
+        }
+    }
+    let mut head = 0;
+    while let Some(&t) = wall.get(head) {
+        head += 1;
+        for n in neighbours.of(scan, t) {
+            if seen.get(n).is_some_and(|s| !s) && on(n) {
+                seen[n] = true;
+                wall.push(n);
+            }
+        }
+    }
+    if wall.is_empty() {
+        return None;
+    }
+    let mut fitted = summarize(scan, wall, shape).ok()?;
+    fitted.arc = band.arc;
+    Some(fitted)
+}
+
+/// A hole's wall faces square to its axis within this (radians: 30°).
+const WALL_LEAN: f64 = std::f64::consts::FRAC_PI_6;
+
 /// How far round the point (a share of the scan's size) [`hole_by_sections`] reads the normals
 /// that give the axis it tries, and the cut's loop may pass a twentieth of that from the point.
 const HOLE_REACH: f64 = 0.03;

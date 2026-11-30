@@ -364,6 +364,8 @@ pub(crate) fn shapes(s: &mut Session, p: &Value, cmd: &str, show: bool) -> Resul
         // Cancel (control.cancel, the app's Cancel) stops it at its next region.
         let stop = || solidcraft_kernel::watch::current().is_some_and(|w| w.cancelled());
         let outcome = segment::find_all(&scan, &segment::Options { least_tolerance: least, ..segment::Options::default() }, &stop);
+        // The round holes along a turned part's axis Find All is too coarse to read (a wheel's studs).
+        let outcome = reconstruct::with_holes_seen(&scan, outcome);
         let reading = reconstruct::read(&scan, &outcome);
         let mut regions = vec![u32::MAX; triangles.len()];
         for (k, segment) in outcome.segments.iter().enumerate() {
@@ -819,9 +821,13 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
         ))
     } else if let (Some(sp), Some(r)) = (&reading.spokes, &reading.revolve) {
         Some(format!(
-            "a wheel: {} spokes (`spokes`) repeat round the turned part's axis, {:.0}% of the shapes; Revolve It turns the rim and hub, then cuts one opening between the spokes (read off the scan seen along the axis) and patterns it {} times round the axis (`solid.pattern.circular`, axis {{\"origin\": [{:.3}, {:.3}, {:.3}], \"dir\": [{:.4}, {:.4}, {:.4}]}}); its reply's `openings` says what was cut",
+            "a wheel: {} spokes (`spokes`) repeat round the turned part's axis, {}; Revolve It turns the rim and hub, then cuts one opening between the spokes (read off the scan seen along the axis) and patterns it {} times round the axis (`solid.pattern.circular`, axis {{\"origin\": [{:.3}, {:.3}, {:.3}], \"dir\": [{:.4}, {:.4}, {:.4}]}}); its reply's `openings` says what was cut",
             sp.count,
-            100.0 * sp.share,
+            if sp.faces.is_empty() {
+                "seen as the windows between them along the axis (no face of theirs read)".to_owned()
+            } else {
+                format!("{:.0}% of the shapes", 100.0 * sp.share)
+            },
             sp.count,
             r.axis.point.x,
             r.axis.point.y,

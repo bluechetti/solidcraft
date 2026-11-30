@@ -2298,6 +2298,126 @@ fn region_as(scan: &Scan, outcome: &Outcome, selected: &[bool], plug: bool) -> O
 }
 
 /// What the shapes of `outcome` (Find All on `scan`) say.
+/// Find All's `outcome` with the round holes through a turned or partly turned part along its
+/// axis added as shapes where it read none. Seen along the axis ([`crate::wheel::holes_seen`]),
+/// each is read off cuts square to its wall ([`crate::fit::hole_by_sections`]) and its wall grown
+/// over that cylinder; one along the axis within [`SEEN_HOLE_LEAN`], about the size seen and where
+/// it was seen, is kept. Find All sizes its least area and its reach by the part, so on a scan of a
+/// 500 mm wheel none of the six Ø 18.5 stud holes was read and Reconstruct cut none (2026-11-30).
+/// Unchanged for a part with no axis or no hole seen along it.
+pub fn with_holes_seen(scan: &Scan, mut outcome: Outcome) -> Outcome {
+    if outcome.cancelled {
+        return outcome;
+    }
+    let reading = read(scan, &outcome);
+    let Some(axis) = reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis) else { return outcome };
+    let Some(along) = axis.direction.normalized() else { return outcome };
+    let seen = crate::wheel::holes_seen(scan, &axis);
+    if seen.is_empty() {
+        return outcome;
+    }
+    let tolerance = outcome.tolerance;
+    // How far `p` is from the line through `point` along `direction`. A hole seen is a line along
+    // the part's axis through its middle, which lies on the plane through the axis's own point (on
+    // a wheel, a metre off): a fitted hole is measured from that line at its own point, as a tilt
+    // of a degree over that metre would put it 17 mm off.
+    let off_line = |p: Vec3, point: Vec3, direction: Vec3| {
+        let v = p - point;
+        (v - direction * v.dot(direction)).len()
+    };
+    // A hole Find All read already: a cylinder along the axis about its size, through where it was
+    // seen (not the rim or the hub, about the axis itself, which every hole lies within).
+    let read_already = |hole: &crate::wheel::SeenHole, segments: &[Segment]| {
+        segments.iter().any(|g| match g.shape {
+            Some(Shape::Cylinder { point, axis: d, radius }) => d.normalized().is_some_and(|d| {
+                d.dot(along).abs() >= SEEN_HOLE_LEAN.cos()
+                    && (radius - hole.radius).abs() <= SEEN_HOLE_SIZE * radius.max(hole.radius)
+                    && off_line(point, hole.middle, along) <= 0.5 * hole.radius
+            }),
+            _ => false,
+        })
+    };
+    // The walls of the holes added so far. A wall's triangles are taken from whatever region Find
+    // All put them in: a clean scan's small hole is no shape of its own, but its triangles are
+    // still given to the nearest one (every triangle of a CAD mesh is in a shape).
+    let mut taken = vec![false; scan.triangle_count()];
+    let neighbours = crate::base::edge_neighbours(scan);
+    let mut added: Vec<Segment> = Vec::new();
+    for hole in &seen {
+        if read_already(hole, &outcome.segments) || read_already(hole, &added) {
+            continue;
+        }
+        // A point on its wall: the triangle facing square to the axis whose middle lies nearest the
+        // hole's radius from its line, within half the radius of it.
+        let Some(at) = (0..scan.triangle_count())
+            .filter(|&t| !taken[t])
+            .filter_map(|t| {
+                let [a, b, c] = scan.corners(t)?;
+                let n = (b - a).cross(c - a).normalized()?;
+                let middle = (a + b + c) / 3.0;
+                let off = (off_line(middle, hole.middle, along) - hole.radius).abs();
+                (n.dot(along).abs() <= 0.5 && off <= 0.5 * hole.radius).then_some((middle, off))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(middle, _)| middle)
+        else {
+            continue;
+        };
+        let Ok(band) = crate::fit::hole_by_sections(scan, at, tolerance) else { continue };
+        let Shape::Cylinder { point, axis: d, radius } = band.shape else { continue };
+        let Some(d) = d.normalized() else { continue };
+        if d.dot(along).abs() < SEEN_HOLE_LEAN.cos()
+            || (radius - hole.radius).abs() > SEEN_HOLE_SIZE * radius.max(hole.radius)
+            || off_line(point, hole.middle, along) > 0.5 * radius
+        {
+            continue;
+        }
+        let Some(wall) = crate::fit::hole_wall(scan, &neighbours, &band, tolerance, &taken) else { continue };
+        for &t in &wall.triangles {
+            taken[t] = true;
+        }
+        added.push(Segment { triangles: wall.triangles, shape: Some(wall.shape), area: wall.area, rms: wall.rms });
+    }
+    if added.is_empty() {
+        return outcome;
+    }
+    // The walls taken out of the regions they lay in, those left empty dropped; the shapes first
+    // and largest first, the freeform regions after, as Find All lists them. What was freeform
+    // and is now a wall adds to the share in shapes.
+    let area_of =
+        |triangles: &[usize]| -> f64 { triangles.iter().filter_map(|&t| scan.corners(t)).map(|[a, b, c]| 0.5 * (b - a).cross(c - a).len()).sum() };
+    let mut from_free = 0.0;
+    for g in &mut outcome.segments {
+        let before = g.area;
+        let count = g.triangles.len();
+        g.triangles.retain(|&t| !taken[t]);
+        if g.triangles.len() != count {
+            g.area = area_of(&g.triangles);
+            if g.shape.is_none() {
+                from_free += before - g.area;
+            }
+        }
+    }
+    let (mut shapes, mut free): (Vec<Segment>, Vec<Segment>) =
+        std::mem::take(&mut outcome.segments).into_iter().filter(|g| !g.triangles.is_empty()).partition(|g| g.shape.is_some());
+    let whole = area_of(&(0..scan.triangle_count()).collect::<Vec<_>>());
+    if whole > 0.0 {
+        outcome.in_shapes = (outcome.in_shapes + from_free / whole).min(1.0);
+    }
+    shapes.extend(added);
+    shapes.sort_by(|a, b| b.area.total_cmp(&a.area));
+    free.sort_by(|a, b| b.area.total_cmp(&a.area));
+    shapes.extend(free);
+    outcome.segments = shapes;
+    outcome
+}
+
+/// A hole seen along a part's axis is kept when it was read along the axis within this (5°) ...
+const SEEN_HOLE_LEAN: f64 = 5.0 * PI / 180.0;
+/// ... about the size seen, within this share (the look reads small by a cell), and through where
+/// it was seen, within half its radius.
+const SEEN_HOLE_SIZE: f64 = 0.3;
+
 pub fn read(scan: &Scan, outcome: &Outcome) -> Reading {
     read_signed(scan, outcome, outward(scan))
 }
@@ -2400,6 +2520,16 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     {
         revolve = Some(round);
         spokes = Some(found);
+    }
+    // A wheel whose barrel and hub hold most of the shapes reads as turned all through, and its
+    // spokes (freeform, no faces Find All reads) were never looked for: Revolve It filled its
+    // windows (a car wheel, 2026-11-30: 11 % of it within 0.2 mm). Seen along the axis, the
+    // windows show where the spokes are, halfway between them.
+    if spokes.is_none()
+        && let Some(r) = &revolve
+        && let Some(seen) = crate::wheel::spokes_seen(scan, &r.axis)
+    {
+        spokes = Some(Spokes { count: seen.count, faces: Vec::new(), angles: crate::profile::between_spokes(&seen.windows), share: 0.0 });
     }
     let partly_turned = if revolve.is_none() { round_axis(&faces, size).filter(|r| r.share >= PARTLY_TURNED) } else { None };
     // Holes as a Hole feature makes them (a counterbore, a countersink, a blind hole's point, a
