@@ -3189,7 +3189,14 @@ fn flat_template_face_trimmed_and_patched_agree() {
     let sketch = r["sketch"].as_u64().unwrap();
     let solved = s.model.state().sketch(sketch).unwrap().sketch.clone();
     let ids: Vec<String> = solved.curves.iter().map(|c| c.id.clone()).collect();
-    let outline = solved.curves.iter().position(|c| matches!(c.kind, solidcraft_sketch::CurveKind::Circle { .. })).unwrap_or(ids.len());
+    // The outline is drawn first: the outer loop of the sketch's largest profile (its cut-outs are
+    // boxes of lines, so the first circle no longer marks where it ends).
+    let outline = {
+        let state = s.model.state();
+        let profiles = &state.sketch(sketch).unwrap().profiles;
+        let largest = profiles.iter().max_by(|a, b| a.area.total_cmp(&b.area)).unwrap();
+        ids.iter().take_while(|id| largest.outer_curves.contains(id)).count()
+    };
     let patched = super::template::planar_face(&mut s, &body, &ids, outline, sketch, "test").unwrap();
     let flat = area(&s, &patched);
     assert!((flat - trimmed).abs() < 1e-3 * trimmed, "patched {flat} vs trimmed {trimmed}");
