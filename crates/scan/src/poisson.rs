@@ -1031,33 +1031,105 @@ fn fans(count: usize, triangles: &[[u32; 3]]) -> Vec<Vec<Vec<usize>>> {
         .collect()
 }
 
-/// The trimmed surface made manifold: an edge of three or more triangles keeps the two that run
-/// it opposite ways and bend least (Repair Mesh's rule), and a vertex shared by triangles in more
-/// than one fan is copied, one copy for each fan. Surface nets puts one vertex in each cell, so
-/// two sheets through one cell meet at it; and trimming vertex by vertex leaves parts that touch
-/// only at a vertex. Either way the open edges no longer close into rings, and a car door's cloud
-/// came out with 48 k such tangled edges that Repair could not undo (2026-11-29).
-fn manifold(mut positions: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+/// The trimmed surface mended: an edge of three or more triangles keeps the two that run it
+/// opposite ways and bend least (Repair Mesh's rule); at a vertex shared by triangles in more than
+/// one fan the largest fan is kept and the others' triangles taken off, again until none is left
+/// (a pinch is taken off, not split into two points at one place: Survey, Repair and Wrap Scan
+/// weld points at one place back together); and each piece is wound one way ([`wound_alike`]).
+/// Surface nets puts one vertex in each cell, so two sheets through one cell meet at it, and winds
+/// each quad by which way the field rises, so two sheets meshed facing apart meet wound opposite
+/// ways; the trim, vertex by vertex, leaves parts touching at a point. The open edges then no
+/// longer close into rings: a car door's cloud came out with 48 k such tangled edges that Repair
+/// could not undo (2026-11-29).
+fn manifold(positions: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let scan = crate::Scan::new(&positions, &triangles);
     let repaired = crate::repair::repair(&scan, false);
-    let (kept_positions, mut triangles) = (repaired.positions, repaired.triangles);
-    positions = kept_positions;
-    let grouped = fans(positions.len(), &triangles);
-    for (v, groups) in grouped.iter().enumerate() {
-        for fan in groups.iter().skip(1) {
-            let copy = positions.len() as u32;
-            positions.push(positions[v]);
-            for &t in fan {
-                for corner in triangles[t].iter_mut() {
-                    if *corner == v as u32 {
-                        *corner = copy;
+    let (positions, mut triangles) = (repaired.positions, repaired.triangles);
+    for _ in 0..PINCH_ROUNDS {
+        let mut off = vec![false; triangles.len()];
+        for groups in fans(positions.len(), &triangles).iter().filter(|g| g.len() > 1) {
+            let largest = groups.iter().enumerate().max_by_key(|(_, f)| f.len()).map_or(0, |(k, _)| k);
+            for (k, fan) in groups.iter().enumerate() {
+                if k != largest {
+                    for &t in fan {
+                        off[t] = true;
                     }
                 }
             }
         }
+        if !off.contains(&true) {
+            break;
+        }
+        triangles = triangles.into_iter().zip(off).filter(|(_, o)| !o).map(|(t, _)| t).collect();
     }
-    (positions, triangles)
+    wound_alike(&mut triangles);
+    crate::pieces::keeping(&crate::Scan::new(&positions, &triangles), |_| true)
 }
+
+/// Each piece of `triangles` wound one way: across an edge two triangles share, the second runs it
+/// the other way from the first. Walked from each piece's first triangle, a neighbour wound the
+/// same way round the edge is turned over; then, where more of the piece was turned than left,
+/// the whole piece is turned back, so it keeps the way most of it was wound (out of the part, as
+/// the field faces). Surface nets winds each quad by which way the field rises across its edge,
+/// so two sheets meshed in one cell facing apart and cut by the trim meet wound opposite ways:
+/// their rim's open edges run head to head and close into no ring, and the viewer shows specks of
+/// their backs (a car door, 2026-11-29). A piece that cannot be wound one way (a twisted band)
+/// keeps the winding the walk gave it.
+fn wound_alike(triangles: &mut [[u32; 3]]) {
+    let mut sides: Vec<(u64, u32)> = triangles
+        .iter()
+        .enumerate()
+        .flat_map(|(t, tri)| {
+            [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])].map(|(a, b)| ((u64::from(a.min(b)) << 32) | u64::from(a.max(b)), t as u32))
+        })
+        .collect();
+    crate::par::sort_unstable(&mut sides);
+    let across = |key: u64, t: usize| -> Option<usize> {
+        let from = sides.partition_point(|e| e.0 < key);
+        let run: Vec<u32> = sides[from..].iter().take_while(|e| e.0 == key).map(|e| e.1).collect();
+        match run.as_slice() {
+            [a, b] if *a as usize == t => Some(*b as usize),
+            [a, b] if *b as usize == t => Some(*a as usize),
+            _ => None,
+        }
+    };
+    let runs = |tri: &[u32; 3], a: u32, b: u32| (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
+    let mut seen = vec![false; triangles.len()];
+    for start in 0..triangles.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let (mut piece, mut turned) = (vec![start], vec![false]);
+        let mut head = 0;
+        while let Some(&t) = piece.get(head) {
+            head += 1;
+            let tri = triangles[t];
+            for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                let Some(u) = across((u64::from(a.min(b)) << 32) | u64::from(a.max(b)), t) else { continue };
+                if seen[u] {
+                    continue;
+                }
+                seen[u] = true;
+                let flip = runs(&triangles[u], a, b);
+                if flip {
+                    triangles[u].swap(1, 2);
+                }
+                piece.push(u);
+                turned.push(flip);
+            }
+        }
+        // Turned back where the walk turned most of the piece: it keeps its majority's winding.
+        if 2 * turned.iter().filter(|&&f| f).count() > piece.len() {
+            for &t in &piece {
+                triangles[t].swap(1, 2);
+            }
+        }
+    }
+}
+
+/// Rounds of taking pinches off, at most.
+const PINCH_ROUNDS: usize = 16;
 
 /// How far `points` are from the surface: every point, or [`MEASURED`] of them spread evenly.
 fn distances(points: &[Vec3], positions: &[Vec3], triangles: &[[u32; 3]]) -> Distances {
@@ -1298,6 +1370,42 @@ mod tests {
         }
         let made = reconstruct(&points, None, &Settings { depth: 9, trim: DEFAULT_TRIM }).unwrap();
         assert_eq!(tangled(&made.positions, &made.triangles), (0, 0, 0), "{} triangles", made.triangles.len());
+    }
+
+    /// A plate whose triangles at the rim are wound the other way from their neighbours (as two
+    /// sheets the cells meshed facing apart, cut by the trim): the rim's open edges meet head to
+    /// head there and close into no ring. Made manifold, each piece is wound one way, the way most
+    /// of it was.
+    #[test]
+    fn a_triangle_wound_against_its_neighbours_is_turned_over() {
+        let n = 6u32;
+        let mut positions = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                positions.push(Vec3::new(f64::from(i), f64::from(j), 0.0));
+            }
+        }
+        let v = |i: u32, j: u32| j * (n + 1) + i;
+        let mut triangles = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                triangles.push([v(i, j), v(i + 1, j), v(i + 1, j + 1)]);
+                triangles.push([v(i, j), v(i + 1, j + 1), v(i, j + 1)]);
+            }
+        }
+        for t in [0usize, 7, 40] {
+            triangles[t].swap(1, 2);
+        }
+        let before = tangled(&positions, &triangles);
+        assert!(before.2 > 0, "the rim does not close: {before:?}");
+        let (positions, triangles) = manifold(positions, triangles);
+        assert_eq!(tangled(&positions, &triangles), (0, 0, 0));
+        assert_eq!(triangles.len(), 72);
+        let up = triangles
+            .iter()
+            .filter(|t| (positions[t[1] as usize] - positions[t[0] as usize]).cross(positions[t[2] as usize] - positions[t[0] as usize]).z > 0.0)
+            .count();
+        assert_eq!(up, 72, "wound as most of it was");
     }
 
     #[test]
