@@ -185,6 +185,12 @@ pub(crate) fn best_circle(points: &[Vec2], tolerance: f64) -> Option<(Vec2, f64)
     (radius.is_finite() && radius > 0.0 && radius < 1000.0 * extent.max(tolerance)).then_some((center, radius))
 }
 
+/// The area a closed run of points encloses, either way round.
+fn enclosed(points: &[Vec2]) -> f64 {
+    let n = points.len();
+    (0..n).map(|k| points[k].cross(points[(k + 1) % n])).sum::<f64>().abs() / 2.0
+}
+
 /// Which way the points go round `center`: +1 counter-clockwise.
 fn turn(points: &[Vec2], center: Vec2) -> f64 {
     points.windows(2).map(|w| (w[0] - center).cross(w[1] - center)).sum::<f64>().signum()
@@ -402,8 +408,13 @@ pub fn chain(raw: &[Vec2], closed: bool, tolerance: f64) -> Option<Outline> {
         return None;
     }
     if closed {
+        // A whole circle only where the run also goes round it: a thin sliver cut where a plane
+        // grazes a lip lies within the tolerance of circles of many radii, but holds next to none
+        // of their area (a car wheel's lip, 2026-11-29: two slivers drawn as circles of r 65 and 34
+        // beside the wheel, extruded as discs).
         if let Some((center, radius)) = best_circle(&points, tolerance)
             && points.iter().all(|p| (p.dist(center) - radius).abs() <= tolerance)
+            && (enclosed(&points) - std::f64::consts::PI * radius * radius).abs() <= 2.0 * TAU * radius * tolerance
         {
             return Some(Outline::Circle { center, radius });
         }
@@ -553,6 +564,16 @@ mod tests {
         assert!(matches!(piece(&span, &points, on(0.0008), on(0.0002)), Piece::Line { .. }), "crossed ends");
         let Piece::Arc { ccw, from, to, .. } = piece(&span, &points, on(-0.0001), on(0.0011)) else { panic!("an arc") };
         assert!(ccw && from.dist(on(-0.0001)) < 1e-9 && to.dist(on(0.0011)) < 1e-9);
+    }
+
+    /// A thin closed sliver along an arc (where a plane grazes a wheel's lip) lies within the
+    /// tolerance of a circle but does not go round it: it is not that whole circle.
+    #[test]
+    fn a_thin_sliver_along_an_arc_is_not_a_whole_circle() {
+        let (r, width, sweep) = (248.0, 0.3, 30.0 / 248.0);
+        let mut points: Vec<Vec2> = (0..=60).map(|k| Vec2::from_angle(sweep * f64::from(k) / 60.0) * r).collect();
+        points.extend((0..=60).rev().map(|k| Vec2::from_angle(sweep * f64::from(k) / 60.0) * (r - width)));
+        assert!(!matches!(chain(&points, true, 0.2), Some(Outline::Circle { .. })), "{:?}", chain(&points, true, 0.2));
     }
 
     /// A noisy circle is one circle; too few points is nothing.
