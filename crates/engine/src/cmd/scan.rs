@@ -2021,6 +2021,13 @@ fn fitted_shape(s: &Session, p: &Value, cmd: &str, kind: Kind, tolerance: Option
             let seed = base::nearest_triangle(&scan, point).ok_or_else(|| bad(cmd, "the scan has no triangles"))?;
             fit::fit(&scan, seed, kind, tolerance)
         }
+    };
+    // A cylinder refused at a point (a hole's wall too short between a seat and a face to grow
+    // into one: a car wheel's stud holes, 2026-11-29) is read off cuts square to it, as the hole
+    // is measured by hand.
+    let fitted = match (fitted, kind, point.or_else(|| picked_point(s, &mesh.body))) {
+        (Err(_), Kind::Cylinder, Some(at)) => fit::hole_by_sections(&scan, at, tolerance.unwrap_or_else(|| fit::tolerance(scan.extent()))),
+        (fitted, _, _) => fitted,
     }
     .map_err(|e| bad(cmd, e.to_string()))?;
     Ok((mesh, fitted))

@@ -334,6 +334,102 @@ pub fn fit_region(scan: &Scan, region: &[usize], kind: Kind) -> Result<Fitted, F
     summarize(scan, region, shape)
 }
 
+/// A round hole (or boss) whose wall passes through `at`, read off cuts of the scan, as a hole is
+/// measured by hand: where a hole's wall is short between a seat and a face, the region grown
+/// round a click is no cylinder (a car wheel's stud holes, Ø 18.5 and 4 mm deep under a tapered
+/// seat: refused, or fitted lying sideways), but a cut square to its axis is a clean circle. The
+/// axis is tried along each way the scan's normals round the point spread (square to the wall's
+/// own normal there): the cut through `at` square to it whose loop round `at` is the roundest
+/// circle (within `tolerance`) gives the axis; cuts a little either side of it, where they are
+/// circles of about the same size, set the axis through their centres. The cylinder is through
+/// the circle at `at`, the region the triangles that cut crosses.
+pub fn hole_by_sections(scan: &Scan, at: Vec3, tolerance: f64) -> Result<Fitted, FitError> {
+    let seed = crate::base::nearest_triangle(scan, at).ok_or(FitError::NotOnTheScan)?;
+    let [a, b, c] = scan.corners(seed).ok_or(FitError::NotOnTheScan)?;
+    let wall = (b - a).cross(c - a).normalized().ok_or(FitError::NotOnTheScan)?;
+    if !(tolerance > 0.0 && tolerance.is_finite()) {
+        return Err(FitError::NoFit);
+    }
+    let extent = scan.extent();
+    let near = around(scan, seed, at, HOLE_REACH * extent);
+    let mut spread = [[0.0f64; 3]; 3];
+    for t in &near {
+        let Some([a, b, c]) = scan.corners(*t) else { continue };
+        let n = (b - a).cross(c - a);
+        let n = [n.x, n.y, n.z];
+        for (row, ni) in spread.iter_mut().zip(n) {
+            for (cell, nj) in row.iter_mut().zip(n) {
+                *cell += ni * nj;
+            }
+        }
+    }
+    let (_, axes) = solidcraft_geom::inertia::principal(&spread, 0.0).ok_or(FitError::NoFit)?;
+    // The circle a cut square to `axis` through `from` makes round `from`: its centre (in the
+    // world), radius, root mean square off it, and the triangles the loop crosses.
+    let circle = |axis: Vec3, from: Vec3| -> Option<(Vec3, f64, f64, Vec<usize>)> {
+        let x = axis.any_perp().normalized()?;
+        let y = axis.cross(x);
+        let plane = solidcore_record::Plane { origin: from, x, y };
+        let runs = crate::section::section(scan, &plane);
+        let origin = solidcore_record::Vec2::new(0.0, 0.0);
+        let run = runs
+            .iter()
+            .filter(|r| r.closed && r.points.len() >= 8)
+            .map(|r| (r, r.points.iter().map(|p| p.dist(origin)).fold(f64::INFINITY, f64::min)))
+            .filter(|(_, d)| *d <= 2.0 * tolerance + HOLE_REACH * extent * 0.05)
+            .min_by(|p, q| p.1.total_cmp(&q.1))?
+            .0;
+        let (centre, radius) = kasa(run.points.iter().map(|p| ([p.x, p.y], 1.0)))?;
+        let centre2 = solidcore_record::Vec2::new(centre[0], centre[1]);
+        let rms = (run.points.iter().map(|p| (p.dist(centre2) - radius).powi(2)).sum::<f64>() / run.points.len() as f64).sqrt();
+        (radius > 0.0 && radius < 0.5 * extent && rms.is_finite()).then(|| (from + x * centre[0] + y * centre[1], radius, rms, run.triangles.clone()))
+    };
+    let mut best: Option<(Vec3, (Vec3, f64, f64, Vec<usize>))> = None;
+    for start in axes {
+        // Square to the wall's own normal: a hole's wall faces square to its axis.
+        let Some(axis) = (start - wall * start.dot(wall)).normalized() else { continue };
+        let Some(found) = circle(axis, at) else { continue };
+        if found.2 <= tolerance && best.as_ref().is_none_or(|b| found.2 < b.1.2) {
+            best = Some((axis, found));
+        }
+    }
+    let (mut axis, (mut centre, radius, _, triangles)) = best.ok_or(FitError::NoFit)?;
+    // The axis through the centres of the cuts either side that are circles of about its size.
+    let step = (2.0 * tolerance).max(HOLE_STEP_SHARE * radius);
+    let mut centres = vec![(0.0, centre)];
+    for k in [-2.0, -1.0, 1.0, 2.0] {
+        if let Some((c, r, rms, _)) = circle(axis, at + axis * (k * step))
+            && rms <= tolerance
+            && (r - radius).abs() <= HOLE_SAME_SIZE * radius
+        {
+            centres.push((k * step, c));
+        }
+    }
+    if centres.len() >= 3 {
+        let n = centres.len() as f64;
+        let (mt, mc) = centres.iter().fold((0.0, Vec3::ZERO), |(t, c), (k, p)| (t + k, c + *p));
+        let (mt, mc) = (mt / n, mc / n);
+        let (stt, stc) = centres.iter().fold((0.0, Vec3::ZERO), |(tt, tc), (k, p)| (tt + (k - mt) * (k - mt), tc + (*p - mc) * (k - mt)));
+        if stt > 0.0
+            && let Some(along) = (axis * stt + stc).normalized()
+        {
+            axis = along;
+            centre = mc + axis * (centre - mc).dot(axis);
+        }
+    }
+    let mut fitted = summarize(scan, triangles, Shape::Cylinder { point: centre, axis, radius })?;
+    fitted.arc = Some(std::f64::consts::TAU);
+    Ok(fitted)
+}
+
+/// How far round the point (a share of the scan's size) [`hole_by_sections`] reads the normals
+/// that give the axis it tries, and the cut's loop may pass a twentieth of that from the point.
+const HOLE_REACH: f64 = 0.03;
+/// The cuts either side are this share of the radius apart (at least two tolerances) ...
+const HOLE_STEP_SHARE: f64 = 0.1;
+/// ... and set the axis where their circles are within this share of its radius.
+const HOLE_SAME_SIZE: f64 = 0.05;
+
 /// The triangles reached from `seed` across edges whose middles are within `reach` of `at`: the
 /// part of the scan round a point.
 pub fn around(scan: &Scan, seed: usize, at: Vec3, reach: f64) -> Vec<usize> {
@@ -842,78 +938,47 @@ fn plane(s: &Samples) -> Option<Shape> {
     Some(Shape::Plane { point: Vec3::ZERO, normal: axes[0].normalized()? })
 }
 
-/// The cylinder of least squares: the axis started square to the region's directions (a cylinder's
-/// normals all lie square to its axis), the circle fitted looking along it (Kåsa's), then all five
-/// numbers settled together by damped Gauss–Newton steps.
+/// The cylinder of least squares, from each likely axis (each of the directions the region's
+/// normals spread least and most in: a cylinder's normals all lie square to its axis, but on a
+/// hole seen in part, or one with a tapered seat, they spread less round it than along it), the
+/// circle fitted looking along it (Kåsa's), then all five numbers settled together by damped
+/// Gauss–Newton steps; the closest kept whose normals lie square to its axis (within
+/// [`SQUARE_NORMALS`] on average). One start alone settled on an axis lying sideways along a car
+/// wheel's stud hole, its diameter 16.5 or 11.8 mm for 18.5 (2026-11-29); such a cylinder's
+/// normals lean far along its axis, and it is no fit.
 fn cylinder(s: &Samples) -> Option<Shape> {
     let (values, axes) = solidcraft_geom::inertia::principal(&s.normals, 0.0)?;
     // Normals that all point one way have no axis to find (a flat patch with no noise).
     if !(values[1] > 1e-6 * values[2]) {
         return None;
     }
-    let mut axis = axes[0].normalized()?;
-    let (u, v) = in_plane(axis);
-    let (centre, radius) = kasa(s.points.iter().map(|&(p, w)| ([p.dot(u), p.dot(v)], w)))?;
-    let mut point = u * centre[0] + v * centre[1];
-    let mut radius = radius;
-    let residual = |point: Vec3, axis: Vec3, radius: f64| -> f64 {
-        s.points
-            .iter()
-            .map(|&(p, w)| {
-                let d = p - point;
-                let r = (d - axis * d.dot(axis)).len() - radius;
-                w * r * r
-            })
-            .sum()
-    };
-    let mut cost = residual(point, axis, radius);
-    let mut lambda = 1e-3;
-    for _ in 0..60 {
-        let (e1, e2) = in_plane(axis);
-        let (mut h, mut g) = ([[0.0f64; 5]; 5], [0.0f64; 5]);
-        for &(p, w) in &s.points {
-            let d = p - point;
-            let t = d.dot(axis);
-            let side = d - axis * t;
-            let rho = side.len();
-            let Some(n) = side.normalized() else { continue };
-            let j = [-t * n.dot(e1), -t * n.dot(e2), -n.dot(e1), -n.dot(e2), -1.0];
-            let r = rho - radius;
-            for a in 0..5 {
-                g[a] += w * r * j[a];
-                for b in 0..5 {
-                    h[a][b] += w * j[a] * j[b];
-                }
-            }
+    let weight: f64 = s.points.iter().map(|&(_, w)| w).sum();
+    if !(weight > 0.0) {
+        return None;
+    }
+    let mut best: Option<(CylinderState, f64)> = None;
+    for start in axes {
+        let Some(axis) = start.normalized() else { continue };
+        let (u, v) = in_plane(axis);
+        let Some((centre, radius)) = kasa(s.points.iter().map(|&(p, w)| ([p.dot(u), p.dot(v)], w))) else { continue };
+        let (c, cost) = settle(s, CylinderState::new(u * centre[0] + v * centre[1], axis, radius), cylinder_row, cylinder_step);
+        let leaning = s.points.iter().zip(&s.directions).map(|(&(_, w), n)| w * n.dot(c.axis).abs()).sum::<f64>() / weight;
+        if !(cost.is_finite() && c.radius.is_finite() && c.radius > 0.0 && leaning <= SQUARE_NORMALS) {
+            continue;
         }
-        let mut accepted = false;
-        for _ in 0..10 {
-            let mut damped = h;
-            for (a, row) in damped.iter_mut().enumerate() {
-                row[a] += lambda * row[a].max(1e-12);
-            }
-            let Some(step) = solve_linear(damped, g.map(|x| -x)) else { break };
-            let next_axis = (axis + e1 * step[0] + e2 * step[1]).normalized()?;
-            let next_point = point + e1 * step[2] + e2 * step[3];
-            let next_radius = (radius + step[4]).max(1e-12);
-            let next_cost = residual(next_point, next_axis, next_radius);
-            if next_cost.is_finite() && next_cost <= cost {
-                let gain = cost - next_cost;
-                (axis, point, radius, cost) = (next_axis, next_point, next_radius, next_cost);
-                lambda = (lambda * 0.3).max(1e-12);
-                accepted = gain > 1e-15 * cost.max(1e-300);
-                break;
-            }
-            lambda *= 10.0;
-        }
-        if !accepted {
-            break;
+        if best.as_ref().is_none_or(|b| cost < b.1) {
+            best = Some((c, cost));
         }
     }
+    let (c, _) = best?;
     // The point on the axis nearest the region's middle.
-    let point = point - axis * point.dot(axis);
-    (radius.is_finite() && radius > 0.0).then_some(Shape::Cylinder { point, axis, radius })
+    let point = c.point - c.axis * c.point.dot(c.axis);
+    Some(Shape::Cylinder { point, axis: c.axis, radius: c.radius })
 }
+
+/// A cylinder's normals lie square to its axis: on average within this (the sine of 15°), noise
+/// and all.
+const SQUARE_NORMALS: f64 = 0.26;
 
 /// The sphere of least squares: the algebraic sphere through the points (`|p|² + d·p + e = 0`,
 /// linear), then its centre and radius settled together by damped Gauss–Newton steps on the
@@ -1927,5 +1992,89 @@ mod tests {
         let Shape::Plane { normal, .. } = fitted.shape else { panic!("{:?}", fitted.shape) };
         assert!(normal.z.abs() > 0.2f64.to_radians().cos(), "{normal:?}");
         assert!(fitted.triangles.len() > 9 * triangles.len() / 10, "{} of {}", fitted.triangles.len(), triangles.len());
+    }
+}
+
+#[cfg(test)]
+mod hole_wall_tests {
+    use super::*;
+
+    /// A strip of a hole's wall `sweep` radians round and `height` tall (radius 9.25 about Z), its
+    /// radius wavy by `wave` mm, as a grid of triangles.
+    fn wall_strip(sweep: f64, height: f64, wave: f64, seed: u64) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let (around, up) = (40u32, 24u32);
+        let mut state = seed;
+        let mut noise = || {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) as f64 / f64::from(u32::MAX) - 0.5) * 2.0 * wave
+        };
+        let mut positions = Vec::new();
+        for i in 0..=around {
+            for j in 0..=up {
+                let a = sweep * (f64::from(i) / f64::from(around) - 0.5);
+                let r = 9.25 + noise();
+                positions.push(Vec3::new(r * a.cos(), r * a.sin(), height * f64::from(j) / f64::from(up)));
+            }
+        }
+        let at = |i: u32, j: u32| i * (up + 1) + j;
+        let mut triangles = Vec::new();
+        for i in 0..around {
+            for j in 0..up {
+                triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        (positions, triangles)
+    }
+
+    /// A strip of a stud hole's wall seen in part (20° to 60° round, 4 to 15 mm deep, its radius
+    /// rough by up to 0.1 mm) fits a cylinder along the hole, or none: never one lying sideways
+    /// across it (a car wheel's stud hole, 2026-11-29: an axis along Y, Ø 16.5 or 11.8 for 18.5).
+    #[test]
+    fn a_strip_of_a_holes_wall_fits_along_the_hole_or_not_at_all() {
+        let mut fitted = 0;
+        for (k, (sweep, height, wave)) in
+            [(20.0f64, 4.0, 0.05), (30.0, 6.0, 0.1), (40.0, 15.0, 0.05), (60.0, 10.0, 0.1), (25.0, 15.0, 0.1), (45.0, 4.0, 0.05)]
+                .into_iter()
+                .enumerate()
+        {
+            let (positions, triangles) = wall_strip(sweep.to_radians(), height, wave, 7 + k as u64);
+            let scan = Scan::new(&positions, &triangles);
+            let all: Vec<usize> = (0..scan.triangle_count()).collect();
+            if let Ok(f) = fit_region(&scan, &all, Kind::Cylinder) {
+                let Shape::Cylinder { axis, radius, .. } = f.shape else { panic!("a cylinder") };
+                assert!(axis.dot(Vec3::Z).abs() > 2f64.to_radians().cos(), "{sweep}° × {height} mm: axis {axis:?}, radius {radius}");
+                fitted += 1;
+            }
+        }
+        assert!(fitted >= 3, "the wider strips fit: {fitted}");
+    }
+
+    /// A wheel's lug hole: Ø 18.5 and 4 mm of straight wall under a tapered seat (to Ø 42 over
+    /// 8 mm) in a hub 12 mm thick, tilted and moved off the origin. Read off cuts at a point on
+    /// its wall, the hole is a cylinder along its own axis, its diameter 18.5; grown round the
+    /// click, it is refused, never fitted lying sideways.
+    #[test]
+    fn a_short_hole_under_a_tapered_seat_is_read_off_cuts_along_its_axis() {
+        use crate::test_meshes::{revolved, turned};
+        let profile = [[0.0, 9.25], [0.0, 35.0], [12.0, 35.0], [12.0, 21.0], [4.0, 9.25]];
+        let (positions, triangles) = revolved(&profile, 128, true);
+        let tilt = Vec3::new(1.0, 2.0, 0.5).normalized().unwrap();
+        let shift = Vec3::new(40.0, -12.0, 7.0);
+        let positions = turned(&positions, tilt, 0.6, shift);
+        let place = |p: Vec3| turned(&[p], tilt, 0.6, shift)[0];
+        let axis = (place(Vec3::Z) - place(Vec3::ZERO)).normalized().unwrap();
+        let scan = Scan::new(&positions, &triangles);
+        let at = place(Vec3::new(9.25, 0.0, 2.0));
+        let read = hole_by_sections(&scan, at, 0.05).expect("the hole");
+        let Shape::Cylinder { axis: got, radius, point } = read.shape else { panic!("a cylinder") };
+        assert!(got.dot(axis).abs() > 0.5f64.to_radians().cos(), "axis {got:?} against {axis:?}");
+        assert!((radius - 9.25).abs() < 0.05, "radius {radius}");
+        let off = (point - shift) - axis * (point - shift).dot(axis);
+        assert!(off.len() < 0.05, "the axis passes {off:?} off the hole's");
+        if let Ok(grown) = fit(&scan, crate::base::nearest_triangle(&scan, at).unwrap(), Kind::Cylinder, None) {
+            let Shape::Cylinder { axis: grown, .. } = grown.shape else { panic!("a cylinder") };
+            assert!(grown.dot(axis).abs() > 2f64.to_radians().cos(), "grown sideways: {grown:?}");
+        }
     }
 }
