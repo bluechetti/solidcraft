@@ -1045,24 +1045,40 @@ fn manifold(positions: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> (Vec<Vec3>, Vec<[
     let scan = crate::Scan::new(&positions, &triangles);
     let repaired = crate::repair::repair(&scan, false);
     let (positions, mut triangles) = (repaired.positions, repaired.triangles);
-    for _ in 0..PINCH_ROUNDS {
-        let mut off = vec![false; triangles.len()];
-        for groups in fans(positions.len(), &triangles).iter().filter(|g| g.len() > 1) {
-            let largest = groups.iter().enumerate().max_by_key(|(_, f)| f.len()).map_or(0, |(k, _)| k);
-            for (k, fan) in groups.iter().enumerate() {
-                if k != largest {
-                    for &t in fan {
-                        off[t] = true;
+    for _ in 0..SEAM_ROUNDS {
+        for _ in 0..PINCH_ROUNDS {
+            let mut off = vec![false; triangles.len()];
+            for groups in fans(positions.len(), &triangles).iter().filter(|g| g.len() > 1) {
+                let largest = groups.iter().enumerate().max_by_key(|(_, f)| f.len()).map_or(0, |(k, _)| k);
+                for (k, fan) in groups.iter().enumerate() {
+                    if k != largest {
+                        for &t in fan {
+                            off[t] = true;
+                        }
                     }
                 }
             }
+            if !off.contains(&true) {
+                break;
+            }
+            triangles = triangles.into_iter().zip(off).filter(|(_, o)| !o).map(|(t, _)| t).collect();
         }
-        if !off.contains(&true) {
+        wound_alike(&mut triangles);
+        // A piece that cannot be wound one way (two sheets met in one cell with a twist, a band
+        // with one side) keeps a seam of edges both its triangles run the same way, where its rim
+        // runs head to head and closes into no ring: a car door's 105 tangled edges were three such
+        // edges (2026-11-30). One triangle at each is taken off, cutting the twist, and the piece
+        // wound again.
+        let seams = run_alike(&triangles);
+        if seams.is_empty() {
             break;
+        }
+        let mut off = vec![false; triangles.len()];
+        for t in seams {
+            off[t] = true;
         }
         triangles = triangles.into_iter().zip(off).filter(|(_, o)| !o).map(|(t, _)| t).collect();
     }
-    wound_alike(&mut triangles);
     crate::pieces::keeping(&crate::Scan::new(&positions, &triangles), |_| true)
 }
 
@@ -1127,6 +1143,24 @@ fn wound_alike(triangles: &mut [[u32; 3]]) {
         }
     }
 }
+
+/// Of each edge two triangles both run the same way (wound alike, they cannot both face out of
+/// one side), the later triangle.
+fn run_alike(triangles: &[[u32; 3]]) -> Vec<usize> {
+    let mut sides: Vec<(u32, u32, u32)> = triangles
+        .iter()
+        .enumerate()
+        .flat_map(|(t, tri)| [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])].map(|(a, b)| (a, b, t as u32)))
+        .collect();
+    crate::par::sort_unstable(&mut sides);
+    let mut seams: Vec<usize> = sides.windows(2).filter(|w| w[0].0 == w[1].0 && w[0].1 == w[1].1).map(|w| w[1].2 as usize).collect();
+    seams.sort_unstable();
+    seams.dedup();
+    seams
+}
+
+/// Rounds of cutting seams a piece cannot be wound across, at most.
+const SEAM_ROUNDS: usize = 8;
 
 /// Rounds of taking pinches off, at most.
 const PINCH_ROUNDS: usize = 16;
@@ -1370,6 +1404,43 @@ mod tests {
         }
         let made = reconstruct(&points, None, &Settings { depth: 9, trim: DEFAULT_TRIM }).unwrap();
         assert_eq!(tangled(&made.positions, &made.triangles), (0, 0, 0), "{} triangles", made.triangles.len());
+    }
+
+    /// A band with a half twist (two sheets the cells met in with a twist): no winding of it runs
+    /// each edge opposite ways on its two triangles, so its rim runs head to head where the walk
+    /// round it meets itself and closes into no ring (a car door's last 105 tangled edges, three
+    /// such seams, 2026-11-30). Made manifold, the twist is cut at the seam and every open edge is
+    /// in a ring; nearly all of the band is kept.
+    #[test]
+    fn a_band_with_a_half_twist_is_cut_at_its_seam() {
+        let (around, across) = (48u32, 3u32);
+        let mut positions = Vec::new();
+        for i in 0..around {
+            let t = std::f64::consts::TAU * f64::from(i) / f64::from(around);
+            for j in 0..=across {
+                let w = 4.0 * (f64::from(j) / f64::from(across) - 0.5);
+                let (r, z) = (20.0 + w * (t / 2.0).cos(), w * (t / 2.0).sin());
+                positions.push(Vec3::new(r * t.cos(), r * t.sin(), z));
+            }
+        }
+        let v = |i: u32, j: u32| (i % around) * (across + 1) + j;
+        let mut triangles = Vec::new();
+        for i in 0..around {
+            for j in 0..across {
+                // The last row joins the first turned over: the half twist.
+                let (a, b) = if i + 1 < around { (v(i + 1, j), v(i + 1, j + 1)) } else { (v(0, across - j), v(0, across - j - 1)) };
+                triangles.push([v(i, j), a, b]);
+                triangles.push([v(i, j), b, v(i, j + 1)]);
+            }
+        }
+        let total = triangles.len();
+        let mut wound = triangles.clone();
+        wound_alike(&mut wound);
+        assert!(!run_alike(&wound).is_empty(), "no winding of a band with a half twist is one way");
+        let (positions, triangles) = manifold(positions, triangles);
+        assert_eq!(tangled(&positions, &triangles), (0, 0, 0));
+        assert!(run_alike(&triangles).is_empty());
+        assert!(triangles.len() + 2 * across as usize >= total, "{} of {total} kept", triangles.len());
     }
 
     /// A plate whose triangles at the rim are wound the other way from their neighbours (as two
