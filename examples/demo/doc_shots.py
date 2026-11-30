@@ -3215,8 +3215,9 @@ shot("scan-e2e/holes-plate", "clip", setup=scan_open(PLATE, origin=False))(
 shot("scan-e2e/housing", "clip", setup=scan_open(HOUSING, origin=False))(
     e2e("housing", "a drafted, shelled housing", "Rebuild lists the steps: an extrude with its draft, the shell, the fillets"))
 shot("scan-e2e/wheel", "clip", setup=scan_open(RIM, origin=False))(
-    e2e("rim_left_scan", "a car's wheel rim (DrivAerML, 1.2M triangles)", "Rebuild reads a wheel: turned about its axis, 5 spokes; Revolve It cuts the openings",
-        untick=[("scan.fillet_it", "Fillet It unticked: none of its rounds fits better than a sharp edge, and it would stop OK")]))
+    # Rebuild no longer offers Fillet It on this wheel (2026-11-29): no step to untick, and
+    # asking for one stops the shot.
+    e2e("rim_left_scan", "a car's wheel rim (DrivAerML, 1.2M triangles)", "Rebuild reads a wheel: turned about its axis, 5 spokes; Revolve It cuts the openings"))
 
 
 @shot("scan-tour/curve", "clip", setup=scan_open(BLADE, origin=False))
