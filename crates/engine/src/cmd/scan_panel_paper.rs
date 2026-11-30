@@ -84,6 +84,34 @@ impl Page {
     }
 }
 
+/// How wide `text` is drawn `height_mm` high (mm), measured on its letters' outlines as
+/// [`Page`] draws them (their curves' control points, which hold the curves: never narrower than
+/// the letters). Where no font can be found, 0.6 of the height a letter, about a sans serif's.
+pub(super) fn text_width(text: &str, height_mm: f64) -> f64 {
+    let guess = 0.6 * height_mm * text.chars().count() as f64;
+    let style = TextStyle { align: TextAlign::Left, ..TextStyle::default() };
+    let Ok(Some((runs, fonts))) = solidcraft_sketch::paper_text(text, None, LANGUAGE, Vec2::new(0.0, 0.0), height_mm, 0.0, &style) else {
+        return guess;
+    };
+    let mut right = f64::NEG_INFINITY;
+    for run in &runs {
+        let Some(font) = fonts.iter().find(|f| f.id == run.font) else { continue };
+        for line in run.outlines(font) {
+            for seg in &line.segs {
+                let x = match *seg {
+                    Seg2::Line { a, b } => a.x.max(b.x),
+                    Seg2::Arc { center, radius, .. } => center.x + radius,
+                    Seg2::Cubic { p0, p1, p2, p3 } => p0.x.max(p1.x).max(p2.x).max(p3.x),
+                    Seg2::Conic { a, apex, b, .. } => a.x.max(apex.x).max(b.x),
+                    Seg2::Bezier { n, p } => p.iter().take(usize::from(n) + 1).map(|q| q.x).fold(f64::NEG_INFINITY, f64::max),
+                };
+                right = right.max(x);
+            }
+        }
+    }
+    if right.is_finite() && right > 0.0 { right } else { guess }
+}
+
 /// The pages as one PDF document, a page each, in order.
 pub(super) fn pdf(pages: &[Page]) -> Result<Vec<u8>> {
     let scenes = pages.iter().map(Page::scene).collect::<Result<Vec<_>>>()?;

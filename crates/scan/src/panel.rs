@@ -1537,7 +1537,11 @@ fn fixings_for(
             let n = ((s1 - s0) / spacing).ceil().max(1.0) as usize;
             for i in 0..n {
                 let s = s0 + (s1 - s0) * (i as f64 + 0.5) / n as f64;
-                let mut found = None;
+                // The nearest flat metal at or behind the panel's back face; where there is none
+                // in reach, the least proud of it (the panel stands on it there: said, as `behind`
+                // below 0). Taken anywhere from proud to behind, the first found won, and a wall
+                // proud of the panel got fixings 6 mm into it (a van, 2026-11-29).
+                let (mut found, mut proud): (Option<Fixing>, Option<Fixing>) = (None, None);
                 'search: for step in 0..=((FIX_ALONG / 10.0) as i32) {
                     for sign in [1.0, -1.0] {
                         let ds = sign * f64::from(step) * 10.0;
@@ -1550,8 +1554,14 @@ fn fixings_for(
                                 && let Some(face) = backing.flat_face(at(q))
                                 && (-HOLE_PROUD..=FIX_DEEPEST).contains(&-face)
                             {
-                                found = Some(Fixing { at: q, behind: -face });
-                                break 'search;
+                                let here = Fixing { at: q, behind: -face };
+                                if here.behind >= -FIX_FLAT {
+                                    found = Some(here);
+                                    break 'search;
+                                }
+                                if proud.is_none_or(|p| here.behind > p.behind) {
+                                    proud = Some(here);
+                                }
                             }
                             inn += 5.0;
                         }
@@ -1560,6 +1570,7 @@ fn fixings_for(
                         }
                     }
                 }
+                let found = found.or(proud);
                 match found {
                     Some(f) if out.len() < MOST_FIXINGS => {
                         covered.push(f.at);
@@ -2161,6 +2172,41 @@ mod tests {
         // The pieces: 2000 less 3 and 1.5, and 1000 less 1.5 and 3; 1000 less 6 high.
         let sizes = piece_sizes(&p2, &keep);
         assert_eq!(sizes, vec![[1995.5, 994.0], [995.5, 994.0]]);
+    }
+
+    /// The wall 5 mm proud of the panel's back for 45 mm in from every edge, and flat metal 15 mm
+    /// behind it farther in: each fixing goes on the metal behind, not into the proud band, the
+    /// first it met (a van, 2026-11-29: fixings with a gap of −6 and −3 mm). Where the wall is
+    /// proud all over, the fixings are still placed, each saying how proud (`behind` below 0).
+    #[test]
+    fn fixing_points_go_on_metal_behind_the_panel_before_metal_proud_of_it() {
+        let rect = vec![Vec2::new(0.0, 0.0), Vec2::new(1000.0, 0.0), Vec2::new(1000.0, 600.0), Vec2::new(0.0, 600.0)];
+        let made = template_of(rect);
+        let wall = |band: f64| {
+            let mut positions = Vec::new();
+            for j in 0..=300 {
+                for i in 0..=500 {
+                    let (x, y) = (2.0 * f64::from(i), 2.0 * f64::from(j));
+                    let edge = x.min(1000.0 - x).min(y).min(600.0 - y);
+                    positions.push(Vec3::new(x, y, if edge < band { 5.0 } else { -15.0 }));
+                }
+            }
+            positions
+        };
+        let banded = wall(45.0);
+        let scan = Scan::new(&banded, &[]);
+        let b = backing(&scan, &made.frame).expect("backing");
+        let p = propose(&made, &[], Some(&b), &Options::default()).expect("proposal");
+        assert!(p.fixings.len() >= 6, "{} fixings", p.fixings.len());
+        for f in &p.fixings {
+            assert!((f.behind - 15.0).abs() < 1e-3, "on the metal behind: {f:?}");
+        }
+        let proud = wall(1000.0);
+        let scan = Scan::new(&proud, &[]);
+        let b = backing(&scan, &made.frame).expect("backing");
+        let p = propose(&made, &[], Some(&b), &Options::default()).expect("proposal");
+        assert!(p.fixings.len() >= 6, "{} fixings", p.fixings.len());
+        assert!(p.fixings.iter().all(|f| (f.behind + 5.0).abs() < 1e-3), "each 5 mm proud: {:?}", p.fixings);
     }
 
     /// Flat metal 20 mm behind the panel all over but a 400 mm gap: fixing points every 300 mm or

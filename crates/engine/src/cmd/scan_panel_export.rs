@@ -332,6 +332,11 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_(p, "path").filter(|x| !x.trim().is_empty());
     if let Some(path) = path {
         let stem = path.strip_suffix(".dxf").or_else(|| path.strip_suffix(".DXF")).unwrap_or(path);
+        // The folder made when it is not there yet: its six or eight files are one export
+        // (2026-11-29: "No such file or directory" for a new folder).
+        if let Some(folder) = std::path::Path::new(stem).parent().and_then(|f| f.to_str()).filter(|f| !f.is_empty()) {
+            solidcraft_io::vfs::create_dir_all(folder).map_err(|e| EngineError::Other(format!("{folder}: {e}")))?;
+        }
         let write = |name: String, text: &str, files: &mut Vec<String>| -> Result<()> {
             solidcraft_io::vfs::write(&name, text.as_bytes()).map_err(|e| EngineError::Other(format!("{name}: {e}")))?;
             files.push(name);
@@ -441,6 +446,13 @@ const ROUNDED_OFF: f64 = 6.0;
 /// Letter, landscape (mm), and the margin kept clear.
 const PAGE: [f64; 2] = [279.4, 215.9];
 const MARGIN: f64 = 12.0;
+/// The checks' column starts here at least (mm from the page's left) ...
+const CHECKS_X: f64 = 145.0;
+/// ... the corner and hole tables' columns are this wide at least (mm) ...
+const CORNER_COLUMN: f64 = 22.0;
+const HOLE_COLUMN: f64 = 60.0;
+/// ... and this far apart (mm).
+const COLUMN_GAP: f64 = 4.0;
 
 fn line_item(points: &[Vec2], closed: bool, width_mm: f64) -> Option<Item> {
     let mut segs: Vec<Seg2> = points.windows(2).map(|w| Seg2::Line { a: w[0], b: w[1] }).collect();
@@ -525,12 +537,14 @@ fn drawings(
             Anchor::Start,
             format!("Wall panel: {} pieces from {} sheets of {long:.0} x {short:.0}", pieces.len(), plans.len()),
         ));
-        notes.push(text_item(
+        note_lines(
+            &mut notes,
             Vec2::new(MARGIN, top - 10.0),
             2.8,
-            Anchor::Start,
-            format!("Seen from the room. mm. A {clearance:.0} mm gap is left at every edge, round every cut-out and at every seam. Circles: holes in the frame; squares: new fixing points."),
-        ));
+            &format!(
+                "Seen from the room. mm. A {clearance:.0} mm gap is left at every edge, round every cut-out and at every seam. Circles: holes in the frame; squares: new fixing points."
+            ),
+        );
         for p in pieces {
             let ring: Vec<Vec2> = p.outline.iter().map(|q| fit.at(*q + p.origin)).collect();
             view.extend(line_item(&ring, true, 0.3));
@@ -561,15 +575,12 @@ fn drawings(
         }
         let mut y = 84.0;
         notes.push(text_item(Vec2::new(MARGIN, y), 3.5, Anchor::Start, "Pieces"));
-        for p in pieces {
-            y -= 4.4;
-            let holes = p.points.iter().filter(|q| q.kind == panel::PointKind::Hole).count();
-            let fixings = p.points.len() - holes;
-            let fits = (p.blank[0] <= long + 0.5 && p.blank[1] <= short + 0.5) || (p.blank[0] <= short + 0.5 && p.blank[1] <= long + 0.5);
-            notes.push(text_item(
-                Vec2::new(MARGIN, y),
-                2.6,
-                Anchor::Start,
+        let listed: Vec<String> = pieces
+            .iter()
+            .map(|p| {
+                let holes = p.points.iter().filter(|q| q.kind == panel::PointKind::Hole).count();
+                let fixings = p.points.len() - holes;
+                let fits = (p.blank[0] <= long + 0.5 && p.blank[1] <= short + 0.5) || (p.blank[0] <= short + 0.5 && p.blank[1] <= long + 0.5);
                 format!(
                     "{}:  {:.0} x {:.0} mm,  sheet {},  {holes} holes,  {fixings} fixing points{}",
                     p.number,
@@ -577,27 +588,37 @@ fn drawings(
                     p.blank[1],
                     sheet_of(p.number),
                     if fits { "" } else { "  - LONGER THAN THE SHEET" }
-                ),
-            ));
-        }
-        let mut y = 84.0;
-        let x = 145.0;
-        notes.push(text_item(Vec2::new(x, y), 3.5, Anchor::Start, "Measure in the van before cutting"));
-        for c in checks {
+                )
+            })
+            .collect();
+        let widest_piece = listed.iter().map(|l| paper::text_width(l, 2.6)).fold(paper::text_width("Pieces", 3.5), f64::max);
+        for line in listed {
             y -= 4.4;
-            notes.push(text_item(
-                Vec2::new(x, y),
-                2.6,
-                Anchor::Start,
+            notes.push(text_item(Vec2::new(MARGIN, y), 2.6, Anchor::Start, line));
+        }
+        // The checks beside the pieces, clear of the widest line (a piece's LONGER THAN THE SHEET
+        // ran into them at a fixed column, 2026-11-29); under them where they would not fit.
+        let heading = "Measure in the van before cutting";
+        let measured: Vec<String> = checks
+            .iter()
+            .map(|c| {
                 format!(
                     "Piece {} hole {} to piece {} hole {}:  {:.0} mm  (across {:.0}, up {:.0})",
                     c.from.0, c.from.1, c.to.0, c.to.1, c.distance, c.across, c.up
-                ),
-            ));
+                )
+            })
+            .collect();
+        let widest_check = measured.iter().map(|l| paper::text_width(l, 2.6)).fold(paper::text_width(heading, 3.5), f64::max);
+        let beside = (CHECKS_X).max(MARGIN + widest_piece + COLUMN_GAP);
+        let (x, mut y) = if beside + widest_check <= PAGE[0] - MARGIN { (beside, 84.0) } else { (MARGIN, y - 8.0) };
+        notes.push(text_item(Vec2::new(x, y), 3.5, Anchor::Start, heading));
+        for line in measured {
+            y -= 4.4;
+            notes.push(text_item(Vec2::new(x, y), 2.6, Anchor::Start, line));
         }
         if let Some(line) = confirm {
             y -= 8.0;
-            for (k, part) in wrap(line, 70).into_iter().enumerate() {
+            for (k, part) in wrap_to(line, 2.6, PAGE[0] - MARGIN - x).into_iter().enumerate() {
                 notes.push(text_item(Vec2::new(x, y - 4.0 * k as f64), 2.6, Anchor::Start, part));
             }
         }
@@ -623,12 +644,14 @@ fn drawings(
             Anchor::Start,
             format!("Inserts: {} pieces for the openings behind the panel", inserts.len()),
         ));
-        notes.push(text_item(
+        note_lines(
+            &mut notes,
             Vec2::new(MARGIN, top - 10.0),
             2.8,
-            Anchor::Start,
-            format!("Traced from the scan at each opening's lip, {clearance:.0} mm taken off all round so they drop in. Depth: how far the opening goes back behind the panel."),
-        ));
+            &format!(
+                "Traced from the scan at each opening's lip, {clearance:.0} mm taken off all round so they drop in. Depth: how far the opening goes back behind the panel."
+            ),
+        );
         let cols = inserts.len().clamp(1, 4);
         let rows_n = inserts.len().div_ceil(cols).max(1);
         let list_h = 6.0 + 4.0 * inserts.len().min(14) as f64;
@@ -718,9 +741,7 @@ fn piece_page(p: &panel::Piece, title: String, note: &str, sizes: &[f64], fixing
     let lo = p.outline.iter().fold(Vec2::new(0.0, 0.0), |m, q| Vec2::new(m.x.min(q.x), m.y.min(q.y)));
     let fit = Fit::of(lo, Vec2::new(w.max(1.0), h.max(1.0)), Vec2::new(MARGIN + 12.0, 104.0), Vec2::new(PAGE[0] - MARGIN - 12.0, top - 22.0));
     notes.push(text_item(Vec2::new(MARGIN, top - 4.0), 6.0, Anchor::Start, title));
-    for (k, line) in wrap(note, 150).into_iter().enumerate() {
-        notes.push(text_item(Vec2::new(MARGIN, top - 10.0 - 3.6 * k as f64), 2.8, Anchor::Start, line));
-    }
+    note_lines(&mut notes, Vec2::new(MARGIN, top - 10.0), 2.8, note);
     let ring: Vec<Vec2> = p.outline.iter().map(|q| fit.at(*q)).collect();
     view.extend(line_item(&ring, true, 0.35));
     for r in &p.inside {
@@ -776,55 +797,56 @@ fn piece_page(p: &panel::Piece, title: String, note: &str, sizes: &[f64], fixing
     let pitch = 3.3;
     let first_row = 86.0;
     let rows = ((first_row - MARGIN) / pitch).floor() as usize;
-    notes.push(text_item(Vec2::new(MARGIN, first_row + 4.0), 3.2, Anchor::Start, "Corners (x, y mm)"));
+    // Each table's columns as wide as their widest entry, and the next table past its heading too:
+    // at fixed widths "Corners" ran into the holes' heading (2026-11-29).
+    let corners_heading = "Corners (x, y mm)";
+    notes.push(text_item(Vec2::new(MARGIN, first_row + 4.0), 3.2, Anchor::Start, corners_heading));
     let corner_cols = p.outline.len().div_ceil(rows.max(1));
-    for (k, q) in p.outline.iter().enumerate() {
+    let corner_rows: Vec<String> = p.outline.iter().enumerate().map(|(k, q)| format!("{}  {:.0}, {:.0}", corner(k), q.x, q.y)).collect();
+    let corner_w = corner_rows.iter().map(|l| paper::text_width(l, 2.3)).fold(CORNER_COLUMN, f64::max) + COLUMN_GAP;
+    for (k, line) in corner_rows.into_iter().enumerate() {
         let (col, row) = (k / rows.max(1), k % rows.max(1));
-        let label = corner(k);
-        notes.push(text_item(
-            Vec2::new(MARGIN + col as f64 * 26.0, first_row - row as f64 * pitch),
-            2.3,
-            Anchor::Start,
-            format!("{label}  {:.0}, {:.0}", q.x, q.y),
-        ));
+        notes.push(text_item(Vec2::new(MARGIN + col as f64 * corner_w, first_row - row as f64 * pitch), 2.3, Anchor::Start, line));
     }
-    let table_x = MARGIN + corner_cols as f64 * 26.0 + 6.0;
+    let table_x = MARGIN + (corner_cols as f64 * corner_w).max(paper::text_width(corners_heading, 3.2) + COLUMN_GAP);
     if p.points.is_empty() {
         return page(view, notes);
     }
     notes.push(text_item(Vec2::new(table_x, first_row + 4.0), 3.2, Anchor::Start, "Holes and fixing points (F): x, y, drill, gap behind"));
-    let col_w = 64.0;
-    for (k, pt) in p.points.iter().enumerate() {
+    let rows_text: Vec<String> = p
+        .points
+        .iter()
+        .map(|pt| {
+            let (label, d) = match pt.kind {
+                panel::PointKind::Hole => (pt.number.to_string(), hole_size(pt.diameter, sizes)),
+                panel::PointKind::Fixing => (format!("F{}", pt.number), fixing),
+            };
+            let checked = if pt.kind == panel::PointKind::Hole {
+                match seen(pt.on_panel) {
+                    "not_found" => "  not in other scan",
+                    "unscanned" => "  not checked",
+                    _ => "",
+                }
+            } else {
+                ""
+            };
+            format!("{label}   {:.0}, {:.0}   d {d:.1}   {}{checked}", pt.at.x, pt.at.y, gap_text(pt.behind))
+        })
+        .collect();
+    let col_w = rows_text.iter().map(|l| paper::text_width(l, 2.3)).fold(HOLE_COLUMN, f64::max) + COLUMN_GAP;
+    for (k, line) in rows_text.into_iter().enumerate() {
         let (col, row) = (k / rows.max(1), k % rows.max(1));
         let x = table_x + col as f64 * col_w;
-        if x + col_w > PAGE[0] - MARGIN + 20.0 {
+        if x + col_w - COLUMN_GAP > PAGE[0] - MARGIN {
             notes.push(text_item(Vec2::new(table_x, MARGIN - 6.0), 2.3, Anchor::Start, "More holes in the holes list (CSV)."));
             break;
         }
-        let (label, d) = match pt.kind {
-            panel::PointKind::Hole => (pt.number.to_string(), hole_size(pt.diameter, sizes)),
-            panel::PointKind::Fixing => (format!("F{}", pt.number), fixing),
-        };
-        let checked = if pt.kind == panel::PointKind::Hole {
-            match seen(pt.on_panel) {
-                "not_found" => "  not in other scan",
-                "unscanned" => "  not checked",
-                _ => "",
-            }
-        } else {
-            ""
-        };
-        notes.push(text_item(
-            Vec2::new(x, first_row - row as f64 * pitch),
-            2.3,
-            Anchor::Start,
-            format!("{label}   {:.0}, {:.0}   d {d:.1}   gap {:.0}{checked}", pt.at.x, pt.at.y, pt.behind),
-        ));
+        notes.push(text_item(Vec2::new(x, first_row - row as f64 * pitch), 2.3, Anchor::Start, line));
     }
     page(view, notes)
 }
 
-/// `text` in lines of at most `width` characters, broken at spaces.
+/// `text` in lines of at most `width` characters, broken at spaces (the full-size print's notes).
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in text.split(' ') {
@@ -837,4 +859,106 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         }
     }
     out
+}
+
+/// `text` in lines no wider than `width` mm drawn `height` mm high ([`paper::text_width`]),
+/// broken at spaces; a word wider than that alone is a line of its own.
+fn wrap_to(text: &str, height: f64, width: f64) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match out.last_mut() {
+            Some(line) if paper::text_width(&format!("{line} {word}"), height) <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => out.push(word.to_owned()),
+        }
+    }
+    out
+}
+
+/// `text` as lines `height` high from `at` down, wrapped to the page's width less its margins.
+fn note_lines(notes: &mut Vec<Item>, at: Vec2, height: f64, text: &str) {
+    for (k, line) in wrap_to(text, height, PAGE[0] - MARGIN - at.x).into_iter().enumerate() {
+        notes.push(text_item(at - Vec2::new(0.0, 1.3 * height * k as f64), height, Anchor::Start, line));
+    }
+}
+
+/// A hole's or fixing's gap behind the panel as the table says it: the metal that far behind the
+/// panel's back, or the wall proud of it (the panel stands on it there: a spacer, or the panel's
+/// plane moved out).
+fn gap_text(behind: f64) -> String {
+    if behind < -0.5 { format!("PROUD {:.0}", -behind) } else { format!("gap {:.0}", behind.max(0.0)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A piece `w` × `h` with eight corners and `n` holes and fixing points spread over it, the
+    /// first fixing point on a wall 6 mm proud of the panel.
+    fn piece(number: usize, w: f64, h: f64, n: usize) -> panel::Piece {
+        let outline = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(w, 0.0),
+            Vec2::new(w, h * 0.4),
+            Vec2::new(w - 120.0, h * 0.4),
+            Vec2::new(w - 120.0, h * 0.6),
+            Vec2::new(w, h * 0.6),
+            Vec2::new(w, h),
+            Vec2::new(0.0, h),
+        ];
+        let points = (0..n)
+            .map(|k| {
+                let at = Vec2::new(60.0 + (k as f64 * 173.0) % (w - 120.0), 60.0 + (k as f64 * 97.0) % (h - 120.0));
+                let kind = if k % 3 == 0 { panel::PointKind::Fixing } else { panel::PointKind::Hole };
+                panel::PiecePoint { kind, number: k + 1, at, diameter: 8.0, behind: if k == 0 { -6.0 } else { 22.0 }, on_panel: at }
+            })
+            .collect();
+        panel::Piece { number, origin: Vec2::new(0.0, 0.0), outline, inside: Vec::new(), points, blank: [w, h] }
+    }
+
+    /// Each label of the lists and tables (drawn from its start, not centred on a drawing's
+    /// feature) as the box it takes on the page: left, bottom, right, top.
+    fn boxes(page: &Page) -> Vec<(String, [f64; 4])> {
+        page.notes
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { at, height_mm, angle, anchor: Anchor::Start, text } if *angle == 0.0 => {
+                    let w = paper::text_width(text, *height_mm);
+                    Some((text.clone(), [at.x, at.y - 0.25 * height_mm, at.x + w, at.y + height_mm]))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A panel with a piece 2458 long on 2440 sheets (its line says LONGER THAN THE SHEET, the
+    /// widest of the list), many holes, a fixing on a proud wall and a long line confirming the
+    /// holes: on every page no two labels of the lists and tables overlap, and each stays within
+    /// the page's margins. A van's drawing had LONGER THAN THE SHEET over the checks, "Corners"
+    /// over the holes' heading, and header lines off the page's right edge (2026-11-29).
+    #[test]
+    fn no_two_labels_overlap_and_none_leaves_the_page() {
+        let pieces = vec![piece(1, 2458.0, 1220.0, 40), piece(2, 2458.0, 1220.0, 30), piece(3, 1100.0, 1220.0, 12)];
+        let checks = panel::checks(&pieces);
+        let plans = panel::sheets(&pieces.iter().map(|p| p.blank).collect::<Vec<_>>(), [2440.0, 1220.0], 3.0);
+        let confirm = "Holes checked against the scan of the other wall, mirrored: 38 in both, 2 not found there, 1 the other scan does not cover; check those by hand before drilling.";
+        let pages = drawings(&pieces, &[], &plans, &checks, [2440.0, 1220.0], &[], 7.0, 3.0, Some(confirm), &|_| "both");
+        assert!(pages.len() >= 4, "{} pages", pages.len());
+        for (n, page) in pages.iter().enumerate() {
+            let boxes = boxes(page);
+            for (text, b) in &boxes {
+                assert!(b[0] >= MARGIN - 0.5 && b[2] <= PAGE[0] - MARGIN + 0.5, "page {n}: `{text}` leaves the page: {b:?}");
+            }
+            for (i, (a, p)) in boxes.iter().enumerate() {
+                for (b, q) in boxes.iter().skip(i + 1) {
+                    let apart = p[2] <= q[0] + 0.05 || q[2] <= p[0] + 0.05 || p[3] <= q[1] + 0.05 || q[3] <= p[1] + 0.05;
+                    assert!(apart, "page {n}: `{a}` {p:?} overlaps `{b}` {q:?}");
+                }
+            }
+        }
+        let holes = boxes(&pages[1]);
+        assert!(holes.iter().any(|(t, _)| t.starts_with("F1 ") && t.contains("PROUD 6")), "the proud fixing says so: {holes:?}");
+    }
 }

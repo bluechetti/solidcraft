@@ -3504,6 +3504,14 @@ fn panel_export_writes_the_pieces_the_sheets_and_the_lists() {
     assert_eq!(pages(&pdf_text), 6, "six pages");
     assert!(files.iter().all(|f| std::path::Path::new(f.as_str().unwrap()).exists()), "{w}");
     assert!(w.get("pieces_dxf").is_none(), "{w}");
+    // Into a folder that is not there yet: it is made (2026-11-29: "No such file or directory").
+    let fresh = dir.join("van").join("wall");
+    let w = run(
+        &mut s,
+        "scan.panel_export",
+        json!({"body": body, "path": fresh.join("wall.dxf").to_string_lossy(), "panel": {"sheet": [400, 250]}, "paper": "none"}),
+    );
+    assert!(fresh.join("wall.pdf").is_file() && fresh.join("wall-holes.csv").is_file(), "{w}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
