@@ -320,7 +320,12 @@ Script mode (scx) gives the agent three tools instead of the usual ones: `run`, 
 command), which the server instructions list. Every `run` reply ends with what changed: bodies
 created, changed (volume before and after, bounding box) and removed, so the agent checks its work
 without extra calls. A script stopped at a limit (below), or whose worker ends for any other reason,
-ends instead with a note to call `design`, which shows what its earlier steps left. Its prototype (a Python server with the same tools), measured against the usual tools
+ends instead with a note to call `design`, which shows what its earlier steps left. Script mode has
+no `pending` tool: a command still running in the app (its reply starts `still running:`) is waited
+for with a script of `wait()`. The instructions have no room for other kinds of work, so
+`guide(topic)` prints a bundled skill: `guide('scan')` for scans (a mesh body), and `model`,
+`edit`, `check`, `sheet metal` and `mechanism`; `file='reference.md'` gives its details,
+`section='contents'` their headings. Its prototype (a Python server with the same tools), measured against the usual tools
 on the same tasks, cut the cost of a
 modelling session by 20-59 % at about the same accuracy; the tasks, the harness and the results are in
 [the scx write-up (#12522)](https://github.com/tangency-labs/solidcraft/pull/12522).

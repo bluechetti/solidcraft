@@ -212,3 +212,29 @@ fn a_worker_line_past_the_limit_stops_the_script() {
     );
     assert_eq!(rx.recv().unwrap(), None, "the end of the output");
 }
+
+/// Script mode has no `pending` tool: a call still running says to wait with `wait()` in a
+/// script, which reaches `pending` (2026-11-29: an agent was told to call a tool it did not have).
+#[test]
+fn a_call_still_running_says_to_wait_in_a_script() {
+    let said = "still running: `scan.to_cad` is still running in the app after 30 s (...); don't send it again. Call the `pending` tool to \
+                wait for its result (up to 60 s per call); other calls wait for it first";
+    let worded = super::for_scripts(said);
+    assert!(!worded.contains("`pending` tool") && worded.contains("`wait()`"), "{worded}");
+    let mut s = scx_server();
+    let (text, err) = run(&mut s, "wait()");
+    assert!(!err && text.contains("pending"), "{text}");
+}
+
+/// Script mode's instructions have no room for scans: `guide('scan')` prints the scan skill's
+/// route, and its reference by section.
+#[test]
+fn guide_prints_the_scan_skill() {
+    let mut s = scx_server();
+    let (text, err) = run(&mut s, "print(guide('scan'))");
+    assert!(!err && text.contains("name: solidcraft-scan-to-cad"), "{text}");
+    let (text, err) = run(&mut s, "print(guide('scan', section='contents', file='reference.md'))");
+    assert!(!err && text.len() > 100, "{text}");
+    let (text, _) = run(&mut s, "print(guide('knitting'))");
+    assert!(text.contains("no guide for"), "{text}");
+}

@@ -449,6 +449,27 @@ def cmd(command_id, **params):
         raise RuntimeError(f"{e}\n{_cmd_line(doc[0])}" if doc else f"{e}\n(commands('word') lists ids)") from None
 
 
+def wait():
+    """Waits for a command still running in the app (a reply said `still running:`) and gives its result."""
+    return _call("pending", "{}")
+
+
+_GUIDES = {"scan": "solidcraft-scan-to-cad", "model": "solidcraft-modeling", "edit": "solidcraft-editing",
+           "check": "solidcraft-checking", "sheet metal": "solidcraft-sheetmetal", "mechanism": "solidcraft-mechanisms"}
+
+
+def guide(topic="scan", section=None, file="SKILL.md"):
+    """The bundled skill for `topic` ('scan', 'model', 'edit', 'check', 'sheet metal', 'mechanism'): its route
+    (SKILL.md); file='reference.md' for its details, section='contents' for their headings, or one heading."""
+    skill = _GUIDES.get(str(topic).lower())
+    if skill is None:
+        return f"no guide for {topic!r}: one of {', '.join(sorted(_GUIDES))}"
+    args = {"skill": skill, "file": file}
+    if section is not None:
+        args["section"] = section
+    return _text("skill_reference", args)
+
+
 def new(name="Part"):
     return _text("new_design", {"name": name})
 

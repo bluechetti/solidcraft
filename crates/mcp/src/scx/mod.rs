@@ -18,9 +18,9 @@ use crate::options::Options;
 
 /// The server instructions in script mode: the vocabulary, as the agent sees it.
 pub const INSTRUCTIONS: &str = r#"SolidCraft CAD. Units mm, Z up. Send Python scripts to `run` as {"code": "..."}; do the whole part in one script when you can; each line acts at once. Every reply ends with what changed: + new body, ~ changed body (volume before -> after, bbox), - removed. Check them; fix with another `run` (steps before an error stay). A bare last-line expression is printed.
-op='new' makes a separate body; 'join'/'cut'/'intersect' act on the last body made or changed (into='Body' picks another). Name bodies (name=). Use loops for repeats.
+op='new' makes a separate body; 'join'/'cut'/'intersect' act on the last body made or changed (into='Body' picks another). Name bodies (name=). Scans: print(guide('scan')).
 
-Vocabulary (math, pi, sqrt, sin, cos ready):
+Vocabulary (math, pi, sqrt, sin, cos):
   box(x, y, z, at=min corner | center=(..), op=, name=, into=)
   cylinder(h, d=|r=, at=base centre, axis='Z'|'X'|'Y', op=, name=)   cone(h, d1, d2=0, at=, axis=, op=)   sphere(d=|r=, at=, op=)
   hole(at=point ON a face, d, depth=None (through), direction=None (into the face))
@@ -43,9 +43,20 @@ Example:
       hole(at=(x, y, 8), d=6)
 "#;
 
-/// The tools a script reaches through `_call`: the ones the vocabulary is built on. Each is
-/// answered exactly as when the agent calls it.
-pub const HOST_TOOLS: &[&str] = &["execute", "measure", "list_commands", "new_design"];
+/// The tools a script reaches through `_call`: the ones the vocabulary is built on (`wait()` on
+/// `pending`, `guide()` on `skill_reference`). Each is answered exactly as when the agent calls
+/// it, but for [`for_scripts`].
+pub const HOST_TOOLS: &[&str] = &["execute", "measure", "list_commands", "new_design", "pending", "skill_reference"];
+
+/// A reply worded for script mode: a call still running says to wait with `wait()` in a
+/// script, not with a `pending` tool script mode does not list (2026-11-29: an agent was told to
+/// call `pending` after a 133 s Scan to CAD, and had no such tool).
+pub fn for_scripts(text: &str) -> String {
+    text.replace("Call the `pending` tool to wait for its result", "Run a script of `wait()` to wait for its result")
+        .replace("call the `pending` tool", "run a script of `wait()`")
+        .replace("Call the `pending` tool", "Run a script of `wait()`")
+        .replace("the `pending` tool", "a script of `wait()`")
+}
 
 /// Where scripts run.
 #[derive(Clone, Debug, Default)]
@@ -131,6 +142,7 @@ pub fn call(b: &mut dyn Backend, name: &str, args: &Value, opts: Options, runner
                 .and_then(|c| c["text"].as_str())
                 .unwrap_or_default()
                 .to_owned();
+            let text = for_scripts(&text);
             if r["isError"] == true { Err(text) } else { Ok(text) }
         };
         match runner {
@@ -138,7 +150,7 @@ pub fn call(b: &mut dyn Backend, name: &str, args: &Value, opts: Options, runner
             Runner::Worker(program) => sandbox::in_worker(program, &job, &mut host),
         }
     };
-    let mut content = vec![json!({"type": "text", "text": outcome.text})];
+    let mut content = vec![json!({"type": "text", "text": for_scripts(&outcome.text)})];
     if name == "run" && !outcome.error && a.get("look").and_then(Value::as_bool).unwrap_or(false) {
         content.extend(picture(b, "iso", 384, inner));
     }
