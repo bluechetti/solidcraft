@@ -10,8 +10,8 @@ use crate::schema::tests::assert_keys;
 fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ScanFindAllParams>(), &["body", "limit", "show", "tolerance"]);
     assert_keys(input_schema_for::<ScanReconstructParams>(), &["body", "selected", "tolerance"]);
-    assert_keys(input_schema_for::<ScanReconstructSelectionParams>(), &["body"]);
-    assert_keys(input_schema_for::<ScanExtrudeItParams>(), &["body", "into", "pattern", "prism", "selected"]);
+    assert_keys(input_schema_for::<ScanReconstructSelectionParams>(), &["body", "plug"]);
+    assert_keys(input_schema_for::<ScanExtrudeItParams>(), &["body", "cut", "into", "pattern", "plug", "prism", "selected"]);
     assert_keys(input_schema_for::<ScanRevolveItParams>(), &["body", "into", "selected", "wall"]);
     assert_keys(input_schema_for::<ScanCutItParams>(), &["body", "hole", "into", "selected"]);
     assert_keys(input_schema_for::<ScanShapeItParams>(), &["body", "into", "selected"]);
