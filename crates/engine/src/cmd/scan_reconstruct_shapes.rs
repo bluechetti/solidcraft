@@ -150,29 +150,64 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.stack_it";
     let view = view(s, p, cmd, false)?;
     let reading = view.reading();
-    let axis = reading
-        .revolve
-        .as_ref()
-        .or(reading.partly_turned.as_ref())
-        .map(|r| r.axis)
-        .ok_or_else(|| bad(cmd, "Reconstruct reads no axis to stack the part along: no turned or partly turned part"))?;
     let tolerance = view.outcome().tolerance;
     let scan = view.found.scan.clone();
-    let stack =
-        super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::stack::read(&view.scan(pos, tri), axis.point, axis.direction, tolerance))
-            .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
-            .map_err(|e| bad(cmd, format!("the part cannot be read as slabs along its axis: {e}")))?;
+    // Along the axis Reconstruct reads, else along `direction`, else along whichever way the part's
+    // walls stand reads it in fewest slabs: a cast part with no round shape has no axis
+    // (2026-11-29: refused, and Scan to CAD wrapped it).
+    let axis = reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis);
+    let asked = match p.get("direction").filter(|v| !v.is_null()) {
+        Some(v) => {
+            Some(crate::params::vec3(v).and_then(|d| d.normalized()).ok_or_else(|| bad(cmd, "`direction` must be a direction [x, y, z], not zero"))?)
+        }
+        None => None,
+    };
+    let planes: Vec<Vec3> = {
+        let mut planes: Vec<(f64, Vec3)> = reading
+            .faces
+            .iter()
+            .filter_map(|f| match f.shape {
+                solidcraft_scan::fit::Shape::Plane { normal, .. } => Some((f.area, normal)),
+                _ => None,
+            })
+            .collect();
+        planes.sort_by(|a, b| b.0.total_cmp(&a.0));
+        planes.into_iter().take(STACK_PLANES).map(|(_, n)| n).collect()
+    };
+    let stack = super::super::with_shown(s, &scan, |pos, tri| {
+        let scanned = view.scan(pos, tri);
+        let middle = scanned.bounds().map_or(Vec3::ZERO, |(lo, hi)| (lo + hi) / 2.0);
+        match (axis, asked) {
+            (Some(axis), None) => solidcraft_scan::stack::read(&scanned, axis.point, axis.direction, tolerance),
+            (_, Some(d)) => solidcraft_scan::stack::read(&scanned, middle, d, tolerance),
+            (None, None) => {
+                let ways = solidcraft_scan::stack::directions(&scanned, &planes);
+                solidcraft_scan::stack::best(&scanned, middle, &ways, tolerance)
+            }
+        }
+    })
+    .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
+    .map_err(|e| bad(cmd, format!("the part cannot be read as slabs: {e}")))?;
     let (first_operation, solid, how) = into_params(s, &scan, p, cmd)?;
     let before: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
     let (mut feature, mut sketch, mut made, mut lines, mut arcs, mut depth) = (Value::Null, None, 0usize, 0usize, 0usize, 0.0);
     let (mut empty, mut straight, mut leaned): (Vec<usize>, Vec<usize>, usize) = (Vec::new(), Vec::new(), 0);
     let mut skipped: Vec<String> = Vec::new();
+    // Each slab after the first is built as bodies of its own, all joined to the body at the end
+    // in one step: joined slab by slab, each join measured the whole growing body again, 311 of a
+    // wheel's 405 s (2026-11-29).
+    let mut pieces: Vec<String> = Vec::new();
     for (k, slab) in stack.slabs.iter().enumerate() {
+        let own = format!("{solid} Stack {}", k + 1);
+        let (operation, target) =
+            if made == 0 { (first_operation.clone(), solid.clone()) } else { (json!({"operation": "new", "body_name": own}), own.clone()) };
         // A slab whose loops lean (a cone, a drafted casting) is built loop by loop, tapered.
         if slab.leans(tolerance) {
-            let operation = if made == 0 { Some(&first_operation) } else { None };
-            match lean_slab(s, &view, &scan, &stack, k, tolerance, operation, &solid)? {
+            match lean_slab(s, &view, &scan, &stack, k, tolerance, &operation, &target)? {
                 LeanSlab::Built(built) => {
+                    if made > 0 {
+                        pieces.extend(built.bodies.iter().cloned());
+                    }
                     (feature, sketch) = (built.feature, Some(built.sketch));
                     made += 1;
                     leaned += 1;
@@ -220,9 +255,13 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         let extrude = json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stack It {}", k + 1), "profiles": material});
-        let operation = if made == 0 { first_operation.clone() } else { json!({"operation": "join", "targets": [solid.clone()]}) };
         feature = run(s, "solid.extrude", merged(extrude, operation))
             .map_err(|e| super::super::refusal::refused(cmd, &format!("the kernel could not extrude slab {} of the stack", k + 1), &e.to_string()))?;
+        if made > 0 {
+            pieces.extend(created(&feature).into_iter().filter(|b| *b != solid));
+        } else {
+            let _ = target;
+        }
         sketch = Some(id);
         made += 1;
         lines += added.lines;
@@ -232,13 +271,24 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     if made == 0 {
         return Err(bad(cmd, "no slab of the stack has an outline to sketch"));
     }
-    // Pieces the slabs left apart from the body, too small to be part of it (a speck of a lip a
-    // slice grazed, with nothing under it: 2026-11-29's wheel, a 302 mm³ sliver beside its rim),
-    // are taken away; a larger one is kept and said.
-    let (dropped, apart) = stray_pieces(s, &before, &solid);
+    // Pieces too small to be part of the body with nothing touching them (a speck of a lip a
+    // slice grazed, with nothing under it: 2026-11-29's wheel, a 302 mm³ sliver beside its rim)
+    // are taken away; the rest joined to the body in one step.
+    let mut made_now: Vec<String> =
+        s.model.state().bodies.iter().filter(|b| !before.contains(&b.name) && b.name != solid && !b.body.is_mesh()).map(|b| b.name.clone()).collect();
+    made_now.retain(|b| !pieces.contains(b));
+    pieces.extend(made_now);
+    let dropped = specks(s, &solid, &pieces, tolerance);
     if !dropped.is_empty() {
         feature = run(s, "solid.remove", json!({"bodies": dropped.clone(), "name": "Stack It Specks"}))?;
     }
+    let joined: Vec<String> = pieces.iter().filter(|b| !dropped.contains(b)).cloned().collect();
+    if !joined.is_empty() {
+        feature = run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": joined, "name": "Stack It Join"}))
+            .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not join the slabs into one body", &e.to_string()))?;
+    }
+    let apart: Vec<String> =
+        s.model.state().bodies.iter().filter(|b| !before.contains(&b.name) && b.name != solid && !b.body.is_mesh()).map(|b| b.name.clone()).collect();
     let mut reply = built(&view, sketch, feature, solid, how, Some(depth), lines, arcs)?;
     // The slabs, so what was stacked can be checked: each one's heights along the axis and loops.
     let slabs: Vec<String> = stack
@@ -280,6 +330,8 @@ struct Leaned {
     straightened: bool,
     /// The parts (numbered from 1) after the first the kernel would extrude neither way.
     skipped: Vec<usize>,
+    /// The bodies its first outline made (none when it was built into a body already there).
+    bodies: Vec<String>,
 }
 
 /// What became of a leaning slab.
@@ -307,8 +359,8 @@ fn lean_slab(
     stack: &solidcraft_scan::stack::Stack,
     k: usize,
     tolerance: f64,
-    first: Option<&Value>,
-    solid: &str,
+    first: &Value,
+    target: &str,
 ) -> Result<LeanSlab> {
     let Some(slab) = stack.slabs.get(k) else { return Ok(LeanSlab::Empty) };
     let at = (slab.low + CUT_ABOVE_LOW * stack.step).min(slab.first);
@@ -350,6 +402,7 @@ fn lean_slab(
     let mut done: Option<(u64, Value)> = None;
     let (mut lines, mut arcs) = (0usize, 0usize);
     let (mut made_outline, mut straightened, mut skipped) = (false, false, Vec::new());
+    let mut bodies: Vec<String> = Vec::new();
     for (j, (inside, taper, outlines)) in groups.into_iter().enumerate() {
         let id = open_sketch(s, &stack.plane_at(slab.low), &format!("Stack Slab {} Part {}", k + 1, j + 1))?;
         let mut added = super::super::section::Added::default();
@@ -360,10 +413,13 @@ fn lean_slab(
         if super::super::section::finish_dimensioned(s, true, None).is_err() && super::super::super::sketch_store::active(s).is_some() {
             run(s, "sketch.finish", json!({}))?;
         }
-        let operation = match (inside % 2 == 1, made_outline, first) {
-            (true, _, _) => json!({"operation": "cut", "targets": [solid]}),
-            (false, false, Some(first)) => first.clone(),
-            (false, _, _) => json!({"operation": "join", "targets": [solid]}),
+        // The slab's own bodies once its first outline made them (several where its outlines
+        // are apart), else the body it builds into.
+        let into: Vec<String> = if bodies.is_empty() { vec![target.to_owned()] } else { bodies.clone() };
+        let operation = match (inside % 2 == 1, made_outline) {
+            (true, _) => json!({"operation": "cut", "targets": into}),
+            (false, false) => first.clone(),
+            (false, true) => json!({"operation": "join", "targets": into}),
         };
         let extrude = |taper: i64| {
             json!({"sketch": id, "distance": height, "direction": "positive", "taper": format!("{} deg", taper as f64 / 100.0),
@@ -392,19 +448,29 @@ fn lean_slab(
                 continue;
             }
         };
+        if inside % 2 == 0 && !made_outline {
+            bodies = created(&feature);
+            if bodies.is_empty() {
+                bodies.push(target.to_owned());
+            }
+        }
         made_outline |= inside % 2 == 0;
         lines += added.lines;
         arcs += added.arcs + added.circles;
         done = Some((id, feature));
     }
     Ok(match done {
-        Some((sketch, feature)) => LeanSlab::Built(Leaned { sketch, feature, lines, arcs, straightened, skipped }),
+        Some((sketch, feature)) => LeanSlab::Built(Leaned { sketch, feature, lines, arcs, straightened, skipped, bodies }),
         None => LeanSlab::Empty,
     })
 }
 
 /// A leaning slab is built from its cut this share of a slice above its low end.
 const CUT_ABOVE_LOW: f64 = 0.1;
+
+/// The normals of this many of Find All's largest planes are tried as ways to stack a part with
+/// no axis, besides the ways its walls stand.
+const STACK_PLANES: usize = 3;
 
 /// A slab's profile smaller than this many tolerances squared is a speck, not built.
 const LEAST_PROFILE_TOLERANCES: f64 = 10.0;
@@ -437,19 +503,42 @@ pub(super) fn material_in_section(s: &mut Session, id: u64, rings: &[Vec<Vec2>],
         .collect()
 }
 
-/// The bodies made since `before` other than `solid`: those under [`SPECK_SHARE`] of its volume
-/// (to take away), and the names of the larger ones (kept).
-fn stray_pieces(s: &Session, before: &[String], solid: &str) -> (Vec<String>, Vec<String>) {
+/// The bodies a feature's reply says it made.
+fn created(feature: &Value) -> Vec<String> {
+    feature
+        .get("created_bodies")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Of `pieces`, those under [`SPECK_SHARE`] of the whole stack's volume whose box no other piece's
+/// (nor `solid`'s) comes within two tolerances of: nothing holds them to the part.
+fn specks(s: &Session, solid: &str, pieces: &[String], tolerance: f64) -> Vec<String> {
     let state = s.model.state();
-    let main = state.body(solid).and_then(|b| b.body.volume_at(0.0)).unwrap_or(0.0);
-    let (mut specks, mut kept) = (Vec::new(), Vec::new());
-    for body in state.bodies.iter().filter(|b| b.name != solid && !before.contains(&b.name) && !b.body.is_mesh()) {
-        match body.body.volume_at(0.0) {
-            Some(v) if v < SPECK_SHARE * main => specks.push(body.name.clone()),
-            _ => kept.push(body.name.clone()),
-        }
-    }
-    (specks, kept)
+    let measured: Vec<(String, f64, solidcraft_geom::Aabb3)> = std::iter::once(solid)
+        .chain(pieces.iter().map(String::as_str))
+        .filter_map(|name| {
+            let m = solidcraft_kernel::measure(&state.body(name)?.body).ok()?;
+            Some((name.to_owned(), m.volume, m.bbox))
+        })
+        .collect();
+    let total: f64 = measured.iter().map(|m| m.1.max(0.0)).sum();
+    let reach = 2.0 * tolerance;
+    let touch = |a: &solidcraft_geom::Aabb3, b: &solidcraft_geom::Aabb3| {
+        a.min.x <= b.max.x + reach
+            && b.min.x <= a.max.x + reach
+            && a.min.y <= b.max.y + reach
+            && b.min.y <= a.max.y + reach
+            && a.min.z <= b.max.z + reach
+            && b.min.z <= a.max.z + reach
+    };
+    measured
+        .iter()
+        .filter(|(name, volume, _)| name != solid && *volume < SPECK_SHARE * total)
+        .filter(|(name, _, b)| !measured.iter().any(|(other, _, o)| other != name && touch(b, o)))
+        .map(|(name, _, _)| name.clone())
+        .collect()
 }
 
 /// Loft It: each section sketched as a closed spline through its points, lofted in order.

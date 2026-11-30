@@ -560,6 +560,27 @@ pub struct ScanShapeItParams {
     pub into: Option<String>,
 }
 
+/// Stack It: the part as slabs off the scan's own sections, along its axis or a direction. One
+/// undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanStackItParams {
+    /// The mesh body. Default: the selected mesh body, else the design's only one.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Build from the reading of the part of the scan selected, as `scan.reconstruct` with
+    /// `selected` gave it. Default: false, the whole scan's.
+    #[serde(default)]
+    pub selected: Option<bool>,
+    /// The body to join. Default: the body Reconstruct builds, made new when there is none.
+    #[serde(default)]
+    pub into: Option<String>,
+    /// The direction to stack along. Default: the axis Reconstruct reads; with none, whichever way
+    /// the part's walls stand or its largest planes face reads it in fewest slabs.
+    #[serde(default)]
+    pub direction: Option<[f64; 3]>,
+}
+
 /// Reconstruct the Rest: what the body Reconstruct built leaves of the scan unexplained, read and
 /// built piece by piece, each step that leaves the body further from the scan taken back. One undo
 /// step.

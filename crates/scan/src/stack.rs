@@ -312,6 +312,95 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
     Ok(Stack { origin, direction: d, x, y, slabs, step })
 }
 
+/// The ways a part with no axis might be stacked, each once (either way round is one): the
+/// direction its walls stand along (the one most square to its normals, the normals facing within
+/// [`CAP_ANGLE`] of it, its ends, left out and the direction read again), then each way its
+/// normals spread (a block's three faces' ways), then any given (`also`: the normals of its
+/// largest planes). Read on a sample of [`DIRECTION_SAMPLE`] triangles.
+pub fn directions(scan: &Scan, also: &[Vec3]) -> Vec<Vec3> {
+    let count = scan.triangle_count();
+    let step = (count / DIRECTION_SAMPLE).max(1);
+    let normals: Vec<(Vec3, f64)> = (0..count)
+        .step_by(step)
+        .filter_map(|t| scan.corners(t))
+        .filter_map(|[a, b, c]| {
+            let cross = (b - a).cross(c - a);
+            let twice = cross.len();
+            (twice > 0.0 && twice.is_finite()).then(|| (cross / twice, twice / 2.0))
+        })
+        .collect();
+    let least = |keep: &dyn Fn(Vec3) -> bool| -> Option<([f64; 3], [Vec3; 3])> {
+        let mut spread = [[0.0f64; 3]; 3];
+        for &(n, w) in normals.iter().filter(|(n, _)| keep(*n)) {
+            let n = [n.x, n.y, n.z];
+            for (row, ni) in spread.iter_mut().zip(n) {
+                for (cell, nj) in row.iter_mut().zip(n) {
+                    *cell += w * ni * nj;
+                }
+            }
+        }
+        solidcraft_geom::inertia::principal(&spread, 0.0)
+    };
+    let mut found: Vec<Vec3> = Vec::new();
+    let mut add = |d: Vec3| {
+        if let Some(d) = d.normalized()
+            && !found.iter().any(|f| f.dot(d).abs() > SAME_DIRECTION)
+        {
+            found.push(d);
+        }
+    };
+    if let Some((_, axes)) = least(&|_| true) {
+        let mut along = axes[0];
+        for _ in 0..3 {
+            let cap = CAP_ANGLE.cos();
+            match least(&|n: Vec3| n.dot(along).abs() < cap) {
+                Some((_, axes)) => along = axes[0],
+                None => break,
+            }
+        }
+        add(along);
+        for axis in axes {
+            add(axis);
+        }
+    }
+    for d in also {
+        add(*d);
+    }
+    found
+}
+
+/// Normals within this of a direction (radians) are its ends, not its walls.
+const CAP_ANGLE: f64 = 30.0 * std::f64::consts::PI / 180.0;
+/// Two directions within about 3° (either way round) are one.
+const SAME_DIRECTION: f64 = 0.9986;
+/// Triangles [`directions`] reads, at most.
+const DIRECTION_SAMPLE: usize = 100_000;
+
+/// The stack along whichever of `directions` reads the part in fewest slabs for the length it
+/// holds (a prism is one slab along its walls, many across them), through `origin`; the errors
+/// of each direction tried when none reads. Slabs of more slices count for more than slabs of
+/// one: a direction whose slices are mostly transitions is a poor stack.
+pub fn best(scan: &Scan, origin: Vec3, directions: &[Vec3], tolerance: f64) -> Result<Stack, String> {
+    let mut chosen: Option<(f64, Stack)> = None;
+    let mut why = Vec::new();
+    for d in directions {
+        match read(scan, origin, *d, tolerance) {
+            Ok(stack) => {
+                let held: f64 = stack.slabs.iter().map(|s| s.high - s.low).sum();
+                let length = stack.slabs.iter().map(|s| s.high).fold(f64::NEG_INFINITY, f64::max)
+                    - stack.slabs.iter().map(|s| s.low).fold(f64::INFINITY, f64::min);
+                // Slabs for each step held, worse where the stack holds less of its length.
+                let score = stack.slabs.len() as f64 * stack.step / held.max(stack.step) * (length / held.max(stack.step)).max(1.0);
+                if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
+                    chosen = Some((score, stack));
+                }
+            }
+            Err(e) => why.push(e),
+        }
+    }
+    chosen.map(|(_, stack)| stack).ok_or_else(|| if why.is_empty() { "no direction to stack along".to_string() } else { why.join("; ") })
+}
+
 /// The stack's axis in words: through which point, along which direction.
 pub fn describe(stack: &Stack) -> String {
     let (o, d) = (stack.origin, stack.direction);
@@ -393,6 +482,24 @@ mod tests {
         assert_eq!(slopes.len(), 2, "{slopes:?}");
         assert!((slopes[0].1 + 0.25).abs() < 0.005 && (slopes[1].1 - 0.1).abs() < 0.005, "outside -0.25, bore 0.1: {slopes:?}");
         assert!(slab.leans(0.1) && (slab.first - slab.low - 0.5 * stack.step).abs() < 1e-9);
+    }
+
+    /// An L-shaped bracket with no round shape (so no axis), turned 25° off every axis: the
+    /// direction its walls stand along is found among the candidates and reads it as one slab,
+    /// where across it the L is two.
+    #[test]
+    fn a_part_with_no_axis_is_stacked_along_its_walls() {
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        block(Vec3::new(0.0, 0.0, 0.0), Vec3::new(60.0, 10.0, 30.0), &mut positions, &mut triangles);
+        block(Vec3::new(0.0, 10.0, 0.0), Vec3::new(10.0, 40.0, 30.0), &mut positions, &mut triangles);
+        let tilt = Vec3::new(1.0, -2.0, 0.7).normalized().unwrap();
+        let positions = crate::test_meshes::turned(&positions, tilt, 25f64.to_radians(), Vec3::new(5.0, 3.0, -8.0));
+        let walls = crate::test_meshes::turned(&[Vec3::Z], tilt, 25f64.to_radians(), Vec3::ZERO)[0];
+        let scan = Scan::new(&positions, &triangles);
+        let found = directions(&scan, &[]);
+        assert!(found.iter().any(|d| d.dot(walls).abs() > 0.999), "{found:?}");
+        let stack = best(&scan, positions[0], &found, 0.1).expect("a stack");
+        assert!(stack.direction.dot(walls).abs() > 0.999 && stack.slabs.len() == 1, "{:?} {:?}", stack.direction, stack.slabs);
     }
 
     /// No length along the direction, no direction: an error, never a panic.

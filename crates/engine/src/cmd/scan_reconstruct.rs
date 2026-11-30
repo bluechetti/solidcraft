@@ -28,7 +28,7 @@ use crate::schema::scan_reconstruct::{
     ScanFilletItParams, ScanFilletItResult, ScanFilleted, ScanFindAllParams, ScanFindAllResult, ScanHole, ScanHoleForm, ScanHoleItParams,
     ScanNestParams, ScanPatternItParams, ScanPrism, ScanReconstructParams, ScanReconstructResult, ScanReconstructSelectionParams, ScanRepeat,
     ScanRestParams, ScanRestResult, ScanRevolveItParams, ScanRotational, ScanShapeFound, ScanShapeItParams, ScanShell, ScanShellItParams, ScanSpokes,
-    ScanToCadParams, ScanToCadResult, ScanTurned,
+    ScanStackItParams, ScanToCadParams, ScanToCadResult, ScanTurned,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
@@ -41,6 +41,7 @@ const REVOLVE_IT_CONTRACT: TypedContract<ScanRevolveItParams> = TypedContract::n
 const CUT_IT_CONTRACT: TypedContract<ScanCutItParams> = TypedContract::new();
 const HOLE_IT_CONTRACT: TypedContract<ScanHoleItParams> = TypedContract::new();
 const SHAPE_IT_CONTRACT: TypedContract<ScanShapeItParams> = TypedContract::new();
+const STACK_IT_CONTRACT: TypedContract<ScanStackItParams> = TypedContract::new();
 const REST_CONTRACT: TypedContract<ScanRestParams> = TypedContract::new();
 const TO_CAD_CONTRACT: TypedContract<ScanToCadParams> = TypedContract::new();
 const PATTERN_IT_CONTRACT: TypedContract<ScanPatternItParams> = TypedContract::new();
@@ -115,9 +116,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the part scan.reconstruct reads as sections lofted (its `loft`: no prism, turned part, pipe or coil read, every slice square to the direction it runs one closed loop; the direction two flat ends face apart along, else its longest): each section sketched as a closed fit-point spline through the slice's points, laid out from matching starts so the loft does not twist, and lofted end to end; one undo step → feature, solid, operation, depth (the length), fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.stack_it", "Stack It", crate::checked!("scan.stack_it", fitted_stack_it))
         .icon("extrude")
-        .contract(&SHAPE_IT_CONTRACT)
+        .contract(&STACK_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
-        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the part read as slabs along the axis scan.reconstruct reads (`turned` or `partly_turned`), off the scan's own sections: sliced square to the axis from end to end, the slices whose loops match and each lean in a line with height within the tolerance one slab; a slab that does not lean: its middle slice fitted as Section to Sketch fits a cut (lines and arcs, its holes too, the profiles that are material in the cut), sketched at the slab's low end and extruded to its high end; one whose loops lean (a cone, a drafted casting): each loop extruded tapered by its own draft, holes cut, straight where the kernel will not taper; the slabs joined into one body, specks apart from it taken away; for a part whose shapes make no prism and no turned profile Revolve It can build (a cast flange, a wheel's hub); one undo step → sketch (the last), feature (the last), solid, operation, lines, arcs, depth (the slabs' heights together), fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to join (default: `<scan> Reconstructed`, made new when there is none); direction?: [x,y,z] to stack along (default: the axis scan.reconstruct reads, `turned` or `partly_turned`; with none, whichever of the ways the part's walls stand and its largest planes face reads it in fewest slabs): the part read as slabs along that direction, off the scan's own sections: sliced square to the axis from end to end, the slices whose loops match and each lean in a line with height within the tolerance one slab; a slab that does not lean: its middle slice fitted as Section to Sketch fits a cut (lines and arcs, its holes too, the profiles that are material in the cut), sketched at the slab's low end and extruded to its high end; one whose loops lean (a cone, a drafted casting): each loop extruded tapered by its own draft, holes cut, straight where the kernel will not taper; the slabs joined into one body, specks apart from it taken away; for a part whose shapes make no prism and no turned profile Revolve It can build (a cast flange, a wheel's hub); one undo step → sketch (the last), feature (the last), solid, operation, lines, arcs, depth (the slabs' heights together), fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.pipe_it", "Pipe It", crate::checked!("scan.pipe_it", fitted_pipe_it))
         .icon("pipe")
         .contract(&SHAPE_IT_CONTRACT)
@@ -692,6 +693,12 @@ pub(super) fn read_selection(s: &mut Session, p: &Value) -> Result<Value> {
     read_scan(s, &p)
 }
 
+/// With no prism and no axis, a part at least this share in Find All's shapes ...
+const STACK_IN_SHAPES: f64 = 0.3;
+/// ... its largest plane at least this share of its area (a lumpy blob's few small planes are no
+/// walls to stack along).
+const STACK_PLANE_SHARE: f64 = 0.1;
+
 pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.reconstruct";
     let view = view(s, p, cmd, true)?;
@@ -789,8 +796,15 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
     // A part with an axis (read as turned, its profile unreadable, or partly turned) is stacked
     // first: slabs along the axis off its sections hold a flange, a hub and their holes, which a
     // wrap only covers (2026-11-29: a 4-bolt flange housing and a wheel, both wrapped).
+    // A part with no axis but read partly in planes (a cast bracket, a housing whose walls are
+    // not planes all the way) is stacked along the way its walls stand.
+    let shaped: f64 = reading.faces.iter().map(|f| f.area).sum();
+    let whole = if reading.in_shapes > 0.0 { shaped / reading.in_shapes } else { 0.0 };
+    let largest_plane =
+        reading.faces.iter().filter(|f| matches!(f.shape, solidcraft_scan::fit::Shape::Plane { .. })).map(|f| f.area).fold(0.0, f64::max);
+    let planar = reading.in_shapes >= STACK_IN_SHAPES && whole > 0.0 && largest_plane >= STACK_PLANE_SHARE * whole;
     if proposals.is_empty() && built.is_none() && !view.selected() {
-        if reading.prisms.is_empty() && (reading.revolve.is_some() || reading.partly_turned.is_some()) {
+        if reading.prisms.is_empty() && (reading.revolve.is_some() || reading.partly_turned.is_some() || planar) {
             proposals.push(json!({"command": "scan.stack_it", "params": {"body": body}}));
         } else {
             proposals.push(json!({"command": "scan.wrap_scan", "params": {"body": body}}));

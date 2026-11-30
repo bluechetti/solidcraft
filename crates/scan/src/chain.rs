@@ -220,6 +220,22 @@ fn circle_fit(points: &[Vec2], tolerance: f64) -> Option<(Fit, f64)> {
     Some((circle, points.iter().map(|p| circle.distance(*p)).fold(0.0, f64::max)))
 }
 
+/// Whether `run` turns sharply at a point between two long chords: a corner, which no arc
+/// holds, however well a circle fits so few points (three points always fit one). A CAD mesh's
+/// cut has a point or two along each side, and its corners were rounded into arcs: an L bracket's
+/// became a half circle of r 7.6 (2026-11-29). A dense scan's chords are shorter than the
+/// tolerance, and are not asked.
+fn cornered(run: &[Vec2], tolerance: f64) -> bool {
+    run.windows(3).any(|w| {
+        let (a, b) = (w[1] - w[0], w[2] - w[1]);
+        let (la, lb) = (a.len(), b.len());
+        la > 2.0 * tolerance && lb > 2.0 * tolerance && a.dot(b) < ARC_TURN.cos() * la * lb
+    })
+}
+
+/// An arc's points turn at most this much from one long chord to the next.
+const ARC_TURN: f64 = 45.0 * std::f64::consts::PI / 180.0;
+
 /// The run `from..=to` as a line, or else a circle, if one fits it within `tolerance`.
 fn fitted(points: &[Vec2], from: usize, to: usize, tolerance: f64) -> Option<Span> {
     let run = &points[from..=to];
@@ -228,7 +244,7 @@ fn fitted(points: &[Vec2], from: usize, to: usize, tolerance: f64) -> Option<Spa
         return Some(Span { from, to, fit: Fit::Line { point: run[0], direction }, off: 0.0 });
     }
     let line = line_fit(run, tolerance).filter(|(_, off)| *off <= tolerance);
-    let (fit, off) = line.or_else(|| circle_fit(run, tolerance).filter(|(_, off)| *off <= tolerance))?;
+    let (fit, off) = line.or_else(|| circle_fit(run, tolerance).filter(|(_, off)| *off <= tolerance && !cornered(run, tolerance)))?;
     Some(Span { from, to, fit, off })
 }
 

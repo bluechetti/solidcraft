@@ -2498,3 +2498,22 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
         assert!((bore.x - want_bore).abs() < 0.05, "bore at z {z}: {} against {want_bore}: {done}", bore.x);
     }
 }
+
+/// A bracket with no round shape (an L, 60 × 40 × 30), turned 25° and 17° off the grid: no axis,
+/// so Stack It was refused. Stacked along whichever way its walls stand, it is one slab, its
+/// volume the part's within 1 %: its cut (a CAD mesh's, a point or two along each side) keeps its
+/// corners, where an arc through three points rounded one into a half circle, 7 % too much.
+#[test]
+fn stack_it_stacks_a_part_with_no_axis_along_its_walls() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"corner": [0, 0, 0], "length": 60, "width": 10, "height": 30, "body_name": "Bracket"}));
+    run(&mut part, "solid.box", json!({"corner": [0, 10, 0], "length": 10, "width": 30, "height": 30, "operation": "join", "targets": ["Bracket"]}));
+    run(&mut part, "solid.move", json!({"bodies": ["Bracket"], "axis": [1, 0, 0], "angle": "25 deg"}));
+    run(&mut part, "solid.move", json!({"bodies": ["Bracket"], "axis": [0, 1, 0], "angle": "17 deg"}));
+    let truth = volume(&part, "Bracket");
+    let (mut s, scan) = scanned(&part, "Bracket", 1, "stacked-bracket");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan}));
+    let v = volume(&s, &format!("{scan} Reconstructed"));
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 slabs")), "one slab: {done}");
+}
