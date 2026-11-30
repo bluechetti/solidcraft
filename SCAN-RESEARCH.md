@@ -358,6 +358,257 @@ a pass, the same steps), the second matched the lock.
 7. The tour run, once its build and the wheel's untick are updated.
 8. Mesh from Points' clean-up.
 
+## The weak results and the open items: causes and fixes, researched on 2026-11-30
+
+Nothing in the code was changed for this. **Confirmed** means measured or read in the code,
+**likely** means inferred. Two runs on the real rim used `target/release/solidcraft-cli` built at
+01:17 on 2026-11-30 (this branch): `quick_align`, tolerance 0.2, `find_all`, `reconstruct`,
+`revolve_it` (1.6 GB peak); and the aligned scan exported and looked at along its axis.
+
+### Two findings that change the plan
+1. **The socket recipe in the skill is wrong by the wall's thickness (confirmed in the code).**
+   - `remesh::shell` puts the outer skin at `offset` and the inner one at `offset − wall`
+     (remesh.rs:751–752).
+   - So `{"offset": 1, "shell": 4}`, as the skill says and R3 was run, makes a wall from 3 mm
+     *inside* the limb to 1 mm outside it. The cavity is 3 mm too tight, not 1 mm of relief.
+   - "All of the shell within 0.3 mm" measured the wrap against the shell mesh, so it could not
+     show this.
+   - **Fix:**
+     - A socket with 1 mm relief and a 4 mm wall is `{"offset": 5, "shell": 4}`: outside at
+       +5, inside at +1. Correct `reference.md` line 91 and say the rule (the inside is
+       `offset − shell`).
+     - Better, give `shell` a side, or a `relief`, so the numbers read as a prosthetist says
+       them. It is a new parameter, so old designs keep their result.
+   - **Check:** `scan.deviation` of the limb against the inner skin reads +1.0 mm, not −3.
+2. **The wheel route already exists, but Reconstruct never takes it on the rim (confirmed, run).**
+   - Reconstruct reads the rim as turned: 96.5 % of the *shapes* lie about one axis, but only
+     38 % of the scan is in shapes. It proposes Revolve It, with no `spokes`.
+   - Revolve It then builds the wheel with its windows filled: **11.3 % within 0.2 mm**,
+     explained 57 %, rms 1.10 mm.
+   - Spokes are only looked for when `revolve` is `None` (reconstruct.rs:2393). The wheel route
+     never runs on a wheel that reads as turned: `wheel::opening` and Revolve It's
+     opening-cut-and-pattern (scan_reconstruct.rs:2066–2073).
+   - **Seen along the axis** (the aligned scan rastered at 2 mm, enclosed empty pieces):
+     - the bore: 4,448 mm²;
+     - **5 spoke windows**, 3,956–4,008 mm² each, centres r 167.5–169.9 mm, at 44.2°, 116.6°,
+       188.7°, 260.3° and 332.0° (72° ± 0.5° apart);
+     - **6 stud holes**, 196–204 mm² each, centres r 68.6–71.0 mm, 60° apart: a 6 × 139.7 PCD.
+
+     `wheel::opening` already does this rastering; it only lacks the count.
+   - **Fix:** when `revolve` is set, also read the openings along its axis. Several alike
+     enclosed pieces evenly round it are spokes: `Spokes { count, angles }` from the pieces'
+     centres, with no Find All faces needed.
+     - `turned_profile_open` already takes the profile between spokes (`between_spokes(angles)`).
+     - Revolve It already cuts one opening and patterns it.
+     - Check what reads `Spokes::faces`: it would be empty on this route.
+   - ~~This replaces fix 3b~~ **Measured after the fix (2026-11-30): it does not.** Reconstruct
+     now reads 5 spokes and Revolve It cuts the 5 windows, but within rose only from 11.3 % to
+     12.8 % (rms 1.10 → 0.85 mm), the body 2.64 M mm³ against the scan's 5.02 M.
+     - Half-sections of the scan and the revolve, through a window and through a spoke, show
+       why: the turned profile is the barrel alone (r 197–248). It is drawn from Find All's turned
+       faces, and on the rim those are the barrel's two cones and a cylinder; the hub and the
+       spoke web are freeform, so they are in no face and not in the profile.
+     - **Next:** a turned profile from the scan's own half-section through a spoke where the faces
+       leave it bare (the section loops of hub, spoke and barrel, as `scan.section_sketch
+       {axis, angle}` draws them), revolved, then the windows cut. Not started: the spokes curve,
+       so a cut through one may not give clean loops. Until then Stack It (52.9 %) is the better
+       route for this rim.
+   - **Check:** the rim's within against Stack It's 52.9 %; one solid; 5 windows, 72° apart.
+
+### Stack It: accuracy and the 4 mm past the scan (confirmed in the code)
+- Before the speed-up, the slabs were joined one by one, and bodies left *apart from the body
+  after the join* under 1 % of its volume were removed (`stray_pieces`). Now each slab is a body,
+  and a piece is a speck only when its *box* comes within 2 tolerances of no other piece's box
+  (`specks`, scan_reconstruct_shapes.rs:517).
+- On a wheel every slab is a ring, and a ring's box covers the whole disc. A sliver by the lip
+  always lies inside some ring's box, so it is never a speck. That is why the box now reaches
+  y 252.3 against the scan's 248.5.
+- **Likely:** the slivers also explain most of within falling from 56.2 % to 52.9 %. Not measured:
+  listing the bodies `specks` keeps and rerunning without them would show it.
+- **Fix:** decide contact from the stack itself, with no extra booleans.
+  - Pieces touch only across a slab boundary: slab k's top plane is slab k+1's foot.
+  - Two pieces touch when their profiles on that plane overlap. The profiles are the sketches'
+    own exact curves; a leaning slab's top is its foot moved in or out by height × tan(draft).
+  - Take the pieces joined to the main solid that way. Any group apart from it, under 1 % of the
+    stack, is removed and named in the note, as before.
+  - Doing the join first and then reading `Body::lumps()` would also tell. But no command removes
+    a lump from a body (`solid.remove` takes whole bodies), so it needs a new feature.
+- **Check:** the rim, as in the round above: the box inside the scan's plus the tolerance,
+  within back to about 56 %, time still near 113 s.
+
+### The door's 4,031 tangled edges (likely; a diagnostic decides)
+- Survey's `tangled_edges` is `unfillable_edges + crack_edges` (survey.rs:137), read after
+  points a hair apart are welded (`welded_within`, HAIR = 1e-6 × the size, about 1.5 µm on the
+  door).
+  - An open edge is unfillable when the ring walk can't close it.
+  - The walk is directed: a triangle running a→b wants the ring to run b→a (holes.rs:99–107).
+- `poisson::manifold` leaves three ways for an open edge to dead-end:
+  1. **A piece that cannot be wound one way.** Two sheets meshed through one cell with a twist
+     make a band with no consistent winding. `wound_alike` walks it breadth-first and keeps its
+     winding as found (poisson.rs:1076). Along the seam the rim's open edges run head to head.
+  2. **Triangles a weld makes degenerate.** `survey_with` drops a triangle two of whose corners
+     weld to one point. Its neighbours' edges then open, with no ring to join.
+  3. **Pinches made again by the weld.** Survey welds before counting. Two surface-nets
+     vertices that close together, in different pieces, become one vertex with two fans.
+     `manifold` took that pinch off before the weld, so it saw none.
+- The unit test counts with `holes::survey`, which does no hair weld and no crack count
+  (poisson.rs:1348). It is not the number the door reports.
+- **Next, before a fix:**
+  - Run Mesh from Points on the door (103 s), then sort the unfillable edges into the three
+    kinds: seam edges of `wound_alike` (two triangles running an edge the same way), edges of a
+    degenerate triangle, and open edges at a vertex with other than two of them after the weld.
+  - Make the test count as Survey does (`survey_with` and `welded_within`).
+- **Fixes, by kind:**
+  1. Find the seam edges after `wound_alike` and take off the smaller side's triangles along the
+     seam, as pinches are taken off. Copying points does not work: every later tool welds them
+     back.
+  2. Weld at the hair *inside* `manifold`, before taking pinches off. It then sees what Survey,
+     Repair and Wrap see.
+  3. Falls out of 2.
+- If the band of seams is wide, the cloud is two layers: line the passes up first (register the
+  door's passes) or use the manifold extraction the earlier notes name.
+
+### The socket's wall and trim line (the tools exist; not run)
+- **Wall:** `scan.wall_thickness {"samples": 2000, "below": 3.7}` on the shell mesh.
+  - Both skins are level sets of one signed distance field. They cannot fold or cross, and they
+    stand exactly `wall` apart, except in the strip along the rim.
+  - Expect 4.0 mm within a cell everywhere but that strip. Read the strip with `probes` along it.
+- **Relief:** as finding 1, `scan.deviation` of the limb to the inner skin.
+- **Trim line:** today the shell follows wherever the scan stops.
+  - The trim route is `scan.curve_on_scan {"points": […], "closed": true}`, then
+    `scan.split {"curve": …}` keeping the limb side, then `scan.remesh {"offset": 5, "shell": 4}`
+    on the kept part.
+  - **Not checked:** whether `shell` pairs the split's clean rim with its inside rim (it pairs
+    long rims by their middles, `RIM_REACH` 2.5 cells).
+  - Run it on R3's limb with a trim 40 mm under the top.
+
+### The two tests that pass on the old code
+- **The hole-wall strips test.** It fits a clean strip of wall alone (`fit_region` on its own
+  triangles).
+  - On the rim, Fit Cylinder grows the region round the click by `HOLE_REACH` × the scan's size
+    (3 % of 742 mm = 22 mm): wider than the hole. So the region takes in the seat cone and the
+    hub face. That is what laid the axis sideways, and the strips have neither.
+  - **Fix:** the lug-hole part the `hole_by_sections` test already builds (Ø 18.5 × 4 mm under
+    a tapered seat in a hub), with a far triangle so its size is a wheel's. Click it through
+    `fit` with grow, as Fit Cylinder does, and check it fails on b6c86fc04d^.
+  - Or a crop of the real rim round one stud hole. The rim is Artec's, CC BY 3.0: a crop may be
+    kept with a row in `attribution/pending/` (the ground-rules skill covers test data).
+- **The no-axis Stack It test.** A new parameter can't fail on old code, but the behaviour it
+  replaced can.
+  - Assert what Reconstruct *proposes* for the turned L bracket: `scan.stack_it` with a
+    `direction`.
+  - The old code proposed `scan.wrap_scan`, so that assert fails there.
+
+### Find All's small holes (confirmed on the rim, above)
+- **For a part with an axis** (turned, partly turned, or Stack It's direction), a through hole
+  along the axis is an enclosed empty piece of the scan seen along it. That is the same
+  rastering as the wheel: on the rim, the 6 stud holes and the bore.
+  - Each piece's centre seeds `fit::hole_by_sections`, which reads the exact radius and axis
+    (Ø 18.51–18.53 measured). The 2 mm raster reads them small (200 mm², about Ø 16), so it
+    only finds them, never sizes them.
+  - The holes go to Reconstruct's `holes`, and `repeats` makes the ring.
+  - One raster pass costs seconds, and it is the same pass the wheel fix needs.
+- **For blind holes and parts with no axis:** the section reader planned earlier. Cut under each
+  of Find All's large planes; circles that line up across the cuts are holes.
+- **Check:** the rim's 6 holes on a 139.7 PCD, and its bore; the pump's 9 bolt holes (blind or
+  off-axis, so the second reader); the known parts read no fewer.
+
+### Quick Align square to the largest flat face (confirmed in the code)
+- `place::quick_align` uses the spread's axes, then turns each axis to the smallest box
+  (place.rs:192). Faces play no part, so the pump's gasket face stays 7.6° off.
+- **Fix:** `scan.quick_align {"square_to": "box" | "flat_face" | [x,y,z]}`, default `box`, so
+  results don't change.
+  - `flat_face`: Z along the largest face `base::planes_anywhere` gives; a point grows the face
+    there with `grow_face`.
+  - Then the existing box search, about Z only, sets X and Y.
+- **Check:** the pump square to its gasket face within 0.1°; a test with a plate under a tall
+  boss.
+
+### The van panel (confirmed in the code)
+- **Negative gaps.** A fixing takes flat metal anywhere from 30 mm proud of the panel's back to
+  45 mm behind it: `(-HOLE_PROUD..=FIX_DEEPEST).contains(&-face)` (panel.rs:1551). `HOLE_PROUD`
+  is the frame holes' allowance, reused.
+  - **Fix:** search the whole window for metal at or behind the panel first (behind ≥ 0, less
+    the noise).
+  - Where only proud metal is found, keep the least proud and flag it in the reply. The PDF's
+    gap column then says "proud 6 mm".
+  - Give the most proud of all fixings in the reply, the distance the panel's `plane` would have
+    to move out.
+  - **Test:** in panel.rs, metal 5 mm proud where the fixing is wanted and flat 15 mm behind
+    30 mm along. The fixing goes on the metal behind.
+- **The PDF's text.** It is drawn as real glyph outlines, but every position is fixed
+  (scan_panel_export.rs):
+  - the check column at x 145, whatever the pieces lines' width (:584);
+  - corner columns 26 mm wide under a heading wider than one column, and the holes table at
+    `MARGIN + cols × 26 + 6` (:779–795);
+  - lines wrapped by characters (`wrap(line, 70)`), not by width.
+
+  **Fix:** measure each string with the same `paper_text` that draws it. Place each column at
+  its widest entry or heading plus a gap, start the checks after the widest pieces line (or under
+  it), and wrap by width. **Test:** lay out a page with a "LONGER THAN THE SHEET" line and
+  one-column corners; no two text boxes overlap and none leaves the page.
+- **The folder.** `vfs::write` is plain `std::fs::write` (io/src/vfs.rs:39).
+  - **Fix:** a `vfs::create_dir_all` (a no-op on the web), called once before the export writes
+    its files.
+  - **Test:** export into a folder that isn't there.
+
+### The tour recording (what must happen first)
+- `scan-audit/bin` is built from d30c3954e4. `solidcraft-wt` is at 2ab4446ed4, on branch
+  `scan-audit-fixes`. Neither has this round.
+- Steps:
+  1. `t7 up`. Move the worktree to this branch's head, build release into the T7 image, copy
+     both binaries to `bin/`, and update `BUILT.txt`.
+  2. `VAN_WALL` defaults to `/Volumes/T7/…/Scan2.stl`: keep the T7 mounted all night, or copy
+     the file to the Mac and point `VAN_WALL` at it.
+  3. Calibrate on two shots first: Remesh or Select Region must flag NO PREVIEW, and Fit
+     Cylinder must not. Then `tools/run_overnight.sh`.
+
+### Suggested order
+1. The socket line in the skill (one line), then its relief and wall checked on R3.
+2. The wheel: openings along the axis give `spokes`, and the stud holes in the same pass.
+3. Stack It's contact test from the stack's own profiles.
+4. The van panel's three faults: each small and tested.
+5. The door's diagnostic, then the fix it points to.
+6. Quick Align `square_to`.
+7. The two tests made to fail on the old code.
+8. The tour, once its build is current.
+
+### Done on 2026-11-30, the third round
+Committed on scan-gaps, not pushed (23b2404cf2..b04f531d1f). Each fix's test was run against the
+old code and fails there, unless said. The scan crate's tests (509) and the engine's scan tests
+(306) pass; clippy is clean on both crates. The full scan benchmark matches the macOS lock (28
+pass, 6 fail, 7 missed pass, 1 not scanned; no run's numbers moved).
+
+| Item | Done | Measured |
+|---|---|---|
+| The socket recipe | `reference.md`: a socket 1 mm clear with a 4 mm wall is `{"offset": 5, "shell": 4}` (the inside is at `offset − shell`) | **R3's limb:** wall median 4.001 mm (p05 3.998, p95 4.006, 2,979 samples; 2.4 mm only on the open rim's strip); the limb 1.000 mm from the inside (rms 1.002). With `{offset 1, shell 4}` the inside was 3 mm into the limb |
+| The wheel's spokes | `wheel::spokes_seen`: three or more alike openings, not round, at one radius and evenly round the axis; Reconstruct takes them as `spokes` when the part reads as turned and Find All gave none | **The rim:** 5 spokes; Revolve It cuts the 5 windows. Within 11.3 % → 12.8 %, rms 1.10 → 0.85 mm: the turned profile is the barrel alone (see finding 2). Test: five windows found between the spokes; round holes and a plain ring give none |
+| Holes Find All is too coarse for | `reconstruct::with_holes_seen` (called after Find All): round openings seen along a turned part's axis, each read by `fit::hole_by_sections` and its wall grown (`fit::hole_wall`) over that cylinder, taken from whatever region held it, added as a shape | **The rim:** one Ø 18.6 hole repeated six times round the hub's axis (none before). Test: a 500 mm disc whose six Ø 18.5 holes Find All does not read |
+| Stack It's specks | Contact by exact geometry: exact boxes (`kernel::apart`), then the kernel's union of the two is one piece; only neighbouring slabs tried | **The rim:** 3 specks taken away the box test kept; 113.6 s; within 52.9 % and the box to y 252.3, both unchanged: **the overhang is not specks**. Likely slab 29 at the lip (27,568 mm² against its neighbours' 7,000–8,500, a grazing cut the kernel would not taper, built straight); the rim's body cannot be exported to check (a spline face does not tessellate). No test fails on the old code |
+| The van panel | Fixings take metal at or behind the panel first, else the least proud, said as "PROUD n"; the drawing's lists and tables placed by measured text widths (`paper::text_width`), notes wrapped to the page; Export makes its folder | Tests fail on the old code: fixings 5 mm proud; the overview's note 288.7 mm wide on a 279.4 mm page; "No such file or directory" |
+| Quick Align | `square_to: box` (default, as before) `\| flat_face \| [x,y,z]`: face down on the largest flat face (`base::planes_anywhere`) or the one grown at the point, turned about Z to its smallest box | Test: a plate under a block leaning 30°, turned anywhere: by its box over 1° off, squared to its face within 0.1°. Not run on the pump |
+| The door | **Re-measured first:** on this branch with all 5.37 M points, Survey reads **105** tangled edges, not 4,031 (the 4,031 was another build or another count). Sorted: no hair welds, no collapsed triangles, no edge of three triangles, no pinch; **3 edges both their triangles run the same way** (a twisted piece) and 4 vertices where the rim runs head to head; the ring walk drops each ring it cannot close. `poisson::manifold` now takes one triangle off at each such edge and winds again | **The door: 0 tangled edges**, 7 triangles of 6.66 M taken off, rms 0.217 mm as before, 126 s. Test: a band with a half twist (the old clean-up left 96 edges in no ring) |
+| Stack It's help | 44 words → 30 (the scan help test's limit) | `scan_help_is_two_short_sentences` |
+
+**Corrections to the round before:**
+- The no-axis Stack It test does fail on the old code: before 058e061df1, `scan.stack_it` refused a
+  part with no axis ("Reconstruct reads no axis to stack the part along"), and the test calls it
+  with no `direction`.
+- The hole-wall test still passes on the old fit. A wheel-sized synthetic lug hole (the fit's start
+  reaching 21 mm, onto the seat and the hub face) fits along the hole on the old fit too, at four
+  clicks: a clean surface does not reproduce the rim. A crop of the real rim round one stud hole
+  would (the rim is Artec's, CC BY 3.0: a crop may be kept with an attribution row); not added.
+
+**Still open:**
+- The rim: Revolve It's profile from the scan's half-section through a spoke where Find All read no
+  faces (hub, spoke web); and Stack It's lip slab 29 (trim the stack at a slab whose area jumps, or
+  build it from its neighbour's outline).
+- Quick Align `square_to: flat_face` on the real pump.
+- `ui-egui`'s `every_scan_overlay_has_its_own_cloud_id` fails on this branch (scan regions and
+  Free Form share `u64::MAX - 8`); `round_the_click_smooths_only_there` failed once and passed on
+  the next run. This round touched no file they read; neither was run at b89b78940c.
+- The tour recording: the audit's build and worktree rebuilt from this branch first.
+
 ## Work on 2026-11-29: every item, what was found and what was done
 
 Measured on this Mac with synthetic parts. The rim and the pump are still on the Linux machine.
