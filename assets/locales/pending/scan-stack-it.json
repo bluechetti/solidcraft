@@ -1,6 +1,6 @@
 {
   "en": {
     "cmd.scan_stack_it": "Stack It",
-    "help.scan.stack_it": "Builds a part Reconstruct reads about an axis but cannot revolve (a cast flange, a wheel's hub) from its sections: sliced along the axis, alike slices grouped into slabs, each slab's outline sketched with its holes and extruded, the slabs joined into one body."
+    "help.scan.stack_it": "Builds a part from its sections as slabs: each slab's outline extruded with its holes, the slabs joined. For a cast part or a wheel's hub Revolve It cannot turn."
   }
 }
