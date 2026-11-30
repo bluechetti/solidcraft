@@ -26,10 +26,10 @@ use crate::schema::scan::{
     ScanFittedCone, ScanFittedCylinder, ScanFittedPlane, ScanFittedSphere, ScanFittedTorus, ScanFloatingParams, ScanFloatingResult,
     ScanFreeFormParams, ScanFreeFormResult, ScanHolesParams, ScanHolesResult, ScanMarkersParams, ScanMarkersResult, ScanMeasureLineParams,
     ScanMeasureLineResult, ScanMergeSurfacesParams, ScanMergeSurfacesResult, ScanMirror, ScanMirrorFreeFormParams, ScanMirrorFreeFormResult,
-    ScanPlaceParams, ScanPlaceResult, ScanReduceParams, ScanReduceResult, ScanRemoveFillParams, ScanRemoveFillResult, ScanRepairParams,
-    ScanRepairResult, ScanReportParams, ScanReportResult, ScanSectionParams, ScanSectionResult, ScanSectionsAlongParams, ScanSectionsAlongResult,
-    ScanSliceSurfaceParams, ScanSliceSurfaceResult, ScanSquareParams, ScanStandParams, ScanSymmetryParams, ScanSymmetryResult, ScanTogetherParams,
-    ScanTogetherResult, ScanUnseenParams, ScanUnseenResult, ScanWrapSurfaceParams, ScanWrapSurfaceResult,
+    ScanPlaceParams, ScanPlaceResult, ScanQuickAlignParams, ScanReduceParams, ScanReduceResult, ScanRemoveFillParams, ScanRemoveFillResult,
+    ScanRepairParams, ScanRepairResult, ScanReportParams, ScanReportResult, ScanSectionParams, ScanSectionResult, ScanSectionsAlongParams,
+    ScanSectionsAlongResult, ScanSliceSurfaceParams, ScanSliceSurfaceResult, ScanSquareParams, ScanStandParams, ScanSymmetryParams,
+    ScanSymmetryResult, ScanTogetherParams, ScanTogetherResult, ScanUnseenParams, ScanUnseenResult, ScanWrapSurfaceParams, ScanWrapSurfaceResult,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Sel, Session};
@@ -37,6 +37,7 @@ use solidcore_record::Vec3;
 
 const BASES_CONTRACT: TypedContract<ScanBasesParams> = TypedContract::new();
 const PLACE_CONTRACT: TypedContract<ScanPlaceParams> = TypedContract::new();
+const QUICK_ALIGN_CONTRACT: TypedContract<ScanQuickAlignParams> = TypedContract::new();
 const STAND_CONTRACT: TypedContract<ScanStandParams> = TypedContract::new();
 const SYMMETRY_CONTRACT: TypedContract<ScanSymmetryParams> = TypedContract::new();
 const SQUARE_CONTRACT: TypedContract<ScanSquareParams> = TypedContract::new();
@@ -139,9 +140,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("scan.quick_align", "Quick Align", crate::checked!("scan.quick_align", quick_align))
         .at("SCAN", "ALIGN")
         .icon("axis")
-        .contract(&PLACE_CONTRACT)
+        .contract(&QUICK_ALIGN_CONTRACT)
         .output(output_schema_for::<ScanPlaceResult>)
-        .params("body?: mesh body (default: the selected mesh body, else the design's only one): laid along its own directions, longest along X and thinnest along Z, the middle of its surface at the origin; a scan too round to have a longest direction is refused → body, moved, feature (the Move)"),
+        .params("body?: mesh body (default: the selected mesh body, else the design's only one); square_to?: box (default: laid along its own directions, longest along X and thinnest along Z, the middle of its surface at the origin; a scan too round to have a longest direction is refused) | flat_face (its largest flat face, wherever it lies (behind bosses standing past it, a casting's gasket face), face down on the grid, the rest turned to its smallest box, longest along X; refused when it has none) | [x,y,z] (the flat face grown at that point on the scan, face down, as flat_face lays it; a curved wall is refused) → body, moved, feature (the Move)"),
     CommandSpec::new("scan.symmetry", "Find Symmetry", crate::checked!("scan.symmetry", find_symmetry))
         .at("SCAN", "ALIGN")
         .icon("mirror")
@@ -1121,7 +1122,36 @@ fn center(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn quick_align(s: &mut Session, p: &Value) -> Result<Value> {
-    place_by(s, p, "scan.quick_align", place::quick_align, "the scan is too round to have a longest direction to lay along X")
+    let cmd = "scan.quick_align";
+    let face = match p.get("square_to").filter(|v| !v.is_null()) {
+        None => None,
+        Some(Value::String(kind)) if kind == "box" => None,
+        Some(Value::String(kind)) if kind == "flat_face" => Some(None),
+        Some(v) => Some(Some(
+            crate::params::vec3(v)
+                .filter(|q| q.is_finite())
+                .ok_or_else(|| bad(cmd, "`square_to` is `box`, `flat_face` or a point [x, y, z] on the scan"))?,
+        )),
+    };
+    let Some(at) = face else {
+        return place_by(s, p, cmd, place::quick_align, "the scan is too round to have a longest direction to lay along X");
+    };
+    // Square to a flat face: the largest one wherever it lies, or the one grown at the point.
+    let mesh = mesh(s, p, cmd)?;
+    let scan = mesh.scan();
+    let normal = match at {
+        None => base::planes_anywhere(&scan, scan.extent())
+            .first()
+            .map(|face| face.normal)
+            .ok_or_else(|| bad(cmd, "the scan has no flat face large enough to lay it square to: `square_to: box` lays it by its box"))?,
+        Some(point) => {
+            let seed = base::nearest_triangle(&scan, point).ok_or_else(|| bad(cmd, "the scan has no triangles"))?;
+            base::grow(&scan, seed).map_err(|e| bad(cmd, e.to_string()))?.normal
+        }
+    };
+    let by = place::square_to_face(&scan, normal).ok_or_else(|| bad(cmd, "the scan has no area to lay square to its face"))?;
+    let feature = move_by(s, &mesh, &by)?;
+    place_reply(mesh.body, None, feature)
 }
 
 /// A scan's deviation from a model, measured by `scan.deviation`, for the viewport to colour:

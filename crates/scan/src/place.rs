@@ -219,48 +219,13 @@ pub fn quick_align(scan: &Scan) -> Option<Rigid> {
         }
         _ => [Vec3::X, Vec3::Y, Vec3::Z],
     };
-    // The scan's points, a sample (every k-th corner of its triangles, as `thinned` takes them,
-    // without a list of all the corners of a scan of tens of millions first), about its centre in
-    // those axes.
-    const SAMPLE: usize = 20_000;
-    let corners = 3 * (0..scan.triangle_count()).filter(|&t| scan.corners(t).is_some()).count();
-    let every = if corners <= SAMPLE { 1 } else { corners / SAMPLE + 1 };
-    let sample: Vec<Vec3> = (0..scan.triangle_count()).filter_map(|t| scan.corners(t)).flatten().step_by(every).collect();
+    let sample = sample_of(scan);
     let mut frame = first;
-    let local = |frame: &[Vec3; 3], p: Vec3| {
-        let d = p - centre;
-        [d.dot(frame[0]), d.dot(frame[1]), d.dot(frame[2])]
-    };
     // Each axis in turn, the frame turned about it to where the box across the other two is
-    // smallest: whole degrees first, then a fiftieth of one; three rounds.
+    // smallest; three rounds.
     for _ in 0..3 {
         for k in 0..3 {
-            let (a, b) = ((k + 1) % 3, (k + 2) % 3);
-            let points: Vec<(f64, f64)> = sample.iter().map(|p| local(&frame, *p)).map(|q| (q[a], q[b])).collect();
-            let area = |angle: f64| {
-                let (sn, cs) = angle.sin_cos();
-                let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-                for (u, v) in &points {
-                    let (x, y) = (cs * u + sn * v, -sn * u + cs * v);
-                    lo = [lo[0].min(x), lo[1].min(y)];
-                    hi = [hi[0].max(x), hi[1].max(y)];
-                }
-                (hi[0] - lo[0]) * (hi[1] - lo[1])
-            };
-            let best = |from: f64, to: f64, step: f64| {
-                let n = ((to - from) / step).round() as i64;
-                (0..=n).map(|i| from + step * i as f64).min_by(|x, y| area(*x).total_cmp(&area(*y))).unwrap_or(0.0)
-            };
-            let degree = std::f64::consts::PI / 180.0;
-            let coarse = best(-45.0 * degree, 45.0 * degree, degree);
-            let fine = best(coarse - degree, coarse + degree, degree / 50.0);
-            if fine.abs() < 1e-12 {
-                continue;
-            }
-            let (sn, cs) = fine.sin_cos();
-            let (u, v) = (frame[a], frame[b]);
-            frame[a] = (u * cs + v * sn).normalized()?;
-            frame[b] = (v * cs - u * sn).normalized()?;
+            frame = turned_to_least_box(&sample, centre, frame, k)?;
         }
     }
     // Longest along X, thinnest along Z, by the box's own sides.
@@ -298,15 +263,80 @@ pub fn quick_align(scan: &Scan) -> Option<Rigid> {
             }
         }
     }
+    laid(scan, x, z)
+}
+
+/// The scan's points, a sample (every k-th corner of its triangles, as `thinned` takes them,
+/// without a list of all the corners of a scan of tens of millions first).
+fn sample_of(scan: &Scan) -> Vec<Vec3> {
+    const SAMPLE: usize = 20_000;
+    let corners = 3 * (0..scan.triangle_count()).filter(|&t| scan.corners(t).is_some()).count();
+    let every = if corners <= SAMPLE { 1 } else { corners / SAMPLE + 1 };
+    (0..scan.triangle_count()).filter_map(|t| scan.corners(t)).flatten().step_by(every).collect()
+}
+
+/// `frame` turned about its axis `k` to where the box round `sample` (about `centre`) across the
+/// other two is smallest: whole degrees first, then a fiftieth of one.
+fn turned_to_least_box(sample: &[Vec3], centre: Vec3, mut frame: [Vec3; 3], k: usize) -> Option<[Vec3; 3]> {
+    let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+    let points: Vec<(f64, f64)> = sample.iter().map(|p| *p - centre).map(|d| (d.dot(frame[a]), d.dot(frame[b]))).collect();
+    let area = |angle: f64| {
+        let (sn, cs) = angle.sin_cos();
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for (u, v) in &points {
+            let (x, y) = (cs * u + sn * v, -sn * u + cs * v);
+            lo = [lo[0].min(x), lo[1].min(y)];
+            hi = [hi[0].max(x), hi[1].max(y)];
+        }
+        (hi[0] - lo[0]) * (hi[1] - lo[1])
+    };
+    let best = |from: f64, to: f64, step: f64| {
+        let n = ((to - from) / step).round() as i64;
+        (0..=n).map(|i| from + step * i as f64).min_by(|x, y| area(*x).total_cmp(&area(*y))).unwrap_or(0.0)
+    };
+    let degree = std::f64::consts::PI / 180.0;
+    let coarse = best(-45.0 * degree, 45.0 * degree, degree);
+    let fine = best(coarse - degree, coarse + degree, degree / 50.0);
+    if fine.abs() < 1e-12 {
+        return Some(frame);
+    }
+    let (sn, cs) = fine.sin_cos();
+    let (u, v) = (frame[a], frame[b]);
+    frame[a] = (u * cs + v * sn).normalized()?;
+    frame[b] = (v * cs - u * sn).normalized()?;
+    Some(frame)
+}
+
+/// The move that lays the scan with `x` along X and `z` up (`y` made square to both), centred
+/// over the origin and resting on the grid.
+fn laid(scan: &Scan, x: Vec3, z: Vec3) -> Option<Rigid> {
     let y = z.cross(x).normalized()?;
     let x = y.cross(z).normalized()?;
     let turn = Rigid { rotation: [[x.x, x.y, x.z], [y.x, y.y, y.z], [z.x, z.y, z.z]], translation: Vec3::ZERO };
-    // Centred over the origin, resting on the grid.
     let (lo, hi) = (0..scan.triangle_count()).filter_map(|t| scan.corners(t)).flatten().map(|p| turn.turned(p)).fold(
         (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY)),
         |(lo, hi), p| (lo.min(p), hi.max(p)),
     );
     Some(Rigid { translation: Vec3::new(-(lo.x + hi.x) / 2.0, -(lo.y + hi.y) / 2.0, -lo.z), ..turn })
+}
+
+/// Lays the scan square to one of its faces: the face's outward `normal` straight down (the part
+/// standing on it, as Stand on Base stands it), then turned about the up direction to where the
+/// box round the scan is smallest, its longer side along X; centred over the origin and resting on
+/// the grid. Laid by its spread and box alone, a casting's gasket face was left 7.6° off (a water
+/// pump, 2026-11-29). `None` for a normal with no direction or a scan with no area.
+pub fn square_to_face(scan: &Scan, normal: Vec3) -> Option<Rigid> {
+    let z = -normal.normalized()?;
+    let centre = surface_centre(scan)?;
+    let x = z.any_perp().normalized()?;
+    let sample = sample_of(scan);
+    let frame = turned_to_least_box(&sample, centre, [x, z.cross(x).normalized()?, z], 2)?;
+    let extent = |axis: Vec3| {
+        let (lo, hi) = sample.iter().map(|p| (*p - centre).dot(axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        hi - lo
+    };
+    let x = if extent(frame[0]) >= extent(frame[1]) { frame[0] } else { frame[1] };
+    laid(scan, if x.x < 0.0 { -x } else { x }, z)
 }
 
 #[cfg(test)]
@@ -401,6 +431,33 @@ mod tests {
         let hi = placed.iter().fold(Vec3::new(f64::MIN, f64::MIN, f64::MIN), |m, p| m.max(*p));
         assert!(close(hi - lo, Vec3::new(60.0, 20.0, 5.0), 1e-6), "{:?}", hi - lo);
         assert!(close(Vec3::new((hi.x + lo.x) / 2.0, (hi.y + lo.y) / 2.0, lo.z), Vec3::ZERO, 1e-6), "{lo:?} {hi:?}");
+    }
+
+    /// A plate 100 × 80 × 10 with a block 30 × 30 × 160 leaning 30° on it, turned anywhere: laid by
+    /// its spread and box, the plate is left tilted (the leaning block sets the box), as a
+    /// casting's gasket face was left 7.6° off (a water pump, 2026-11-29). Square to its largest
+    /// flat face, the plate lies flat to within 0.1°, face down on the grid.
+    #[test]
+    fn quick_align_lays_a_part_square_to_its_largest_flat_face() {
+        let (mut positions, mut triangles) = crate::test_meshes::fine_cuboid(Vec3::ZERO, Vec3::new(100.0, 80.0, 10.0), 8);
+        let (block, block_triangles) = crate::test_meshes::fine_cuboid(Vec3::new(-15.0, -15.0, 0.0), Vec3::new(15.0, 15.0, 160.0), 4);
+        let leaning = turned(&block, Vec3::X, 30f64.to_radians(), Vec3::new(50.0, 60.0, 10.0));
+        let base = positions.len() as u32;
+        positions.extend(leaning);
+        triangles.extend(block_triangles.into_iter().map(|t| t.map(|i| i + base)));
+        let axis = Vec3::new(0.3, -0.5, 0.8).normalized().unwrap();
+        let (angle, shift) = (0.7, Vec3::new(100.0, -40.0, 15.0));
+        let moved = turned(&positions, axis, angle, shift);
+        let plate_normal = turned(&[Vec3::Z], axis, angle, Vec3::ZERO)[0];
+        let scan = Scan::new(&moved, &triangles);
+        let off = |by: &Rigid| (by.turned(plate_normal).dot(Vec3::Z).abs().min(1.0)).acos().to_degrees();
+        let boxed = quick_align(&scan).unwrap();
+        assert!(off(&boxed) > 1.0, "laid by its box, the plate is {}° off", off(&boxed));
+        let face = crate::base::planes_anywhere(&scan, scan.extent())[0];
+        let squared = square_to_face(&scan, face.normal).unwrap();
+        assert!(off(&squared) < 0.1, "the plate {}° off", off(&squared));
+        let lowest = moved.iter().map(|p| squared.apply(*p).z).fold(f64::INFINITY, f64::min);
+        assert!(lowest.abs() < 1e-6, "resting on the grid: {lowest}");
     }
 
     /// A block whose sides are near alike (60 x 40 x 36) turned anywhere: its spread alone left it

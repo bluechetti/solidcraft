@@ -28,6 +28,37 @@ pub struct ScanPlaceParams {
     pub body: Option<String>,
 }
 
+/// Lay a scan along its own directions, or square to one of its flat faces. One undo step, kept
+/// as a Move feature.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanQuickAlignParams {
+    /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// What it is laid square to: `box` (its spread and the smallest box round it), `flat_face`
+    /// (its largest flat face, wherever it lies, face down), or a point [x, y, z] on the scan (the
+    /// flat face grown there, face down). Default `box`.
+    #[serde(default)]
+    pub square_to: Option<ScanSquareTo>,
+}
+
+/// What Quick Align lays a scan square to.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ScanSquareTo {
+    Kind(ScanSquareKind),
+    Point(Point3),
+}
+
+/// Quick Align's ways to square a scan.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanSquareKind {
+    Box,
+    FlatFace,
+}
+
 /// Stand a scan on a base: the smallest turn that puts the base face down, then the base flat on
 /// the grid (Z = 0) with its middle over the origin. One undo step, kept as a Move feature.
 #[derive(Debug, Deserialize, JsonSchema)]

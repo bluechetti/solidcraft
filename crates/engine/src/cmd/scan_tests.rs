@@ -190,6 +190,16 @@ fn quick_align_rest_and_centre_place_the_scan() {
     let (lo, hi) = bounds(&s, &body);
     let middle = (lo + hi) / 2.0;
     assert!(middle.x.abs() < STL && middle.y.abs() < STL && lo.z.abs() < STL, "centred, its height kept: {middle:?}");
+
+    // Square to its largest flat face, turned on edge first: face down, the slab lies flat again.
+    run(&mut s, "solid.move", json!({"bodies": [body], "axis": [1, 0, 0], "angle": "90 deg"}));
+    run(&mut s, "scan.quick_align", json!({"square_to": "flat_face"}));
+    let (lo, hi) = bounds(&s, &body);
+    assert!(((hi - lo).z - 10.0).abs() < STL && lo.z.abs() < STL, "face down on the grid: {:?}", hi - lo);
+    for bad in [json!("sideways"), json!([1, 2]), json!(5)] {
+        let refused = s.execute("scan.quick_align", &json!({"square_to": bad})).unwrap_err().to_string();
+        assert!(refused.contains("square_to"), "{refused}");
+    }
 }
 
 /// A scan inserted at the origin sits in a component lifted into place. Resting, centring and
