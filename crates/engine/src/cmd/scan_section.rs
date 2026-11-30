@@ -340,7 +340,9 @@ fn unfold(sk: &mut Sketch, from: usize) -> usize {
             ConstraintKind::Tangent { a, b } => flipped.contains(&a) || flipped.contains(&b),
             _ => false,
         };
-        let ours = |c: &solidcraft_sketch::Constraint| matches!(c.kind, ConstraintKind::Tangent { .. }) && (rep.folded.contains(&c.id) || touches_flipped(c));
+        let ours = |c: &solidcraft_sketch::Constraint| {
+            matches!(c.kind, ConstraintKind::Tangent { .. }) && (rep.folded.contains(&c.id) || touches_flipped(c))
+        };
         let before = sk.constraints.len();
         let mut k = 0;
         sk.constraints.retain(|c| {
