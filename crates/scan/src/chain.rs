@@ -327,7 +327,19 @@ fn piece(span: &Span, points: &[Vec2], from: Vec2, to: Vec2) -> Piece {
             let middle = (from + to) / 2.0;
             let square = (to - from).perp().normalized().unwrap_or(Vec2::new(0.0, 1.0));
             let center = middle + square * (center - middle).dot(square);
-            let ccw = turn(&points[span.from..=span.to], center) >= 0.0;
+            let run = &points[span.from..=span.to];
+            let ccw = turn(run, center) >= 0.0;
+            // The ends are the joints with the neighbours' fits, moved off the span's own points.
+            // On a short span they can pass each other: the arc from one to the other the way its
+            // points turn then runs nearly the whole circle round (a 0.004 mm speck of a cast
+            // flange's outline drawn as a 260 mm circle, 2026-11-29). Such a span is the line
+            // between its ends.
+            let way = if ccw { 1.0 } else { -1.0 };
+            let sweep = |a: Vec2, b: Vec2| (way * ((b - center).angle() - (a - center).angle())).rem_euclid(TAU);
+            let (first, last) = (run[0], run[run.len() - 1]);
+            if sweep(from, to) > sweep(first, last) + 0.5 * TAU {
+                return Piece::Line { from, to };
+            }
             Piece::Arc { center, radius: center.dist(from), from, to, ccw }
         }
     }
@@ -527,6 +539,20 @@ mod tests {
         for k in 0..pieces.len() {
             assert!(pieces[k].to().dist(pieces[(k + 1) % pieces.len()].from()) < 1e-9, "end to end");
         }
+    }
+
+    /// A short arc whose ends, moved onto its neighbours' fits, have passed each other is the line
+    /// between them, not the arc the long way round (a cast flange's section, 2026-11-29: a
+    /// 0.004 mm speck drawn as a 260 mm circle); with its ends in order it stays an arc.
+    #[test]
+    fn a_short_arc_whose_ends_crossed_is_a_line_not_a_whole_circle() {
+        let r = 129.0;
+        let on = |a: f64| Vec2::from_angle(a) * r;
+        let points: Vec<Vec2> = [0.0, 0.0005, 0.001].iter().map(|&a| on(a)).collect();
+        let span = Span { from: 0, to: 2, fit: Fit::Circle { center: Vec2::new(0.0, 0.0), radius: r }, off: 0.0 };
+        assert!(matches!(piece(&span, &points, on(0.0008), on(0.0002)), Piece::Line { .. }), "crossed ends");
+        let Piece::Arc { ccw, from, to, .. } = piece(&span, &points, on(-0.0001), on(0.0011)) else { panic!("an arc") };
+        assert!(ccw && from.dist(on(-0.0001)) < 1e-9 && to.dist(on(0.0011)) < 1e-9);
     }
 
     /// A noisy circle is one circle; too few points is nothing.

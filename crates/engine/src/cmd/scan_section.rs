@@ -314,11 +314,33 @@ const UNFOLD_ROUNDS: usize = 8;
 /// unsolved, so AutoConstrain cannot dimension it; such a join stays a shared end instead. How
 /// many were dropped.
 fn unfold(sk: &mut Sketch, from: usize) -> usize {
+    // An arc's sweep, start to end counter-clockwise.
+    let sweep = |sk: &Sketch, curve: usize| match sk.curves.get(curve).map(|c| &c.kind) {
+        Some(solidcraft_sketch::CurveKind::Arc { c, a, b }) => match (sk.points.get(*c), sk.points.get(*a), sk.points.get(*b)) {
+            (Some(c), Some(a), Some(b)) => Some(((b.pos - c.pos).angle() - (a.pos - c.pos).angle()).rem_euclid(std::f64::consts::TAU)),
+            _ => None,
+        },
+        _ => None,
+    };
     let mut dropped = 0;
     for _ in 0..UNFOLD_ROUNDS {
         let mut trial = sk.clone();
         let rep = solidcraft_sketch::solve_with(&mut trial, &solidcraft_sketch::Hold::default(), None, solidcraft_sketch::Analysis::StatusOnly, None);
-        let ours = |c: &solidcraft_sketch::Constraint| matches!(c.kind, ConstraintKind::Tangent { .. }) && rep.folded.contains(&c.id);
+        // An arc the solve turned inside out: its ends slid past each other, so it now runs the
+        // other way round, nearly its whole circle (a short arc of a cast flange's section held
+        // tangent to its long shallow neighbours, 2026-11-29: a 3° arc became a 260 mm circle).
+        // The tangents at its ends are dropped as folds are.
+        let flipped: Vec<usize> = (0..sk.curves.len())
+            .filter(|&k| match (sweep(sk, k), sweep(&trial, k)) {
+                (Some(before), Some(after)) => (after - before).abs() > std::f64::consts::PI,
+                _ => false,
+            })
+            .collect();
+        let touches_flipped = |c: &solidcraft_sketch::Constraint| match c.kind {
+            ConstraintKind::Tangent { a, b } => flipped.contains(&a) || flipped.contains(&b),
+            _ => false,
+        };
+        let ours = |c: &solidcraft_sketch::Constraint| matches!(c.kind, ConstraintKind::Tangent { .. }) && (rep.folded.contains(&c.id) || touches_flipped(c));
         let before = sk.constraints.len();
         let mut k = 0;
         sk.constraints.retain(|c| {
@@ -345,7 +367,7 @@ fn fit_run(r: &solidcraft_scan::section::Run, sparse: bool, tolerance: f64) -> O
 }
 
 /// The outlines fitted to a cut's runs, leaving out specks shorter than a few tolerances.
-fn fitted(runs: &[solidcraft_scan::section::Run], tolerance: f64) -> Vec<(Outline, bool)> {
+pub(super) fn fitted(runs: &[solidcraft_scan::section::Run], tolerance: f64) -> Vec<(Outline, bool)> {
     let sparse = cut_noise(runs).is_none();
     let length_of = |r: &solidcraft_scan::section::Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
     runs.iter().filter(|r| length_of(r) > 10.0 * tolerance).filter_map(|r| fit_run(r, sparse, tolerance).map(|o| (o, r.closed))).collect()
