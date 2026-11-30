@@ -31,6 +31,37 @@ the full scan. A few things help:
   seconds to minutes on the biggest scans; use **Select** and **Reconstruct Selection** to work
   on part of one.
 
+## In one step: Scan to CAD
+
+**RECONSTRUCT → Scan to CAD** (`scan.to_cad`) runs the automatic route on a scan: it cleans the
+scan as Survey Scan advises, runs Find All and Rebuild's reading, builds each step it proposes
+into `<scan> Reconstructed`, and takes back a step that leaves the model further from the scan. If
+Stack It was proposed and no body came of it, it wraps the scan instead. Then it goes after what
+is still missing, and reads the verdict. The whole run is one undo step.
+
+The dialog has two choices: *Tidy the scan first* (on) and *Pieces to try*, the rounds spent on
+what the first steps left out (6; 0 for none). OK works beside the window and can be cancelled;
+there is no preview. When it is done, **Scan Verdict** opens.
+
+Nothing is built from a scan that looks to be in the wrong unit, or from a wall or panel (that is
+**Flat Template**'s job); the reply says what to run next.
+
+## Is it done: Scan Verdict
+
+**CHECK → Scan Verdict** (`scan.verdict`) says whether the model of a scan is done, and changes
+nothing. *Done* means all of these:
+
+- the scan and the model each lie within the scan tolerance of the other over the target share (the
+  scan plan's, else 90 %);
+- no place as large as a feature lies beyond the tolerance, unless the plan skips or infers it;
+- every region of the plan is built, skipped or inferred, and every size the plan holds is met;
+- no feature has failed and the design is not rolled back;
+- the tolerance is under 2.5 % of the part's size (a coarser one hides small features).
+
+The dialog shows both shares against the target, what is open, and the worst three places where
+the model has material the scan lacks or lacks material the scan has. **Show** turns the view to a
+place, and the suggested next steps are buttons that open their tools.
+
 ## Step by step
 
 **1. Bring the scan in.** **INSERT → Insert Mesh** reads STL, OBJ, PLY, 3MF and glTF; **Point

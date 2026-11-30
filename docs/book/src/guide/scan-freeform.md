@@ -28,6 +28,32 @@ from it, and the dialog says how much of the scan is within the tolerance. OK ke
 | Stiffness | How firmly the surface keeps its shape rather than following every bump. | Raise it on a noisy scan. |
 | Points | The control points each way. | More for a face that curves twice. |
 
+## Wrap Scan
+
+For a cast or organic part that no set of simple shapes fits, **Wrap Scan** (FREEFORM drop-down,
+`scan.wrap_scan`) wraps the whole scan in one network of patches. It reduces the scan as far as the
+tolerance allows, lays patches on what is left, fits them to the scan so noise averages out, and
+sews them into one body: a solid when the scan is closed, else a surface. Where Find All reads a
+flat area of at least 0.5 % of the scan, one plane face takes the place of the patches there, and
+small tunnels (a scanner's, through thin walls) are closed on the copy that is wrapped. The result
+is a new body (`Wrap1`, …), made in one undo step.
+
+The patches are not editable features, and they meet in position only, not in tangency. Unlike
+the other surfaces on this page, a wrap keeps no recipe, so **Refit to Scan** does not apply to it.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `tolerance` | the scan's tolerance | How far the patches may lie from the scan. The verdict still reads the scan's own tolerance. |
+| `max_patches` | 12000 (300 to 60000) | A scan that needs more is wrapped with this many, and the reply says how far short that falls. |
+| `planes` | true | Plane faces where Find All reads flat areas. |
+| `close_tunnels` | true | Close small tunnels and bridges first. |
+| `tunnel_size` | 12 typical edge lengths | The widest tunnel closed. |
+
+A wrap that cannot be drawn is refused. This can happen across a CAD export's long rounded edges,
+which Rebuild handles better; for a scan, try a larger tolerance or fewer patches. A wrap of
+10,000 patches or more is still being checked when it appears: save after the check ends, or the
+design takes much longer to open.
+
 ## Wrap Surface
 
 <video src="../media/scan-freeform/wrap.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Wrap Surface: a click on the bar's straight run wraps a net round it, fitted to the scan; OK opens Edit Surface on it"></video>
