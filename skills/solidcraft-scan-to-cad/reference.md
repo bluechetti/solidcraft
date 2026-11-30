@@ -86,7 +86,9 @@ At more than 5 million triangles, `scan.survey {}` takes seconds, while `scan.fi
 | `scan.denoise {}` | noise smoothed, sharp edges kept; default strength is the one the study suggests |
 | `scan.fill_holes {}` | holes up to `max_edges` (default 300) closed with faired patches |
 | `scan.reduce {"ratio": 0.25}` | fewer triangles; `max_error` stops it first |
-| `scan.remesh {}` | an even mesh fused from the scan (`with` fuses other passes) |
+| `scan.remesh {}` | an even mesh fused from the scan (`with` fuses other passes); `offset` makes it that far off the scan, `shell` a closed hollow part that thick joined along open rims |
+
+**A surface or solid at a distance from the scan** (a socket's relief and wall, a liner, a cover, a mould's clearance): offset the scan, not a wrap of it. `scan.remesh {"offset": 1, "shell": 4}` makes the closed hollow part as a mesh in seconds; then `scan.wrap_scan {}` on it for a solid. `surface.offset` and `surface.thicken` on a wrap of thousands of patches go face by face in the kernel and run for tens of minutes.
 
 ## Place (each one Move feature)
 `scan.stand_on_base {}` (or `{"point": [x,y,z]}` to stand on the flat face there), `scan.quick_align {}`, `scan.rest_on_grid {}`, `scan.center {}`, `scan.square_to_symmetry {}` (`"onto": "XZ"` for a vehicle: mirror plane Y = 0, so stood on its wheels its length runs along X; refused unasked when the scan matches itself too little, a car's underbody being no mirror image, the refusal gives the plane it found: pass it back as `plane`), `scan.register {"to": "<other scan>"}`, `scan.align_all {}`, `scan.combine {}`, `scan.align_to_model {"model": "<body>"}`, `scan.align_pairs {}` (point pairs, when the automatic searches are fooled by a self-similar part).
