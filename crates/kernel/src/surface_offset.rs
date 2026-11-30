@@ -70,6 +70,33 @@ mod tests {
         assert!(copy.face_count() == 2 && rel(measure(&copy).unwrap().area, 200.0) < 1e-9);
     }
 
+    /// An offset watched stops at the next face once Cancel is pressed, and says how far it got
+    /// on the way: a wrap of 3,174 patches ran 46 minutes, Cancel acting only at its end and
+    /// nothing said meanwhile (2026-11-29).
+    #[test]
+    fn a_watched_offset_reports_each_face_and_stops_when_cancelled() {
+        use std::sync::Mutex;
+        struct Seen(bool, Mutex<Vec<(usize, usize)>>);
+        impl crate::watch::Watch for Seen {
+            fn cancelled(&self) -> bool {
+                self.0
+            }
+            fn progress(&self, _stage: &'static str, done: usize, total: usize) {
+                if let Ok(mut seen) = self.1.lock() {
+                    seen.push((done, total));
+                }
+            }
+        }
+        let b = box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let faces = [face_at(&b, Vec3::new(5.0, 5.0, 10.0)), face_at(&b, Vec3::new(5.0, 0.0, 5.0))];
+        let going = std::sync::Arc::new(Seen(false, Mutex::new(Vec::new())));
+        assert!(crate::watch::watching(going.clone(), || offset_surface(&b, &faces, 1.0, 0.01)).is_ok());
+        assert_eq!(*going.1.lock().unwrap(), vec![(0, 2), (1, 2)]);
+        let stopped = std::sync::Arc::new(Seen(true, Mutex::new(Vec::new())));
+        let why = crate::watch::watching(stopped, || offset_surface(&b, &faces, 1.0, 0.01)).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(why.contains("offset cancelled"), "{why}");
+    }
+
     /// A cylinder's side (one face, closed round its seam) moved out by 2 keeps its seam joined,
     /// with radius 12: area 2π·12·20. Moved in past its axis, refused.
     #[test]

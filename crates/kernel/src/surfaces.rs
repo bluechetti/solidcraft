@@ -811,8 +811,23 @@ pub(crate) fn offset_faces(body: &Body, picked: &[usize], distance: f64, toleran
     if distance == 0.0 {
         return taken(body, r, &picked.iter().map(|f| (*f, false)).collect::<Vec<_>>());
     }
-    // SMLib offsets along the surface's normal, which its import turns to the face's side.
-    let moved = picked.iter().map(|f| imp::offset_face(r, *f, distance)).collect::<Result<Vec<_>>>()?;
+    // SMLib offsets along the surface's normal, which its import turns to the face's side. Each
+    // face is one step of the watch's progress, and a cancel stops between faces: offsetting a
+    // scan's wrap of 3,174 patches ran 46 minutes, and Cancel acted only at the end (2026-11-29).
+    let watch = crate::watch::current();
+    let mut moved = Vec::with_capacity(picked.len());
+    for (k, f) in picked.iter().enumerate() {
+        if crate::watch::cancelled() {
+            return Err(crate::watch::cancelled_error("offset"));
+        }
+        if let Some(w) = &watch {
+            w.progress("offsetting faces", k, picked.len());
+        }
+        moved.push(imp::offset_face(r, *f, distance)?);
+    }
+    if crate::watch::cancelled() {
+        return Err(crate::watch::cancelled_error("offset"));
+    }
     let (parts, offsets) = Parts::joined(&moved.iter().collect::<Vec<_>>())?;
     let c = parts.canonical()?;
     let (result, h) = imp::stitched_offsets(&c.brep, tolerance.max(c.brep.tolerance))?;
