@@ -59,6 +59,272 @@ skill, and recorded. The videos, the grading and every finding are outside the r
 - **MCP script mode (the default)** gives no scan guidance and says to call a `pending` tool it does not have.
 - **The demo shots' new checks** (NO PREVIEW, SILENT, SLOW, COLOUR LOST, DIALOG MOVED, MISSED CLICK, and Rebuild's steps unticked by command) are not yet run on a full recording.
 
+## The open items: causes and fixes, researched late on 2026-11-29
+
+Nothing in the code was changed for this. The runs used
+`/Volumes/SolidCraftBuilds/audit-target/release/solidcraft-cli`, built at 15:51 from the working
+tree with Stack It, on the real rim and pump. **Confirmed** means measured or read in the code,
+**likely** means inferred.
+
+### Stack It on the rim: four causes, all confirmed
+Re-run: `quick_align`, tolerance 0.2, `find_all`, `reconstruct`, `stack_it`, then
+`sketch.inspect` on every `Stack Slab` (138 s, 1.5 GB peak). It gives 32 slabs, 30.0 % within, and a
+body of 5.59 M mm³ against the scan's 5.02 M. The body's box reaches y 325.7 and x −269.3; the
+scan's stops at ±248.5.
+
+1. **The two discs are whole circles fitted to slivers.**
+   - Slab 32 is the outboard lip: z 229–232, 19 loops, 2,179 mm². Its sketch has circle `c4`
+     (r 65, centre 312 mm off the axis) and `c6` (r 34). These are the discs in the pictures, and
+     they are part of the main body (2 shells), not its two small bodies.
+   - Where the plane grazes the lip it cuts thin closed slivers. `chain::chain` makes a closed run
+     one `Outline::Circle` when every point lies within the tolerance of the best circle
+     (chain.rs:408). It never asks whether the points go round that circle, and a short sliver lies
+     within 0.2 mm of circles of many radii.
+   - **Fix:** a closed run is a whole circle only when it also goes round: its own area within a
+     few tolerances × its length of πr², or its points sweeping the circle, which `circle_fit`
+     already measures for open spans. Test in chain.rs: a 30 × 0.3 mm closed sliver along an arc of
+     r 248 is not a circle. Section to Sketch gains the same guard.
+2. **The cap is every profile extruded.**
+   - Slab 32's 33 curves cross each other and make 67 profiles. `material_profiles`
+     (scan_reconstruct.rs:1200) finds each profile's parent by matching its outer curves exactly to
+     another profile's hole curves.
+   - Crossing curves split the regions, so no parent matches and every profile reads depth 0. It
+     then returns `None`, and the extrude takes all 67, the inner regions of 67,390 and
+     48,533 mm² included: a 3 mm lid. Slabs 23–31 (two clean circles each) match and are right.
+   - **Fix:** decide each profile from the section itself. Take a point inside the profile and
+     count the slice's closed rings round it, as `stack::slice` counts area: odd is material, even
+     is not. A profile that cannot be decided is left out and named in the note, never "all".
+3. **The staircase comes from the `alike` test's reach.**
+   - A slice stays in its slab while its box corners lie within `2·tol + 1 % of the size` of the
+     slab's first slice (`stack.rs` `alike`). On the rim that is 0.4 + 6.1 = 6.5 mm, about 4.6 mm of
+     radius.
+   - Find All reads the barrel as two cones, 8.1° and 8.3°. Slabs 23–25 run 38.7, 38.7 and
+     26.8 mm, their inner circles r 211, 216.6 and 221.3. Each slab is its middle slice extruded
+     straight, so its ends stand 2–4 mm off; the verdict's extra material is 3.99 mm off.
+   - **Fix a (general):** tie the reach to the tolerance, not the size, and let each loop of a slab
+     lean. Fit each loop's offset from the middle outline against height. Where it is a line within
+     the tolerance, give that loop its own draft, as `Prism::other` does for the drafted shell
+     (d6413e8707): the outside extruded with its draft, each hole cut with its own. A cone is then
+     one slab. Cast parts, which Stack It is for, have draft too.
+   - **Fix b (turned parts):** Reconstruct reads 96.5 % of the rim's shapes about one axis.
+     Build the turned part from a section through the axis instead:
+     - `scan.section_sketch {axis, angle}` already draws the half profile, and the `by_hand` note
+       already spells out the route.
+     - Take the angle where the half section has least material (through a window) and revolve its
+       closed loops (barrel and hub).
+     - Stack It then adds only what the revolve lacks (the spokes), slab by slab, each slice minus
+       the revolve's own section.
+     - This is how a wheel is modelled, and the barrel comes out exact.
+4. **The two small bodies are specks with nothing under them.**
+   - `(1)`: 0.0003 mm³ at (149.8, 150.7, z 42–45), from a 0.78 mm² profile.
+   - `(2)`: 302 mm³ at y −234, z −0.8 to 2.2, a 46 × 13 mm segment from slab 1 (the inboard
+     lip).
+   - **Fix:**
+     - leave out profiles under about (10·tol)²;
+     - keep the largest lump, and drop lumps under 1 % of its volume, naming them in the note;
+     - trim the stack at an end slab whose loops jump against its neighbour's (slab 32: 19 against
+       2), a grazing cut, or extrude that slab from its neighbour's outline.
+- **Check:** the same script. The body should be one solid with one shell, its box within the
+  scan's plus the tolerance, and within should rise from 30 %. Fixes 1, 2 and 4 remove the discs,
+  the cap and the specks; 3a or 3b the staircase.
+
+### Stack It needs an axis
+- **Confirmed:** `read_scan` proposes `scan.stack_it` only when the reading has `revolve` or
+  `partly_turned`, and `stack_it` refuses without one.
+- **Fix:** give `scan.stack_it` a `direction`, and let Reconstruct choose one when there is no axis.
+  - Candidates:
+    - the normals of Find All's largest planes;
+    - the scan's principal axes (Quick Align's);
+    - the direction most square to the scan's normals: the least eigenvector of Σ area · n nᵀ, its
+      caps' normals dropped and solved again. This is the infinite-pitch case of the line-complex
+      test `coil::read_by_motion` already uses.
+  - Read the stack along each (sections only: at most 240, seconds each). Keep the one with the
+    fewest slabs for the slices it holds, or the most within on a sample, and propose it instead of
+    Wrap Scan.
+- Stack It also needs closed slices: a scan seen from one side gives none. The refusal should say so.
+- **Check:** the flange housing turned 25° off every axis, the drafted covers, and a cast bracket
+  with no round shape.
+
+### The tour flags and untick-by-command: what must happen before the run
+- `~/Projects/scan-audit/bin` (BUILT.txt) and `solidcraft-wt` are at d30c3954e4, before both
+  commits. Rebuild and update them first.
+- **The wheel's clip will stop as it is.** It still asks to untick `scan.fillet_it`
+  (doc_shots.py:3219). Rebuild no longer offers Fillet It, and since Stack It may offer another
+  route, so `untick_step` raises "Reconstruct offers no scan.fillet_it step". Drop that untick, or
+  untick only when it is offered.
+- Calibrate the flags on two shots before a full night. One where a person saw no preview (Remesh or
+  Select Region) must flag NO PREVIEW; one with a preview (Fit Cylinder) must not. Then run
+  `tools/run_overnight.sh`.
+
+### Still open from the real-part jobs
+
+**Find All misses small holes on big scans (confirmed in the code, numbers from the rim).**
+- Every scale follows the scan's size (`segment::Options`). On the rim (extent 742 mm):
+  - tolerance 0.74 mm (`form_share` 0.1 %). The `tolerance` asked (0.2) is only a floor
+    (`least_tolerance`), so the larger one wins;
+  - seed reach 30 mm (4 %);
+  - least area 1,010 mm² (0.1 % of the area);
+  - 600 seeds at most.
+- A stud hole (Ø18.5 × ~15 mm, about 870 mm²) is under the least area. A seed in it reaches over its
+  rim onto the face, and a shape read at a smaller reach must grow to the full patch's area
+  (`GROWN_SHARE` 1.0, about 2,800 mm²).
+- **Fix, best first:**
+  1. A hole reader from sections, the way the holes were found by hand in R1, R2 and R6. For each
+     plane Find All reads, or the face clicked:
+     - section at a few depths below it;
+     - circles that line up across the depths are holes, their axis along the plane's normal;
+     - the radius against depth tells a straight hole, a taper, a counterbore or a lug seat.
+
+     Each hole is then refitted on its own triangles from that axis. This gives the bolt pattern
+     (count, PCD, sizes and bore) people asked for: Hole Table on a scan.
+  2. Size Find All's least area and reach by the tolerance and the triangles, not by the part.
+     Measure `GROWN_SHARE` against the shape's own size, and run a second round of seeds at a
+     smaller reach in what is left freeform.
+- **Check:** the rim's 6 stud holes and bore, and the pump's 9 bolt holes; the known parts read no
+  less.
+
+**Fit Cylinder and Fit Cone on a small or tapered hole (confirmed in the code).**
+- `fit.rs` `cylinder()` takes its axis start from the patch's normals alone (the direction they
+  spread least in), and tries that one start. On a hole seen in part, or with a conical seat, the
+  normals spread less round the axis than along it, so that direction lies sideways. Gauss–Newton
+  then settles on a sideways cylinder: 16.5 and 11.8 mm for one 18.5 mm hole.
+- `cone()` already tries three starts and keeps the closest. The start's reach is 3 % of the size
+  (22 mm on the rim), more than the hole.
+- **Fix:**
+  - try several axis starts (least spread, the normal of the face round the hole's rim, square to
+    the circle of normals) and keep the closest;
+  - refuse a fit whose region's normals are not square to its axis (mean |n·axis| over about 15°)
+    or that covers less than about 90° of the circle, saying which;
+  - a Fit Hole that fits a cylinder, a cone, and a cylinder with a cone (a lug seat) along the
+    face's normal, from the section reader above.
+- **The "construction item left behind":** `fit_shape` keeps an axis only once the fit returns a
+  shape, so the stray items are the wrong fits. Refusing those keeps nothing. Until then, the skill
+  should say `keep: false` for a trial fit.
+
+**The main flat face (confirmed on the pump).**
+- `scan.bases` on the pump, before and after Quick Align, gives 5 resting poses and 3 axes, and no
+  flat face.
+- `flat_faces` (base.rs:309) keeps a face only when two things hold:
+  - it is at least 3 % of the scan's area;
+  - every triangle of it lies within 2.5 % of the extent of the outermost point that way.
+
+  A gasket face with the impeller and bosses standing past it fails the second. It also groups
+  normals within 18° greedily, on a 100k-triangle sample.
+- **Fix:** find planes by where they lie, not only by which way they face. Bin the triangles by
+  normal and by offset along it (n·p), grow the largest bins with `grow_face` (it exists, for a
+  clicked face), and list them by area and flatness, outermost or not ("6,779 mm², flat to
+  0.05 mm"). Quick Align gains "square to the largest flat face" from the same list.
+- **Check:** the pump's gasket face first in the list, and Quick Align square to it within 0.1°.
+
+**Which section loops to keep (confirmed, from the code and R2).**
+- Section to Sketch makes every closed loop a profile, and the extrude takes them all. The pump
+  plate's impeller disc is a loop inside the opening (depth 2); the 5 bosses are loops apart from
+  the main outline.
+- **Fix:** decide loops by the section's even-odd count, the same rule as Stack It's fix 2. Then
+  keep the largest outline and its holes by default, and drop islands inside holes and loops apart
+  from it. List what was left out; `loops: all`, or loops picked by a point, bring them back. The
+  dialog shows kept loops filled and dropped ones dashed (the preview rule, X1).
+
+**Offset Surface and Thicken on a wrap, and Cancel (confirmed in the code; how the 46 min split is
+not measured).**
+- `offset_faces` (kernel surfaces.rs:809) offsets each face exactly through SMLib, one at a time on
+  one thread, then stitches them all: 3,174 patches at about 0.9 s each.
+- The kernel has a cancel-and-progress watch (`crate::watch`, checked in 15 places: STEP reading,
+  measure). The offset never checks it, so Cancel waits for the stage to end.
+- **Fix:**
+  1. **Cheap:** check the watch and report progress for each face and while stitching, offset the
+     faces in parallel (`par.rs`), and have Cancel say "Stopping…" at once.
+  2. **The real fix:** offset a wrap in the scan crate, not face by face in the kernel. A wrap's
+     network shares its sides. Fit the same network again to the scan's points moved along their
+     normals by the offset; `refit` already solves the whole network. The offset keeps the
+     topology and needs no stitching. A thicken is the two skins and a strip along the open rim.
+     Refuse an offset larger than the scan's curvature radius, where it would fold.
+  3. A Socket tool for R3 (relief, wall, trim line) on top of 2.
+- **Check:** run `--profile` on Offset Surface of a 300-patch wrap to split SMLib's offsets from
+  the stitch, before choosing. Target: R3's limb at 1 mm and 5 mm in under a minute.
+
+**The van panel (confirmed in the code).**
+- **Pieces past the sheet:** `seams_for` (panel.rs:1048) scores a layout as
+  `1000 × seams + 20 × mm past the sheet − 10 × seams between rows`. One more seam costs 1,000 and
+  18 mm past costs 360, so the 2,458 mm pieces win. Seams are also tried only beside rows of holes,
+  at most three each way.
+- **Fix:** a piece past the sheet should not be a choice. Rank by mm past first, then by seams.
+  Where no seam by a row of holes fits, add plain seams where the sheet ends.
+- **The smaller faults:**
+  - the PDF's text laid out by measured widths;
+  - a fixing with a negative gap moved along its batten to where the wall is not proud, else
+    flagged;
+  - `scan.panel_export` creating its folder.
+- **Check:** R4's wall gives no piece over 2,440 mm; a test in panel.rs with a panel 2 % longer
+  than the sheet.
+
+**Mesh from Points and Fit Patches (likely, from the code).**
+- `poisson.rs` draws the surface with surface nets (one vertex per cell), then drops the vertices
+  whose density is low.
+  - One vertex per cell joins two sheets that pass through one cell (a thin part, or two scan
+    passes not lined up) into edges of three or more faces.
+  - Dropping vertices one by one leaves bow-ties and fins where kept parts meet at a point. Repair
+    does not undo either.
+- **Fix:**
+  - after the trim, a clean-up: split each non-manifold vertex and edge by its fans, and drop
+    crumbs;
+  - if it still tangles, an extraction that is manifold by construction: marching cubes with a
+    consistent case table, or manifold dual contouring (Schaefer, Ju & Warren 2007);
+  - on the door, line the passes up first so the cloud is one layer.
+- **Fit Patches** grows its region by distance from the click, on a fixed 10 × 10 net. **Fix:**
+  stop the growth at creases (Find All's crease test), and add points to the net where the residual
+  is high.
+- **Check:** R5's door gives no edge of three faces after Mesh from Points.
+
+**MCP script mode (confirmed).**
+- A still-running call's error is the shared `STILL_RUNNING` text, which names the `pending` tool.
+  Script mode lists only `run`, `design` and `look`.
+- `scx::INSTRUCTIONS` is already about the 2,048 characters Claude clients keep, so there is no room
+  for scan guidance there.
+- `STEP_SECONDS` (30 s) limits the Python, not the command it calls, so the 133 s Scan to CAD ran
+  on.
+- **Fix:**
+  - word the still-running error for script mode's own tools, and add a `wait()` to the prelude;
+  - add `help('scan')` to the prelude, printing the scan skill's short route;
+  - the instructions gain only that word, with another line shortened;
+  - a reply that inserts a mesh ends "a scan: help('scan')".
+
+### Done the same evening
+Each fix has a regression test that fails without it (checked by running it against the old code).
+
+| Item | Done | Measured |
+|---|---|---|
+| Stack It's discs | `chain::chain`: a closed run is a whole circle only when its own area is within 2 × 2πr × tol of πr² | test: a 30 × 0.3 mm sliver along r 248 |
+| Stack It's lid | `material_in_section`: a profile is built when a point inside it lies inside an odd number of the cut's closed loops; under (10·tol)² left out | test: two crossing circles keep the two crescents, not the lens (the old rule kept all three) |
+| Stack It's specks | Bodies the stack leaves apart under 1 % of its volume are removed (`Stack It Specks`), larger ones named in the note | the rim: 12 removed, one body, one shell |
+| Stack It's staircase (3a) | `stack::alike`: each loop's offset from the slab's first slice (area change over length) fitted as a line in height, within half a tolerance, its box where the line puts it within two, slope at most 1. A leaning slab is built from its cut a tenth of a slice above its foot: alike loops (same depth, same taper to 0.01°) share a sketch and one tapered extrude, holes cut. A taper the kernel refuses is built straight; a slab whose outline it refuses either way goes the straight route | test: a tube drafted −14° outside and +5.7° in the bore is one slab, walls within 0.05 mm at every height (straight slabs only: fails) |
+| The van panel | `seams_for`: ranked by mm past the sheet first, then seams; plain seams (where a sheet ends, halves to quarters) tried, each counting 1500 against 1000 for a seam by a row | test: 3964 × 1000 mm wall, with no holes (was one piece, 3954 mm) and with a column at 1503 |
+| Script mode | `HOST_TOOLS` gains `pending` and `skill_reference`; the prelude gains `wait()` and `guide(topic)`; a still-running reply is worded for `wait()`; the instructions name `guide('scan')` (2,045 characters); `docs/mcp.md` | tests: the wording, `wait()`, `guide('scan')` |
+| The main flat face | `base::planes_anywhere`: triangles binned by facing (~5°) and offset (4 touch tolerances), the 12 largest bins grown with `grow_face`, faced out by their winding; the largest not already offered is ranked among the bases by steadiness, replacing a resting pose that stands the same way | test: a plate's top under a 40 mm boss is offered (it was not) |
+| Offset and Cancel (cheap fix) | `offset_faces` checks the kernel watch and reports progress before each face | test: progress (0, 2), (1, 2); cancelled says `offset cancelled` |
+| The skill | `reference.md`: `keep: false` for trial fits, a sideways axis is a wrong fit, holes read off sections, the flat-face base | — |
+
+**The rim with Stack It now** (same script as above): one body, one shell, its box inside the
+scan's (x −247.7 to 248.5 against ±248.5), 5.30 M mm³ against the scan's 5.02 M (was 5.59 M).
+**56.2 % of the scan within 0.2 mm (was 30.0 %)**, explained 85.6 %, rms 0.84 mm. 20 slabs lean
+and are tapered. Six (4, 7, 10, 13, 14, 31) have loops the kernel would not taper, built straight.
+- **Slower:** Stack It took 405 s (was about 120 s), 311 s of it booleans: each slab's joins
+  measure the whole growing body again. **Next:** build the slabs as bodies of their own and join
+  them once at the end (`solid.combine`), or join them in a tree.
+- **What is left on the rim:** the spoke face (slabs 7–22, 7–16 loops each), stacked straight where
+  the spokes curve, and the six slabs built straight. Fix b (revolve the turned part from a section
+  through the axis, stack only the spokes) is the next step for wheels.
+
+### Suggested order
+1. Stack It fixes 1, 2 and 4: small and confirmed, and one rerun of the rim proves them. Then 3a.
+2. The van panel's seam score: a line or two and a test.
+3. Script mode's still-running wording and `help('scan')`.
+4. Flat faces by plane bins, then the section hole reader with the fits' extra axis starts.
+5. The offset's watch checks, then the wrap's own offset.
+6. Stack It's direction without an axis, and 3b's turned route.
+7. The tour run, once its build and the wheel's untick are updated.
+8. Mesh from Points' clean-up.
+
 ## Work on 2026-11-29: every item, what was found and what was done
 
 Measured on this Mac with synthetic parts. The rim and the pump are still on the Linux machine.
