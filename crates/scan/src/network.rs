@@ -986,25 +986,35 @@ pub fn shade_values(shade: &mut Shade, faces: &[NurbsSurface], only: Option<&[bo
     if values.len() != shade.points.len() {
         *values = vec![f32::NAN; shade.points.len()];
     }
-    for (under, value) in shade.points.iter_mut().zip(values.iter_mut()) {
-        if !all && !only.is_some_and(|o| o.get(under.face).copied().unwrap_or(false)) {
-            continue;
+    // Each point is measured on its own, so they are measured side by side (crate::par, in order):
+    // done one by one, a Free Form's point dragged in Edit Surface took 100 ms a frame on a
+    // MacBook Air for the housing's top, all of it here.
+    let measured: Vec<usize> = (0..shade.points.len())
+        .filter(|&i| all || only.is_some_and(|o| shade.points.get(i).and_then(|u| o.get(u.face)).copied().unwrap_or(false)))
+        .collect();
+    let (points, outside) = (&shade.points, &shade.outside);
+    let found = crate::par::map(measured.len(), |k| {
+        let under = measured.get(k).and_then(|&i| points.get(i))?;
+        Some(measure(under, faces, &nets, outside))
+    });
+    for (&i, found) in measured.iter().zip(found) {
+        let (Some((uv, value)), Some(under), Some(slot)) = (found, shade.points.get_mut(i), values.get_mut(i)) else { continue };
+        if let Some((u, v)) = uv {
+            (under.u, under.v) = (u, v);
         }
-        let (Some(face), Some(net)) = (faces.get(under.face), nets.get(under.face)) else {
-            *value = f32::NAN;
-            continue;
-        };
-        if let Some(f) = foot_from(face, net, under.at, under.u, under.v) {
-            under.u = f.u;
-            under.v = f.v;
-        }
-        let Some((s, su, sv)) = frame(face, net, under.u, under.v) else {
-            *value = f32::NAN;
-            continue;
-        };
-        let n = su.cross(sv).normalized().unwrap_or(Vec3::Z) * shade.outside.get(under.face).copied().unwrap_or(1.0);
-        *value = (under.at - s).dot(n) as f32;
+        *slot = value;
     }
+}
+
+/// One point of a shade measured on the faces: where on its face it lies now (`None`: as it was),
+/// and how far it is from it along the scan's outside (not a number where it cannot be found).
+fn measure(under: &Under, faces: &[NurbsSurface], nets: &[Vec<Vec3>], outside: &[f64]) -> (Option<(f64, f64)>, f32) {
+    let (Some(face), Some(net)) = (faces.get(under.face), nets.get(under.face)) else { return (None, f32::NAN) };
+    let uv = foot_from(face, net, under.at, under.u, under.v).map(|f| (f.u, f.v));
+    let (u, v) = uv.unwrap_or((under.u, under.v));
+    let Some((s, su, sv)) = frame(face, net, u, v) else { return (uv, f32::NAN) };
+    let n = su.cross(sv).normalized().unwrap_or(Vec3::Z) * outside.get(under.face).copied().unwrap_or(1.0);
+    (uv, (under.at - s).dot(n) as f32)
 }
 
 /// The network points of the faces `chosen` marks, and the rings `ring` deep round the network
@@ -2652,5 +2662,41 @@ mod tests {
         assert!(p.dist(Vec3::new(30.0, 0.0, 0.0)) < 1e-9 || q.dist(Vec3::new(30.0, 0.0, 0.0)) < 1e-9);
         assert!(welded(&faces, &j, 999, Vec3::ZERO).is_none());
         assert!(welded(&faces, &j, a, Vec3::new(f64::NAN, 0.0, 0.0)).is_none());
+    }
+
+    /// The scan's points measured on a face come back each with its own distance, in order, as
+    /// one by one (they are measured side by side); a point not on a face asked for keeps its value.
+    #[test]
+    fn shade_values_measures_each_point_in_order() {
+        let net: Vec<Vec3> = (0..16).map(|i| Vec3::new(f64::from(i % 4) * 10.0, f64::from(i / 4) * 10.0, 0.0)).collect();
+        let flat = NurbsSurface::new([3, 3], [clamped_knots(4), clamped_knots(4)], &net, &[1.0; 16]).unwrap();
+        let heights: Vec<f64> = (0..500).map(|i| 0.01 * f64::from(i) - 2.0).collect();
+        let points: Vec<Under> = heights
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                let (x, y) = (1.0 + 28.0 * f64::from(i as u32 % 25) / 24.0, 1.0 + 28.0 * f64::from(i as u32 / 25) / 19.0);
+                Under { at: Vec3::new(x, y, *h), face: if i % 5 == 0 { 1 } else { 0 }, u: 0.5, v: 0.5 }
+            })
+            .collect();
+        let mut shade = Shade { points, outside: vec![1.0, 1.0], ..Shade::default() };
+        let faces = vec![flat.clone(), flat];
+        let mut values = Vec::new();
+        shade_values(&mut shade, &faces, None, &mut values);
+        assert_eq!(values.len(), heights.len());
+        for (i, (v, h)) in values.iter().zip(&heights).enumerate() {
+            assert!((f64::from(*v) - h).abs() < 1e-4, "point {i}: {v} for {h}");
+        }
+        // Only face 0 measured again: face 1's points keep what they had.
+        let kept: Vec<f32> = values.clone();
+        values.iter_mut().for_each(|v| *v = 99.0);
+        shade_values(&mut shade, &faces, Some(&[true, false]), &mut values);
+        for (i, v) in values.iter().enumerate() {
+            if shade.points[i].face == 1 {
+                assert_eq!(*v, 99.0, "point {i} on face 1 left alone");
+            } else {
+                assert!((v - kept[i]).abs() < 1e-6, "point {i} measured again the same");
+            }
+        }
     }
 }

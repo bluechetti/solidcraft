@@ -106,6 +106,18 @@ thread_local! {
     static SHADE_VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// The most (ms) the scan's colouring may take to be measured again on every frame of a drag.
+const SHADE_BUDGET_MS: f64 = 8.0;
+/// A slower colouring is measured again, while a drag goes, once every this many of its lengths.
+const SHADE_EVERY: f64 = 4.0;
+
+/// Whether the scan's colouring is measured again this frame: always once a drag is let go or
+/// when it is quick ([`SHADE_BUDGET_MS`]); while a drag goes, a slow one (`took` ms, last at `at`)
+/// once every [`SHADE_EVERY`] of its lengths.
+fn shade_due(dragging: bool, took: f64, at: f64, now: f64) -> bool {
+    !dragging || took <= SHADE_BUDGET_MS || now - at >= SHADE_EVERY * took
+}
+
 /// The Edit Surface dialog's values.
 #[derive(Clone, Debug)]
 pub struct EditSurface {
@@ -212,6 +224,11 @@ pub struct EditSurface {
     /// The edits so far, last last: each the faces, the points moved by hand and whether the
     /// shape had changed before it, for Undo Last Change.
     history: Vec<Before>,
+    /// How long the scan's colouring last took to measure (ms), and when (app time, ms): while a
+    /// drag goes, a slow one is measured again only every few of its own lengths, so the drag
+    /// keeps up and the colouring still follows it several times a second.
+    shade_ms: f64,
+    shade_at: f64,
 }
 
 /// The dialog's faces before an edit.
@@ -230,6 +247,8 @@ const HISTORY: usize = 100;
 impl Default for EditSurface {
     fn default() -> Self {
         EditSurface {
+            shade_ms: 0.0,
+            shade_at: f64::NEG_INFINITY,
             handles: HANDLES_DOTS,
             // A dragged point lifts off the scan, the points round it following; the preference
             // `edit_surface_drags_onto_scan` puts it onto the scan with the rest held, as before.
@@ -1185,9 +1204,15 @@ fn show_faces(k: &mut EditSurface, faces: Vec<NurbsSurface>, dragging: bool, tou
     k.check = faces.iter().filter_map(|f| edit::check_surface(f, grid)).collect();
     drop(checking);
     k.fit = None;
-    if let Some(sh) = k.shade.as_mut() {
+    // A colouring slower than the frame's budget is measured again, while a drag goes, only once
+    // every few of its own lengths; once let go, always.
+    let now = crate::now_ms();
+    let due = shade_due(dragging, k.shade_ms, k.shade_at, now);
+    if let Some(sh) = k.shade.as_mut().filter(|_| due) {
         let _span = solidcraft_profile::span("view", "edit surface: deviation");
         network::shade_values(&mut sh.shade, &faces, touched, &mut sh.values);
+        k.shade_ms = crate::now_ms() - now;
+        k.shade_at = now;
         let (mut squares, mut max, mut n) = (0.0, 0.0f64, 0usize);
         for v in sh.values.iter().map(|v| f64::from(*v).abs()).filter(|v| v.is_finite()) {
             squares += v * v;
@@ -4607,5 +4632,16 @@ mod tests {
         h.frames(3);
         let Some(Kind::ScanEditSurface(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("Edit Surface should be open") };
         assert_eq!(k.target.as_deref(), Some("FreeForm1"), "the one clicked, not the one made last");
+    }
+
+    /// A slow colouring is not measured on every frame of a drag (scan audit, rank 13: 100 ms a
+    /// frame on a MacBook Air), but once every few of its lengths, and always once let go.
+    #[test]
+    fn a_slow_colouring_is_measured_every_few_of_its_lengths_while_dragging() {
+        assert!(super::shade_due(true, 5.0, 1000.0, 1001.0), "quick: every frame");
+        assert!(!super::shade_due(true, 100.0, 1000.0, 1100.0), "slow: not on the next frames");
+        assert!(super::shade_due(true, 100.0, 1000.0, 1400.0), "slow: again after four of its lengths");
+        assert!(super::shade_due(false, 100.0, 1000.0, 1001.0), "let go: always");
+        assert!(super::shade_due(true, 100.0, f64::NEG_INFINITY, 0.0), "the first time: measured");
     }
 }
