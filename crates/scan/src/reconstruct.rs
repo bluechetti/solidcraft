@@ -1111,6 +1111,140 @@ pub fn turning_axis(shapes: &[(Shape, f64)], size: f64) -> Option<Axis> {
     Some(Axis { point, direction })
 }
 
+/// Bands along the axis a turned axis is held to the scan in, at most, and the fewest triangles
+/// of a band that counts.
+const AXIS_BANDS: usize = 32;
+const AXIS_BAND_LEAST: usize = 60;
+/// Sectors round the axis (of 12) a band's triangles must lie in for its centre to be read.
+const AXIS_SECTORS: usize = 9;
+/// The bands must run this far along the axis, as a share of their radius, for the axis's lean to
+/// be read from them; a flat disc gives its centre only.
+const AXIS_LEAN_SPAN: f64 = 0.2;
+/// The furthest an axis is moved onto the scan: this share of the turned faces' radius, and this
+/// lean (a sine, about 1°). Further off than that, the shapes were no start to refine.
+const AXIS_MOVE: f64 = 0.05;
+const AXIS_LEAN: f64 = 0.0175;
+
+/// `axis` held to the scan itself: moved and leaned so the turned faces' triangles (`triangles`,
+/// those of the cylinders, cones and tori about it) lie as round about it as they can.
+///
+/// The shapes' own axes give it only as well as each was fitted: on a car rim (2026-12-01) the
+/// barrel's shallow cones leaned 0.13° and a flat face 4° off was averaged in, and the axis stood
+/// 0.065° off, the far lip 0.23 mm off centre, a third of the barrel out of a 0.2 mm tolerance for
+/// that alone. Here the triangles are cut into bands along the axis; in each, the distance from
+/// the axis goes as `r + k·h + a·cos θ + b·sin θ` round it, and `(a, b)` is how far the band's
+/// centre is off the axis. A line through the bands' centres is the axis; done again from there
+/// until it stays. The same axis back when the triangles do not go round it, are too few, or put
+/// it further than a start that was right could be.
+pub fn axis_on_scan(scan: &Scan, axis: &Axis, triangles: &[usize]) -> Axis {
+    let Some(direction) = axis.direction.normalized() else { return *axis };
+    let mut now = Axis { point: axis.point, direction };
+    let middles: Vec<(Vec3, f64)> = triangles
+        .iter()
+        .filter_map(|&t| scan.corners(t))
+        .map(|[a, b, c]| ((a + b + c) / 3.0, 0.5 * (b - a).cross(c - a).len()))
+        .filter(|(_, area)| *area > 0.0)
+        .collect();
+    if middles.len() < 2 * AXIS_BAND_LEAST {
+        return *axis;
+    }
+    let mut radius = 0.0;
+    for _ in 0..4 {
+        let Some((step, lean, r)) = axis_step(&middles, &now) else { return *axis };
+        radius = r;
+        let Some(leaned) = (now.direction + lean).normalized() else { return *axis };
+        now = Axis { point: now.point + step, direction: leaned };
+        if step.len() <= 1e-6 * r.max(1e-9) && lean.len() <= 1e-8 {
+            break;
+        }
+    }
+    let v = now.point - axis.point;
+    let off = (v - direction * v.dot(direction)).len();
+    let leaned = now.direction.cross(direction).len();
+    if off <= AXIS_MOVE * radius && leaned <= AXIS_LEAN { now } else { *axis }
+}
+
+/// One pass of [`axis_on_scan`]: how far to move the axis's point (square to it) and what to add
+/// to its direction, and the triangles' mean radius. `None` when too few bands go round the axis.
+fn axis_step(middles: &[(Vec3, f64)], axis: &Axis) -> Option<(Vec3, Vec3, f64)> {
+    let (across, other) = crate::in_plane(axis.direction);
+    // Each triangle: height along the axis, distance from it, cos and sin of its place round it.
+    let seen: Vec<[f64; 5]> = middles
+        .iter()
+        .filter_map(|&(m, area)| {
+            let v = m - axis.point;
+            let (x, y) = (v.dot(across), v.dot(other));
+            let r = x.hypot(y);
+            (r > 0.0).then(|| [v.dot(axis.direction), r, x / r, y / r, area])
+        })
+        .collect();
+    let (low, high) = seen.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s[0]), hi.max(s[0])));
+    let weight: f64 = seen.iter().map(|s| s[4]).sum();
+    if !(high >= low && weight > 0.0) {
+        return None;
+    }
+    let radius = seen.iter().map(|s| s[1] * s[4]).sum::<f64>() / weight;
+    let count = (seen.len() / (4 * AXIS_BAND_LEAST)).clamp(1, AXIS_BANDS);
+    let band_of = |h: f64| if high > low { (((h - low) / (high - low) * count as f64) as usize).min(count - 1) } else { 0 };
+    let mut bands: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (k, s) in seen.iter().enumerate() {
+        if let Some(band) = bands.get_mut(band_of(s[0])) {
+            band.push(k);
+        }
+    }
+    // Each band's centre off the axis, at its mean height, with its weight.
+    let mut centres: Vec<[f64; 4]> = Vec::new();
+    for band in bands.iter().filter(|b| b.len() >= AXIS_BAND_LEAST) {
+        let mut sectors = [false; 12];
+        let (mut total, mut height) = (0.0, 0.0);
+        for s in band.iter().filter_map(|&k| seen.get(k)) {
+            let turn = s[3].atan2(s[2]) + std::f64::consts::PI;
+            if let Some(sector) = sectors.get_mut(((turn / std::f64::consts::TAU * 12.0) as usize).min(11)) {
+                *sector = true;
+            }
+            total += s[4];
+            height += s[0] * s[4];
+        }
+        if sectors.iter().filter(|s| **s).count() < AXIS_SECTORS || !(total > 0.0) {
+            continue;
+        }
+        let height = height / total;
+        let (mut matrix, mut right) = (vec![vec![0.0f64; 4]; 4], vec![0.0f64; 4]);
+        for s in band.iter().filter_map(|&k| seen.get(k)) {
+            let row = [1.0, s[0] - height, s[2], s[3]];
+            for i in 0..4 {
+                right[i] += s[4] * row[i] * s[1];
+                for j in 0..4 {
+                    matrix[i][j] += s[4] * row[i] * row[j];
+                }
+            }
+        }
+        // A band all at one height has no slope to read: held to none.
+        matrix[1][1] += 1e-9 * total * radius * radius;
+        let Some(x) = crate::solve_dense(matrix, right) else { continue };
+        if let (Some(&a), Some(&b)) = (x.get(2), x.get(3)) {
+            centres.push([height, a, b, total]);
+        }
+    }
+    let total: f64 = centres.iter().map(|c| c[3]).sum();
+    if centres.is_empty() || !(total > 0.0) {
+        return None;
+    }
+    let mean = |i: usize| centres.iter().map(|c| c[i] * c[3]).sum::<f64>() / total;
+    let (h, a, b) = (mean(0), mean(1), mean(2));
+    let spread = centres.iter().map(|c| (c[0] - h).powi(2) * c[3]).sum::<f64>() / total;
+    // The line through the centres: its slope is the lean, where the bands run far enough along.
+    let (lean_a, lean_b) = if centres.len() >= 3 && spread.sqrt() >= AXIS_LEAN_SPAN * radius / 2.0 {
+        let slope = |i: usize| centres.iter().map(|c| (c[0] - h) * (c[i] - mean(i)) * c[3]).sum::<f64>() / total / spread;
+        (slope(1), slope(2))
+    } else {
+        (0.0, 0.0)
+    };
+    // The centre at height 0, where the axis's point is measured from.
+    let step = across * (a - lean_a * h) + other * (b - lean_b * h);
+    Some((step, across * lean_a + other * lean_b, radius))
+}
+
 /// The part as turned, if most of what the shapes cover lies about one axis. `size` is the part's.
 pub fn revolve(faces: &[Face], size: f64) -> Option<Revolve> {
     round_axis(faces, size).filter(|r| r.share >= MOSTLY_TURNED)
@@ -2535,6 +2669,17 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
         revolve = Some(round);
         spokes = Some(found);
     }
+    // The axis held to the scan under the round faces about it: the shapes' own axes give it only
+    // as well as each was fitted (a car rim's stood 0.065° off, its far lip 0.23 mm off centre).
+    if let Some(r) = &mut revolve {
+        let round: Vec<usize> = r
+            .members
+            .iter()
+            .filter(|&&k| faces.get(k).is_some_and(|f| !matches!(f.shape, Shape::Plane { .. } | Shape::Sphere { .. })))
+            .flat_map(|&k| whole(k).triangles.clone())
+            .collect();
+        r.axis = axis_on_scan(scan, &r.axis, &round);
+    }
     // A wheel whose barrel and hub hold most of the shapes reads as turned all through, and its
     // spokes (freeform, no faces Find All reads) were never looked for: Revolve It filled its
     // windows (a car wheel, 2026-11-30: 11 % of it within 0.2 mm). Seen along the axis, the
@@ -2836,6 +2981,76 @@ pub const LOFT_SECTIONS: usize = 5;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A barrel like a wheel's (a shallow cone, a cylinder, a cone back out; noise of a few
+    /// hundredths) about an axis leaned from Z: from an axis 0.8 mm off and 0.1° out, as fitted
+    /// shapes can leave it, the axis is put back on the barrel within a hundredth of a millimetre
+    /// along all of it. A flat disc gives its centre and keeps the direction; a half barrel, which
+    /// does not go round, and a start further off than a fit could be, leave the axis as it was.
+    #[test]
+    fn a_turned_axis_is_held_to_the_scan_itself() {
+        let truth = Axis { point: Vec3::new(3.0, -2.0, 5.0), direction: Vec3::new(0.02, -0.01, 1.0).normalized().unwrap() };
+        let (across, other) = crate::in_plane(truth.direction);
+        let barrel = |turn: f64, noisy: bool| {
+            let (rows, round) = (60u32, 240u32);
+            let mut positions = Vec::new();
+            for j in 0..=rows {
+                let h = 150.0 * f64::from(j) / f64::from(rows);
+                let r = 200.0
+                    + if h < 50.0 {
+                        0.1 * (50.0 - h)
+                    } else if h > 110.0 {
+                        0.2 * (h - 110.0)
+                    } else {
+                        0.0
+                    };
+                for i in 0..round {
+                    let a = turn * f64::from(i) / f64::from(round);
+                    let bump = if noisy { 0.03 * (f64::from(i * 7 + j * 13) * 1.618).sin() } else { 0.0 };
+                    positions.push(truth.point + truth.direction * h + (across * a.cos() + other * a.sin()) * (r + bump));
+                }
+            }
+            let closed = turn > 6.0;
+            let mut triangles = Vec::new();
+            for j in 0..rows {
+                for i in 0..(if closed { round } else { round - 1 }) {
+                    let (a, b) = (j * round + i, j * round + (i + 1) % round);
+                    triangles.push([a, b, b + round]);
+                    triangles.push([a, b + round, a + round]);
+                }
+            }
+            (positions, triangles)
+        };
+        let off_at = |axis: &Axis, h: f64| {
+            let p = truth.point + truth.direction * h;
+            let v = p - axis.point;
+            (v - axis.direction * v.dot(axis.direction)).len()
+        };
+        let start = Axis { point: truth.point + across * 0.6 - other * 0.5, direction: (truth.direction + other * 0.0017).normalized().unwrap() };
+        assert!(off_at(&start, 0.0) > 0.7 && off_at(&start, 150.0) > 0.5, "off to start with");
+
+        let (positions, triangles) = barrel(std::f64::consts::TAU, true);
+        let scan = Scan::new(&positions, &triangles);
+        let all: Vec<usize> = (0..scan.triangle_count()).collect();
+        let held = axis_on_scan(&scan, &start, &all);
+        assert!(off_at(&held, 0.0) < 0.01 && off_at(&held, 150.0) < 0.01, "on the barrel: {} and {}", off_at(&held, 0.0), off_at(&held, 150.0));
+        assert!((held.direction.len() - 1.0).abs() < 1e-12);
+
+        // A disc: one thin band of the barrel. Its centre is found, its direction kept.
+        let thin: Vec<usize> =
+            all.iter().copied().filter(|&t| scan.corners(t).is_some_and(|c| (c[0] - truth.point).dot(truth.direction) < 5.1)).collect();
+        let disc = axis_on_scan(&scan, &start, &thin);
+        assert_eq!(disc.direction, start.direction, "too short to lean an axis by");
+        assert!(off_at(&disc, 2.5) < 0.02, "centred where the disc is: {}", off_at(&disc, 2.5));
+
+        // Half a barrel does not go round its axis; a start 30 mm off is no fit's.
+        let (positions, triangles) = barrel(std::f64::consts::PI, true);
+        let half = Scan::new(&positions, &triangles);
+        let half_all: Vec<usize> = (0..half.triangle_count()).collect();
+        assert_eq!(axis_on_scan(&half, &start, &half_all), start);
+        let far = Axis { point: start.point + across * 30.0, direction: start.direction };
+        assert_eq!(axis_on_scan(&scan, &far, &all), far);
+    }
 
     fn plane_at(point: Vec3, normal: Vec3, area: f64) -> Face {
         Face { shape: Shape::Plane { point, normal }, area }

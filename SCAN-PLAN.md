@@ -62,6 +62,13 @@ sites moved out of the UI: plane handle maths in `solidcraft_scan::plane_handle`
   refitted live beside the window, the region coloured by its distance from the edited shape; OK
   keeps the hold; Fit all values again lets go. The engine's fit preview takes `hold` too.
   **Test:** `cargo test -p solidcraft-ui-egui --lib a_diameter_typed_over_a_fit_is_kept`
+- **#5** (Air, in the Pro's files: pull before editing `reconstruct.rs` or `scan_reconstruct.rs`):
+  the rim's Revolve It **34.2 % → 61.9 %** of the scan within 0.2 mm (Stack It 52.9 %), five
+  windows cut. The turned axis is held to the scan under the round faces (`axis_on_scan`: 37.4 %
+  alone); a wheel whose spokes were only seen as windows takes its profile from the scan's
+  section through a spoke. Left: the spokes themselves (crowned, not turned; a revolve tops out
+  near 75 %), and the `rim-revolve` job in `tests/scan-jobs.toml` not yet run by `cargo xtask scan-jobs`.
+  **Test:** `cargo test -p solidcraft-engine --lib a_spoked_wheel_is_revolved_from_its_section_through_a_spoke`
 - **#10** (`d17bb8d1e3`): Split's envelope has a handle beside the cutter plane (Split and Slice
   already had the plane arrow). No box dragger: no scan dialog takes a box yet. Holes Plate waits
   on #16. **Test:** `cargo test -p solidcraft-ui-egui --lib the_envelopes_arrow_sets_its_thickness`

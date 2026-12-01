@@ -84,6 +84,10 @@ Scripts and output: `~/Projects/scan-audit/runs/rim-round-2026-12-01/` on the Pr
   3. The window cut and pattern as now (`wheel::opening`, wheel.rs:149).
   4. The spokes need something else (worth at most 4.5 points to a revolve): Stack It's slabs on
      the spoke band only, or a fitted surface.
+- **Built 2026-12-01 (steps 1 to 3):** the rim's Revolve It 34.2 % → 37.4 % with the axis held to
+  the scan, → **61.9 %** with the profile from the section through a spoke and the five windows
+  cut (rms 0.85 mm: the spokes, revolved as a disc and cut, are where it is off). Under the 66 %
+  of the hand recipe, which cut no windows and took another spoke.
 - **Check:** the rim off centre under 0.1 mm at both lips; Revolve It 65 % or more of the scan
   within 0.2 mm; one solid; 5 windows 72° apart.
 - **Not known:** the score once the windows are cut from the section body; whether the section's

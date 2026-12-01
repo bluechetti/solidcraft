@@ -591,6 +591,39 @@ fn a_wheels_stud_holes_too_small_for_find_all_are_read_along_its_axis() {
     assert!((mouth[0].hypot(mouth[1]) - 69.85).abs() < 0.2, "on the 139.7 circle: {mouth:?}");
 }
 
+/// A wheel with spokes: a barrel R 100 × 60 with a 6 mm wall, a hub R 25 × 24 with a bore R 10, and
+/// a web 8 thick between them with five windows 30 × 24 cut through it, so five spokes are left.
+/// The spokes are seen only as the windows between them along the axis, and Revolve It takes the
+/// profile from the scan's own section through a spoke (hub, spoke and barrel in one outline),
+/// turns it and cuts the five windows: the wheel's own volume. On a cast wheel the hub and spokes
+/// are freeform, in no face Find All reads, and the faces' profile was the barrel alone (a car
+/// rim, 2026-12-01: 34 % of the scan within 0.2 mm; 62 % from the section).
+#[test]
+fn a_spoked_wheel_is_revolved_from_its_section_through_a_spoke() {
+    let mut part = Session::default();
+    run(&mut part, "solid.cylinder", json!({"radius": 100, "height": 60, "body_name": "Wheel"}));
+    run(&mut part, "solid.cylinder", json!({"radius": 94, "height": 60, "operation": "cut", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 95, "height": 8, "base": [0, 0, 26], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 25, "height": 24, "base": [0, 0, 18], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 10, "height": 60, "operation": "cut", "targets": ["Wheel"]}));
+    run(
+        &mut part,
+        "solid.box",
+        json!({"corner": [45, -12, 20], "length": 30, "width": 24, "height": 20, "operation": "cut", "targets": ["Wheel"], "name": "Window"}),
+    );
+    run(&mut part, "solid.pattern.circular", json!({"features": ["Window"], "axis": "Z", "count": 5}));
+    let expected = volume(&part, "Wheel");
+    let (mut s, scan) = scanned(&part, "Wheel", 2, "spoked-wheel");
+    run(&mut s, "scan.find_all", json!({}));
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    assert_eq!(read["spokes"]["count"].as_u64(), Some(5), "{read}");
+    let made = run(&mut s, "scan.revolve_it", json!({}));
+    assert!(made["note"].as_str().is_some_and(|n| n.contains("section through a spoke")), "{made}");
+    assert_eq!(made["count"].as_u64(), Some(5), "five windows cut: {made}");
+    let v = volume(&s, &format!("{scan} Reconstructed"));
+    assert!((v - expected).abs() < 0.02 * expected, "{v} against {expected}");
+}
+
 /// The same wheel's bolt pattern, read in one step with no Find All: six stud holes Ø 18.5 on a
 /// 139.7 circle about the axis, and the bore Ø 60 at its middle; with a point on the disc's face,
 /// along that face's normal, and the face flat. Along X nothing is seen through the wheel.

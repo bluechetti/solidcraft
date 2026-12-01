@@ -171,6 +171,33 @@ at_least = 0.9
 now = 0.5295
 recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 
+# The same wheel by Revolve It: its turned body from the scan's own section through a spoke, the
+# windows between the spokes cut and patterned. The spokes are crowned, not turned, so a revolve
+# tops out near 75 % of this scan (SCAN-RESEARCH.md, rank 5).
+[[job]]
+name = "rim-revolve"
+scan = "car-rim"
+person = "The rim as a turned part I can edit: its profile in a sketch, revolved."
+seconds_max = 1800
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.quick_align", "params": {}},
+ {"command": "scan.tolerance", "params": {"tolerance": 0.2}},
+ {"command": "scan.find_all", "params": {"tolerance": 0.2}},
+ {"command": "scan.reconstruct", "params": {}},
+ {"command": "scan.revolve_it", "params": {}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the rim revolved"
+step = 5
+value = "/fit/after/within"
+at_least = 0.7
+now = 0.6186
+recorded = "2026-12-01: first recording, read from the same commands run in an engine test on the MacBook Air (0.3417 before the axis was held to the scan and the profile taken from the section)"
+
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
 name = "rim-automatic"
