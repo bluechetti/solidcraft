@@ -2744,6 +2744,8 @@ fn a_thin_crescent_beside_a_bore_is_kept_facing_out() {
     // The corner of the base the box overlaps: 0.5 along x, about 0.5 along y, 1 up.
     let removed = before - volume(&s, "Bracket");
     assert!(removed > 0.24 && removed < 0.26, "{removed}");
+}
+
 /// A through-all cut whose joints are rounded to 9 decimals, the straight edge lying on
 /// the tube's end face. Those literals are the rounded input, not a stand-in for `SQRT_2`.
 /// The same notch with √2 at full precision builds the same solid. Tube R 10, r 9, height 12

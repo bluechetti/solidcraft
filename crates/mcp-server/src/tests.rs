@@ -525,7 +525,7 @@ fn resource_subscriptions_and_notifications_work_over_stdio() {
     }
 
     impl Tools for LiveResources {
-        fn instructions(&self) -> String {
+        fn instructions(&mut self) -> String {
             "Live resource test.".into()
         }
         fn list(&mut self) -> Vec<Value> {

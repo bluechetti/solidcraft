@@ -2357,6 +2357,8 @@ pub fn runs_along_seam(k: &Kernel, b: &mut Brep, eu: EdgeuseId) -> Result<bool> 
         }
     }
     Ok(uv_samples_along_seam(samples, &domain, closed_u, closed_v))
+}
+
 /// Not upstream (#23441): where the cover makes the kept face's sweep a whole turn (two faces
 /// on one cone, torus or surface of revolution that together go all the way round, such as a
 /// cone split into two halves along two generators), the merged face's seam is the other edge

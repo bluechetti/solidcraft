@@ -36,6 +36,7 @@ pub use options::ALL_TOOLS_ENV;
 pub use options::ALL_TOOLS_FLAG;
 pub use options::COMPACT_ENV;
 pub use options::COMPACT_FLAG;
+pub use options::NO_SCX_FLAG;
 pub use options::Options;
 pub use options::SCX_ENV;
 pub use options::SCX_FLAG;

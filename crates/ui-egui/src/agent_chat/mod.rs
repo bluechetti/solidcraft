@@ -2496,7 +2496,7 @@ fn start_turn_with_on(
         edit_requested: requests_edit(&text),
         began: now,
         heard: now,
-        verdict_before: app.session.scan_verdict.as_ref().map(Revision::of),
+        verdict_before: session.scan_verdict.as_ref().map(Revision::of),
         current_stage: None,
     });
     chat.last = Some((text, image, at, files));

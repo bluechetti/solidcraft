@@ -237,6 +237,8 @@ pub fn fillet_variable_spline_g2(body: &Body, edge_at: Vec3, start: Vec3, spline
         return Err(KernelError::Invalid("the edge pick and the start point must be finite".into()));
     }
     crate::blend_smlib::fillet_variable_g2(body, edge_at, start, spline)
+}
+
 /// Fillet the edges at `edges`, one tangent chain (as [`crate::tangent_chain`] gives it), with
 /// one radius `spline` along the whole chain: 0 at the chain's end nearest `start`, 1 at its
 /// other end, each edge taking the part its share of the chain's length gives, so the radius

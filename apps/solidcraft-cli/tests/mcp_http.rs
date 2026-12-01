@@ -175,7 +175,7 @@ fn cli_mcp_http_rejects_missing_or_wrong_token_and_shares_warm_session_across_cl
     let stderr_path = dir.path().join("stderr.log");
     let stderr_file = std::fs::File::create(&stderr_path).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
-        .args(["mcp", "--headless", "--allow-any-path", "--http", "127.0.0.1:0", "--http-info-file"])
+        .args(["mcp", "--headless", "--allow-any-path", "--no-scx", "--http", "127.0.0.1:0", "--http-info-file"])
         .arg(&info_path)
         .env_remove("SOLIDCRAFT_MCP_TOKEN")
         .stdin(Stdio::null())

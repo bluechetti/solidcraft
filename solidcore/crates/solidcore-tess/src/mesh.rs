@@ -15,6 +15,8 @@ pub fn flat_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
         .cross(c - a)
         .normalized()
         .unwrap_or(Vec3::new(0.0, 0.0, 1.0))
+}
+
 /// Counts accepted by a consumer of display buffers and their face labels.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshBufferLimits {

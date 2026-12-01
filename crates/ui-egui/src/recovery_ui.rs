@@ -1050,7 +1050,7 @@ mod tests {
         if let Some(c) = app.session.doc_mut().canvases.first_mut() {
             c.format = "gif".into();
         }
-        tick(&mut app);
+        tick(&mut app, &egui::Context::default());
         documents::request_quit(&mut app);
         documents::answer_prompt(&mut app, documents::Answer::DontSave);
         assert!(app.quit_requested);

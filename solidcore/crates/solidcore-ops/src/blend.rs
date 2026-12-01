@@ -4342,7 +4342,6 @@ pub fn fillet_variable_curvature_from(
         None,
         edge,
         VariableStart::Point(start),
-        BandCheck::Never,
         degree,
         knots,
         radii,

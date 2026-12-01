@@ -1240,7 +1240,7 @@ mod tests {
     }
 
     impl Tools for Counter {
-        fn instructions(&self) -> String {
+        fn instructions(&mut self) -> String {
             "Counter test tools.".into()
         }
         fn list(&mut self) -> Vec<Value> {

@@ -24,6 +24,7 @@ blend	false
 body	false
 bom	false
 boss	false
+boundary	false
 boundary_fill	false
 bounding_solid	false
 box	false
@@ -321,6 +322,11 @@ rollback	false
 rotate_member	false
 save	false
 scale	false
+scan_edit_surface	false
+scan_fit_patches	false
+scan_free_form	false
+scan_mirror_fill	false
+scan_refit	false
 screw	false
 section	false
 select	false
@@ -408,6 +414,7 @@ svg	false
 swap	false
 sweep	false
 text	false
+thicken	false
 thread	false
 timeline_2d	false
 timeline_play	false

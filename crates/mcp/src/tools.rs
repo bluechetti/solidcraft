@@ -820,7 +820,7 @@ pub fn call_tool_with_context(b: &mut dyn Backend, name: &str, args: &Value, opt
         "check_parameters" => return check_parameters(b, a),
         "execute" => return execute(b, a),
         "find_commands" => crate::find::find_commands(&solidcraft_engine::command_specs(), a),
-        "call_command" => return call_command(b, a, opts),
+        "call_command" => return call_command(b, a),
         // Without compact output, the compact arguments (sketches by name, a list of bodies) still
         // work: an agent that learnt them from a compact server is not refused here.
         "inspect_design" if opts.compact || names_parts(a) => inspect_design_compact(b, a),
@@ -846,19 +846,19 @@ fn execute(b: &mut dyn Backend, a: &Map<String, Value>) -> Value {
 
 /// `call_command {id, params}`: the params checked against the command's schema, then the
 /// command run as `execute` runs it, with a compact reply.
-fn call_command(b: &mut dyn Backend, a: &Map<String, Value>, opts: Options) -> Value {
+fn call_command(b: &mut dyn Backend, a: &Map<String, Value>) -> Value {
     let Some(id) = str_arg(a, "id") else {
-        return text_result(&Value::String("`id` is required: a command id from find_commands".into()), true, opts);
+        return text_result(&Value::String("`id` is required: a command id from find_commands".into()), true);
     };
     let params = a.get("params").cloned().filter(Value::is_object).unwrap_or(json!({}));
     if let Some(why) = crate::find::refusal(id, &params) {
-        return text_result(&Value::String(why), true, opts);
+        return text_result(&Value::String(why), true);
     }
     let mut call = Map::new();
     call.insert("command".into(), json!(id));
     call.insert("params".into(), params);
     call.insert("verbose".into(), json!(false));
-    execute(b, &call, opts)
+    execute(b, &call)
 }
 
 /// What `execute` or `batch` was told the design would measure once the call went through

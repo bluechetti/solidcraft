@@ -490,7 +490,7 @@ impl Tools for Agent {
     fn list(&mut self) -> Vec<Value> {
         self.listed = self.session_options(true);
         let mut tools = tool_definitions_with(self.listed);
-        if self.listed.core_tools {
+        if self.listed.core_tools && !self.listed.scx {
             tools.retain(|t| t["name"].as_str().is_some_and(|n| CORE_TOOLS.contains(&n)));
         }
         if !self.listed.scx {

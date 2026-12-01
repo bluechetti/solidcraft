@@ -147,6 +147,8 @@ pub fn run(
         ..Default::default()
     };
     let transparent = options.viewport.transparent.unwrap_or(false);
+    // Only the X11 choice below sets it: macOS and Windows leave it as it is.
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(unused_mut))]
     let mut event_loop_builder: Option<Box<dyn FnOnce(&mut winit::event_loop::EventLoopBuilder<runner::UserEvent>)>> = None;
     #[cfg(all(unix, not(target_os = "macos")))]
     if x11 {

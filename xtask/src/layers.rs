@@ -49,8 +49,9 @@ pub const TABLE: &[(&str, Class)] = &[
     ("derive", Class::Standalone),
     // the 3Dconnexion driver's client API on macOS (no workspace dependencies)
     ("3dx-client", Class::Standalone),
-    // the profiler: timed spans for every layer, the kernel's calls to commands (no workspace dependencies)
-    ("profile", Class::Standalone),
+    // the profiler: timed spans for every layer, the kernel's calls to commands (no workspace
+    // dependencies; shared, so the shared viewport crates time their frames with it too)
+    ("profile", Class::Shared),
     // a saved design's picture and summary for file browsers, read without the kernel (no workspace dependencies)
     ("design-preview", Class::Standalone),
     ("sketch", Class::Layer(1)),

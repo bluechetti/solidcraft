@@ -181,10 +181,10 @@ mod tests {
         assert_eq!(off.or(off), off);
         assert_eq!(off.or(on), on);
         assert_eq!(on.or(off), on);
-        let scx = Options { compact: false, scx: true, structured: false };
+        let scx = Options { scx: true, ..Options::default() };
         assert_eq!(Options::from_app(&serde_json::json!({"scx": true})), scx);
         assert_eq!(Options::from_app(&serde_json::json!({"scx": 1})), off);
-        assert_eq!(on.or(scx), Options { compact: true, scx: true, structured: false });
+        assert_eq!(on.or(scx), Options { compact: true, scx: true, ..Options::default() });
     }
 
     /// `--no-scx` beats `--scx`, the flags beat the environment, and with neither the
