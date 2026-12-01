@@ -968,6 +968,17 @@ pub struct FitPreview {
     pub fitted: Fitted,
     /// The region's triangles' corners, at most [`FIT_PAINT_MOST`] (every so many past that).
     pub region: Vec<[Vec3; 3]>,
+    /// How far each of `region`'s triangles lies off the shape (its middle's signed distance, mm),
+    /// for the dialog to colour the region as a deviation map while values are typed over the fit.
+    pub off: Vec<f32>,
+}
+
+impl FitPreview {
+    /// Where the `i`th triangle sits on a deviation scale of `tolerance` (0 within it) reaching its
+    /// end at `limit`: -1 to 1, as Scan Deviation's map colours it.
+    pub fn scale(&self, i: usize, tolerance: f64, limit: f64) -> Option<f64> {
+        solidcraft_scan::deviation::scale(*self.off.get(i)?, tolerance, limit)
+    }
 }
 
 /// The most of a fitted region's triangles [`fit_preview`] hands back to paint.
@@ -988,9 +999,14 @@ pub fn fit_preview(s: &Session, body: Option<&str>, point: Vec3, kind: Kind, tol
 pub fn fit_preview_of(s: &Session, p: &Value, kind: Kind) -> Result<FitPreview> {
     let cmd = fit_command(kind);
     let (mesh, fitted) = fitted_shape(s, p, cmd, kind, fit_tolerance(s, p, cmd)?)?;
+    // Values typed over the fit, as `scan.fit_*` keeps them: the preview is what OK would keep.
+    let fitted = match fit_hold(s, p, cmd, kind)? {
+        Some(hold) => fit::refit_held(&mesh.scan(), &fitted.triangles, &fitted.shape, &hold).map_err(|e| bad(cmd, e.to_string()))?,
+        None => fitted,
+    };
     let step = fitted.triangles.len().div_ceil(FIT_PAINT_MOST).max(1);
     let at = |i: u32| mesh.positions.get(i as usize).copied();
-    let region = fitted
+    let region: Vec<[Vec3; 3]> = fitted
         .triangles
         .iter()
         .step_by(step)
@@ -999,7 +1015,8 @@ pub fn fit_preview_of(s: &Session, p: &Value, kind: Kind) -> Result<FitPreview> 
             Some([at(a)?, at(b)?, at(c)?])
         })
         .collect();
-    Ok(FitPreview { body: mesh.body, fitted, region })
+    let off = region.iter().map(|[a, b, c]| fitted.shape.distance((*a + *b + *c) / 3.0) as f32).collect();
+    Ok(FitPreview { body: mesh.body, fitted, region, off })
 }
 
 /// The move that stands the scan on `b` (read where the scan shows) on the world's grid.

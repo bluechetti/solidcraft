@@ -46,6 +46,10 @@ const NOT_THAT_SHAPE: &str = "the scan there is not that shape";
 /// to hold more than the shape.
 const POOR_ROUND: f64 = 3.0;
 
+/// With values typed over a fit, the region is coloured as a deviation map whose scale ends this
+/// many tolerances off the shape.
+const DEVIATION_REACH: f64 = 5.0;
+
 /// What OK keeps.
 pub const KEEP_FACE: usize = 0;
 pub const KEEP_CONSTRUCTION: usize = 1;
@@ -74,8 +78,56 @@ pub struct FitShape {
     keep_tolerance: Option<(String, f64)>,
     /// The tolerance in force, mm.
     within: f64,
+    /// Values typed over the fit, kept while the rest is fitted again (`hold`).
+    held: Held,
+    /// What `held` was typed over: the fit asked and its shape. A new click, area or shape starts
+    /// a fit with nothing held.
+    held_for: String,
     shown: Option<Box<Shown>>,
     pending: Option<Arc<scan_job::Job<String, Result<Painted, String>>>>,
+}
+
+/// Values typed over a fit (as `scan.fit_*`'s `hold` takes them), in millimetres and radians.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Held {
+    axis: Option<Vec3>,
+    radius: Option<f64>,
+    half_angle: Option<f64>,
+    major: Option<f64>,
+    minor: Option<f64>,
+    /// The direction as typed, while it is typed or when it is no direction.
+    axis_text: Option<String>,
+}
+
+impl Held {
+    fn any(&self) -> bool {
+        self.axis.is_some() || self.radius.is_some() || self.half_angle.is_some() || self.major.is_some() || self.minor.is_some()
+    }
+
+    /// As `scan.fit_*`'s `hold`.
+    fn json(&self) -> Value {
+        let mut h = json!({});
+        if let Some(a) = self.axis {
+            h["axis"] = json!([a.x, a.y, a.z]);
+        }
+        for (key, v) in [("radius", self.radius), ("major", self.major), ("minor", self.minor)] {
+            if let Some(v) = v {
+                h[key] = json!(format!("{v} mm"));
+            }
+        }
+        if let Some(a) = self.half_angle {
+            h["half_angle"] = json!(format!("{} deg", a.to_degrees()));
+        }
+        h
+    }
+}
+
+/// A direction typed as three numbers ("0, 0, 1"), not zero.
+fn typed_direction(text: &str) -> Option<Vec3> {
+    let n: Vec<f64> = text.split([',', ';', ' ']).filter(|t| !t.trim().is_empty()).map(|t| t.trim().parse::<f64>().ok()).collect::<Option<_>>()?;
+    let [x, y, z] = n[..] else { return None };
+    // Made unit length by the fit (`hold`); here only refused when it is no direction at all.
+    ([x, y, z].iter().all(|c| c.is_finite()) && [x, y, z].iter().any(|c| *c != 0.0)).then(|| Vec3::new(x, y, z))
 }
 
 #[derive(Clone, Debug)]
@@ -124,7 +176,21 @@ fn picked(app: &SolveApp, inputs: &[SelInput]) -> Option<(String, Vec3)> {
 
 /// What the fit is asked, as `scan.fit_*` takes it: the click (and the radius round it), or what is
 /// selected on the scan. `None` until there is a click, or with nothing selected.
-fn params(app: &SolveApp, k: &FitShape, inputs: &[SelInput]) -> Option<Value> {
+fn params(app: &SolveApp, k: &mut FitShape, inputs: &[SelInput]) -> Option<Value> {
+    let mut p = asked(app, k, inputs)?;
+    let typed_over = format!("{p}|{}", k.shape);
+    if k.held_for != typed_over {
+        k.held = Held::default();
+        k.held_for = typed_over;
+    }
+    if k.held.any() {
+        p["hold"] = k.held.json();
+    }
+    Some(p)
+}
+
+/// The fit asked, with nothing typed over it.
+fn asked(app: &SolveApp, k: &FitShape, inputs: &[SelInput]) -> Option<Value> {
     let mut p = if k.area == AREA_SELECTED {
         let sel = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0)?;
         json!({"body": sel.scan})
@@ -140,10 +206,26 @@ fn params(app: &SolveApp, k: &FitShape, inputs: &[SelInput]) -> Option<Value> {
     Some(p)
 }
 
-fn compute(s: &solidcraft_engine::Session, p: &Value, shape: Shape, rgb: [u8; 3]) -> Result<Painted, String> {
+fn compute(
+    s: &solidcraft_engine::Session,
+    p: &Value,
+    shape: Shape,
+    rgb: [u8; 3],
+    colours: Option<(crate::scan_deviation::Colours, f64)>,
+) -> Result<Painted, String> {
     let found = fit_preview_of(s, p, shape).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    crate::scan_dots::paint_corners(&mut out, found.region.iter().map(|&corners| (corners, 0.0, rgb)));
+    match colours {
+        // Values typed over the fit: the region by how far it lies off the shape they make.
+        Some((colours, tolerance)) => crate::scan_dots::paint_corners(
+            &mut out,
+            found.region.iter().enumerate().map(|(i, &corners)| {
+                let s = found.scale(i, tolerance, DEVIATION_REACH * tolerance).unwrap_or(0.0);
+                (corners, s as f32, crate::scan_deviation::colour(colours, s))
+            }),
+        ),
+        None => crate::scan_dots::paint_corners(&mut out, found.region.iter().map(|&corners| (corners, 0.0, rgb))),
+    }
     let version = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     Ok(Painted { found, version, triangles: Arc::new(out) })
 }
@@ -162,8 +244,9 @@ fn look(app: &SolveApp, k: &mut FitShape, inputs: &[SelInput]) {
         k.pending = None;
         return;
     }
-    // The colour is read here: the theme is the window thread's.
+    // The colours are read here: the theme is the window thread's.
     let rgb = solidcraft_theme::Tokens::get().analysis.draft[1].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let colours = k.held.any().then(|| (crate::scan_deviation::colours(), k.within.max(1e-6)));
     if scan_job::beside_window(app) {
         if let Some(job) = k.pending.clone() {
             match job.poll() {
@@ -177,12 +260,12 @@ fn look(app: &SolveApp, k: &mut FitShape, inputs: &[SelInput]) {
             }
         }
         let given = p.clone();
-        if let Some(job) = scan_job::spawn(app, key.clone(), move |s| compute(s, &given, shape, rgb)) {
+        if let Some(job) = scan_job::spawn(app, key.clone(), move |s| compute(s, &given, shape, rgb, colours)) {
             k.pending = Some(Arc::new(job));
             return;
         }
     }
-    let result = compute(&app.session, &p, shape, rgb);
+    let result = compute(&app.session, &p, shape, rgb, colours);
     k.shown = Some(Box::new(Shown { key, params: p, result }));
 }
 
@@ -231,31 +314,57 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
             }
         }
         Some(Ok(p)) => {
-            let f = &p.found.fitted;
+            let f = p.found.fitted.clone();
+            let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
+            let held = &mut k.held;
+            // A length the fit found, in a field: typed over, it is held and the rest fitted again.
+            let length = |ui: &mut egui::Ui, name: &str, held: &mut Option<f64>, found: f64, times: f64| {
+                let mut v = held.unwrap_or(found) * times;
+                let changed = form_row(ui, name, |ui| ui_kit::length_field(ui, &mut v, &units, decimals)).changed();
+                if changed && v > 0.0 && v.is_finite() {
+                    *held = Some(v / times);
+                }
+            };
+            let direction_field = |ui: &mut egui::Ui, held: &mut Held, found: Vec3| {
+                let mut text = held.axis_text.clone().unwrap_or_else(|| direction(held.axis.unwrap_or(found)));
+                let typed = typed_direction(&text);
+                let (_, response) = form_row(ui, label("Direction"), |ui| ui_kit::checked_field(ui, &mut text, "0, 0, 1", typed.is_none()));
+                if response.changed() {
+                    if let Some(a) = typed_direction(&text) {
+                        held.axis = Some(a);
+                    }
+                    held.axis_text = Some(text);
+                } else if !response.has_focus() && typed.is_some() {
+                    held.axis_text = None;
+                }
+            };
             let makes = match f.shape {
                 Fitted::Plane { normal, .. } => {
-                    row(ui, label("Direction"), &direction(normal));
+                    direction_field(ui, held, normal);
                     "ui.scan_fit_makes_plane"
                 }
                 Fitted::Cylinder { axis, radius, .. } => {
-                    row(ui, label("Diameter"), &len(2.0 * radius));
+                    length(ui, label("Diameter"), &mut held.radius, radius, 2.0);
                     row(ui, label("Length"), &len(2.0 * f.half_length));
-                    row(ui, label("Direction"), &direction(axis));
+                    direction_field(ui, held, axis);
                     "ui.scan_fit_makes_axis"
                 }
                 Fitted::Sphere { radius, .. } => {
-                    row(ui, label("Diameter"), &len(2.0 * radius));
+                    length(ui, label("Diameter"), &mut held.radius, radius, 2.0);
                     "ui.scan_fit_makes_point"
                 }
                 Fitted::Cone { axis, half_angle, .. } => {
-                    row(ui, tr("ui.scan_fit_half_angle"), &format!("{:.2}°", half_angle.to_degrees()));
-                    row(ui, label("Direction"), &direction(axis));
+                    let mut degrees = held.half_angle.unwrap_or(half_angle).to_degrees();
+                    if form_row(ui, tr("ui.scan_fit_half_angle"), |ui| ui_kit::angle_field(ui, &mut degrees)).changed() && degrees > 0.0 && degrees < 90.0 {
+                        held.half_angle = Some(degrees.to_radians());
+                    }
+                    direction_field(ui, held, axis);
                     "ui.scan_fit_makes_axis"
                 }
                 Fitted::Torus { axis, major, minor, .. } => {
-                    row(ui, label("Radius"), &len(major));
-                    row(ui, tr("ui.scan_fit_tube"), &len(minor));
-                    row(ui, label("Direction"), &direction(axis));
+                    length(ui, label("Radius"), &mut held.major, major, 1.0);
+                    length(ui, tr("ui.scan_fit_tube"), &mut held.minor, minor, 1.0);
+                    direction_field(ui, held, axis);
                     "ui.scan_fit_makes_axis"
                 }
             };
@@ -271,6 +380,13 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
             }
             let makes = if k.keep == KEEP_CONSTRUCTION { tr(makes) } else { tr("ui.scan_fit_makes_face") };
             ui_kit::text(ui, makes, ui_kit::Text::Hint("scan_fit_makes"));
+        }
+    }
+    // Typed values stay while the rest is fitted again; this lets the fit find them all again.
+    if k.held.any() || k.held.axis_text.is_some() {
+        ui_kit::text(ui, tr("ui.scan_fit_typed_kept"), ui_kit::Text::Hint("scan_fit_typed_kept"));
+        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_fit_again"), ui_kit::Button::Normal)).clicked() {
+            k.held = Held::default();
         }
     }
     if k.pending.is_some() {
@@ -420,6 +536,46 @@ mod tests {
         std::fs::write(&path, obj).unwrap();
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
         h.app.session.model.state().bodies.iter().find(|b| b.body.is_mesh()).map(|b| b.name.clone()).unwrap()
+    }
+
+    /// A diameter typed over a fitted cylinder is held: the fit is worked out again with it, the
+    /// region is coloured by how far it lies off that shape, OK keeps it, and Fit all values
+    /// again lets the fit find the diameter once more (scan audit X2).
+    #[test]
+    fn a_diameter_typed_over_a_fit_is_kept() {
+        let mut h = crate::scenario::Harness::new();
+        let body = tube(&mut h, 5.0);
+        h.app.start("scan.fit_cylinder");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: Vec3::new(5.0, 0.0, 12.0) });
+        }
+        h.frames(3);
+        let fitted = |h: &crate::scenario::Harness| {
+            let Some(Kind::ScanFit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the Fit dialog") };
+            let Some(Ok(p)) = k.shown.as_ref().map(|s| &s.result) else { panic!("fitted: {:?}", k.shown.as_ref().map(|s| &s.result)) };
+            let solidcraft_engine::cmd::scan::fitting::Shape::Cylinder { radius, .. } = p.found.fitted.shape else { panic!("a cylinder") };
+            (radius, p.found.fitted.rms)
+        };
+        let (free, free_rms) = fitted(&h);
+        assert!((free - 5.0).abs() < 0.1, "radius {free}");
+        h.step(&json!({"click": {"handle": "dialog:length:Diameter"}})).unwrap();
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": "12"})).unwrap();
+        h.frames(3);
+        let (held, held_rms) = fitted(&h);
+        assert!((held - 6.0).abs() < 1e-9, "the diameter typed is kept: radius {held}");
+        assert!(held_rms > free_rms + 0.5, "the figures are for the shape typed: {held_rms} against {free_rms}");
+        assert!(crate::scenario::handle_at("dialog:hint:scan_fit_typed_kept").is_some(), "the dialog says what typing does");
+        let Some(d) = h.app.dialog.as_ref() else { panic!("still open") };
+        let Kind::ScanFit(k) = &d.kind else { panic!("the Fit dialog") };
+        let cmds = super::commands(k, &d.inputs).unwrap();
+        assert_eq!(cmds.last().map(|c| c.1["hold"]["radius"].clone()), Some(json!("6 mm")), "{cmds:?}");
+        // Fit all values again: nothing held, the fit's own diameter back.
+        if let Some(Kind::ScanFit(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.held = super::Held::default();
+        }
+        h.frames(3);
+        assert!((fitted(&h).0 - free).abs() < 1e-9);
     }
 
     /// Part of the tube brushed first: the dialog opens on What is selected, fits that part as it
