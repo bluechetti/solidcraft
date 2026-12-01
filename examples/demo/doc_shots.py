@@ -136,6 +136,80 @@ class Shot(Demo):
         self.callouts = []  # [(x, y)] in window points, numbered from 1 in order
         self.tour = None  # a tour's steps (see tour_step), written beside the clip with --check
         self.keep_pauses = False  # a clip whose pauses matter (hovering) keeps them
+        self.clicks = []  # every click's target, logged (see click)
+        self.clicks_log = None  # a file each click is written to as it happens (run_shot sets it)
+
+    def click(self, to, dur=0.3, settle=0.2):
+        """Demo's click, its target logged: what it was aimed at (a handle by name, a world or
+        sketch point, or a bare screen point), where the pointer went and clicked, the handles
+        nearest that point and the dialog's and the view's boxes at the time, so a misclick can be
+        proved or ruled out per click (scan audit 2026-11-29: "log each click's target"). A click
+        aimed at the 3D view that lands under the open dialog is flagged UNDER DIALOG: the dialog
+        takes it, not the view (New Free Form's third corner, 2026-11-29). Handles are points, not
+        rects: the dialog's box is the rect a click is judged against."""
+        aimed = getattr(self, "aimed", None)
+        target = dict(aimed[0]) if aimed and aimed[1] == tuple(to) else {"screen": [round(to[0], 1), round(to[1], 1)]}
+        handles = self.ui("ui.handles")
+        inspect = self.ui("ui.inspect")
+        box = dialog_box(self, handles, margin=12)
+        view = inspect.get("viewport")
+        missed_before = len(getattr(self, "missed", []))
+        t = time.time()
+        super().click(to, dur, settle)
+        at = self.pos or to
+        near = sorted(((((h["x"] - at[0]) ** 2 + (h["y"] - at[1]) ** 2) ** 0.5, h["name"]) for h in handles), key=lambda p: p[0])[:3]
+        dlg = inspect.get("dialog")
+        rec = {
+            "n": len(self.clicks) + 1,
+            "t": round(t, 3),
+            "caption": getattr(self, "last_caption", None),
+            "target": target,
+            "aimed_at": [round(to[0], 1), round(to[1], 1)],
+            "clicked_at": [round(at[0], 1), round(at[1], 1)],
+            "nearest_handles": [{"name": n, "distance": round(dd, 1)} for dd, n in near],
+            "dialog": dlg.get("title") if isinstance(dlg, dict) else None,
+            "dialog_box": [round(v, 1) for v in box] if box else None,
+            "viewport": view,
+            "moved": [list(m) for m in getattr(self, "missed", [])[missed_before:]],
+        }
+        flags = []
+        if "handle" not in target:
+            if box and box[0] <= at[0] <= box[2] and box[1] <= at[1] <= box[3]:
+                flags.append("UNDER DIALOG")
+            if view and not (view[0] <= at[0] <= view[0] + view[2] and view[1] <= at[1] <= view[1] + view[3]):
+                flags.append("OUTSIDE VIEW")
+        if rec["moved"]:
+            flags.append("HANDLE MOVED")
+        rec["flags"] = flags
+        self.clicks.append(rec)
+        if self.clicks_log:
+            self.clicks_log.write(json.dumps(rec) + "\n")
+            self.clicks_log.flush()
+        if flags:
+            what = target.get("handle") or target.get("world") or target.get("sketch") or target.get("screen")
+            print(f"  click {rec['n']} on {what}: {', '.join(flags)} at {rec['clicked_at']}", file=sys.stderr)
+            if "UNDER DIALOG" in flags or "OUTSIDE VIEW" in flags:
+                # Tours flag it (MISSED CLICK) on the step it was made in.
+                self.missed = getattr(self, "missed", []) + [(f"{what} ({', '.join(flags).lower()})", 0)]
+
+    def drag(self, frm, to, button="left", steps=30):
+        """Demo's drag, logged with the clicks (as {"drag": [from, to]}), flagged where it starts or
+        ends under the open dialog."""
+        box = dialog_box(self, margin=12)
+        t = time.time()
+        super().drag(frm, to, button, steps)
+        under = [i for i, p in enumerate((frm, to)) if box and box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]]
+        rec = {"n": len(self.clicks) + 1, "t": round(t, 3), "caption": getattr(self, "last_caption", None), "target": {"drag": [[round(v, 1) for v in frm], [round(v, 1) for v in to]], "button": button},
+               "aimed_at": [round(v, 1) for v in frm], "clicked_at": [round(v, 1) for v in to], "nearest_handles": [], "dialog_box": [round(v, 1) for v in box] if box else None,
+               "moved": [], "flags": ["UNDER DIALOG"] if under else []}
+        self.clicks.append(rec)
+        if self.clicks_log:
+            self.clicks_log.write(json.dumps(rec) + "\n")
+            self.clicks_log.flush()
+
+    def caption(self, text, via=""):
+        self.last_caption = text
+        super().caption(text, via)
 
     def execute(self, command, params=None):
         self.settle_camera()
@@ -193,16 +267,25 @@ class Shot(Demo):
 
 def run_shot(name, exe, display, keep, light=False):
     kind, start, f, setup = SHOTS[name]
-    work = Path(tempfile.mkdtemp(prefix="doc-shot-"))
     out = MEDIA / f"{name}{'.light' if light else ''}.{'png' if kind == 'still' else 'mp4'}"
     if CHECK:
         out = CHECK / f"{name.replace('/', '-')}.{'png' if kind == 'still' else 'mp4'}"
+        # A check keeps each shot's work folder beside its clip (the raw capture, steps.log, the
+        # app's log, clicks.jsonl), so a misclick can be looked at afterwards, frame by frame.
+        work = CHECK / "work" / name.replace("/", "-")
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        keep = True
+    else:
+        work = Path(tempfile.mkdtemp(prefix="doc-shot-"))
     out.parent.mkdir(parents=True, exist_ok=True)
     app = App(exe, display, start, work)
     d = None
+    clicks_log = open(work / "clicks.jsonl", "w")
     try:
         log = open(work / "steps.log", "w")
         d = Shot(app.port, log)
+        d.clicks_log = clicks_log
         d.prepare()
         if light:
             d.ui("ui.set", {"dark": False})
@@ -244,6 +327,14 @@ def run_shot(name, exe, display, keep, light=False):
         raise
     finally:
         app.close()
+        clicks_log.close()
+        if CHECK:
+            # Each click's target, beside the clip: what it was aimed at, where it landed, what
+            # was nearest (Shot.click).
+            shutil.copyfile(work / "clicks.jsonl", out.with_suffix(".clicks.jsonl"))
+            flagged = [c for c in (d.clicks if d else []) if c["flags"]]
+            if flagged:
+                print(f"  {len(flagged)} of {len(d.clicks)} clicks flagged: see {out.with_suffix('.clicks.jsonl')}", file=sys.stderr)
         if keep:
             print(f"  work files: {work}", file=sys.stderr)
         else:
@@ -1556,16 +1647,62 @@ def scan_fit_plane(d):
 
 @shot("scan-reconstruct/fit-cylinder", "clip", setup=scan_open(PIPE, origin=False))
 def scan_fit_cylinder(d):
-    """Fit Cylinder on the pipe's straight run: its axis and diameter."""
+    """Fit Cylinder on the pipe's straight run, kept both ways: Keep: Trimmed face (a face of the
+    cylinder) and Keep: Construction (its axis), each shown with the scan hidden, since what is
+    kept lies inside the scan and can't be seen with it shown (scan audit 2026-11-29: the clip
+    never showed Keep both ways)."""
+    # On the side the view looks at (+X, -Y).
+    wall = (5.66, -5.66, 25)
     d.caption("Fit Cylinder (Reconstruct drop-down): click the round wall")
     d.tool("scan.fit_cylinder", panel="panel:SCAN:RECONSTRUCT")
     d.settle_camera()
-    # On the side the view looks at (+X, -Y).
-    click_scan(d, (5.66, -5.66, 25))
+    click_scan(d, wall)
     dialog_ready(d)
-    d.caption("Its diameter and axis; OK keeps a face, an axis, or both")
-    d.wait(2.5)
-    ok_and_wait(d, hold=2.5)
+    d.caption("Its diameter and axis. Keep: Trimmed face keeps a face of the cylinder")
+    choose(d, "dialog:Keep", "Trimmed face")
+    dialog_ready(d)
+    d.wait(2.0)
+    made = kept_by_ok(d)
+    show_without_scan(d, f"OK, the scan hidden: the face kept ({', '.join(made) or 'nothing new'}), trimmed to the scan")
+    # The face lies on the wall clicked next: hidden, so the next click reads the scan.
+    if made:
+        d.execute("browser.visibility", {"items": made, "visible": False})
+    d.caption("Fit Cylinder again, Keep: Construction keeps its axis instead")
+    d.tool("scan.fit_cylinder", panel="panel:SCAN:RECONSTRUCT")
+    d.settle_camera()
+    click_scan(d, wall)
+    dialog_ready(d)
+    choose(d, "dialog:Keep", "Construction")
+    dialog_ready(d)
+    d.wait(2.0)
+    axis = kept_by_ok(d)
+    show_without_scan(d, f"OK, the scan hidden: the axis kept ({', '.join(axis) or 'in Construction'}), to sketch, revolve or mirror about")
+    if made:
+        d.execute("browser.visibility", {"items": made, "visible": True})
+        d.caption("Both kept: the face, and the axis through it")
+        d.wait(2.5)
+
+
+def design_items(d):
+    """The design's bodies, by name."""
+    bodies = d.ui("engine.execute", {"command": "inspect.measure", "params": {}}).get("bodies") or []
+    return {b["name"] for b in bodies}
+
+
+def kept_by_ok(d):
+    """OK, and the bodies it made."""
+    before = design_items(d)
+    ok_and_wait(d, hold=1.0)
+    return sorted(design_items(d) - before)
+
+
+def show_without_scan(d, caption, hold=3.0):
+    """The scan hidden with its eye in the browser, `caption` held, and shown again."""
+    d.caption(caption)
+    eye(d, d.scan)
+    d.wait(hold)
+    eye(d, d.scan)
+    d.settle_camera()
 
 
 @shot("scan-reconstruct/rebuild", "clip", setup=scan_open(PLATE))
@@ -1628,13 +1765,79 @@ def scan_free_form(d):
     d.caption("New Free Form: click the face's corners in order round it")
     d.tool("scan.free_form")
     d.settle_camera()
-    for at in ((-30, -20, 30), (30, -20, 30), (30, 20, 30), (-30, 20, 30)):
-        click_scan(d, at, dur=0.5)
+    free_form_corners(d, HOUSING_TOP)
     dialog_ready(d)
     d.caption("A surface fitted to the scan between them, coloured by how far off it is")
     d.wait(2.5)
     d.caption("OK keeps it and opens Edit Surface to reshape it")
     ok_through(d)
+
+
+# The housing's top face (Z = 30), its corners in order round it.
+HOUSING_TOP = ((-30, -20, 30), (30, -20, 30), (30, 20, 30), (-30, 20, 30))
+
+
+def clear_of_dialog(d, points, tries=8):
+    """Zoom out (the camera's distance, about where it looks) until each world point in `points`
+    is in the view and clear of the open dialog, so a click aimed at it reaches the scan: New
+    Free Form's third corner, under the dialog, never went in (2026-11-29). Stops the shot when
+    they can't be brought clear."""
+    bad = []
+    for _ in range(tries):
+        screen = d.ui("ui.worldToScreen", {"points": [list(p) for p in points]})
+        box = dialog_box(d, margin=24)
+        view = d.ui("ui.inspect").get("viewport")
+        bad = []
+        for p, (x, y) in zip(points, screen):
+            under = box and box[0] <= x <= box[2] and box[1] <= y <= box[3]
+            out = view and not (view[0] + 12 <= x <= view[0] + view[2] - 12 and view[1] + 12 <= y <= view[1] + view[3] - 12)
+            if under or out:
+                bad.append((p, "under the dialog" if under else "outside the view"))
+        if not bad:
+            return
+        cam = d.ui("ui.inspect")["camera"]
+        d.ui("ui.camera", {"distance": cam["distance"] * 1.25})
+        d.settle_camera()
+    raise RuntimeError(f"can't bring these points clear of the dialog: {bad}")
+
+
+def clicked_count(d):
+    """New Free Form's "Corners clicked" (or "Curves clicked") count, as the dialog reads it."""
+    rows = tour_state(d).get("rows") or {}
+    value = rows.get("Corners clicked") or rows.get("Curves clicked")
+    try:
+        return int(str(value).split("/")[0])
+    except ValueError:
+        return None
+
+
+def click_corner(d, i, at):
+    """Click corner `i` at the world point `at` and wait for the dialog to count it; one it never
+    counts stops the shot (it is what the dialog waits for)."""
+    before = clicked_count(d)
+    click_scan(d, at, dur=0.5)
+    now = before
+    for _ in range(40):
+        now = clicked_count(d)
+        if before is not None and now == before + 1:
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"corner {i} at {at} did not go in: Corners clicked {before} -> {now} (click {d.clicks[-1]['n'] if d.clicks else '?'} in clicks.jsonl)")
+
+
+def free_form_corners(d, corners, tour_steps=False):
+    """New Free Form's corners: the view brought clear of the dialog first, then each clicked and
+    checked in (as a tour step each with `tour_steps`)."""
+    if clicked_count(d) is None:
+        raise RuntimeError(f"New Free Form shows no Corners clicked row; its rows: {dialog_labels(d)}")
+    clear_of_dialog(d, corners)
+    for i, at in enumerate(corners, 1):
+        if tour_steps:
+            tour_step(d, f"New Free Form: corner {i} of the housing's top", lambda i=i, at=at: click_corner(d, i, at), change=False)
+        else:
+            click_corner(d, i, at)
+    if clicked_count(d) != len(corners):
+        raise RuntimeError(f"{clicked_count(d)} corners in, not {len(corners)}")
 
 
 @shot("scan-freeform/wrap", "clip", setup=scan_open(PIPE, origin=False))
@@ -1842,10 +2045,39 @@ def scan_check_align_to_model(d):
 # Every choice of Fit Shape and Find Symmetry, one clip each, on the pages that cover them.
 
 
+def dialog_labels(d):
+    """The labels of the open dialog's rows, as its handles name them."""
+    return sorted({h["name"][len("dialog:row:") :] for h in d.ui("ui.handles") if h["name"].startswith("dialog:row:")})
+
+
+def need_handle(d, handle, what):
+    """`handle` when the window shows it; otherwise stop the shot, saying what the dialog has.
+    Rows and boxes are picked by their label, never by where they sit, and a label that is not
+    there is an error, not a click on whatever is in its place (the wheel clip, 2026-11-29)."""
+    for _ in range(20):  # a row a choice just brought in is drawn on the next frame
+        if any(h["name"] == handle for h in d.ui("ui.handles")):
+            return handle
+        time.sleep(0.1)
+    raise RuntimeError(f"{what}: the dialog shows no {handle!r}; its rows: {dialog_labels(d)}")
+
+
 def choose(d, handle, option):
-    """Open a dialog's drop-down `handle` and pick `option` in it."""
+    """Open a dialog's drop-down `handle` and pick `option` in it, both by their labels: a missing
+    drop-down or choice stops the shot, naming what there is."""
+    need_handle(d, handle, f"choose {option}")
     d.click(d.at(handle=handle), dur=0.5, settle=0.4)
-    d.click(d.at(handle=f"{handle}:{option}"), dur=0.4, settle=0.4)
+    want = f"{handle}:{option}"
+    opts = []
+    for _ in range(20):
+        names = [h["name"] for h in d.ui("ui.handles")]
+        opts = [n[len(handle) + 1 :] for n in names if n.startswith(handle + ":")]
+        if want in names:
+            break
+        time.sleep(0.1)
+    else:
+        d.click(d.at(handle=handle), dur=0.2, settle=0.3)  # close it again
+        raise RuntimeError(f"the drop-down {handle} offers no {option!r}; it offers {opts}")
+    d.click(d.at(handle=want), dur=0.4, settle=0.4)
 
 
 def set_field(d, handle, value):
@@ -1860,9 +2092,11 @@ def set_field(d, handle, value):
 
 
 def tick(d, label):
-    """Tick or untick the dialog's check box `label`. A box alone in a row's control column is drawn
-    at the column's left while its handle is the column's middle, where a click does nothing: click
-    the box (CHECKBOX_LEFT points left of the handle) and, if the dialog didn't change, the handle."""
+    """Tick or untick the dialog's check box `label`, found by its label (a missing one stops the
+    shot, naming the rows there are). A box alone in a row's control column is drawn at the
+    column's left while its handle is the column's middle, where a click does nothing: click the
+    box (CHECKBOX_LEFT points left of the handle) and, if the dialog didn't change, the handle."""
+    need_handle(d, f"dialog:{label}", f"tick {label}")
     x, y = d.at(handle=f"dialog:{label}")
     before = d.ui("ui.inspect").get("dialog")
     d.click((x - CHECKBOX_LEFT, y), dur=0.4, settle=0.5)
@@ -1941,12 +2175,14 @@ def scan_fit_plane_round(d):
 
 @shot("scan-reconstruct/fit-cylinder-both", "clip", setup=scan_open(PIPE, origin=False))
 def scan_fit_cylinder_both(d):
-    """Fit Cylinder on the pipe, keeping both a face and its axis."""
+    """Fit Cylinder on the pipe, keeping both a face and its axis: after OK the scan is hidden,
+    so both are seen (they lie inside it)."""
     d.caption("Fit Cylinder, Keep: Both: a face and the axis")
     fit_shape(d, "Cylinder", (5.66, -5.66, 25), keep="Both")
     d.caption("Its axis and end rings drawn before OK; 15.99 mm across")
     d.wait(3.0)
-    ok_and_wait(d, hold=3.0)
+    made = kept_by_ok(d)
+    show_without_scan(d, f"OK, the scan hidden: the face ({', '.join(made) or '?'}) and the axis through it", hold=3.5)
 
 
 @shot("scan-reconstruct/fit-cone", "clip", setup=scan_open(PLATE, camera={"distance": 120}))
@@ -1988,7 +2224,7 @@ def scan_symmetry_keep(d):
     dialog_ready(d)
     d.wait(1.5)
     d.caption("Color by mismatch: green where the two sides agree, red where they differ")
-    d.click(d.at(handle="dialog:Color by mismatch"), dur=0.6, settle=0.6)
+    tick(d, "Color by mismatch")
     d.settle_camera()
     d.wait(2.5)
     d.caption("OK with Keep the plane: a construction plane to mirror features across")
@@ -2004,7 +2240,7 @@ def scan_symmetry_guide(d):
     d.wait(1.5)
     d.caption("Seen from above, Draw a guide along the other, and that plane is found")
     d.view("top")
-    d.click(d.at(handle="dialog:Draw a guide"), dur=0.6, settle=0.4)
+    tick(d, "Draw a guide")
     # The plane found first is YZ: the guide runs along X, across it, for XZ.
     a, b = d.ui("ui.worldToScreen", {"points": [[-40, 0, 30], [40, 0, 30]]})
     d.drag(tuple(a), tuple(b), steps=30)
@@ -2093,21 +2329,35 @@ def scan_combine(d):
     d.wait(3.0)
 
 
-@shot("scan-reconstruct/selection", "clip", setup=scan_open(BLOCK, origin=False))
+@shot("scan-reconstruct/selection", "clip", setup=scan_open(PLATE))
 def scan_reconstruct_selection(d):
-    """Reconstruct Selection: the front hole of the block selected, read and built on its own."""
-    d.caption("Select on Scan, Region: click the hole's wall")
+    """Reconstruct Selection: a counterbore of the holes plate brushed with the top round it, read
+    on its own and built. What is selected must read as a part: the 2026-11-29 clip selected a
+    hole's wall alone (Region), which makes nothing, and its dialog waited on "Tick a step"
+    with no step to tick. The brush across the counterbore and its rim reads Revolve It and Hole
+    It (checked headless: scan.select brush, radius 6 to 10 mm, then scan.reconstruct_selection)."""
+    d.caption("Select on Scan, Brush 8 mm: brush across a counterbore and the top round it")
     d.tool("scan.select")
     d.settle_camera()
-    choose(d, "dialog:Tool", "Region")
-    # Just inside the hole's mouth: the click lands on its wall.
-    click_scan(d, (11, -18, 22))
+    choose(d, "dialog:Tool", "Brush")
+    set_field(d, field_handle(d, "Radius"), 8)
+    before = (tour_state(d).get("rows") or {}).get("Selected")
+    a, b = (-27, -15, 12), (-43, -15, 12)
+    clear_of_dialog(d, [a, b])
+    d.drag(d.at(world=list(a)), d.at(world=list(b)), steps=40)
     d.settle_camera()
+    after = (tour_state(d).get("rows") or {}).get("Selected")
+    if not after or after == before:
+        raise RuntimeError(f"the brush selected nothing: Selected {before!r} -> {after!r}")
     d.wait(1.0)
     ok_and_wait(d, hold=0.5)
     d.caption("Reconstruct Selection (Reconstruct drop-down) reads only what is selected")
     d.tool("scan.reconstruct_selection", panel="panel:SCAN:RECONSTRUCT")
-    dialog_ready(d)
+    dialog_ready(d, timeout=240)
+    runs = ok_runs(d)
+    if not any(c in runs for c in ("scan.hole_it", "scan.cut_it", "scan.revolve_it", "scan.extrude_it")):
+        raise RuntimeError(f"Reconstruct Selection offers no step for the counterbore: OK runs {runs}; {tour_state(d)}")
+    d.caption(f"Its steps for that part alone: {', '.join(c.split('.')[1].replace('_it', ' It').title() for c in runs)}")
     d.wait(2.5)
     ok_and_wait(d, hold=3.0)
 
@@ -2206,13 +2456,9 @@ def scan_reconstruct_rest(d):
     d.caption("Rebuild, with Then reconstruct what is still missing ticked")
     d.tool("scan.reconstruct")
     dialog_ready(d)
-    # By its label, through tick(): a lone check box's handle is its column's middle, where a
-    # click does nothing, and the 2026-11-29 clip built the steps with the box left unticked.
-    missing = next((h["name"][len("dialog:") :] for h in d.ui("ui.handles") if h["name"].startswith("dialog:") and h["name"].count(":") == 1 and "missing" in h["name"].lower()), None)
-    if missing is None:
-        raise RuntimeError("Rebuild shows no 'Then reconstruct what is still missing' box")
-    tick(d, missing)
-    dialog_ready(d)
+    # By its own handle (the 2026-11-29 clip built the steps with the box left unticked), checked
+    # by what OK runs.
+    tick_rest(d)
     d.wait(2.0)
     d.caption("OK builds the steps, then each piece of the scan the body still leaves out")
     ok_and_wait(d, hold=3.0)
@@ -2237,7 +2483,7 @@ def scan_clean_up_reduce(d):
     d.caption("Clean Up, with Reduce Mesh ticked: the scan cleaned, then reduced")
     d.tool("scan.clean_up")
     dialog_ready(d)
-    d.click(d.at(handle="dialog:Reduce Mesh"), dur=0.6, settle=0.4)
+    tick(d, "Reduce Mesh")
     dialog_ready(d)
     d.wait(2.0)
     ok_and_wait(d, hold=3.0)
@@ -2620,13 +2866,13 @@ DIALOG_JUMP = 20.0
 COLOURED = 0.05  # share of strongly coloured pixels that makes a coloured map
 
 
-def dialog_box(d):
+def dialog_box(d, handles=None, margin=40):
     """The box round the open dialog's handles, in window points, a margin added; None with none."""
-    pts = [(h["x"], h["y"]) for h in d.ui("ui.handles") if h["name"].startswith("dialog:")]
+    pts = [(h["x"], h["y"]) for h in (handles if handles is not None else d.ui("ui.handles")) if h["name"].startswith(("dialog:", "scan_reconstruct:"))]
     if not pts:
         return None
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-    return (min(xs) - 40, min(ys) - 40, max(xs) + 40, max(ys) + 40)
+    return (min(xs) - margin, min(ys) - margin, max(xs) + margin, max(ys) + margin)
 
 
 def view_pixels(d):
@@ -2691,6 +2937,7 @@ def tour_step(d, caption, act=None, hold=2.0, change=True, timeout=120):
     shot_before = getattr(d, "tour_shot", None) or view_pixels(d)
     box_before = dialog_box(d)
     missed_before = len(getattr(d, "missed", []))
+    clicks_before = len(d.clicks)
     started = time.time()
     if act:
         act()
@@ -2728,7 +2975,7 @@ def tour_step(d, caption, act=None, hold=2.0, change=True, timeout=120):
             flags.append(f"DIALOG MOVED: by {jump:.0f} points")
     for handle, by in getattr(d, "missed", [])[missed_before:]:
         flags.append(f"MISSED CLICK: {handle} moved {by} points while the pointer went to it")
-    d.tour.append({"step": caption, "state": st, "flags": flags, "seconds": round(took, 2), "view_changed": moved})
+    d.tour.append({"step": caption, "state": st, "flags": flags, "seconds": round(took, 2), "view_changed": moved, "clicks": d.clicks[clicks_before:]})
     if flags:
         d.caption(f"⚠ {flags[0][:110]}")
     d.wait(hold)
@@ -2855,6 +3102,17 @@ def tour_ok(d, caption, hold=2.5, then=None):
     d.wait(hold)
 
 
+def click_line(c):
+    """One click of Shot.click's log, short: its number, target, where it landed, the handle
+    nearest there, and its flags."""
+    t = c["target"]
+    what = f"handle {t['handle']}" if "handle" in t else ", ".join(f"{k} {v}" for k, v in t.items())
+    near = c["nearest_handles"][0] if c["nearest_handles"] else None
+    by = f"; nearest {near['name']} ({near['distance']} pt)" if near else ""
+    flags = f"  [{', '.join(c['flags'])}]" if c["flags"] else ""
+    return f"click {c['n']}: {what} at {c['clicked_at']}{by}{flags}"
+
+
 def tour_text(name, tour):
     lines = [f"# {name}"]
     for i, s in enumerate(tour, 1):
@@ -2869,6 +3127,8 @@ def tour_text(name, tour):
             lines.append(f"      waiting: {st['waiting']}")
         if st.get("commands") is not None or "rows" in st:
             lines.append(f"      OK runs: {short_commands(st.get('commands'))}")
+        for c in s.get("clicks") or []:
+            lines.append(f"      {click_line(c)}")
         for f in s["flags"]:
             lines.append(f"      !! {f}")
     flagged = sum(1 for s in tour if s["flags"])
@@ -3090,8 +3350,8 @@ def tour_free_form(d):
     tour("scan.free_form")(d)
     # Its options first: a new Points choice starts the corners again.
     explore(d)
-    for i, at in enumerate(((-30, -20, 30), (30, -20, 30), (30, 20, 30), (-30, 20, 30)), 1):
-        tour_click(d, f"New Free Form: corner {i} of the housing's top", at)
+    # Each corner checked in (2026-11-29: corner 3, under the dialog, never was).
+    free_form_corners(d, HOUSING_TOP, tour_steps=True)
     tour_ok(d, "OK: kept, Edit Surface opens on it")
 
 
@@ -3176,22 +3436,40 @@ def ok_runs(d):
     return [c.get("command") if isinstance(c, dict) else c for c in cmds]
 
 
+def step_boxes(d):
+    """Reconstruct's step boxes by their handles, `scan_reconstruct:<n>:<command>` and
+    `scan_reconstruct:rest` (each row publishes its own: its label carries the scan's numbers)."""
+    return {h["name"]: (h["x"], h["y"]) for h in d.ui("ui.handles") if h["name"].startswith("scan_reconstruct:")}
+
+
 def untick_step(d, command):
-    """Untick Reconstruct's step that runs `command` (`scan.fillet_it`, ...). Its step boxes have no
-    names: each is tried, and kept unticked only if that took `command` out of what OK runs. A
-    dialog that offers no such step stops the shot, rather than ticking whatever box sits in that
-    row (the wheel's clip, 2026-11-29: "Fillet It unticked" ticked "Then reconstruct what is still
-    missing", Rebuild no longer offering Fillet It)."""
-    if command not in ok_runs(d):
-        raise RuntimeError(f"Reconstruct offers no {command} step to untick; it runs {ok_runs(d)}")
-    for h in [h for h in d.ui("ui.handles") if h["name"] == "dialog:"]:
-        d.click((h["x"], h["y"]), dur=0.5, settle=0.6)
+    """Untick each of Reconstruct's steps that runs `command` (`scan.fillet_it`, ...), by its row's
+    handle, and check each took one `command` out of what OK runs. A dialog that offers no such
+    step stops the shot, rather than ticking whatever box sits in that row (the wheel's clip,
+    2026-11-29: "Fillet It unticked" ticked "Then reconstruct what is still missing", Rebuild no
+    longer offering Fillet It)."""
+    boxes = [n for n in step_boxes(d) if n.split(":")[2:] == [command]]
+    if not boxes:
+        raise RuntimeError(f"Reconstruct offers no {command} step to untick; its steps: {sorted(step_boxes(d))}, OK runs {ok_runs(d)}")
+    for name in boxes:
+        before = ok_runs(d).count(command)
+        d.click(d.at(handle=name), dur=0.5, settle=0.6)
         dialog_ready(d)
-        if command not in ok_runs(d):
-            return
-        d.click((h["x"], h["y"]), dur=0.2, settle=0.6)
-        dialog_ready(d)
-    raise RuntimeError(f"no step box of Reconstruct takes {command} out of what OK runs")
+        if ok_runs(d).count(command) != before - 1:
+            raise RuntimeError(f"clicking {name} did not take a {command} out of what OK runs: {ok_runs(d)}")
+
+
+def tick_rest(d):
+    """Tick Rebuild's "Then reconstruct what is still missing" by its handle, and check OK now runs
+    Reconstruct the Rest."""
+    if "scan_reconstruct:rest" not in step_boxes(d):
+        raise RuntimeError(f"Rebuild shows no 'Then reconstruct what is still missing' box; its steps: {sorted(step_boxes(d))}")
+    if "scan.reconstruct_rest" in ok_runs(d):
+        return
+    d.click(d.at(handle="scan_reconstruct:rest"), dur=0.6, settle=0.6)
+    dialog_ready(d)
+    if "scan.reconstruct_rest" not in ok_runs(d):
+        raise RuntimeError(f"the box was clicked and OK still does not run scan.reconstruct_rest: {ok_runs(d)}")
 
 
 def e2e(scan, what, first, edit=None, untick=()):
