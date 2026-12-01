@@ -15,6 +15,18 @@ pub(crate) fn map<R: Send>(count: usize, f: impl Fn(usize) -> R + Sync + Send) -
     }
 }
 
+/// How many threads [`map`] runs on: rayon's pool on the desktop, one in the browser build.
+pub(crate) fn threads() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        rayon::current_num_threads().max(1)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        1
+    }
+}
+
 /// `items` sorted, on rayon's pool on the desktop (a scan's tens of millions of sides take
 /// seconds on one thread), in the browser build on the calling thread. The same order either way.
 pub(crate) fn sort_unstable<T: Ord + Send>(items: &mut [T]) {
