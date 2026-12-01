@@ -128,48 +128,52 @@ impl Files {
         let Some(request) = s.request.as_mut() else { return };
         let mut done: Option<Option<String>> = None;
         let title = if matches!(request, Request::Save { .. }) { "Save to Files" } else { "Open from Files" };
-        egui::Window::new(title).collapsible(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            if in_documents {
-                ui.label("Files > On My iPad > SolidCraft");
-            } else {
-                ui.label(dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-            }
-            #[cfg(target_os = "ios")]
-            if matches!(request, Request::Save { .. }) && ui.button("Choose Folder…").clicked() {
-                choose = true;
-            }
-            ui.separator();
-            let names = listing(&dir, &exts);
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                if names.is_empty() {
-                    ui.label("No files yet. Copy designs into the SolidCraft folder in the Files app.");
+        solidcraft_ui_kit::Container::new(ctx, solidcraft_ui_kit::Surface::Window)
+            .window(title)
+            .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                if in_documents {
+                    ui.label("Files > On My iPad > SolidCraft");
+                } else {
+                    ui.label(dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                 }
-                for n in &names {
-                    if ui.add_sized([ui.available_width(), 44.0], egui::Button::new(n).truncate()).clicked() {
-                        match request {
-                            Request::Open => done = Some(Some(dir.join(n).to_string_lossy().into_owned())),
-                            Request::Save { name } => *name = n.clone(),
+                #[cfg(target_os = "ios")]
+                if matches!(request, Request::Save { .. }) && ui.button("Choose Folder…").clicked() {
+                    choose = true;
+                }
+                ui.separator();
+                let names = listing(&dir, &exts);
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    if names.is_empty() {
+                        ui.label("No files yet. Copy designs into the SolidCraft folder in the Files app.");
+                    }
+                    for n in &names {
+                        if ui.add_sized([ui.available_width(), 44.0], egui::Button::new(n).truncate()).clicked() {
+                            match request {
+                                Request::Open => done = Some(Some(dir.join(n).to_string_lossy().into_owned())),
+                                Request::Save { name } => *name = n.clone(),
+                            }
                         }
                     }
+                });
+                if let Request::Save { name } = request {
+                    ui.separator();
+                    ui.text_edit_singleline(name);
+                    if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Save")).clicked() {
+                        let mut file = name.trim().to_owned();
+                        if let Some(ext) =
+                            exts.first().filter(|e| Path::new(&file).extension().is_none_or(|x| !x.to_string_lossy().eq_ignore_ascii_case(e)))
+                        {
+                            file = format!("{file}.{ext}");
+                        }
+                        done = Some(Some(dir.join(file).to_string_lossy().into_owned()));
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    done = Some(None);
                 }
             });
-            if let Request::Save { name } = request {
-                ui.separator();
-                ui.text_edit_singleline(name);
-                if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Save")).clicked() {
-                    let mut file = name.trim().to_owned();
-                    if let Some(ext) =
-                        exts.first().filter(|e| Path::new(&file).extension().is_none_or(|x| !x.to_string_lossy().eq_ignore_ascii_case(e)))
-                    {
-                        file = format!("{file}.{ext}");
-                    }
-                    done = Some(Some(dir.join(file).to_string_lossy().into_owned()));
-                }
-            }
-            if ui.button("Cancel").clicked() {
-                done = Some(None);
-            }
-        });
         if done.is_some() {
             s.request = None;
             s.answer = done;

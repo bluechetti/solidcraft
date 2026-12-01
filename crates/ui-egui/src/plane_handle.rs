@@ -8,7 +8,7 @@
 
 use egui::{Pos2, Rect, Sense, Stroke, vec2};
 use solidcore_record::Vec3;
-use solidcraft_engine::geom::prelude::*;
+use solidcraft_engine::cmd::scan::plane_handle as geometry;
 
 use crate::SolveApp;
 use crate::viewport::Proj;
@@ -40,42 +40,34 @@ pub(crate) fn handle_name(id: &str) -> String {
     format!("plane_handle:{id}")
 }
 
-/// Two directions in the plane, square to `n` and to each other.
-fn axes(n: Vec3) -> Option<(Vec3, Vec3)> {
-    let x = n.cross(Vec3::Z).normalized().or_else(|| n.cross(Vec3::X).normalized())?;
-    Some((x, n.cross(x)))
+impl Plane {
+    fn at(&self, shift: f64) -> Option<geometry::Plane> {
+        geometry::Plane { origin: self.origin, normal: self.normal }.shifted(shift)
+    }
 }
 
 /// The arrow's foot and tip on the screen, the plane moved `shift` along its normal.
 fn arrow(proj: &Proj, plane: &Plane, shift: f64) -> Option<(Pos2, Pos2)> {
-    let n = plane.normal.normalized()?;
-    let foot = plane.origin + n * shift;
-    Some((proj.to_screen(foot)?, proj.to_screen(foot + n * (ARROW * plane.half))?))
+    let (foot, tip) = plane.at(shift)?.arrow(ARROW * plane.half)?;
+    Some((proj.to_screen(foot)?, proj.to_screen(tip)?))
 }
 
 /// Whether `p` is on the arrow (its tip or its stem): a press there drags the plane, not the view.
 pub(crate) fn contains_pointer(proj: &Proj, plane: &Plane, shift: f64, p: Pos2) -> bool {
     let Some((foot, tip)) = arrow(proj, plane, shift) else { return false };
-    let stem = tip - foot;
-    let t = if stem.length_sq() > 0.0 { ((p - foot).dot(stem) / stem.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
-    Rect::from_center_size(tip, vec2(2.0 * REACH, 2.0 * REACH)).contains(p) || (foot + stem * t).distance(p) <= REACH
+    Rect::from_center_size(tip, vec2(2.0 * REACH, 2.0 * REACH)).contains(p) || solidcraft_ui_kit::pointer::near_segment(p, foot, tip, REACH)
 }
 
 /// Draw `plane` moved `shift` along its normal with its arrow, and drag it. `id` keeps its drag
 /// apart from another handle's. Returns the new shift once, when a drag is let go; `None` while
 /// nothing was let go (dragging included: only the outline follows then).
 pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, id: &str, plane: Plane, shift: f64) -> Option<f64> {
-    let n = plane.normal.normalized()?;
-    let (ax, ay) = axes(n)?;
+    let n = plane.at(0.0)?.normal;
     let key = egui::Id::unique(("plane_handle", id));
     let drag: Option<Drag> = ui.data(|d| d.get_temp(key));
     let live = drag.map_or(shift, |d| d.live);
     let t = solidcraft_theme::Tokens::get();
-    let centre = plane.origin + n * live;
-    let corners: Vec<Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)]
-        .iter()
-        .filter_map(|(a, b)| proj.to_screen(centre + ax * (a * plane.half) + ay * (b * plane.half)))
-        .collect();
+    let corners: Vec<Pos2> = plane.at(live)?.square(plane.half)?.iter().filter_map(|c| proj.to_screen(*c)).collect();
     let width = if drag.is_some() { 2.0 } else { 1.5 };
     painter.add(egui::Shape::line(corners, Stroke::new(width, t.accent)));
     let (foot, tip) = arrow(proj, &plane, live)?;
@@ -127,7 +119,7 @@ pub(crate) fn picked(app: &SolveApp, sel: &solidcraft_engine::Sel) -> Option<(Ve
 
 /// `(origin, normal)` moved `shift` along the normal, as the scan commands take a plane.
 pub(crate) fn shifted(origin: Vec3, normal: Vec3, shift: f64) -> serde_json::Value {
-    let n = normal.normalized().unwrap_or(normal);
-    let o = origin + n * shift;
+    let moved = geometry::Plane { origin, normal }.shifted(shift).unwrap_or(geometry::Plane { origin, normal });
+    let (o, n) = (moved.origin, moved.normal);
     serde_json::json!({"origin": [o.x, o.y, o.z], "normal": [n.x, n.y, n.z]})
 }

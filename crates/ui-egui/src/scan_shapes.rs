@@ -188,28 +188,28 @@ fn vertex_regions(
 ) -> Option<(Vec<u32>, Vec<bool>)> {
     let state = app.session.model.state();
     state.body(&shapes.scan)?;
-    let shown = solidcraft_engine::cmd::scan::shown_mesh(&app.session, &shapes.scan)?;
-    let (positions, triangles) = (shown.positions.as_slice(), shown.triangles.as_slice());
-    let mut region = vec![u32::MAX; positions.len()];
-    for (t, tri) in triangles.iter().enumerate() {
-        let k = shapes.regions.get(t).copied().unwrap_or(u32::MAX);
-        for &v in tri {
-            if let Some(slot) = region.get_mut(v as usize).filter(|r| **r == u32::MAX) {
-                *slot = k;
-            }
-        }
-    }
-    let mut taken = vec![false; positions.len()];
-    if let Some(sel) = selected {
-        for (tri, _) in triangles.iter().zip(sel.selected.iter()).filter(|(_, s)| **s) {
+    solidcraft_engine::cmd::scan::with_shown(&app.session, &shapes.scan, |positions, triangles| {
+        let mut region = vec![u32::MAX; positions.len()];
+        for (t, tri) in triangles.iter().enumerate() {
+            let k = shapes.regions.get(t).copied().unwrap_or(u32::MAX);
             for &v in tri {
-                if let Some(t) = taken.get_mut(v as usize) {
-                    *t = true;
+                if let Some(slot) = region.get_mut(v as usize).filter(|r| **r == u32::MAX) {
+                    *slot = k;
                 }
             }
         }
-    }
-    Some((region, taken))
+        let mut taken = vec![false; positions.len()];
+        if let Some(sel) = selected {
+            for (tri, _) in triangles.iter().zip(sel.selected.iter()).filter(|(_, s)| **s) {
+                for &v in tri {
+                    if let Some(t) = taken.get_mut(v as usize) {
+                        *t = true;
+                    }
+                }
+            }
+        }
+        (region, taken)
+    })
 }
 
 /// The key while the regions are shown: a line of what Find All found, and the largest shapes,

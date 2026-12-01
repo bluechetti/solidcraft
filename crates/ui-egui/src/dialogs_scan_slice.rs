@@ -175,10 +175,9 @@ fn handle_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
     let d = app.dialog.as_ref()?;
     let Kind::ScanSliceSurface(k) = &d.kind else { return None };
     let (origin, normal) = crate::plane_handle::picked(app, items(&d.inputs, 1).first()?)?;
-    let n = normal.normalized()?;
     let Some(Ok((found, middle))) = k.shown.as_ref().map(|s| &s.result) else { return None };
-    let centre = *middle - n * (*middle - origin).dot(n);
-    Some((crate::plane_handle::Plane { origin: centre, normal: n, half: 0.6 * found.size }, k.shift))
+    let centred = solidcraft_engine::cmd::scan::plane_handle::Plane { origin, normal }.centred_on(*middle)?;
+    Some((crate::plane_handle::Plane { origin: centred.origin, normal: centred.normal, half: 0.6 * found.size }, k.shift))
 }
 
 /// A press on the plane's arrow drags the plane, not the view.

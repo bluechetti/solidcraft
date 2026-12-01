@@ -312,6 +312,11 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
     Ok(Stack { origin, direction: d, x, y, slabs, step })
 }
 
+/// A direction asked for to stack along, made unit length; `None` for zero.
+pub fn direction(asked: Vec3) -> Option<Vec3> {
+    asked.normalized()
+}
+
 /// The ways a part with no axis might be stacked, each once (either way round is one): the
 /// direction its walls stand along (the one most square to its normals, the normals facing within
 /// [`CAP_ANGLE`] of it, its ends, left out and the direction read again), then each way its

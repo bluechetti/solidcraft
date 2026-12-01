@@ -1659,23 +1659,26 @@ impl State {
             }
         }
         let pulse = if self.listening { 0.55 + 0.45 * (ctx.input(|i| i.time) * 5.0).sin().abs() as f32 } else { 0.0 };
-        egui::Area::new(egui::Id::unique("ai_button")).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -96.0]).show(ctx, |ui| {
-            let mut ai_button = egui::Button::new("AI");
-            if self.listening {
-                ai_button = ai_button.fill(egui::Color32::from_rgb((220.0 * pulse) as u8, 30, 30));
-            }
-            if ui.add_sized([56.0, 44.0], ai_button).clicked() {
-                self.open = !self.open;
-                // Makes the Documents/ai folder (log, learned requests, hints) show in Files.
-                self.hints.refresh();
-                self.refresh_key();
-            }
-        });
+        solidcraft_ui_kit::Container::new(ctx, solidcraft_ui_kit::Surface::Chrome)
+            .area(egui::Id::unique("ai_button"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -96.0])
+            .show(ctx, |ui| {
+                let mut ai_button = egui::Button::new("AI");
+                if self.listening {
+                    ai_button = ai_button.fill(egui::Color32::from_rgb((220.0 * pulse) as u8, 30, 30));
+                }
+                if ui.add_sized([56.0, 44.0], ai_button).clicked() {
+                    self.open = !self.open;
+                    // Makes the Documents/ai folder (log, learned requests, hints) show in Files.
+                    self.hints.refresh();
+                    self.refresh_key();
+                }
+            });
         if !self.open {
             return;
         }
         let mut open = self.open;
-        egui::Window::new("AI (on-device)").open(&mut open).default_width(420.0).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, if lift > 0.0 { -(lift + 12.0) } else { -150.0 }]).show(ctx, |ui| {
+        solidcraft_ui_kit::Container::new(ctx, solidcraft_ui_kit::Surface::Window).window("AI (on-device)").open(&mut open).default_width(420.0).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, if lift > 0.0 { -(lift + 12.0) } else { -150.0 }]).show(ctx, |ui| {
             let status = match self.bridge() {
                 Ok(_) => self.availability.clone(),
                 Err(e) => format!("not available: {e}"),

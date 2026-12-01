@@ -14,6 +14,7 @@ use solidcraft_scan::base::{self, Base};
 pub use solidcraft_scan::fit as fitting;
 use solidcraft_scan::fit::{self, Fitted, Kind, Shape};
 use solidcraft_scan::place::{self, Rigid};
+pub use solidcraft_scan::plane_handle;
 use solidcraft_scan::symmetry::{self, Guide, Mirror};
 
 use super::CommandSpec;
@@ -2022,6 +2023,47 @@ fn fit_tolerance(s: &Session, p: &Value, cmd: &str) -> Result<Option<f64>> {
     }
 }
 
+/// The values `hold` types over a fit of `kind`, if any; refused when one is not a value the shape
+/// has, or not a sensible one.
+fn fit_hold(s: &Session, p: &Value, cmd: &str, kind: Kind) -> Result<Option<fit::Hold>> {
+    let Some(held) = p.get("hold").filter(|v| !v.is_null()) else { return Ok(None) };
+    let value = |key: &str, of: solidcraft_doc::expr::Kind| -> Result<Option<f64>> {
+        if held.get(key).is_none_or(Value::is_null) {
+            return Ok(None);
+        }
+        let e = crate::params::expr(held, key).ok_or_else(|| bad(cmd, format!("hold `{key}` must be a number or an expression")))?;
+        let v = s.doc.eval(&e, of).map_err(|e| bad(cmd, format!("hold {key}: {e}")))?;
+        if v.is_finite() { Ok(Some(v)) } else { Err(bad(cmd, format!("hold `{key}` must be finite"))) }
+    };
+    let length = solidcraft_doc::expr::Kind::Length;
+    let axis = match held.get("axis").filter(|v| !v.is_null()) {
+        Some(v) => Some(
+            crate::params::vec3(v)
+                .and_then(solidcraft_scan::stack::direction)
+                .ok_or_else(|| bad(cmd, "hold `axis` must be a direction [x, y, z], not zero"))?,
+        ),
+        None => None,
+    };
+    let hold = fit::Hold {
+        axis,
+        radius: value("radius", length)?,
+        half_angle: value("half_angle", solidcraft_doc::expr::Kind::Angle)?,
+        major: value("major", length)?,
+        minor: value("minor", length)?,
+    };
+    let not = hold.not_of(kind);
+    if !not.is_empty() {
+        return Err(bad(cmd, format!("a {} has no {} to hold", fit_command(kind).trim_start_matches("scan.fit_"), not.join(" or "))));
+    }
+    if hold.radius.is_some_and(|r| r <= 0.0) || hold.minor.is_some_and(|r| r <= 0.0) || hold.major.is_some_and(|r| r < 0.0) {
+        return Err(bad(cmd, "a held radius must be above 0 (a torus's `major` may be 0)"));
+    }
+    if hold.half_angle.is_some_and(|a| !(a > 0.0 && a < std::f64::consts::FRAC_PI_2)) {
+        return Err(bad(cmd, "a held `half_angle` must be above 0° and under 90°"));
+    }
+    Ok(Some(hold))
+}
+
 /// The scan `p` names and the shape `kind` fitted on it: to a region chosen by hand (triangles, a
 /// kept selection, the scan round the point within `radius`, or what is selected) as it is, else
 /// grown from the point given or picked.
@@ -2090,6 +2132,10 @@ fn fit_shape(s: &mut Session, p: &Value, cmd: &str, kind: Kind) -> Result<Value>
     }
     let (mesh, fitted) = fitted_shape(s, p, cmd, kind, tolerance)?;
     let scan = mesh.scan();
+    let fitted = match fit_hold(s, p, cmd, kind)? {
+        Some(hold) => fit::refit_held(&scan, &fitted.triangles, &fitted.shape, &hold).map_err(|e| bad(cmd, e.to_string()))?,
+        None => fitted,
+    };
     let extent = scan.extent();
     let feature = if keep && make != ScanFitMake::Face { Some(keep_shape(s, &fitted, extent)?) } else { None };
     let face = if keep && make != ScanFitMake::Construction {

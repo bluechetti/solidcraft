@@ -1,6 +1,7 @@
 //! Parts library cards: a part's picture on the tile ground with its name under it, a folder with
 //! how many parts it holds, a names-only row, a placeholder while a folder is read, and the folder
 //! button that starts the library's breadcrumb. Tokens only; the host's accent marks a selection.
+use crate::BackingTooltipExt;
 use egui::{Response, Sense, Ui, vec2};
 
 use solidcraft_theme::{TabAccent, Tokens};
@@ -134,7 +135,7 @@ pub fn part_card(ui: &mut Ui, card: PartCard<'_>) -> Response {
     }
     super::text::paint_text(ui, name, card.name, egui::FontId::proportional(size.font()), t.form_ink, false);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, card.name));
-    response.on_hover_text(card.name)
+    response.backing_on_hover_text(card.name)
 }
 
 /// A names-only row (the List size): the kind's icon, the name and the kind's pill, in the host's `accent`.
@@ -158,7 +159,7 @@ pub fn part_row(ui: &mut Ui, name: &str, icon: &str, badge: Option<&str>, select
         egui::Rect::from_min_max(egui::pos2(glyph.right() + t.space_8, rect.top()), egui::pos2(right.max(glyph.right() + t.space_8), rect.bottom()));
     super::text::paint_text(ui, text, name, egui::FontId::proportional(t.font_small), t.form_ink, false);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    response.on_hover_text(name)
+    response.backing_on_hover_text(name)
 }
 
 /// The breadcrumb's first segment: the folder's icon, its name (cut short) and a chevron; it

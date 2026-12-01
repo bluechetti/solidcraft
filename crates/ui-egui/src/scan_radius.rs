@@ -144,10 +144,10 @@ fn hover_read(app: &SolveApp, proj: &crate::viewport::Proj, pointer: Option<egui
             h.round = None;
             return None;
         };
-        if h.at.is_none_or(|(at, _)| at.distance(p) > DRIFT) {
+        if h.at.is_none_or(|(at, _)| solidcraft_ui_kit::pointer::moved(at, p, DRIFT)) {
             h.at = Some((p, now));
         }
-        if h.read_at.is_some_and(|r| r.distance(p) > DRIFT) {
+        if h.read_at.is_some_and(|r| solidcraft_ui_kit::pointer::moved(r, p, DRIFT)) {
             (h.read_at, h.round) = (None, None);
         }
         let rested = h.at.is_some_and(|(_, since)| now.duration_since(since) >= REST);
