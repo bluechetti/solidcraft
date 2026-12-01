@@ -190,11 +190,11 @@ pub fn fit_surface_close(scan: &Scan, seed: usize, radius: f64, smoothing: f64, 
 
 /// [`closest`] of a surface's fits.
 fn closest_surface(fit_with: impl Fn(usize) -> Result<SurfaceFit, SurfaceError>, aim: f64) -> Result<(SurfaceFit, usize), SurfaceError> {
-    closest(fit_with, |fit| fit.rms, |e| *e == SurfaceError::TooFew, aim)?.ok_or(SurfaceError::TooFew)
+    closest(CLOSE_STEPS, fit_with, |fit| fit.rms, |e| *e == SurfaceError::TooFew, aim)?.ok_or(SurfaceError::TooFew)
 }
 
-/// The fit `fit_with` makes with the fewest of [`CLOSE_STEPS`] control points that bring it within
-/// `aim` (`rms` is a fit's distance). Where none does, the scan's noise or the surface's own
+/// The fit `fit_with` makes with the fewest of `steps` control points (fewest first) that bring it
+/// within `aim` (`rms` is a fit's distance). Where none does, the scan's noise or the surface's own
 /// detail is the limit, and it is the fewest whose fit is within a tenth of the closest one's.
 ///
 /// Every step is tried for that: a step that gains little is not the end. A panel's crease line
@@ -204,13 +204,14 @@ fn closest_surface(fit_with: impl Fn(usize) -> Result<SurfaceFit, SurfaceError>,
 /// 0.05 (2026-12-01). A step with too few points for its control points ends the steps. `None`
 /// only when there are no steps.
 pub(crate) fn closest<T, E>(
+    steps: &[usize],
     fit_with: impl Fn(usize) -> Result<T, E>,
     rms: impl Fn(&T) -> f64,
     too_few: impl Fn(&E) -> bool,
     aim: f64,
 ) -> Result<Option<(T, usize)>, E> {
     let mut fits: Vec<(T, usize)> = Vec::new();
-    for &n in CLOSE_STEPS {
+    for &n in steps {
         match fit_with(n) {
             Ok(fit) => {
                 let close = rms(&fit) <= aim;
@@ -342,16 +343,16 @@ mod tests {
     fn the_closest_fit_goes_on_past_a_step_that_gains_little() {
         let never = |_: &&str| false;
         // The aim met: the fewest control points that meet it.
-        assert_eq!(closest(plateau, |d| *d, never, 0.06), Ok(Some((0.05, 20))));
-        assert_eq!(closest(plateau, |d| *d, never, 1.0), Ok(Some((0.33, 6))));
+        assert_eq!(closest(CLOSE_STEPS, plateau, |d| *d, never, 0.06), Ok(Some((0.05, 20))));
+        assert_eq!(closest(CLOSE_STEPS, plateau, |d| *d, never, 1.0), Ok(Some((0.33, 6))));
         // Never met: the fewest within a tenth of the closest (25's 0.04; 20's 0.05 is a quarter off).
-        assert_eq!(closest(plateau, |d| *d, never, 0.001), Ok(Some((0.04, 25))));
+        assert_eq!(closest(CLOSE_STEPS, plateau, |d| *d, never, 0.001), Ok(Some((0.04, 25))));
         // Too few points past 11: the closest of the steps that fitted.
         let short = |n: usize| if n > 11 { Err("too few") } else { plateau(n) };
-        assert_eq!(closest(short, |d| *d, |e: &&str| *e == "too few", 0.001), Ok(Some((0.22, 11))));
+        assert_eq!(closest(CLOSE_STEPS, short, |d| *d, |e: &&str| *e == "too few", 0.001), Ok(Some((0.22, 11))));
         // Any other failure, or too few at the first step, is the answer.
-        assert_eq!(closest(|_| Err::<f64, _>("too few"), |d| *d, |e: &&str| *e == "too few", 0.1), Err("too few"));
-        assert_eq!(closest(|n| if n > 6 { Err("broken") } else { plateau(n) }, |d| *d, never, 0.001), Err("broken"));
+        assert_eq!(closest(CLOSE_STEPS, |_| Err::<f64, _>("too few"), |d| *d, |e: &&str| *e == "too few", 0.1), Err("too few"));
+        assert_eq!(closest(CLOSE_STEPS, |n| if n > 6 { Err("broken") } else { plateau(n) }, |d| *d, never, 0.001), Err("broken"));
     }
     use crate::base::nearest_triangle;
     use crate::test_meshes::turned;

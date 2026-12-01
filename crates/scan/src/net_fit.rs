@@ -19,7 +19,7 @@ use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::bspline::NurbsSurface;
 use solidcraft_geom::prelude::*;
 
-use crate::surface::{cholesky_back, cholesky_factor, clamped_knots};
+use crate::surface::clamped_knots;
 use crate::surface_edit::frame;
 
 /// Rounds of fitting: the first at the places given, each later one after the places are
@@ -137,28 +137,34 @@ fn unit(x: f64) -> f64 {
 }
 
 /// The least squares net for the points at `places`, held by the bending.
+///
+/// The equations are banded: a control point shares a term only with those up to three across
+/// and three rows away, so with the net numbered row by row no entry lies more than
+/// `3 * nu + 3` from the diagonal, and the factoring keeps that band. Kept and factored as the
+/// band alone, a net of 100 by 100 costs what one of 30 by 30 did as a full matrix (the terms
+/// left out are exact zeros, so the answer is the full matrix's to the last bit).
 fn solve(points: &[Vec3], places: &[Vec2], ku: &[f64], kv: &[f64], [nu, nv]: [usize; 2], weight: f64) -> Option<NurbsSurface> {
     let k = nu * nv;
-    let mut m = vec![0.0; k * k];
+    let mut m = Band::new(k, 3 * nu + 3);
     let mut rhs = [vec![0.0; k], vec![0.0; k], vec![0.0; k]];
     for (q, p) in places.iter().zip(points) {
         let Some((cols, vals)) = row(ku, kv, nu, nv, q.x, q.y) else { continue };
         for a in 0..16 {
             for b in 0..16 {
-                m[cols[a] * k + cols[b]] += vals[a] * vals[b];
+                m.add(cols[a], cols[b], vals[a] * vals[b]);
             }
             rhs[0][cols[a]] += vals[a] * p.x;
             rhs[1][cols[a]] += vals[a] * p.y;
             rhs[2][cols[a]] += vals[a] * p.z;
         }
     }
-    let scale = (0..k).map(|i| m[i * k + i]).sum::<f64>() / k as f64;
+    let scale = (0..k).map(|i| m.at(i, i)).sum::<f64>() / k as f64;
     let lambda = weight.max(0.0) * scale.max(1e-12);
     let at = |i: usize, j: usize| j * nu + i;
     let mut add = |terms: &[(usize, f64)], w: f64| {
         for &(a, wa) in terms {
             for &(b, wb) in terms {
-                m[a * k + b] += lambda * w * wa * wb;
+                m.add(a, b, lambda * w * wa * wb);
             }
         }
     };
@@ -177,13 +183,92 @@ fn solve(points: &[Vec3], places: &[Vec2], ku: &[f64], kv: &[f64], [nu, nv]: [us
             add(&[(at(i, j), 1.0), (at(i + 1, j), -1.0), (at(i, j + 1), -1.0), (at(i + 1, j + 1), 1.0)], 2.0);
         }
     }
-    if !cholesky_factor(&mut m, k) {
+    if !m.factor() {
         return None;
     }
-    let [x, y, z] = rhs.map(|r| cholesky_back(&m, &r, k));
+    let [x, y, z] = rhs.map(|r| m.back(&r));
     let (x, y, z) = (x?, y?, z?);
     let net: Vec<Vec3> = (0..k).map(|i| Vec3::new(x[i], y[i], z[i])).collect();
     NurbsSurface::new([3, 3], [ku.to_vec(), kv.to_vec()], &net, &vec![1.0; k]).ok()
+}
+
+/// The lower band of a symmetric `k` × `k` matrix: row `i` keeps its entries from `i - reach` to
+/// the diagonal. An entry farther from the diagonal is 0 and is not kept.
+struct Band {
+    k: usize,
+    reach: usize,
+    /// Row by row, `reach + 1` a row: `(i, j)` at `i * (reach + 1) + (reach + j - i)`.
+    rows: Vec<f64>,
+}
+
+impl Band {
+    fn new(k: usize, reach: usize) -> Self {
+        let reach = reach.min(k.saturating_sub(1));
+        Band { k, reach, rows: vec![0.0; k * (reach + 1)] }
+    }
+
+    fn index(&self, i: usize, j: usize) -> usize {
+        i * (self.reach + 1) + (self.reach + j - i)
+    }
+
+    /// The entry at `(i, j)`, `j` at most `i` and within the band.
+    fn at(&self, i: usize, j: usize) -> f64 {
+        self.rows[self.index(i, j)]
+    }
+
+    /// `value` added at `(i, j)`: kept once, in the lower half; one outside the band is dropped
+    /// (the net's own terms never are).
+    fn add(&mut self, i: usize, j: usize, value: f64) {
+        if j <= i && i - j <= self.reach {
+            let at = self.index(i, j);
+            self.rows[at] += value;
+        }
+    }
+
+    /// Factored in place into `L Lᵀ` (Cholesky), which stays within the band; false when the
+    /// matrix is not positive definite.
+    fn factor(&mut self) -> bool {
+        for j in 0..self.k {
+            let from = j.saturating_sub(self.reach);
+            let mut d = self.at(j, j);
+            for p in from..j {
+                d -= self.at(j, p) * self.at(j, p);
+            }
+            if !(d > 0.0) {
+                return false;
+            }
+            let d = d.sqrt();
+            let at = self.index(j, j);
+            self.rows[at] = d;
+            for i in j + 1..(j + self.reach + 1).min(self.k) {
+                let mut s = self.at(i, j);
+                for p in i.saturating_sub(self.reach)..j {
+                    s -= self.at(i, p) * self.at(j, p);
+                }
+                let at = self.index(i, j);
+                self.rows[at] = s / d;
+            }
+        }
+        true
+    }
+
+    /// `x` with `L Lᵀ x = rhs`, after [`Band::factor`]; `None` when the answer is not finite.
+    fn back(&self, rhs: &[f64]) -> Option<Vec<f64>> {
+        if rhs.len() < self.k {
+            return None;
+        }
+        let mut y = vec![0.0; self.k];
+        for i in 0..self.k {
+            let s: f64 = (i.saturating_sub(self.reach)..i).map(|p| self.at(i, p) * y[p]).sum();
+            y[i] = (rhs[i] - s) / self.at(i, i);
+        }
+        let mut x = vec![0.0; self.k];
+        for i in (0..self.k).rev() {
+            let s: f64 = (i + 1..(i + self.reach + 1).min(self.k)).map(|p| self.at(p, i) * x[p]).sum();
+            x[i] = (y[i] - s) / self.at(i, i);
+        }
+        x.iter().all(|v| v.is_finite()).then_some(x)
+    }
 }
 
 /// Each place moved toward the foot of its point on `surface` ([`STEPS`] Gauss–Newton steps on
@@ -239,6 +324,39 @@ pub(crate) fn row(ku: &[f64], kv: &[f64], nu: usize, nv: usize, s: f64, t: f64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A banded matrix factored as its band alone answers as the full matrix does, to the last
+    /// bit: the entries left out are exact zeros in both.
+    #[test]
+    fn the_band_alone_answers_as_the_full_matrix_does() {
+        let (k, reach) = (40usize, 7usize);
+        // Diagonally dominant, so positive definite; entries from a fixed sequence.
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        let (mut full, mut band) = (vec![0.0; k * k], Band::new(k, reach));
+        for i in 0..k {
+            for j in i.saturating_sub(reach)..=i {
+                let v = if i == j { 20.0 + next() } else { next() };
+                full[i * k + j] = v;
+                full[j * k + i] = v;
+                band.add(i, j, v);
+            }
+        }
+        // An entry outside the band is not kept.
+        band.add(k - 1, 0, 5.0);
+        let rhs: Vec<f64> = (0..k).map(|_| next()).collect();
+        assert!(crate::surface::cholesky_factor(&mut full, k) && band.factor());
+        assert_eq!(band.back(&rhs), crate::surface::cholesky_back(&full, &rhs, k));
+        // Not positive definite: refused.
+        let mut bad = Band::new(2, 1);
+        bad.add(0, 0, 1.0);
+        bad.add(1, 0, 2.0);
+        bad.add(1, 1, 1.0);
+        assert!(!bad.factor());
+    }
 
     /// Points on a quarter of a cylinder of radius 20 about Y, placed on the square by their
     /// straight-line x and y (as a plane would see them, squeezed toward the sides), not by their

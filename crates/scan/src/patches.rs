@@ -20,7 +20,8 @@ use crate::flatten::{self, FlattenError};
 use crate::net_fit::{self, Hold};
 use crate::{Scan, thinned};
 
-/// The most scan points the patches are fitted to; a larger region is sampled evenly.
+/// The most scan points the patches are fitted to, with up to 57 control points each way (more
+/// take [`POINTS_A_CONTROL`] each); a larger region is sampled evenly.
 const POINT_LIMIT: usize = 40_000;
 
 /// How the patches are laid out.
@@ -91,18 +92,36 @@ pub struct Patches {
 
 /// [`fit`] with as many control points each way as bring it within `aim` of the scan (root mean
 /// square), as [`crate::surface::fit_surface_close`] does ([`crate::surface::closest`]): the
-/// fewest from 6 up to 30 that are that close, else the fewest within a tenth of the closest. A
+/// fewest of [`CLOSE_STEPS`] that are that close, else the fewest within a tenth of the closest. A
 /// fit that folds is not close, however near its points lie. The patches and their control points
 /// each way.
 pub fn fit_close(scan: &Scan, region: &[usize], layout: Layout, smoothing: f64, aim: f64) -> Result<(Patches, usize), PatchError> {
     let distance = |found: &Patches| if found.trouble.iter().sum::<usize>() > 0 { f64::INFINITY } else { found.rms };
-    crate::surface::closest(|n| fit(scan, region, layout, [n, n], smoothing), distance, |e| *e == PatchError::TooFew, aim)?.ok_or(PatchError::TooFew)
+    crate::surface::closest(CLOSE_STEPS, |n| fit(scan, region, layout, [n, n], smoothing), distance, |e| *e == PatchError::TooFew, aim)?
+        .ok_or(PatchError::TooFew)
 }
 
+/// The control points each way [`fit_close`] tries, fewest first: Fit Surface's, and on past its
+/// 30 to [`MOST_CONTROLS`]. A whole panel's skin needs them: a car door's (0.67 m², with its
+/// crease lines) is held to 0.3 mm over 64 % of it by 30 each way, a span of 40 mm (2026-12-01).
+pub const CLOSE_STEPS: &[usize] = &[6, 8, 11, 15, 20, 25, 30, 40, 55, 75, 100];
+
+/// The most control points each way a fit takes.
+pub const MOST_CONTROLS: usize = 100;
+
+/// The fewest points fitted for each control point: with fewer, the points say too little about
+/// the net and the smoothing draws it. The region is sampled to at least this many, where it has
+/// them, past [`POINT_LIMIT`].
+const POINTS_A_CONTROL: usize = 12;
+
+/// The start is chosen on a few points with at most this many control points each way: which
+/// base surface the region lies along does not take more to tell.
+const TRIAL_CONTROLS: usize = 30;
+
 /// Patches of `layout` over the triangles `region` of the scan, `controls` control points each
-/// way over the whole (4 to 30), held smooth by `smoothing` (0 to 1).
+/// way over the whole (4 to [`MOST_CONTROLS`]), held smooth by `smoothing` (0 to 1).
 pub fn fit(scan: &Scan, region: &[usize], layout: Layout, controls: [usize; 2], smoothing: f64) -> Result<Patches, PatchError> {
-    let [nu, nv] = controls.map(|c| c.clamp(4, 30));
+    let [nu, nv] = controls.map(|c| c.clamp(4, MOST_CONTROLS));
     let smoothing = smoothing.clamp(0.0, 1.0);
     let weight = smoothing_weight(smoothing);
     // The points, each at its place on the square. Quads lays the outline on the square's sides;
@@ -123,7 +142,7 @@ pub fn fit(scan: &Scan, region: &[usize], layout: Layout, controls: [usize; 2], 
     } else {
         best_start(scan, region, [nu, nv], weight)?
     };
-    let samples = thinned(&all, POINT_LIMIT);
+    let samples = thinned(&all, POINT_LIMIT.max(POINTS_A_CONTROL * nu * nv));
     if samples.len() < nu * nv {
         return Err(PatchError::TooFew);
     }
@@ -188,7 +207,7 @@ fn best_start(scan: &Scan, region: &[usize], counts: [usize; 2], weight: f64) ->
     // Each tried on the same few points; the closest that does not fold kept.
     let score = |start: &Vec<(Vec2, Vec3)>| -> Option<(bool, f64)> {
         let trial = thinned(start, TRIAL_POINTS);
-        let f = net_fit::fit(&trial, None, counts, weight, net_fit::ROUNDS)?;
+        let f = net_fit::fit(&trial, None, counts.map(|c| c.min(TRIAL_CONTROLS)), weight, net_fit::ROUNDS)?;
         let clean = crate::surface_check::check_whole(&f.surface, 24).is_some_and(|c| c.is_clean());
         Some((clean, f.rms))
     };
@@ -525,6 +544,11 @@ mod tests {
         // within the root mean square, and more of the closer fit's than of the plain one's.
         assert!((close.within(close.max) - 1.0).abs() < 1e-12 && close.within(close.rms) < 1.0);
         assert!(close.within(0.01) > plain.within(0.01), "{} against {}", close.within(0.01), plain.within(0.01));
+        // Past Fit Surface's 30 each way: 60 fit, and no farther off than 30 do.
+        let (thirty, sixty) = (fit(&scan, &all, Layout::Grid, [30, 30], 0.1).unwrap(), fit(&scan, &all, Layout::Grid, [60, 60], 0.1).unwrap());
+        assert_eq!(sixty.surfaces[0].count(), [60, 60]);
+        assert!(sixty.rms <= thirty.rms && sixty.trouble == [0, 0, 0], "{} against {}", sixty.rms, thirty.rms);
+        assert_eq!(fit(&scan, &all, Layout::Grid, [500, 500], 0.1).unwrap().surfaces[0].count(), [100, 100], "held to the most each way");
         assert_eq!(close.trouble, [0, 0, 0]);
     }
 

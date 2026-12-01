@@ -48,7 +48,7 @@ licence = "the fork author's own scan; not distributed"
 
 # A car door's outer skin as one smooth surface. The cloud is one clean sheet (1.6 % of it reads
 # as sheets apart, a part's steps and edges). The skin is fitted at two places a person would
-# click, grown to where the scan turns away, with a tolerance of 0.3 mm.
+# click, grown to where the scan turns away, and whole, each with a tolerance of 0.3 mm.
 [[job]]
 name = "door-skin"
 scan = "car-door"
@@ -60,7 +60,9 @@ steps = """
  {"command": "scan.mesh_from_points", "params": {"name": "door"}},
  {"command": "scan.remove_floating", "params": {"body": "door"}},
  {"command": "scan.fit_patches", "params": {"body": "door", "point": [-175.2, 137.8, 455.8], "grow": 15, "tolerance": 0.3}},
- {"command": "scan.fit_patches", "params": {"body": "door", "point": [-138.2, 537.8, 654.8], "grow": 15, "tolerance": 0.3}}
+ {"command": "scan.fit_patches", "params": {"body": "door", "point": [-138.2, 537.8, 654.8], "grow": 15, "tolerance": 0.3}},
+ {"command": "scan.select", "params": {"body": "door", "region": {"point": [-138.2, 537.8, 654.8], "angle": 2, "until": "crease"}}},
+ {"command": "scan.fit_patches", "params": {"body": "door", "tolerance": 0.3}}
 ]
 """
 
@@ -70,7 +72,7 @@ step = 1
 value = "/sheets_share"
 at_most = 0.1
 now = 0.0161
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
 
 [[job.check]]
 what = "the lower skin within 0.3 mm of its surface"
@@ -78,7 +80,7 @@ step = 3
 value = "/within"
 at_least = 0.95
 now = 0.9717
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
 
 [[job.check]]
 what = "the lower skin's surface does not fold"
@@ -86,27 +88,44 @@ step = 3
 value = "/folds"
 at_most = 0.0
 now = 0
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
 
 [[job.check]]
 what = "the middle skin within 0.3 mm of its surface"
 step = 4
 value = "/within"
 at_least = 0.95
-now = 0.8348
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+now = 0.9807
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
 
 [[job.check]]
 what = "the middle skin's surface does not fold"
 step = 4
 value = "/folds"
 at_most = 0.0
+now = 0
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+# The whole skin, up to its edges and creases (0.67 m²), as one surface.
+[[job.check]]
+what = "the whole skin within 0.3 mm of its surface"
+step = 6
+value = "/within"
+at_least = 0.95
+now = 0.9726
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+[[job.check]]
+what = "the whole skin's surface does not fold"
+step = 6
+value = "/folds"
+at_most = 0.0
+now = 0
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
 
 # The same kind of door from a cloud whose passes lie up to 10 mm apart. Nothing in SolidCraft
 # can line them up (the merged cloud keeps no pass for each point), and a surface fitted to it
 # lies between the sheets. What the person must get is to be told so, before they fit anything.
-now = 0
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 [[job]]
 name = "door-passes-apart"
 scan = "car-door-passes-apart"
@@ -124,11 +143,11 @@ what = "the passes lying apart are read (the share of the cloud in sheets apart)
 step = 1
 value = "/sheets_share"
 at_least = 0.1
+now = 0.4208
+recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 
 # A cast wheel: a turned barrel, freeform spokes, drilled stud holes. The whole rim as a solid,
 # built by Stack It along its axis.
-now = 0.4208
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 [[job]]
 name = "rim-whole"
 scan = "car-rim"
@@ -149,11 +168,11 @@ what = "the scan within 0.2 mm of the rim built"
 step = 4
 value = "/fit/after/within"
 at_least = 0.9
+now = 0.5295
+recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 
 # The same wheel, for what the person came for. Nothing reads a bolt pattern off a scan in one
 # step yet: the holes are found by hand, with sections.
-now = 0.5295
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 [[job]]
 name = "rim-bolt-pattern"
 scan = "car-rim"

@@ -48,7 +48,7 @@ pub struct ScanPatchesParams {
     /// 0 to 1: how much the surface is held smooth where the scan says little. Default: 0.1.
     #[serde(default)]
     pub smoothing: Option<f64>,
-    /// With no `controls`: as many control points (6 to 30) as bring the fit within half of this
+    /// With no `controls`: as many control points (6 to 100) as bring the fit within half of this
     /// length, or as close as the scan's noise allows.
     #[serde(default)]
     pub tolerance: Option<super::types::LengthExpr>,
