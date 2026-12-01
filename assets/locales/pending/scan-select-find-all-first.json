@@ -1,0 +1,7 @@
+{
+  "en": {
+    "ui.scan_select_find_all_failed": "Find All found no shapes on this scan to select from.",
+    "ui.scan_select_finding_shapes": "Finding the scan's shapes (Find All). The shape you clicked is selected when it's done.",
+    "ui.scan_select_no_shapes_yet": "Shape selects from the shapes Find All finds, and it hasn't run on this scan yet. Click the scan to run it, or run it now."
+  }
+}

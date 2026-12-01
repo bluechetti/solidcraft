@@ -76,6 +76,9 @@ pub struct ScanSelect {
     stroke_cloud: Option<u64>,
     /// A command asked for by a button, run on the next frame.
     asked: Option<(String, Value)>,
+    /// Shape clicked on a scan Find All has not read: what to select once Find All, started for
+    /// it, is in.
+    after_find_all: Option<Value>,
     /// What the last command said, when it was refused.
     error: Option<String>,
 }
@@ -97,6 +100,7 @@ impl Default for ScanSelect {
             cloud: None,
             stroke_cloud: None,
             asked: None,
+            after_find_all: None,
             error: None,
         }
     }
@@ -232,6 +236,15 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanSelect) -> bool {
         }
         SHAPE => {
             form_row(ui, tr("ui.scan_select_like"), |ui| check(ui, &mut k.like));
+            // Shape picks from what Find All found: say so where it has not run, and offer it.
+            if k.after_find_all.is_some() || app.computing_command() == Some("scan.find_all") {
+                ui_kit::text(ui, tr("ui.scan_select_finding_shapes"), ui_kit::Text::Hint("scan_select_finding"));
+            } else if only_scan(app).is_some_and(|scan| !found_on(app, &scan)) {
+                ui_kit::text(ui, tr("ui.scan_select_no_shapes_yet"), ui_kit::Text::Hint("scan_select_no_shapes"));
+                if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("cmd.scan_find_all"), ui_kit::Button::Enabled(true))).clicked() {
+                    k.asked = Some((FIND_ALL.into(), Value::Null));
+                }
+            }
         }
         _ => {}
     }
@@ -422,6 +435,22 @@ pub fn commands(_k: &ScanSelect) -> Result<Vec<(String, Value)>, String> {
     Ok(Vec::new())
 }
 
+/// What [`ScanSelect::asked`] holds for the Find All button: started as its own button starts it.
+const FIND_ALL: &str = "find_all";
+
+/// Find All has read `scan` as it is now: its shapes are what Shape picks from.
+fn found_on(app: &SolveApp, scan: &str) -> bool {
+    app.session.scan_shapes.as_ref().is_some_and(|k| k.scan == scan && k.current(&app.session))
+}
+
+/// The design's one scan mesh, by name: the one Find All reads when started from its button.
+fn only_scan(app: &SolveApp) -> Option<String> {
+    let state = app.session.model.state();
+    let mut scans = state.bodies.iter().filter(|b| b.body.is_mesh());
+    let first = scans.next()?;
+    scans.next().is_none().then(|| first.name.clone())
+}
+
 /// Run `command` with `p`, keeping why it was refused for the dialog to say.
 fn run(app: &mut SolveApp, command: &str, p: Value) {
     let said = app.run(command, p).err();
@@ -467,8 +496,25 @@ fn polygon_command(app: &SolveApp, proj: &crate::viewport::Proj, k: &ScanSelect)
 
 /// Each frame: the command a button asked for.
 pub(crate) fn tick(app: &mut SolveApp, proj: &crate::viewport::Proj) {
+    // A Shape click waiting on Find All: selected once it is in, or said to be impossible if it
+    // ended without reading the scan clicked.
+    if dialog(app).is_some_and(|k| k.after_find_all.is_some()) && app.computing_command() != Some("scan.find_all") {
+        let Some(p) = dialog(app).and_then(|k| k.after_find_all.take()) else { return };
+        let body = p.get("body").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if found_on(app, &body) {
+            run(app, "scan.select", p);
+        } else if let Some(k) = dialog(app) {
+            k.error = Some(tr("ui.scan_select_find_all_failed").to_owned());
+        }
+        return;
+    }
     let Some(k) = dialog(app) else { return };
     let Some((command, p)) = k.asked.take() else { return };
+    if command == FIND_ALL {
+        k.error = None;
+        start_find_all(app);
+        return;
+    }
     if command == "polygon" {
         let k = k.clone();
         let mut p = polygon_command(app, proj, &k);
@@ -550,8 +596,27 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
                 SHAPE => json!({"body": body, "shape": {"point": place, "like": k.like}, "mode": mode_now(&k)}),
                 _ => json!({"body": body, "brush": {"points": [place], "radius": format!("{} mm", k.radius)}, "mode": mode_now(&k)}),
             };
+            // Shape on a scan Find All has not read: Find All first, beside the window as its own
+            // button runs it, and this click once it is in (scan audit: Select Like did nothing
+            // until Find All had run, and nothing said so).
+            if k.tool == SHAPE && !found_on(app, &body) {
+                if let Some(k) = dialog(app) {
+                    k.error = None;
+                    k.after_find_all = Some(p);
+                }
+                start_find_all(app);
+                return;
+            }
             run(app, "scan.select", p);
         }
+    }
+}
+
+/// Start Find All as its button does (beside the window when it takes long), unless it is
+/// running already. The dialog stays open.
+fn start_find_all(app: &mut SolveApp) {
+    if app.computing_command() != Some("scan.find_all") {
+        app.start("scan.find_all");
     }
 }
 
@@ -782,6 +847,49 @@ mod tests {
         h.frames(2);
         assert!(h.app.dialog.is_none());
         assert!(engine_select::selected(&h.app.session).is_some(), "the selection stays");
+    }
+
+    /// Shape (with All like it) on a scan Find All has not read: the dialog says so and offers Find
+    /// All; a click on the scan runs Find All beside the window, keeping the dialog open, and
+    /// selects the face clicked once it is in (scan audit X5: it did nothing and said nothing).
+    #[test]
+    fn shape_runs_find_all_first_where_it_has_not_run() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("box.stl");
+        std::fs::write(&path, box_stl(24)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.apply_off_thread = Some(std::time::Duration::ZERO);
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.select");
+        h.frames(2);
+        kind(&mut h).tool = SHAPE;
+        kind(&mut h).like = true;
+        h.frames(2);
+        let scan = only_scan(&h.app).expect("one scan");
+        assert!(!found_on(&h.app, &scan), "Find All has not run");
+        h.step(&json!({"click": {"world": [15.0, 10.0, 10.0]}})).unwrap();
+        h.frames(1);
+        assert!(active(&h.app), "the dialog stays open");
+        assert!(kind(&mut h).after_find_all.is_some(), "the click waits for Find All");
+        for _ in 0..500 {
+            if h.app.computing_command().is_none() && kind(&mut h).after_find_all.is_none() {
+                break;
+            }
+            h.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(found_on(&h.app, &scan), "Find All ran on the scan");
+        let picked = engine_select::selected(&h.app.session).expect("the face clicked, selected once Find All was in");
+        assert_eq!(picked.count, picked.selected.len() / 6, "the top face: {:?}", kind(&mut h).error);
+        assert!(kind(&mut h).error.is_none());
+        drop(picked);
+        // Read now: a click selects at once, with no Find All again.
+        kind(&mut h).asked = Some(("scan.select".into(), json!({"none": true})));
+        h.frames(2);
+        h.step(&json!({"click": {"world": [15.0, 10.0, 10.0]}})).unwrap();
+        h.frames(1);
+        assert!(kind(&mut h).after_find_all.is_none() && h.app.computing_command().is_none());
+        assert!(engine_select::selected(&h.app.session).is_some(), "selected straight away");
     }
 
     /// With no scan in the design, the dialog works on a point cloud: a click brushes the points
