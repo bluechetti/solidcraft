@@ -10143,6 +10143,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::scan_snap::draw(&painter, &proj);
     crate::dialogs_scan_free_form::draw(app, &painter, &proj);
     crate::dialogs_scan_slice::draw(app, &painter, &proj);
+    crate::dialogs_scan_slice::handle(app, ui, &painter, &proj);
     crate::dialogs_scan_split::draw(app, &painter, &proj);
     crate::dialogs_scan_align_passes::draw(app, &painter, &proj);
     crate::dialogs_scan_flatten::draw(app, &painter, &proj);
