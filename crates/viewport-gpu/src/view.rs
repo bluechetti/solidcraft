@@ -3109,7 +3109,12 @@ impl Batches {
                         Some((tris.clone(), level.tris.clone()))
                     })
                 };
-                let in_arena = arena.and_then(|a| a.place(tris));
+                // A painted level keeps buffers of its own: its colours are a vertex buffer beside
+                // its triangles ([`PaintGpu`]), which the arena's draws have no place for. In the
+                // arena it was drawn unpainted, so on every device that draws indirectly (Metal,
+                // Vulkan, DX12) a scan's deviation map and the scan tools' colours never showed.
+                let painted = m.paint.as_ref().is_some_and(|p| p.levels.get(i).is_some());
+                let in_arena = if painted { None } else { arena.and_then(|a| a.place(tris)) };
                 let gpu = match in_arena {
                     Some(g) => (tris.clone(), Arc::new(g)),
                     None => {
