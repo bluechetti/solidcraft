@@ -61,6 +61,16 @@ impl std::fmt::Display for PatchError {
 
 impl std::error::Error for PatchError {}
 
+impl Patches {
+    /// The share (0 to 1) of the fitted points within `tolerance` of the surface.
+    pub fn within(&self, tolerance: f64) -> f64 {
+        if self.distances.is_empty() {
+            return 0.0;
+        }
+        self.distances.iter().filter(|d| **d <= tolerance).count() as f64 / self.distances.len() as f64
+    }
+}
+
 /// Patches fitted to a region, and how well.
 #[derive(Clone, Debug)]
 pub struct Patches {
@@ -72,38 +82,25 @@ pub struct Patches {
     pub rms: f64,
     pub max: f64,
     pub points: usize,
+    /// Each fitted point's distance from the surface (mm).
+    pub distances: Vec<f64>,
     /// Where the surface is wrong ([`crate::surface_check`]): its folds, pinches and crossings. A
     /// region too intricate for one surface (deep crevices, a part curling over itself) folds.
     pub trouble: [usize; 3],
 }
 
-/// Patches of `layout` over the triangles `region` of the scan, `controls` control points each
-/// way over the whole (4 to 30), held smooth by `smoothing` (0 to 1).
 /// [`fit`] with as many control points each way as bring it within `aim` of the scan (root mean
-/// square), as [`crate::surface::fit_surface_close`] does: from 6 up to 30, stopping once it is
-/// that close or where more points no longer cut the distance by a quarter (the scan's noise is
-/// reached). The patches and their control points each way.
+/// square), as [`crate::surface::fit_surface_close`] does ([`crate::surface::closest`]): the
+/// fewest from 6 up to 30 that are that close, else the fewest within a tenth of the closest. A
+/// fit that folds is not close, however near its points lie. The patches and their control points
+/// each way.
 pub fn fit_close(scan: &Scan, region: &[usize], layout: Layout, smoothing: f64, aim: f64) -> Result<(Patches, usize), PatchError> {
-    let mut best: Option<(Patches, usize)> = None;
-    for &n in crate::surface::CLOSE_STEPS {
-        let found = match fit(scan, region, layout, [n, n], smoothing) {
-            Ok(found) => found,
-            // Too few points for more control points: the last that fitted is the closest.
-            Err(PatchError::TooFew) if best.is_some() => break,
-            Err(e) => return Err(e),
-        };
-        if best.as_ref().is_some_and(|(b, _)| found.rms >= 0.75 * b.rms) {
-            break;
-        }
-        let close = found.rms <= aim;
-        best = Some((found, n));
-        if close {
-            break;
-        }
-    }
-    best.ok_or(PatchError::TooFew)
+    let distance = |found: &Patches| if found.trouble.iter().sum::<usize>() > 0 { f64::INFINITY } else { found.rms };
+    crate::surface::closest(|n| fit(scan, region, layout, [n, n], smoothing), distance, |e| *e == PatchError::TooFew, aim)?.ok_or(PatchError::TooFew)
 }
 
+/// Patches of `layout` over the triangles `region` of the scan, `controls` control points each
+/// way over the whole (4 to 30), held smooth by `smoothing` (0 to 1).
 pub fn fit(scan: &Scan, region: &[usize], layout: Layout, controls: [usize; 2], smoothing: f64) -> Result<Patches, PatchError> {
     let [nu, nv] = controls.map(|c| c.clamp(4, 30));
     let smoothing = smoothing.clamp(0.0, 1.0);
@@ -143,14 +140,14 @@ pub fn fit(scan: &Scan, region: &[usize], layout: Layout, controls: [usize; 2], 
             .collect()
     });
     let fitted = net_fit::fit(&samples, hold.as_deref(), [nu, nv], weight, net_fit::ROUNDS).ok_or(PatchError::Failed)?;
-    let (surface, rms, max) = (fitted.surface, fitted.rms, fitted.max);
+    let (surface, rms, max, distances) = (fitted.surface, fitted.rms, fitted.max, fitted.distances);
     let (rows, columns) = match layout {
         Layout::Blocks { rows, columns } => (rows.max(1), columns.max(1)),
         _ => (1, 1),
     };
     let trouble = crate::surface_check::trouble(&surface);
     let surfaces = if rows * columns > 1 { blocks(&surface, rows, columns)? } else { vec![surface] };
-    Ok(Patches { surfaces, rows, columns, rms, max, points: samples.len(), trouble })
+    Ok(Patches { surfaces, rows, columns, rms, max, points: samples.len(), distances, trouble })
 }
 
 /// How hard the smoothing holds the net against the points, from the 0 to 1 a person sets: at the
@@ -487,6 +484,48 @@ mod tests {
             }
         }
         (positions, triangles)
+    }
+
+    /// A 300 × 200 mm panel crowned both ways, with a soft crease line along y = 30 (a door
+    /// skin's): `n` squares along x.
+    fn creased_panel(n: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let m = n * 2 / 3;
+        let height = |x: f64, y: f64| -x * x / 2000.0 - y * y / 5000.0 - 0.06 * (((y - 30.0).powi(2) + 16.0).sqrt() - 4.0);
+        let mut positions = Vec::new();
+        for j in 0..=m {
+            for i in 0..=n {
+                let (x, y) = (f64::from(i) * 300.0 / f64::from(n) - 150.0, f64::from(j) * 200.0 / f64::from(m) - 100.0);
+                positions.push(Vec3::new(x, y, height(x, y)));
+            }
+        }
+        let mut triangles = Vec::new();
+        for j in 0..m {
+            for i in 0..n {
+                let k = j * (n + 1) + i;
+                triangles.push([k, k + 1, k + n + 2]);
+                triangles.push([k, k + n + 2, k + n + 1]);
+            }
+        }
+        (positions, triangles)
+    }
+
+    /// A crease line gains little from the first steps of control points and most of it from the
+    /// later ones: an aim is met by going on, not given up at the first step that gains little
+    /// (which left the surface farther off than the 10 points each way of no aim, 2026-12-01).
+    #[test]
+    fn an_aim_goes_on_past_a_step_that_gains_little() {
+        let (positions, triangles) = creased_panel(150);
+        let scan = Scan::new(&positions, &triangles);
+        let all: Vec<usize> = (0..scan.triangle_count()).collect();
+        let plain = fit(&scan, &all, Layout::Grid, [10, 10], 0.1).unwrap();
+        let (close, n) = fit_close(&scan, &all, Layout::Grid, 0.1, 0.01).unwrap();
+        assert!(n > 10, "{n} control points each way");
+        assert!(close.rms < 0.5 * plain.rms && close.rms <= 0.01, "aimed {} with {n}, plain {}", close.rms, plain.rms);
+        // The share within a distance is read off the same points: all within the largest, fewer
+        // within the root mean square, and more of the closer fit's than of the plain one's.
+        assert!((close.within(close.max) - 1.0).abs() < 1e-12 && close.within(close.rms) < 1.0);
+        assert!(close.within(0.01) > plain.within(0.01), "{} against {}", close.within(0.01), plain.within(0.01));
+        assert_eq!(close.trouble, [0, 0, 0]);
     }
 
     fn off_cylinder(s: &NurbsSurface) -> f64 {

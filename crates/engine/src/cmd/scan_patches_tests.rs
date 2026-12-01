@@ -79,6 +79,30 @@ fn a_tolerance_chooses_the_control_points() {
     assert!(e.contains("`tolerance`"), "{e}");
 }
 
+/// The reply says how much of the region the surface holds, by the tolerance given, else the
+/// scan's own: all of a sheet fitted well; under that with too few control points, when it says to
+/// give a tolerance; and with a tolerance no one surface of the region meets, that it is the most.
+#[test]
+fn the_share_within_the_tolerance_is_said_and_what_to_do_when_it_is_short() {
+    let mut s = Session::default();
+    let scan = bent_scan(&mut s);
+    let good = run(&mut s, "scan.fit_patches", json!({"body": scan, "point": [0, 15, 0]}));
+    assert_eq!(good["within_tolerance"], 0.1, "{good}");
+    assert!(good["max"].as_f64().unwrap() < 0.1 && good["within"] == 1.0 && good.get("short").is_none(), "{good}");
+    // Four control points each way cannot follow a third of a cylinder to a micron.
+    run(&mut s, "scan.tolerance", json!({"body": scan, "tolerance": 0.001}));
+    let coarse = run(&mut s, "scan.fit_patches", json!({"body": scan, "point": [0, 15, 0], "controls": 4}));
+    let within = coarse["within"].as_f64().unwrap();
+    assert!(coarse["rms"].as_f64().unwrap() > 0.001 && within < 0.95, "{coarse}");
+    let short = coarse["short"].as_str().unwrap_or_else(|| panic!("{coarse}"));
+    assert!(short.starts_with(&format!("{:.0}%", 100.0 * within)) && short.contains("give `tolerance`") && short.contains("4 by 4"), "{short}");
+    // A tolerance given is the one the share is read at; one nothing meets is said to be the most.
+    let most = run(&mut s, "scan.fit_patches", json!({"body": scan, "point": [0, 15, 0], "tolerance": 1e-7}));
+    assert_eq!(most["within_tolerance"], 1e-7, "{most}");
+    let short = most["short"].as_str().unwrap_or_else(|| panic!("{most}"));
+    assert!(short.contains("no closer") && !short.contains("give `tolerance`"), "{short}");
+}
+
 /// A surface that folds is said to, in words a person can act on.
 #[test]
 fn a_folded_surface_is_told_of_in_plain_words() {

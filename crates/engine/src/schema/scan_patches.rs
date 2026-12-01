@@ -75,6 +75,11 @@ pub struct ScanPatchesResult {
     pub rms: f64,
     pub max: f64,
     pub points: usize,
+    /// The share (0 to 1) of those points within `within_tolerance` of the surface: the
+    /// `tolerance` given, else the scan's (see `scan.tolerance`). `rms` alone hides a part of the
+    /// region the surface misses: a door's skin fitted to 0.24 mm rms had points 1.4 mm off.
+    pub within: f64,
+    pub within_tolerance: f64,
     /// The other way round: how far the surface lies from the scan at worst, in mm, looked at
     /// across the whole surface. A grid patch spans the region's flattened box, so on a short or
     /// curving region its corners can hang far past the scan while `max` stays small.
@@ -89,6 +94,10 @@ pub struct ScanPatchesResult {
     /// (`worst_off`): what to do instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Said when under 95 % of the points lie within that tolerance and the surface is not
+    /// otherwise warned of: how to bring it closer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short: Option<String>,
     /// Where the surface hung past the region: the Trim that cut it to the region's outline, as
     /// `surface.trim` replies.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -52,6 +52,8 @@ pub(crate) struct Fitted {
     /// the last correction has taken to their feet (mm).
     pub rms: f64,
     pub max: f64,
+    /// Each point's distance from the surface, in the samples' order (a point with no place: 0).
+    pub distances: Vec<f64>,
 }
 
 /// A bicubic net `counts` across fitted to `samples` (each a place on the unit square and its
@@ -73,16 +75,11 @@ pub(crate) fn fit(samples: &[(Vec2, Vec3)], hold: Option<&[Hold]>, counts: [usiz
     }
     correct(&surface, &points, &mut places, hold);
     let net = crate::surface_edit::points(&surface);
-    let (mut squares, mut max) = (0.0f64, 0.0f64);
-    for (q, p) in places.iter().zip(&points) {
-        if let Some((s, _, _)) = frame(&surface, &net, q.x, q.y) {
-            let d = s.dist(*p);
-            squares += d * d;
-            max = max.max(d);
-        }
-    }
+    let distances: Vec<f64> = places.iter().zip(&points).map(|(q, p)| frame(&surface, &net, q.x, q.y).map_or(0.0, |(s, _, _)| s.dist(*p))).collect();
+    let squares: f64 = distances.iter().map(|d| d * d).sum();
+    let max = distances.iter().copied().fold(0.0f64, f64::max);
     let rms = (squares / points.len() as f64).sqrt();
-    Some(Fitted { surface, places, rms, max })
+    Some(Fitted { surface, places, rms, max, distances })
 }
 
 /// The share of a region's area that may face across or away from its plane (within about 78° of

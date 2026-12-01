@@ -91,7 +91,7 @@ pub fn fit_surface_region(scan: &Scan, region: &[usize], controls: usize, smooth
 /// [`fit_surface_region`] with as many control points as bring it within `aim` of the scan, as
 /// [`fit_surface_close`] chooses them.
 pub fn fit_surface_region_close(scan: &Scan, region: &[usize], smoothing: f64, aim: f64) -> Result<(SurfaceFit, usize), SurfaceError> {
-    closest(|n| fit_surface_region(scan, region, n, smoothing), aim)
+    closest_surface(|n| fit_surface_region(scan, region, n, smoothing), aim)
 }
 
 /// The surface fitted to the triangles `region`, facing about `seed_normal`, with `n` × `n`
@@ -183,34 +183,49 @@ fn fit_on(scan: &Scan, region: Vec<usize>, seed_normal: Vec3, n: usize, smoothin
 pub(crate) const CLOSE_STEPS: &[usize] = &[6, 8, 11, 15, 20, 25, 30];
 
 /// [`fit_surface`] with as many control points as bring it within `aim` (root mean square, mm) of
-/// the scan: from 6 each way up to 30, stopping once it is that close or where more points no
-/// longer cut the distance by a quarter (the scan's noise is reached). The fit and its control
-/// points each way.
+/// the scan, from 6 each way up to 30 ([`closest`]). The fit and its control points each way.
 pub fn fit_surface_close(scan: &Scan, seed: usize, radius: f64, smoothing: f64, aim: f64) -> Result<(SurfaceFit, usize), SurfaceError> {
-    closest(|n| fit_surface(scan, seed, radius, n, smoothing), aim)
+    closest_surface(|n| fit_surface(scan, seed, radius, n, smoothing), aim)
 }
 
-/// The fit `fit` makes with the fewest of [`CLOSE_STEPS`] control points that bring it within
-/// `aim`, or where more no longer cut the distance by a quarter.
-fn closest(fit_with: impl Fn(usize) -> Result<SurfaceFit, SurfaceError>, aim: f64) -> Result<(SurfaceFit, usize), SurfaceError> {
-    let mut best: Option<(SurfaceFit, usize)> = None;
+/// [`closest`] of a surface's fits.
+fn closest_surface(fit_with: impl Fn(usize) -> Result<SurfaceFit, SurfaceError>, aim: f64) -> Result<(SurfaceFit, usize), SurfaceError> {
+    closest(fit_with, |fit| fit.rms, |e| *e == SurfaceError::TooFew, aim)?.ok_or(SurfaceError::TooFew)
+}
+
+/// The fit `fit_with` makes with the fewest of [`CLOSE_STEPS`] control points that bring it within
+/// `aim` (`rms` is a fit's distance). Where none does, the scan's noise or the surface's own
+/// detail is the limit, and it is the fewest whose fit is within a tenth of the closest one's.
+///
+/// Every step is tried for that: a step that gains little is not the end. A panel's crease line
+/// gains nothing from 6 to 8 control points each way and most of it past 20; stopping at the
+/// first step that cut the distance by under a quarter left such a panel at 0.33 mm with an aim
+/// of 0.15, farther off than the 10 points each way of no aim at all (0.23 mm), where 30 reach
+/// 0.05 (2026-12-01). A step with too few points for its control points ends the steps. `None`
+/// only when there are no steps.
+pub(crate) fn closest<T, E>(
+    fit_with: impl Fn(usize) -> Result<T, E>,
+    rms: impl Fn(&T) -> f64,
+    too_few: impl Fn(&E) -> bool,
+    aim: f64,
+) -> Result<Option<(T, usize)>, E> {
+    let mut fits: Vec<(T, usize)> = Vec::new();
     for &n in CLOSE_STEPS {
-        let fit = match fit_with(n) {
-            Ok(fit) => fit,
-            // Too few points for more control points: the last that fitted is the closest.
-            Err(SurfaceError::TooFew) if best.is_some() => break,
+        match fit_with(n) {
+            Ok(fit) => {
+                let close = rms(&fit) <= aim;
+                fits.push((fit, n));
+                if close {
+                    return Ok(fits.pop());
+                }
+            }
+            // Too few points for more control points: the steps before are all there is.
+            Err(e) if too_few(&e) && !fits.is_empty() => break,
             Err(e) => return Err(e),
-        };
-        if best.as_ref().is_some_and(|(b, _)| fit.rms >= 0.75 * b.rms) {
-            break;
-        }
-        let close = fit.rms <= aim;
-        best = Some((fit, n));
-        if close {
-            break;
         }
     }
-    best.ok_or(SurfaceError::TooFew)
+    let least = fits.iter().map(|(fit, _)| rms(fit)).fold(f64::INFINITY, f64::min);
+    Ok(fits.into_iter().find(|(fit, _)| rms(fit) <= 1.1 * least))
 }
 
 /// The cosine of the most a triangle may face away from the way the surface faces at the pick and
@@ -310,6 +325,34 @@ pub(crate) fn cholesky_back(l: &[f64], rhs: &[f64], k: usize) -> Option<Vec<f64>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Distances by step: 6 and 8 control points gain nothing, the aim is met at 20.
+    fn plateau(n: usize) -> Result<f64, &'static str> {
+        Ok(match n {
+            6 => 0.33,
+            8 => 0.32,
+            11 => 0.22,
+            15 => 0.12,
+            20 => 0.05,
+            _ => 0.04,
+        })
+    }
+
+    #[test]
+    fn the_closest_fit_goes_on_past_a_step_that_gains_little() {
+        let never = |_: &&str| false;
+        // The aim met: the fewest control points that meet it.
+        assert_eq!(closest(plateau, |d| *d, never, 0.06), Ok(Some((0.05, 20))));
+        assert_eq!(closest(plateau, |d| *d, never, 1.0), Ok(Some((0.33, 6))));
+        // Never met: the fewest within a tenth of the closest (25's 0.04; 20's 0.05 is a quarter off).
+        assert_eq!(closest(plateau, |d| *d, never, 0.001), Ok(Some((0.04, 25))));
+        // Too few points past 11: the closest of the steps that fitted.
+        let short = |n: usize| if n > 11 { Err("too few") } else { plateau(n) };
+        assert_eq!(closest(short, |d| *d, |e: &&str| *e == "too few", 0.001), Ok(Some((0.22, 11))));
+        // Any other failure, or too few at the first step, is the answer.
+        assert_eq!(closest(|_| Err::<f64, _>("too few"), |d| *d, |e: &&str| *e == "too few", 0.1), Err("too few"));
+        assert_eq!(closest(|n| if n > 6 { Err("broken") } else { plateau(n) }, |d| *d, never, 0.001), Err("broken"));
+    }
     use crate::base::nearest_triangle;
     use crate::test_meshes::turned;
 
