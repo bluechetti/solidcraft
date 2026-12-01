@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{built_name, reply, run};
 use crate::params::bad;
-use crate::schema::scan_reconstruct::{ScanLoss, ScanRestResult, ScanRestRound, ScanToCadResult, ScanToCadStep};
+use crate::schema::scan_reconstruct::{ScanLoss, ScanRestResult, ScanRestRound, ScanRestTakenBack, ScanToCadResult, ScanToCadStep};
 use crate::{Result, Session};
 
 /// Rounds at most, and the default; pieces passed over in a row before it stops.
@@ -48,7 +48,9 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
         // body fills: its walls and floor face into its empty space, which reads as no prism) is
         // read again as the plug that would fill it, and that cut. A hole inside the body reads
         // as a hole as it is, and is cut as one.
-        let inside = pieces.get(skip).and_then(|k| k.get("side")).and_then(Value::as_str) == Some("extra");
+        let side = pieces.get(skip).and_then(|k| k.get("side")).and_then(Value::as_str);
+        let inside = side == Some("extra");
+        // The scan out past the body (`missing`): only material added brings the body to it.
         let read = |s: &mut Session, plug: bool| match run(s, "scan.reconstruct_selection", json!({"body": scan, "plug": plug})) {
             Ok(read) => (
                 read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
@@ -72,18 +74,35 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
         if proposals.is_empty() && run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 0}})).is_ok() {
             (proposals, note) = read_both(s);
         }
-        let mut round = ScanRestRound { piece: skip, area, proposed: Vec::new(), kept: Vec::new(), note };
+        let mut round = ScanRestRound { piece: skip, area, proposed: Vec::new(), kept: Vec::new(), note, taken_back: Vec::new() };
         for step in proposals {
             let Some(command) = step.get("command").and_then(Value::as_str).map(str::to_owned) else { continue };
             round.proposed.push(command.clone());
+            // A cut takes material away, and where the scan lies out past the body nothing taken
+            // away comes nearer it: a block's pocket cut too deep read as a hole and was cut
+            // again, the same fit, and taken back without a word (2026-11-29's Rebuild clip).
+            if side == Some("missing") && CUTS.contains(&command.as_str()) {
+                round.taken_back.push(ScanRestTakenBack {
+                    command,
+                    why: "not tried: a cut takes material away, and here the scan lies out past the body".into(),
+                });
+                continue;
+            }
             let mark = s.checkpoint();
-            let verdict = run(s, &command, step.get("params").cloned().unwrap_or(json!({})))
-                .ok()
-                .and_then(|r| r.get("fit").and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned));
+            let done = run(s, &command, step.get("params").cloned().unwrap_or(json!({})));
+            let verdict = done.as_ref().ok().and_then(|r| r.get("fit").and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned));
             match verdict.as_deref() {
                 Some("first" | "better") => round.kept.push(command),
-                // Refused, or no closer: taken back.
-                _ => s.restore_checkpoint(mark)?,
+                // Refused, or no closer: taken back, and said why.
+                _ => {
+                    s.restore_checkpoint(mark)?;
+                    let why = match (&done, verdict) {
+                        (Err(e), _) => format!("refused: {e}"),
+                        (Ok(_), Some(v)) => format!("no closer to the scan (the fit is {v})"),
+                        (Ok(_), None) => "built nothing to fit".into(),
+                    };
+                    round.taken_back.push(ScanRestTakenBack { command, why });
+                }
             }
         }
         kept_all += round.kept.len();
@@ -105,6 +124,9 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     let verdict = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok();
     reply(ScanRestResult { body: scan, solid, rounds: done, kept: kept_all, stop, verdict, param_warnings: Vec::new() })
 }
+
+/// The steps that only take material away.
+const CUTS: [&str; 2] = ["scan.cut_it", "scan.hole_it"];
 
 /// A step that built nothing to fit: run (kept) or refused (`why`).
 fn record(command: &str, kept: bool, why: Option<String>) -> ScanToCadStep {

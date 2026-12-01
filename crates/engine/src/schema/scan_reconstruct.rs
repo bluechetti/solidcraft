@@ -606,6 +606,17 @@ pub struct ScanRestRound {
     /// Why nothing was proposed for it, when Reconstruct could not read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The steps proposed for it and not kept, each with why: refused (the refusal), no closer
+    /// (the fit's verdict, `same` or `worse`), or not tried (a cut where the model lacks material).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken_back: Vec<ScanRestTakenBack>,
+}
+
+/// A step Reconstruct the Rest proposed for a piece and did not keep, and why.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanRestTakenBack {
+    pub command: String,
+    pub why: String,
 }
 
 /// What Reconstruct the Rest did.

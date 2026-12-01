@@ -2195,10 +2195,12 @@ def scan_reconstruct_rest(d):
     d.caption("Rebuild, with Then reconstruct what is still missing ticked")
     d.tool("scan.reconstruct")
     dialog_ready(d)
-    for h in d.ui("ui.handles"):
-        if h["name"].startswith("dialog:") and "missing" in h["name"].lower() and not h["name"].startswith("dialog:row"):
-            d.click((h["x"], h["y"]), dur=0.6, settle=0.4)
-            break
+    # By its label, through tick(): a lone check box's handle is its column's middle, where a
+    # click does nothing, and the 2026-11-29 clip built the steps with the box left unticked.
+    missing = next((h["name"][len("dialog:") :] for h in d.ui("ui.handles") if h["name"].startswith("dialog:") and h["name"].count(":") == 1 and "missing" in h["name"].lower()), None)
+    if missing is None:
+        raise RuntimeError("Rebuild shows no 'Then reconstruct what is still missing' box")
+    tick(d, missing)
     dialog_ready(d)
     d.wait(2.0)
     d.caption("OK builds the steps, then each piece of the scan the body still leaves out")
