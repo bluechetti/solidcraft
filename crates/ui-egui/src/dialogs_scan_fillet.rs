@@ -74,7 +74,9 @@ fn look(app: &SolveApp, k: &mut FilletScan, inputs: &[SelInput]) {
 }
 
 /// The dialog's rows (after the edges).
-pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FilletScan, inputs: &[SelInput]) -> bool {
+/// The dialog's rows; `preview` is the dialog's own Preview switch (the rounded edges drawn on the
+/// model while it is open, as OK makes them).
+pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FilletScan, inputs: &[SelInput], preview: &mut bool) -> bool {
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     form_row(ui, tr("ui.scan_fillet_reach"), |ui| ui_kit::length_field(ui, &mut k.reach, &units, decimals));
     k.reach = k.reach.max(0.1);
@@ -106,6 +108,8 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FilletScan, inputs: &[Sel
             ui_kit::text(ui, tr("ui.scan_fillet_hint"), ui_kit::Text::Hint("scan_fillet_hint"));
         }
     }
+    let switch = ui_kit::preview_row(ui, solidcraft_ui_text::tr_label("Preview"), preview, None);
+    crate::scenario::publish_handle("dialog:preview", switch.rect.center());
     false
 }
 
@@ -166,6 +170,25 @@ mod tests {
         let measured = k.shown.as_ref().map(|s| s.result.clone()).expect("measured");
         let radius = measured.as_ref().ok().and_then(|m| m.get("radius")).and_then(Value::as_f64);
         assert_eq!(radius, Some(3.0), "{measured:?}");
+        // While the dialog is open the round shows on the model, as OK makes it; the Preview
+        // switch takes it away and brings it back (scan audit X1: nothing said the tool was on).
+        let settle = |h: &mut crate::scenario::Harness| {
+            for _ in 0..400 {
+                h.frames(1);
+                if !h.app.preview.busy {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        settle(&mut h);
+        assert!(h.app.preview.active && h.app.preview.error.is_none(), "the round previewed: {:?}", h.app.preview.error);
+        h.step(&json!({"click": {"handle": "dialog:preview"}})).unwrap();
+        settle(&mut h);
+        assert!(!h.app.dialog.as_ref().is_some_and(|d| d.preview_enabled) && !h.app.preview.active, "Preview off draws nothing");
+        h.step(&json!({"click": {"handle": "dialog:preview"}})).unwrap();
+        settle(&mut h);
+        assert!(h.app.preview.active, "and on again");
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));

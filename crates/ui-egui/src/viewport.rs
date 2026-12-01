@@ -10041,7 +10041,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     {
         crate::scan_line::click(app, &proj, p);
     }
-    // Radius from Scan: a tap on the scan reads the round under it.
+    // Radius from Scan: the round under the resting pointer read and shown faintly; a tap on the
+    // scan reads the round under it and keeps it.
+    crate::scan_radius::track(app, &proj, hover.filter(|_| !navigating));
+    if let Some(after) = crate::scan_radius::repaint_after() {
+        ui.ctx().request_repaint_after(after);
+    }
     if crate::scan_radius::picking(app)
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()

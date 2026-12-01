@@ -1905,6 +1905,10 @@ impl Dialog {
             // A spline of many teeth takes seconds too: its preview is for the desktop, where it is worked out
             // on a thread of its own.
             Kind::ShaftSpline(_) => return !cfg!(target_arch = "wasm32"),
+            // Fillet from Scan: the model's edges rounded at the radius read off the scan, as OK
+            // rounds them (scan audit X1: no preview, so nothing said whether the tool was on).
+            // Measured on the scan, it can take seconds: on the desktop, on a thread of its own.
+            Kind::ScanFillet(_) => return !cfg!(target_arch = "wasm32"),
             _ => {}
         }
         matches!(

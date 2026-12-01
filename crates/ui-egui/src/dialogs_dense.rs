@@ -1807,7 +1807,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
         Kind::ScanSliceSurface(k) => enter |= crate::dialogs_scan_slice::rows(app, ui, k, &d.inputs),
         Kind::ScanSplit(k) => enter |= crate::dialogs_scan_split::rows(app, ui, k, &d.inputs),
         Kind::ScanAlignPairs(k) => enter |= crate::dialogs_scan_align_passes::rows(app, ui, k, &d.inputs),
-        Kind::ScanFillet(k) => enter |= crate::dialogs_scan_fillet::rows(app, ui, k, &d.inputs),
+        Kind::ScanFillet(k) => enter |= crate::dialogs_scan_fillet::rows(app, ui, k, &d.inputs, &mut d.preview_enabled),
         Kind::SurfaceCheck(k) => enter |= crate::dialogs_surface_check::rows(app, ui, k, &d.inputs),
         Kind::ScanFlatten(k) => enter |= crate::dialogs_scan_flatten::rows(app, ui, k, &d.inputs),
         Kind::ScanFlatTemplate(k) => enter |= crate::dialogs_scan_template::rows(app, ui, k, &d.inputs),
