@@ -87,11 +87,56 @@ pub fn reduce_held(scan: &Scan, settings: Settings, budget: &[f64], original: &T
     if scan.triangle_count() == 0 || (settings.target == 0 && !(settings.max_error > 0.0)) {
         return None;
     }
+    reduce_held_kept(scan, settings, budget, original).map(|(reduced, _)| reduced)
+}
+
+/// [`reduce_held`], and the reduction kept so that it can be taken further under looser budgets
+/// ([`Kept::loosened`]) without reducing the scan again.
+pub fn reduce_held_kept<'a>(scan: &Scan, settings: Settings, budget: &[f64], original: &'a TriangleTree) -> Option<(Reduced, Kept<'a>)> {
+    if scan.triangle_count() == 0 || (settings.target == 0 && !(settings.max_error > 0.0)) {
+        return None;
+    }
     let mut r = Reducer::new(scan, settings, None, Some((budget, original)));
     if r.tris.is_empty() {
         return None;
     }
-    Some(r.run())
+    let reduced = r.run();
+    let kept = Kept { collapses: reduced.collapses, largest_error: reduced.largest_error, reducer: r.compact() };
+    Some((reduced, kept))
+}
+
+/// A held reduction as it stopped: its mesh, and for each point left the planes of the scan's faces
+/// merged into it and the budget it is held to. Small beside the scan (it has the reduced mesh's
+/// points, not the scan's), so it is cheap to keep and to copy.
+#[derive(Clone)]
+pub struct Kept<'a> {
+    reducer: Reducer<'a>,
+    collapses: usize,
+    largest_error: f64,
+}
+
+impl<'a> Kept<'a> {
+    /// The reduction taken further with every budget `factor` times as large (1 or more; less is
+    /// taken as 1), and that reduction kept in turn. Every collapse already made was within the
+    /// smaller budgets, so it is within the larger ones too, and every further one is held to the
+    /// scan itself as [`reduce_held`] holds it: the mesh lies within the larger budgets of the scan,
+    /// as one reduced from the scan under them does. It is not that same mesh (the collapses come
+    /// in another order), but it costs the further collapses only, not the scan's reduction again.
+    pub fn loosened(&self, factor: f64) -> (Reduced, Kept<'a>) {
+        let mut r = self.reducer.clone();
+        let factor = if factor.is_finite() { factor.max(1.0) } else { 1.0 };
+        if let Some(h) = r.held.as_mut() {
+            for b in &mut h.budget {
+                *b *= factor;
+            }
+        }
+        r.seed();
+        let mut reduced = r.drain();
+        reduced.collapses += self.collapses;
+        reduced.largest_error = reduced.largest_error.max(self.largest_error);
+        let kept = Kept { collapses: reduced.collapses, largest_error: reduced.largest_error, reducer: r.compact() };
+        (reduced, kept)
+    }
 }
 
 /// A held reduction refuses a collapse that shrinks a face below this share of its area.
@@ -105,6 +150,7 @@ const HELD_LONG: f64 = 16.0;
 const HELD_CURVED: f64 = 0.985;
 
 /// A reduction held to the scan: the scan's surface and each point's budget (see [`reduce_held`]).
+#[derive(Clone)]
 struct Held<'a> {
     tree: &'a TriangleTree,
     budget: Vec<f64>,
@@ -175,6 +221,7 @@ const ARITY: usize = 4;
 /// The heap is purged of stale entries once this share of its size has come up stale.
 const PURGE_SHARE: usize = 16;
 
+#[derive(Clone)]
 struct Reducer<'a> {
     settings: Settings,
     held: Option<Held<'a>>,
@@ -446,7 +493,12 @@ impl<'a> Reducer<'a> {
 
     fn run(&mut self) -> Reduced {
         self.prepare();
-        // Every edge once, at its cost.
+        self.seed();
+        self.drain()
+    }
+
+    /// Every edge into the heap once, at its cost.
+    fn seed(&mut self) {
         self.heap.reserve(self.tris.len() * 3 / 2);
         for v in 0..self.pos.len() {
             self.stamp = self.stamp.wrapping_add(1);
@@ -469,6 +521,10 @@ impl<'a> Reducer<'a> {
                 }
             }
         }
+    }
+
+    /// Collapses made cheapest first until a limit stops them or none is left.
+    fn drain(&mut self) -> Reduced {
         let target = self.settings.target;
         let limit = if self.settings.max_error > 0.0 { self.settings.max_error * self.settings.max_error } else { f64::INFINITY };
         let (mut collapses, mut largest, mut stopped, mut stale) = (0, 0.0f64, Stopped::Done, 0usize);
@@ -573,11 +629,15 @@ impl<'a> Reducer<'a> {
         let bound = match &self.held {
             Some(h) => {
                 let bound = h.budget[ia].min(h.budget[ib]);
-                let far = |q: Vec3| h.tree.nearest(q).is_none_or(|(d, _)| !(d <= bound));
+                // Asked of the tree as a yes or no (it stops at the first triangle within the
+                // bound): nearly all of a held reduction's time is these questions.
+                let far = |q: Vec3| !h.tree.reaches(q, bound);
                 if far(p) {
                     return false;
                 }
                 let mut fan = Vec::new();
+                // The sides from the new point measured so far: each is a side of two faces.
+                let mut sides: Vec<u32> = Vec::new();
                 for vertex in [ik, ig] {
                     for &t in &self.incident[vertex] {
                         let tri = self.tris[t as usize];
@@ -599,8 +659,17 @@ impl<'a> Reducer<'a> {
                             return false;
                         }
                         let middle = (after[0] + after[1] + after[2]) / 3.0;
-                        if far(middle) || after.iter().filter(|q| **q != p).any(|q| far((*q + p) / 2.0)) {
+                        if far(middle) {
                             return false;
+                        }
+                        for (&v, q) in tri.iter().zip(&after) {
+                            if *q == p || sides.contains(&v) {
+                                continue;
+                            }
+                            sides.push(v);
+                            if far((*q + p) / 2.0) {
+                                return false;
+                            }
                         }
                         fan.push(after);
                     }
@@ -689,6 +758,55 @@ impl<'a> Reducer<'a> {
             }
         }
         true
+    }
+
+    /// The reduction as it stands with only the points and faces left, numbered as [`Self::finish`]
+    /// numbers them: each point keeps its planes, weight, rim, lock and budget, so collapsing can
+    /// go on from here as it would have from the full one.
+    fn compact(&self) -> Reducer<'a> {
+        let mut remap = vec![u32::MAX; self.pos.len()];
+        let mut from: Vec<usize> = Vec::new();
+        let mut tris = Vec::with_capacity(self.alive_count);
+        for (t, tri) in self.tris.iter().enumerate() {
+            if !self.alive[t] {
+                continue;
+            }
+            tris.push(tri.map(|c| {
+                if remap[c as usize] == u32::MAX {
+                    remap[c as usize] = from.len() as u32;
+                    from.push(c as usize);
+                }
+                remap[c as usize]
+            }));
+        }
+        let n = from.len();
+        let mut incident = vec![Vec::new(); n];
+        for (t, tri) in tris.iter().enumerate() {
+            for &v in tri {
+                incident[v as usize].push(t as u32);
+            }
+        }
+        let held = self.held.as_ref().map(|h| Held { tree: h.tree, budget: from.iter().map(|&v| h.budget[v]).collect() });
+        Reducer {
+            settings: self.settings,
+            held,
+            pos: from.iter().map(|&v| self.pos[v]).collect(),
+            quadric: from.iter().map(|&v| self.quadric[v]).collect(),
+            surface: from.iter().map(|&v| self.surface[v]).collect(),
+            weight: from.iter().map(|&v| self.weight[v]).collect(),
+            alive: vec![true; tris.len()],
+            alive_count: tris.len(),
+            tris,
+            incident,
+            version: vec![0; n],
+            rim: from.iter().map(|&v| self.rim[v]).collect(),
+            locked: from.iter().map(|&v| self.locked[v]).collect(),
+            mark: vec![0; n],
+            mark2: vec![0; n],
+            stamp: 0,
+            stamp2: 0,
+            heap: Vec::new(),
+        }
     }
 
     fn finish(&self, collapses: usize, stopped: Stopped, largest_error: f64) -> Reduced {
@@ -887,5 +1005,55 @@ mod tests {
         );
         assert!(loose.largest_error <= 0.1 && tight.largest_error <= 0.02);
         assert!(reduce(&scan, Settings { target: 0, max_error: 0.0, keep_rim: true }).is_none(), "no limit");
+    }
+
+    /// A held reduction taken further under budgets four times as loose, without reducing the scan
+    /// again: the mesh still lies within those budgets of the scan (its points, and the middles of
+    /// its faces and sides), comes to about as few triangles as one reduced from the scan under
+    /// them, and is the same mesh each time it is asked for. Kept or not, the first reduction is
+    /// the one [`reduce_held`] gives.
+    #[test]
+    fn a_held_reduction_goes_on_under_looser_budgets_within_them() {
+        let n = 80u32;
+        let mut positions = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, y) = (f64::from(i) / 2.0, f64::from(j) / 2.0);
+                positions.push(Vec3::new(x, y, 0.02 * ((x - 20.0).powi(2) + (y - 20.0).powi(2)) + 0.3 * (x / 3.0).sin() * (y / 4.0).cos()));
+            }
+        }
+        let mut triangles = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                let k = j * (n + 1) + i;
+                triangles.push([k, k + 1, k + n + 2]);
+                triangles.push([k, k + n + 2, k + n + 1]);
+            }
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let tree = TriangleTree::of(&positions, &triangles);
+        let held = Settings { target: 4, max_error: 0.0, keep_rim: true };
+        let budget = |b: f64| vec![b; positions.len()];
+        let (tight, kept) = reduce_held_kept(&scan, held, &budget(0.02), &tree).unwrap();
+        assert_eq!(Some(&tight), reduce_held(&scan, held, &budget(0.02), &tree).as_ref(), "keeping it changes nothing");
+        let (loose, _) = kept.loosened(4.0);
+        assert_eq!(loose, kept.loosened(4.0).0, "the same each time");
+        let scratch = reduce_held(&scan, held, &budget(0.08), &tree).unwrap();
+        let off = |q: Vec3| tree.nearest(q).map_or(f64::INFINITY, |(d, _)| d);
+        let mut worst = 0.0f64;
+        for t in &loose.triangles {
+            let [a, b, c] = t.map(|v| loose.positions[v as usize]);
+            for q in [a, b, c, (a + b + c) / 3.0, (a + b) / 2.0, (b + c) / 2.0, (c + a) / 2.0] {
+                worst = worst.max(off(q));
+            }
+        }
+        assert!(worst <= 0.08 + 1e-9, "{worst} mm off the scan, past the looser budget");
+        let (few, fewer, from_scan) = (tight.triangles.len(), loose.triangles.len(), scratch.triangles.len());
+        assert!(fewer < few && few < triangles.len(), "{} → {few} → {fewer}", triangles.len());
+        assert!(4 * fewer <= 5 * from_scan && 4 * from_scan <= 5 * fewer, "{fewer} going on, {from_scan} from the scan");
+        assert!(loose.collapses > tight.collapses && loose.largest_error >= tight.largest_error, "the collapses of both counted");
+        // Budgets no looser: nothing is undone, and a factor under 1 is taken as 1.
+        assert_eq!(kept.loosened(0.5).0, kept.loosened(1.0).0);
+        assert!(kept.loosened(1.0).0.triangles.len() <= few);
     }
 }

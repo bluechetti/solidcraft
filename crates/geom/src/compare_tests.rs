@@ -72,6 +72,37 @@ fn the_tree_finds_the_nearest_point_as_a_search_of_every_triangle_does() {
     assert!(none.is_empty());
 }
 
+/// Whether the surface comes within a radius of a point is what the nearest point's distance says,
+/// to the last digit: at exactly that distance it does, a hair under it does not.
+#[test]
+fn the_tree_reaches_a_point_exactly_when_its_nearest_point_is_within_the_radius() {
+    let mut seed = 2468u64;
+    let mut rnd = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut m = Mesh::default();
+    for _ in 0..800 {
+        let c = Vec3::new(rnd() * 100.0, rnd() * 50.0, rnd() * 20.0);
+        let base = m.positions.len() as u32;
+        for _ in 0..3 {
+            m.positions.push(c + Vec3::new(rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0));
+        }
+        m.triangles.push([base, base + 1, base + 2]);
+    }
+    let tree = TriangleTree::new(&m);
+    for k in 0..2_000 {
+        let p = Vec3::new(rnd() * 140.0 - 20.0, rnd() * 90.0 - 20.0, rnd() * 60.0 - 20.0);
+        let (d, _) = tree.nearest(p).unwrap();
+        let radius = [0.0, 0.3, 2.0, 7.0, 40.0][k % 5] * rnd();
+        assert_eq!(tree.reaches(p, radius), d <= radius, "radius {radius}, nearest {d}, at {p:?}");
+        assert!(tree.reaches(p, d), "at its own distance {d}");
+        assert!(d == 0.0 || !tree.reaches(p, f64::from_bits(d.to_bits() - 1)), "a hair under {d}");
+    }
+    assert!(!tree.reaches(Vec3::new(f64::NAN, 0.0, 0.0), 10.0) && !tree.reaches(Vec3::ZERO, -1.0) && !tree.reaches(Vec3::ZERO, f64::NAN));
+    assert!(!TriangleTree::new(&Mesh::default()).reaches(Vec3::ZERO, 1e9));
+}
+
 /// A tree reading its corners from the mesh it was built over finds what one with its own copy
 /// finds: the same nearest triangle, as far, for any point.
 #[test]
