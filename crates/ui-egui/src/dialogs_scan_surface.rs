@@ -3498,6 +3498,39 @@ mod tests {
         assert!(!matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanEditSurface(_))));
     }
 
+    /// How long a frame of an Edit Surface drag takes on a dense scan (scan audit, rank 13: Free
+    /// Form very slow). Not a check: a timing to compare builds on one machine, run in release:
+    /// `cargo test --release -p solidcraft-ui-egui --lib edit_surface_drag_frame_times -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing, run by hand in release"]
+    fn edit_surface_drag_frame_times() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("dome.stl");
+        std::fs::write(&path, dome_stl(300)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("scan.fit_surface", json!({"point": [30, 30, 8], "radius": 28, "controls": 8})).unwrap();
+        h.step(&json!({"view_anim": "front"})).unwrap();
+        h.app.preferences.edit_surface_drags_onto_scan = false;
+        h.app.start("scan.edit_surface");
+        h.frames(3);
+        control_net(&mut h);
+        h.frames(2);
+        let start = kind(&h).shown_net.clone();
+        let k = 3 * 8 + 3;
+        let mut each = Vec::new();
+        for round in 0..5 {
+            let from = start[k] + Vec3::new(0.0, 0.0, f64::from(round));
+            let to = from + Vec3::new(0.0, 0.0, 1.0);
+            let steps = 30;
+            let t = std::time::Instant::now();
+            h.step(&json!({"drag": [{"world": [from.x, from.y, from.z]}, {"world": [to.x, to.y, to.z]}], "steps": steps})).unwrap();
+            each.push(t.elapsed().as_secs_f64() * 1000.0 / f64::from(steps));
+            h.frames(2);
+        }
+        each.sort_by(f64::total_cmp);
+        println!("edit surface drag, a dome of 180,000 triangles: ms a frame, per drag of 30 moves: median {:.1}, range {:.1}–{:.1}", each[2], each[0], each[4]);
+    }
+
     /// A handle of a fitted surface dragged up through the viewport's own input moves its point and
     /// refits the ring round it; OK keeps the edit as one undo step, which puts it back.
     #[test]
