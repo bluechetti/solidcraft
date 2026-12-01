@@ -83,6 +83,36 @@ impl PaintLifts {
     }
 }
 
+impl PaintLifts {
+    /// The edges of `triangles` (each once) as lines in `rgb`, lifted a little more than the paint
+    /// so they are drawn over it: a remeshed scan painted in one colour looked the same whatever
+    /// its cells, and the edges show them. At most `most` edges: past that, every so many.
+    pub fn edges(&self, out: &mut Vec<u8>, positions: &[solidcore_record::Vec3], triangles: &[[u32; 3]], rgb: [u8; 3], most: usize) {
+        let mut seen = std::collections::HashSet::with_capacity(triangles.len() * 3 / 2);
+        let mut edges = Vec::with_capacity(triangles.len() * 3 / 2);
+        for tri in triangles {
+            for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                if seen.insert((a.min(b), a.max(b))) {
+                    edges.push((a, b));
+                }
+            }
+        }
+        let step = edges.len().div_ceil(most.max(1)).max(1);
+        let zero = solidcore_record::Vec3::ZERO;
+        let at = |i: u32| positions.get(i as usize).map(|p| *p + self.lift.get(i as usize).copied().unwrap_or(zero) * EDGE_LIFT);
+        let f = |p: solidcore_record::Vec3| [p.x as f32, p.y as f32, p.z as f32];
+        out.reserve(edges.len() / step * DOT_SIZE);
+        for &(a, b) in edges.iter().step_by(step) {
+            let (Some(a), Some(b)) = (at(a), at(b)) else { continue };
+            let (a, b) = (f(a), f(b));
+            cloud_cell(out, &Cell { corners: [a, b, b], neighbours: [a, b], rgb, ..Cell::default() });
+        }
+    }
+}
+
+/// How far an edge stands off the scan against a painted point ([`PaintLifts::edges`]).
+const EDGE_LIFT: f64 = 1.5;
+
 /// Triangles given by their corners (a scan's, as a tool found them), each with a value and a
 /// colour, painted as [`PaintLifts`] paints a scan: their corners joined where they are the same
 /// point, so neighbours are lifted together and no crack opens between them.

@@ -649,7 +649,9 @@ mod tests {
         h.app.run("browser.visibility", json!({"items": ["Model"], "visible": true})).unwrap();
         assert!(shown(&h.app), "and shown again");
         // A change to the model does take it away: it no longer measures what is there.
-        h.app.run("solid.box", json!({"body_name": "Other", "operation": "new", "length": 5, "width": 5, "height": 5, "corner": [40, 0, 0]})).unwrap();
+        h.app
+            .run("solid.box", json!({"body_name": "Other", "operation": "new", "length": 5, "width": 5, "height": 5, "corner": [40, 0, 0]}))
+            .unwrap();
         assert!(!shown(&h.app), "the design changed: the map is gone");
         h.app.run("scan.deviation", json!({"body": "Model"})).unwrap();
 
