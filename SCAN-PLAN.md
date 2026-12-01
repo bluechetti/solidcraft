@@ -72,7 +72,10 @@ sites moved out of the UI: plane handle maths in `solidcraft_scan::plane_handle`
   cells; Select Region lights what a click takes. Left: the tour's NO PREVIEW flag on the next run.
 - **#13** (`00f2153d84`, `65c4cb43d7`): Edit Surface's drag was 99 ms a frame (5–8 fps) on the
   housing; now 16.5 ms median (16.1–45.5) on a 180,000 triangle dome, the drag's own work, no GPU.
-  Left for the Pro: `scan.edit_surface` itself, about 0.2 s.
+  The command itself was 190 ms (the scan under the surface found one point at a time): 37 ms
+  with the points found side by side, the reply the same (`crates/scan/src/surface_edit.rs`, the
+  Pro's file: pull before editing it).
+  **Test:** `cargo test -p solidcraft-engine --lib edit_surface_command_times -- --ignored --nocapture`
   **Test:** `cargo test -p solidcraft-ui-egui --lib edit_surface_drag_frame_times -- --ignored --nocapture`
 - Engine scan tests: the 14 slowest marked heavy in `.config/nextest.toml` (a local run of
   `cmd::scan::` was 14.5 min, 65 % of it in 15 tests); see SCAN-TESTING.md.
