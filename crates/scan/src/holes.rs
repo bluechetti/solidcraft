@@ -395,6 +395,11 @@ impl Surroundings {
         Surroundings { triangles, at, edges, near }
     }
 
+    /// The third point of the scan's triangle on the ring's side from `a` to `b` (the first found).
+    fn across(&self, a: u32, b: u32) -> Option<u32> {
+        self.at.get(&a)?.iter().map(|&k| self.triangles[k]).find(|t| t.contains(&b))?.into_iter().find(|&v| v != a && v != b)
+    }
+
     /// How many triangles of the patch `mesh` over ring `k` pass through the scan near it or
     /// through each other (as Repair reads faces passing through each other: not those sharing an
     /// edge).
@@ -429,8 +434,9 @@ fn ring_normal(points: &[Vec3]) -> Option<Vec3> {
 
 /// The triangulation of the polygon `points` (in order) with the least total area, by dynamic
 /// programming over its sub-polygons, every triangle on three of its own points; a diagonal
-/// `forbidden` refuses is not used. `None` when nothing triangulates it.
-fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
+/// `forbidden` refuses is not used, and a triangle `flap` names (by a side and the point across
+/// it) is taken only where nothing else closes the polygon. `None` when nothing triangulates it.
+fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool, flap: impl Fn(usize, usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
     let n = points.len();
     if n < 3 {
         return None;
@@ -438,6 +444,9 @@ fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Opti
     if n == 3 {
         return Some(vec![[0, 1, 2]]);
     }
+    // The area the whole polygon could cost at most: a flap costs more than any way without one.
+    let reach = points.iter().map(|p| p.dist(points[0])).fold(0.0, f64::max);
+    let dear = 1e3 * (n as f64) * reach * reach;
     // A little for being long and thin breaks ties between equal areas toward compact triangles.
     let compactness = 0.01;
     // The way the ring winds (its Newell normal): a triangle turned against it (on a flat ring
@@ -465,7 +474,10 @@ fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Opti
                         continue;
                     }
                     let against = winding.is_some_and(|w| ik.cross(ij).dot(w) < 0.0);
-                    let area_cost = if against { 100.0 * area } else { area };
+                    let mut area_cost = if against { 100.0 * area } else { area };
+                    if flap(i, k, j) || flap(k, j, i) || flap(j, i, k) {
+                        area_cost += dear;
+                    }
                     let total = inner + area_cost + compactness * (edges / (4.0 * 3.0f64.sqrt()) - area);
                     if total < best.0 {
                         best = (total, k);
@@ -500,10 +512,10 @@ fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Opti
 /// longer ones through every few of their points, then each stretch between.
 const WHOLE_RING: usize = 300;
 
-fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
+fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool, flap: impl Fn(usize, usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
     let n = points.len();
     if n <= WHOLE_RING {
-        return least_area(points, forbidden);
+        return least_area(points, forbidden, flap);
     }
     let step = n.div_ceil(WHOLE_RING);
     'starts: for offset in 0..step {
@@ -513,7 +525,10 @@ fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Op
             continue;
         }
         let coarse_points: Vec<Vec3> = corners.iter().map(|&k| points[k]).collect();
-        let Some(coarse) = least_area(&coarse_points, |a, b| forbidden(corners[a], corners[b])) else { continue };
+        let Some(coarse) = least_area(&coarse_points, |a, b| forbidden(corners[a], corners[b]), |a, b, c| flap(corners[a], corners[b], corners[c]))
+        else {
+            continue;
+        };
         let mut triangles: Vec<[usize; 3]> = coarse.iter().map(|t| t.map(|k| corners[k])).collect();
         for (j, &corner) in corners.iter().enumerate() {
             let stretch: Vec<usize> = (0..).map(|k| (corner + k) % n).take_while(|&k| k != next(j)).chain([next(j)]).collect();
@@ -521,13 +536,21 @@ fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Op
                 continue;
             }
             let stretch_points: Vec<Vec3> = stretch.iter().map(|&k| points[k]).collect();
-            let Some(filled) = least_area(&stretch_points, |a, b| forbidden(stretch[a], stretch[b])) else { continue 'starts };
+            let Some(filled) =
+                least_area(&stretch_points, |a, b| forbidden(stretch[a], stretch[b]), |a, b, c| flap(stretch[a], stretch[b], stretch[c]))
+            else {
+                continue 'starts;
+            };
             triangles.extend(filled.iter().map(|t| t.map(|k| stretch[k])));
         }
         return Some(triangles);
     }
     None
 }
+
+/// The cosine of the angle (10°) within which a patch's triangle lying back on the scan's triangle
+/// across their shared side is a flap.
+const FLAP: f64 = 0.985;
 
 /// The triangles that close one ring: points `0..n` are the ring's, the rest new.
 struct Patch {
@@ -538,10 +561,24 @@ struct Patch {
 fn patch(k: usize, ring: &Ring, positions: &[Vec3], around: &Surroundings, fair: bool) -> Result<Patch, &'static str> {
     let points: Vec<Vec3> = ring.points.iter().map(|&v| positions[v as usize]).collect();
     let forbidden = |i: usize, j: usize| around.edges.contains(&pair(ring.points[i], ring.points[j]));
-    let Some(coarse) = triangulated(&points, forbidden) else {
+    // A triangle on a side of the ring, lying back on the scan's own triangle there (within
+    // [`FLAP`] of it): a flap doubled over the surface, which closes nothing. At a rim's corner the
+    // least area cut the corner off with one, flat on the corner's own two triangles.
+    let n = points.len();
+    let across: Vec<Option<Vec3>> = (0..n).map(|e| around.across(ring.points[e], ring.points[(e + 1) % n]).map(|v| positions[v as usize])).collect();
+    let flap = |a: usize, b: usize, c: usize| {
+        if (a + 1) % n != b {
+            return false;
+        }
+        let Some(other) = across[a] else { return false };
+        let Some(along) = (points[b] - points[a]).normalized() else { return false };
+        let off = |p: Vec3| (p - points[a]) - along * (p - points[a]).dot(along);
+        let (u, v) = (off(other), off(points[c]));
+        u.dot(v) > FLAP * u.len() * v.len() && u.len2() > 0.0 && v.len2() > 0.0
+    };
+    let Some(coarse) = triangulated(&points, forbidden, flap) else {
         // Why: no three of its points make a triangle; or they do, but only across a pair of its
         // points the scan already joins; or neither, and it folds.
-        let n = points.len();
         // Points in one line wind about nothing, and neither do a few points doubled back on
         // themselves: the area they go round, against their length squared.
         let length: f64 = (0..n).map(|k| points[k].dist(points[(k + 1) % n])).sum();
@@ -1038,9 +1075,10 @@ mod tests {
         let flat_worst = flat.positions[positions.len()..].iter().map(|p| (p.len() - r).abs()).fold(0.0, f64::max);
         assert!(worst < flat_worst, "fairing carries the curve: {worst} < {flat_worst}");
     }
-    /// A square cap of a sphere, open all round (the corner cells split across the corner, so
-    /// no patch triangle lies flat on one).
-    fn convex_dish() -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    /// A square cap of a sphere, open all round. `across`: every corner cell split across its
+    /// corner; else two are split through theirs, and the cut that takes such a corner off lies
+    /// flat on the corner's two triangles.
+    fn convex_dish(across: bool) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let (cells, half, r) = (30u32, 18.0, 30.0f64);
         let step = 2.0 * half / f64::from(cells);
         let mut positions = Vec::new();
@@ -1054,7 +1092,7 @@ mod tests {
         let mut triangles = Vec::new();
         for j in 0..cells {
             for i in 0..cells {
-                if (i < cells / 2) == (j < cells / 2) {
+                if across && (i < cells / 2) == (j < cells / 2) {
                     triangles.push([at(i, j), at(i + 1, j), at(i, j + 1)]);
                     triangles.push([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
                 } else {
@@ -1071,7 +1109,7 @@ mod tests {
     /// membrane instead: it crosses nothing, and bows towards the dome rather than lying flat.
     #[test]
     fn the_faired_cap_of_a_convex_dish_does_not_pass_through_the_dish() {
-        let (positions, triangles) = convex_dish();
+        let (positions, triangles) = convex_dish(true);
         let scan = Scan::new(&positions, &triangles);
         let found = survey(&scan);
         assert_eq!(found.rings.len(), 1);
@@ -1086,6 +1124,24 @@ mod tests {
         assert!(moved > 0, "faired, not left as triangulated");
         let (low, high) = positions.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p.z), h.max(p.z)));
         assert!(done.positions[positions.len()..].iter().all(|p| p.z > low - 1e-9 && p.z < high + 1e-9), "within the rim's hull");
+    }
+
+    /// A rim's corner whose two triangles lie in one plane with its neighbours on the rim: the
+    /// least area took the corner off with a triangle flat on those two (Repair read six faces
+    /// passing through others). No patch triangle lies back on the scan now.
+    #[test]
+    fn a_corner_of_a_rim_is_not_cut_off_by_a_flap_lying_on_the_scan() {
+        let (positions, triangles) = convex_dish(false);
+        let scan = Scan::new(&positions, &triangles);
+        let found = survey(&scan);
+        for fair in [false, true] {
+            let done = fill_rings(&scan, &[&found.rings[0]], fair).unwrap();
+            assert_eq!((done.filled, done.failed), (1, 0));
+            let closed = Scan::new(&done.positions, &done.triangles);
+            assert_eq!(crate::repair::crossing_count(&closed), 0, "fair {fair}");
+            let after = survey(&closed);
+            assert_eq!((after.rings.len(), after.unfillable_edges), (0, 0), "closed, fair {fair}");
+        }
     }
 
     /// A patch pushed through a sheet lying over its hole is read as crossing; left flat it is not.
