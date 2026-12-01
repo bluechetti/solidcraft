@@ -629,6 +629,12 @@ pub struct ScanRestResult {
     /// How many steps were kept in all, and why it stopped.
     pub kept: usize,
     pub stop: String,
+    /// False when no step was kept: the body is as it was.
+    pub changed: bool,
+    /// With nothing kept, what was read and why nothing was built, in a sentence for the status
+    /// line (a run that changes nothing is no failure, but it must say so).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Whether the body is done, as `scan.verdict` says it (absent when it could not be read).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<serde_json::Value>,

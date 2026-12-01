@@ -122,7 +122,34 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     let _ = run(s, "scan.select", json!({"body": scan, "none": true}));
     // Whether the body is done: an automatic route ends saying so, not with `ok` alone.
     let verdict = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok();
-    reply(ScanRestResult { body: scan, solid, rounds: done, kept: kept_all, stop, verdict, param_warnings: Vec::new() })
+    let note = (kept_all == 0).then(|| nothing_kept(&done, &stop));
+    reply(ScanRestResult { body: scan, solid, changed: kept_all > 0, note, rounds: done, kept: kept_all, stop, verdict, param_warnings: Vec::new() })
+}
+
+/// What a run that kept nothing says: how many pieces were read, and why the first was not built
+/// (each step's reason, else why nothing could be proposed), then why it stopped.
+fn nothing_kept(rounds: &[ScanRestRound], stop: &str) -> String {
+    let Some(first) = rounds.first() else { return format!("Reconstruct the Rest built nothing: {stop}") };
+    let why = if first.taken_back.is_empty() {
+        first.note.clone().unwrap_or_else(|| "nothing could be proposed for it".into())
+    } else {
+        first.taken_back.iter().map(|t| format!("{} {}", step_name(&t.command), t.why)).collect::<Vec<_>>().join("; ")
+    };
+    let pieces = if rounds.len() == 1 { "1 piece".to_string() } else { format!("{} pieces", rounds.len()) };
+    format!("Reconstruct the Rest read {pieces} of the scan the body leaves out and built none (the largest, {:.0} mm²: {why}); {stop}", first.area)
+}
+
+/// A step's name as the Reconstruct dialog lists it.
+fn step_name(command: &str) -> &str {
+    match command {
+        "scan.extrude_it" => "Extrude It",
+        "scan.cut_it" => "Cut It",
+        "scan.hole_it" => "Hole It",
+        "scan.revolve_it" => "Revolve It",
+        "scan.pattern_it" => "Pattern It",
+        "scan.fillet_it" => "Fillet It",
+        other => other,
+    }
 }
 
 /// The steps that only take material away.
@@ -181,15 +208,20 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
             let note = round.get("note").and_then(Value::as_str).unwrap_or("nothing could be proposed for it");
             loss("unexplained_piece", "lost", subject, format!("a piece of the scan the model does not hold, and no step builds it: {note}"))
         } else {
-            loss(
-                "rest_step_not_kept",
-                "lost",
-                subject,
-                format!(
-                    "a piece of the scan the model does not hold: {} was tried and none of it kept (taken back as worse, or refused)",
-                    proposed.join(", ")
-                ),
-            )
+            loss("rest_step_not_kept", "lost", subject, {
+                let whys: Vec<String> = round
+                    .get("taken_back")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| Some(format!("{} {}", t.get("command")?.as_str()?, t.get("why")?.as_str()?)))
+                    .collect();
+                if whys.is_empty() {
+                    format!("a piece of the scan the model does not hold: {} proposed and none of it kept", proposed.join(", "))
+                } else {
+                    format!("a piece of the scan the model does not hold: none of the steps proposed kept ({})", whys.join("; "))
+                }
+            })
         };
         one.area = round.get("area").and_then(Value::as_f64);
         out.push(one);
