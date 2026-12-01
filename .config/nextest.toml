@@ -3,6 +3,10 @@
 # except the GPU path tests (gpu-path below), which run in four shards of their own.
 # Those shards also cover the progressive UI render when they run; otherwise it stays in the native job.
 
+# In the default filter, the engine's cmd::scan::align and ::reconstruct tests and
+# wrap_scan_sews_a_wall_thinner_than_its_tolerance are Scan to CAD's slowest, each over a minute on a
+# MacBook Air (65 % of the 273 cmd::scan:: tests' time): left to the merge queue so a local run of
+# the scan tests stays short.
 [profile.ci]
 # Heavy tests (one to twelve minutes each on a CI runner) that pull requests skip. They run on
 # every push to main and nightly (`--ignore-default-filter`), and in `cargo xtask test`. The
@@ -17,6 +21,20 @@ not (
         | test(=pattern_suppress_tests::enclosure_datums_follow_wall_height_and_board_depth_with_material_proofs)
         | test(=cmd::plastic::tests::enclosure_snap_fit_follows_resized_front_wall)
         | test(=cmd::scan::tests::a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened)
+        | test(=cmd::scan::align::tests::three_passes_are_combined_into_one_scan_in_one_undo_step)
+        | test(=cmd::scan::align::tests::three_passes_are_laid_together_in_one_undo_step)
+        | test(=cmd::scan::reconstruct::tests::a_cad_mesh_of_a_threaded_rod_is_threaded_back)
+        | test(=cmd::scan::reconstruct::tests::a_crankshafts_journals_rounded_into_their_webs_are_found_as_cylinders)
+        | test(=cmd::scan::reconstruct::tests::a_drafted_housing_off_the_grids_axes_is_built_back_along_its_own_direction)
+        | test(=cmd::scan::reconstruct::tests::a_drilled_disc_is_extruded_cut_and_patterned_back_from_its_scan)
+        | test(=cmd::scan::reconstruct::tests::a_drilled_shaft_is_revolved_cut_and_patterned_back_from_its_scan)
+        | test(=cmd::scan::reconstruct::tests::a_flanges_bolt_holes_read_through_noise_are_cut_square_to_the_disc)
+        | test(=cmd::scan::reconstruct::tests::a_threaded_rod_is_read_and_threaded_back)
+        | test(=cmd::scan::reconstruct::tests::find_all_reads_a_scan_whose_noise_is_as_large_as_its_triangles)
+        | test(=cmd::scan::reconstruct::tests::scan_to_cad_rebuilds_the_known_designs_where_the_part_is)
+        | test(=cmd::scan::reconstruct::tests::scan_to_cad_rebuilds_the_known_parts_to_their_volume)
+        | test(=cmd::scan::reconstruct::tests::scan_to_cad_reports_no_losses_on_a_clean_rebuild_and_a_coarse_tolerance_on_a_lossy_one)
+        | test(=cmd::scan::tests::wrap_scan_sews_a_wall_thinner_than_its_tolerance)
     ))
     | (package(solidcraft-kernel) & test(=tests::boolean_identity_on_tangent_primitives))
     | (package(solidcraft-kernel) & test(=tspline::tests::hostile_tsplines_never_panic))
@@ -100,6 +118,13 @@ priority = 99
 # compiles contend for CPU and can exhaust the 600 s pipeline setup budget.
 # Serialize these tests per CI shard; other tests retain their normal parallelism.
 # CI runs these in their own job (GPU path tests in ci.yml), split into count partitions.
+# Times a run of every scan command on odd meshes against a 20 s limit: beside the other tests it
+# can take longer on a laptop (Scan to CAD on "needles", 32 s), so it has the machine to itself.
+[[profile.ci.overrides]]
+filter = "package(solidcraft-engine) & test(=cmd::scan::tests::every_scan_command_survives_meshes_no_scanner_makes)"
+threads-required = "num-test-threads"
+priority = 98
+
 [test-groups.gpu-path]
 max-threads = 1
 
