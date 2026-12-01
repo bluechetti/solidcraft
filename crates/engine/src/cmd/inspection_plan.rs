@@ -58,11 +58,21 @@ pub static COMMANDS: &[CommandSpec] = &[
 ];
 
 /// The results `inspect.check_measure` last showed, for the viewport to label. View state: not
-/// part of the design and not an undo step; it stands for the design as it was at `revision`.
-#[derive(Clone, Debug, PartialEq)]
+/// part of the design and not an undo step; it stands for the design as it was at `revision`,
+/// `doc` the design it was measured on.
+#[derive(Clone, Debug)]
 pub struct Inspection {
     pub revision: u64,
+    pub doc: Arc<solidcraft_doc::Document>,
     pub results: Vec<ShownCheck>,
+}
+
+/// Alike when they show the same results for the same design (the design compared by which one
+/// it is, not by what it holds: a scan's design is tens of megabytes).
+impl PartialEq for Inspection {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision && Arc::ptr_eq(&self.doc, &other.doc) && self.results == other.results
+    }
 }
 
 /// A check as the view labels it.
@@ -77,8 +87,12 @@ pub struct ShownCheck {
 }
 
 impl Inspection {
+    /// Whether it still stands for the design: the same revision, or the same design after a
+    /// change to the view alone (a body hidden or shown, a refresh), which moves the revision too.
+    /// Measured on the revision alone, a body hidden after the check took its labels away, as it
+    /// took the deviation map and the hole table's numbers (2026-11-30).
     pub fn current(&self, s: &Session) -> bool {
-        self.revision == s.revision
+        self.revision == s.revision || Arc::ptr_eq(&self.doc, &s.doc)
     }
 }
 
@@ -385,6 +399,7 @@ fn check_measure(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.inspection = Some(Arc::new(Inspection {
         revision: s.revision,
+        doc: s.doc.clone(),
         results: s
             .doc
             .checks
