@@ -647,7 +647,7 @@ pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
         *p = Some((under.vertices.clone(), tolerance.to_bits(), colours, key, scale.clone()));
         (key, scale)
     });
-    Some(crate::scan_paint::Painting { scan: under.scan.clone(), key, scale, colours, own: None })
+    Some(crate::scan_paint::Painting { scan: under.scan.clone(), key, scale, colours })
 }
 
 /// The colouring of the scan over the template, as a cloud for the GPU viewport: in wireframe
