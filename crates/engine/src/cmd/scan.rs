@@ -1836,12 +1836,18 @@ fn fit_surface(s: &mut Session, p: &Value) -> Result<Value> {
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
 }
 
+/// How [`trimmed_to_region`] draws the outline, try after try: how many times looser than asked,
+/// and the share of its size under which its inlets are filled first (0: none).
+const TRIM_TRIES: [(f64, f64); 6] = [(1.0, 0.0), (1.0, 0.05), (1.0, 0.15), (4.0, 0.15), (16.0, 0.15), (64.0, 0.15)];
+
 /// The sheet body `name`, fitted to the triangles `region` of `mesh`, trimmed to the region's
 /// outline seen square to the way the region faces, the piece at `keep` kept. The outline as
-/// closely as `within` asks; where the kernel refuses to trim along it (a noisy scan's outline is
-/// jagged: a helmet's dome failed the face split's own check), drawn again 4, 16 and 64 times
-/// looser, the refused outline's sketch taken away. The Trim's reply, or, refused every time, why
-/// the sheet is kept untrimmed.
+/// closely as `within` asks; where the kernel refuses to trim along it, drawn again as
+/// [`TRIM_TRIES`] says: first with its narrow inlets filled (a helmet's crest leaves a narrow
+/// inlet in the area round a click, along which the kernel finds no face to split), then looser
+/// (a noisy scan's outline is jagged), the refused outline's sketch taken away. An outline that
+/// crosses itself once thinned is not tried: the sheet would come out broken. The Trim's reply,
+/// or, refused every time, why the sheet is kept untrimmed.
 #[allow(clippy::too_many_arguments)]
 fn trimmed_to_region(
     s: &mut Session,
@@ -1855,8 +1861,14 @@ fn trimmed_to_region(
 ) -> Result<(Option<Value>, Option<String>)> {
     let plane = fit_face::region_plane(mesh, region).ok_or_else(|| bad(cmd, "the area has no outline to trim to"))?;
     let mut last = None;
-    for loose in [1.0, 4.0, 16.0, 64.0] {
-        let sketch = fit_face::outline_sketch(s, mesh, region, &plane, within * loose, sketch_name, cmd)?;
+    for (loose, close) in TRIM_TRIES {
+        let sketch = match fit_face::outline_sketch(s, mesh, region, &plane, within * loose, close, sketch_name, cmd) {
+            Ok(sketch) => sketch,
+            Err(e) => {
+                last = Some(e);
+                continue;
+            }
+        };
         let tried = super::find_command("surface.trim")
             .ok_or_else(|| EngineError::UnknownCommand("surface.trim".into()))?
             .run_nested(s, &json!({"body": name, "curves": {"sketch": sketch}, "keep": [keep.x, keep.y, keep.z]}));

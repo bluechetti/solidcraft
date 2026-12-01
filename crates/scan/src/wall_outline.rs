@@ -431,7 +431,8 @@ pub(crate) fn simplify_ring(ring: &[Vec2], eps: f64) -> Vec<Vec2> {
     out
 }
 
-pub(crate) fn crosses_itself(ring: &[Vec2]) -> bool {
+/// Whether two sides of the closed ring that are not neighbours cross.
+pub fn crosses_itself(ring: &[Vec2]) -> bool {
     let n = ring.len();
     let cross2 = |o: Vec2, a: Vec2, b: Vec2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
     let crossing = |a: Vec2, b: Vec2, c: Vec2, d: Vec2| {
@@ -1108,6 +1109,63 @@ fn squaring_angle(ring: &[Vec2]) -> f64 {
     if sin4 == 0.0 && cos4 == 0.0 { 0.0 } else { sin4.atan2(cos4) / 4.0 }
 }
 
+/// Cells across the larger side of [`closed_ring`]'s grid, at most.
+const CLOSE_CELLS: f64 = 800.0;
+
+/// The outline `ring` with its inlets narrower than `gap` filled: laid on a grid, closed (dilated
+/// then eroded by half the gap), its holes filled, its largest piece traced and simplified to
+/// within a cell. A narrow inlet (the gap a crest or a fold makes in the area round a click) makes
+/// an outline the kernel refuses to trim along, or one that crosses itself once thinned. `None`
+/// when the ring is degenerate or its closed outline crosses itself.
+pub fn closed_ring(ring: &[[f64; 2]], gap: f64) -> Option<Vec<[f64; 2]>> {
+    if ring.len() < 3 || !(gap.is_finite() && gap > 0.0) {
+        return None;
+    }
+    let pts: Vec<Vec2> = ring.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+    let (lo, hi) = pts.iter().fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(lo, hi), p| {
+        (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y)))
+    });
+    let span = (hi.x - lo.x).max(hi.y - lo.y);
+    if !(span.is_finite() && span > 0.0) {
+        return None;
+    }
+    // A cell small enough to keep the outline true and to bridge the gap in a few cells.
+    let cell = (span / CLOSE_CELLS).min(gap / 4.0).max(span / (4.0 * CLOSE_CELLS));
+    let r = (gap / (2.0 * cell)).ceil() as usize;
+    let pad = r + 2;
+    let origin = Vec2::new(lo.x - pad as f64 * cell, lo.y - pad as f64 * cell);
+    let w = ((hi.x - lo.x) / cell).ceil() as usize + 2 * pad + 1;
+    let h = ((hi.y - lo.y) / cell).ceil() as usize + 2 * pad + 1;
+    // Each row filled at its cells' middles, between the ring's crossings taken in pairs.
+    let mut m = vec![false; w * h];
+    let mut xs = Vec::new();
+    for y in 0..h {
+        let cy = origin.y + (y as f64 + 0.5) * cell;
+        xs.clear();
+        for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
+            if (a.y > cy) != (b.y > cy) {
+                xs.push(a.x + (cy - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        for &[a, b] in xs.as_chunks::<2>().0 {
+            let from = ((a - origin.x) / cell - 0.5).ceil().max(0.0) as usize;
+            let to = ((b - origin.x) / cell - 0.5).floor();
+            if to < 0.0 {
+                continue;
+            }
+            for x in from..=(to as usize).min(w - 1) {
+                m[y * w + x] = true;
+            }
+        }
+    }
+    let shut = largest(&filled(&close(&m, w, h, r), w, h), w, h);
+    let outer = boundaries(&shut, w, h).into_iter().max_by_key(Vec::len)?;
+    let corners: Vec<Vec2> = outer.iter().map(|&(x, y)| Vec2::new(origin.x + x as f64 * cell, origin.y + y as f64 * cell)).collect();
+    let out = simplify_ring(&corners, cell);
+    (out.len() >= 3 && !crosses_itself(&out)).then(|| out.iter().map(|p| [p.x, p.y]).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1412,5 +1470,25 @@ mod tests {
         // A tiny step on a large scan gets larger cells, not a grid too large to hold.
         let (_, made) = template(&scan, None, None, Side::Out, Options { step: 1e-6, ..Options::default() }).expect("a template");
         assert!(made.cell > 1e-6);
+    }
+
+    /// A 100 mm square with a 4 mm wide, 60 mm deep inlet cut into it from the top edge (a
+    /// crest's gap): closed over a 10 mm gap, the inlet is gone and the square's corners stay.
+    #[test]
+    fn a_narrow_inlet_is_closed_and_the_corners_stay() {
+        let ring = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [52.0, 100.0], [52.0, 40.0], [48.0, 40.0], [48.0, 100.0], [0.0, 100.0]];
+        let closed = closed_ring(&ring, 10.0).expect("an outline");
+        let as2: Vec<Vec2> = closed.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        assert!((twice_area(&as2).abs() / 2.0 - 10_000.0).abs() < 300.0, "area {}", twice_area(&as2).abs() / 2.0);
+        assert!(contains(&as2, Vec2::new(50.0, 70.0)), "the inlet is filled");
+        for c in [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]] {
+            assert!(closed.iter().any(|p| (p[0] - c[0]).hypot(p[1] - c[1]) < 1.0), "corner {c:?} kept: {closed:?}");
+        }
+        assert!(closed.len() <= 12, "{closed:?}");
+        // A gap wider than the one asked is kept.
+        let wide = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [70.0, 100.0], [70.0, 40.0], [30.0, 40.0], [30.0, 100.0], [0.0, 100.0]];
+        let kept: Vec<Vec2> = closed_ring(&wide, 10.0).expect("an outline").iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        assert!(!contains(&kept, Vec2::new(50.0, 70.0)));
+        assert_eq!(closed_ring(&ring[..2], 10.0), None);
     }
 }
