@@ -435,7 +435,7 @@ const INSIDE: f64 = 1e-7;
 /// Whether two faces on welded points pass through each other. Faces sharing an edge are
 /// neighbours; faces sharing a corner can cross only through their edges away from it. Faces
 /// lying in one plane are not found.
-fn faces_cross(a: [u32; 3], b: [u32; 3], positions: &[Vec3]) -> bool {
+pub(crate) fn faces_cross(a: [u32; 3], b: [u32; 3], positions: &[Vec3]) -> bool {
     // The corners they share, counted, and the last one (no list made: this runs for every
     // pair of faces near each other).
     let (mut count, mut corner) = (0, (0usize, 0usize));

@@ -400,6 +400,9 @@ impl Surroundings {
         self.at.get(&a)?.iter().map(|&k| self.triangles[k]).find(|t| t.contains(&b))?.into_iter().find(|&v| v != a && v != b)
     }
 
+    /// Pairs of faces up to which a patch is tested face by face.
+    const PAIRS: usize = 200_000;
+
     /// How many triangles of the patch `mesh` over ring `k` pass through the scan near it or
     /// through each other (as Repair reads faces passing through each other: not those sharing an
     /// edge).
@@ -417,6 +420,25 @@ impl Surroundings {
             }));
         }
         faces.extend(mesh.triangles.iter().map(|t| t.map(|v| v as u32)));
+        // A small patch (most holes are a few triangles): each of its triangles against every
+        // face whose box it meets, with no grid to build.
+        if mesh.triangles.len() * faces.len() <= Self::PAIRS {
+            let boxes: Vec<(Vec3, Vec3)> = faces
+                .iter()
+                .map(|f| {
+                    let [a, b, c] = f.map(|v| points[v as usize]);
+                    (a.min(b).min(c), a.max(b).max(c))
+                })
+                .collect();
+            let apart = |x: &(Vec3, Vec3), y: &(Vec3, Vec3)| {
+                x.0.x > y.1.x || x.1.x < y.0.x || x.0.y > y.1.y || x.1.y < y.0.y || x.0.z > y.1.z || x.1.z < y.0.z
+            };
+            return (near.len()..faces.len())
+                .filter(|&f| {
+                    (0..faces.len()).any(|g| g != f && !apart(&boxes[f], &boxes[g]) && crate::repair::faces_cross(faces[f], faces[g], &points))
+                })
+                .count();
+        }
         let live: Vec<usize> = (0..faces.len()).collect();
         crate::repair::crossing_faces(&points, &faces, &live).0.iter().filter(|&&f| f >= near.len()).count()
     }
