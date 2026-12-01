@@ -3038,7 +3038,7 @@ pub(crate) struct Shaded {
 /// A tool's colouring painted on the scan `scan`'s own triangles: `version` names it.
 pub(crate) fn painting(scan: &str, version: u64, colours: crate::scan_deviation::Colours, shaded: &Shaded) -> Option<crate::scan_paint::Painting> {
     let scale = shaded.scale.clone()?;
-    Some(crate::scan_paint::Painting { scan: scan.to_owned(), key: version, scale, colours })
+    Some(crate::scan_paint::Painting { scan: scan.to_owned(), key: version, scale, colours, own: None })
 }
 
 /// Where each of the scan's vertices under the surface sits on the scale.
