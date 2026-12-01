@@ -1,0 +1,14 @@
+{
+  "en": {
+    "ui.scan_fit_again": "Fit all values again",
+    "ui.scan_fit_typed_kept": "Values you type are kept; the rest is fitted again and the area is coloured by how far the scan lies off the shape."
+  },
+  "de": {
+    "ui.scan_fit_again": "Alle Werte neu einpassen",
+    "ui.scan_fit_typed_kept": "Eingegebene Werte bleiben; der Rest wird neu eingepasst und die Fläche nach dem Abstand des Scans von der Form eingefärbt."
+  },
+  "ja": {
+    "ui.scan_fit_again": "すべての値を再フィット",
+    "ui.scan_fit_typed_kept": "入力した値は保持され、残りを再フィットします。領域はスキャンと形状のずれで色分けされます。"
+  }
+}

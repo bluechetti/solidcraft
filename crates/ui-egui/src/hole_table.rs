@@ -44,6 +44,8 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
         painter.rect_filled(rect, 3.0, t.panel);
         painter.rect_stroke(rect, 3.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
         painter.galley(rect.min + vec2(5.0, 3.0), galley, t.text);
+        // Where each hole's tag points, for the tests and the scan audit's tours.
+        crate::scenario::publish_handle(&format!("hole_table:{}", h.number), at);
     }
 }
 
@@ -65,6 +67,13 @@ mod tests {
         let tag = label(&h.app, &table.holes[0]);
         assert!(tag.starts_with('1') && tag.contains("Ø6") && tag.contains("through"), "{tag}");
         assert!(crate::toolbar::shows_pressed(&h.app, "inspect.hole_table"));
+        // Drawn in the view at the hole, not in a list aside (scan audit: label each hole in the
+        // view, at the hole).
+        h.frames(2);
+        let tag = crate::scenario::handle_at("hole_table:1").expect("the hole's tag is drawn");
+        let at = table.holes[0].at;
+        let hole = h.at(&json!({"world": [at.x, at.y, at.z]})).unwrap();
+        assert!((f64::from(tag.x) - hole[0]).abs() < 1.0 && (f64::from(tag.y) - hole[1]).abs() < 1.0, "{tag:?} against {hole:?}");
         // Hiding a body and showing it again change only the view: the numbers stay (a scan
         // hidden to see the part took them away).
         h.app.run("browser.visibility", json!({"items": ["Plate"], "visible": false})).unwrap();

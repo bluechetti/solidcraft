@@ -13,6 +13,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::split::{self, Keep, Planned};
+use solidcraft_engine::geom::prelude::*;
 use solidcraft_viewport_gpu::view::{CloudStyle, ColorMode, GpuCloud};
 
 use crate::scan_job;
@@ -48,6 +49,9 @@ pub struct SplitMesh {
     pub offset: f64,
     /// Only the triangles facing the eye are cut.
     pub facing_only: bool,
+    /// How far (mm) a plane cutter is moved along its normal from the one picked: dragged by its
+    /// arrow ([`crate::plane_handle`]) or typed.
+    pub shift: f64,
     shown: Option<Box<Shown>>,
     pending: Option<Arc<scan_job::Job<String, Result<Marked, String>>>>,
 }
@@ -95,6 +99,19 @@ fn cutter(app: &SolveApp, k: &SplitMesh, inputs: &[SelInput]) -> Option<Value> {
     };
     let scan = target(app)?;
     let sketch_is_3d = |id: u64| s.model.state().sketch(id).is_some_and(|sk| sk.sketch.view.three_d);
+    // A plane moved by its arrow: the plane picked, as origin and normal, that far along.
+    let flat_face = |body: &str| !s.model.state().body(body).is_some_and(|b| b.body.is_mesh());
+    let moved = match first {
+        Sel::Plane { .. } => true,
+        Sel::Face { body, .. } => *body != scan && flat_face(body),
+        _ => false,
+    };
+    if moved
+        && k.shift != 0.0
+        && let Some((origin, normal)) = crate::plane_handle::picked(app, first)
+    {
+        return Some(json!({"plane": crate::plane_handle::shifted(origin, normal, k.shift)}));
+    }
     Some(match first {
         Sel::Plane { name } => json!({"plane": name}),
         Sel::Face { body, point, .. } if *body == scan => {
@@ -138,6 +155,7 @@ fn params(app: &SolveApp, k: &SplitMesh, inputs: &[SelInput]) -> Option<Value> {
 
 /// Work the cut out again when the choices or the design have changed.
 fn look(app: &SolveApp, k: &mut SplitMesh, inputs: &[SelInput]) {
+    let _span = solidcraft_profile::span("view", "split look");
     let Some(p) = params(app, k, inputs) else {
         k.shown = None;
         k.pending = None;
@@ -181,6 +199,7 @@ fn look(app: &SolveApp, k: &mut SplitMesh, inputs: &[SelInput]) {
 
 /// The cut `p` makes, and its marks for `keep`.
 fn compute(s: &solidcraft_engine::Session, p: &Value, keep: usize, colours: &Colours) -> Result<Marked, String> {
+    let _span = solidcraft_profile::span("view", "split compute");
     let planned = split::plan(s, p, "scan.split").map_err(|e| e.to_string())?;
     let mut m = Marked { planned: Arc::new(planned), version: 0, dots: crate::scan_dots::none(), keep };
     remark(&mut m, keep, colours);
@@ -279,6 +298,9 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SplitMesh, inputs: &[SelI
         form_row(ui, tr("ui.scan_split_offset"), |ui| ui_kit::length_field(ui, &mut k.offset, &units, decimals));
         k.offset = k.offset.max(0.0);
     }
+    if params(app, k, inputs).is_some_and(|p| p.get("plane").is_some()) {
+        form_row(ui, tr("ui.scan_slice_shift"), |ui| ui_kit::length_field(ui, &mut k.shift, &units, decimals));
+    }
     form_row(ui, tr("ui.scan_split_facing"), |ui| check(ui, &mut k.facing_only));
     if k.pending.is_some() {
         scan_job::refining_note(ui, "scan_split_refining");
@@ -356,6 +378,88 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
 }
 
 /// A point the scan's cut runs through, for tests: its first run's first point.
+/// The cutter plane's handle while the dialog is open: the plane picked, centred on the scan, with
+/// the shift so far. Only for a plane cutter (a construction plane or a flat face of a part).
+fn handle_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
+    let d = app.dialog.as_ref()?;
+    let Kind::ScanSplit(k) = &d.kind else { return None };
+    let first = items(&d.inputs, 0).first()?.clone();
+    let scan = target(app)?;
+    if matches!(&first, Sel::Face { body, .. } if *body == scan) {
+        return None;
+    }
+    let (origin, normal) = crate::plane_handle::picked(app, &first)?;
+    let n = normal.normalized()?;
+    let b = scan_bounds(app, &scan)?;
+    let middle = (b.min + b.max) * 0.5;
+    let size = (b.max - b.min).len();
+    let centre = middle - n * (middle - origin).dot(n);
+    Some((crate::plane_handle::Plane { origin: centre, normal: n, half: 0.4 * size }, k.shift))
+}
+
+thread_local! {
+    /// The scan's box, by its mesh: read once, not every frame (on a 2.5 million triangle scan the
+    /// handle's box walked 1.25 million points several times a frame).
+    static BOUNDS: std::cell::RefCell<Option<(usize, usize, solidcraft_engine::geom::Aabb3)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The box of the scan `name` as shown, kept while its mesh is the same.
+fn scan_bounds(app: &SolveApp, name: &str) -> Option<solidcraft_engine::geom::Aabb3> {
+    let mesh = solidcraft_engine::cmd::scan::shown_mesh(&app.session, name)?;
+    let key = (mesh.positions.as_ptr() as usize, mesh.positions.len());
+    if let Some(b) = BOUNDS.with(|c| c.borrow().filter(|(p, n, _)| (*p, *n) == key).map(|(.., b)| b)) {
+        return Some(b);
+    }
+    let mut b = solidcraft_engine::geom::Aabb3::EMPTY;
+    for p in &mesh.positions {
+        b.add(*p);
+    }
+    BOUNDS.with(|c| *c.borrow_mut() = Some((key.0, key.1, b)));
+    Some(b)
+}
+
+/// The envelope's handle (scan audit X4: Split's envelope had none): a small square at the side of
+/// the cutter plane, on the slab's face in front, its arrow dragging that face out or in, so the
+/// envelope is half as far each side. Not while only the crossing is kept (no envelope then).
+fn envelope_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
+    let (plane, shift) = handle_plane(app)?;
+    let Some(Kind::ScanSplit(k)) = app.dialog.as_ref().map(|d| &d.kind) else { return None };
+    if k.keep == 3 {
+        return None;
+    }
+    let cutter = solidcraft_engine::cmd::scan::plane_handle::Plane { origin: plane.origin, normal: plane.normal };
+    let at = cutter.shifted(shift)?.beside(ENVELOPE_AT * plane.half)?;
+    Some((crate::plane_handle::Plane { origin: at.origin, normal: at.normal, half: ENVELOPE_HALF * plane.half }, k.envelope / 2.0))
+}
+
+/// Where the envelope's square sits from the plane's middle, and its half side, against the cutter
+/// plane's half side: off the cutter's own arrow, so each is taken on its own.
+const ENVELOPE_AT: f64 = 0.8;
+const ENVELOPE_HALF: f64 = 0.2;
+
+/// A press on the cutter plane's arrow, or the envelope's, drags it, not the view.
+pub(crate) fn handle_contains(app: &SolveApp, proj: &crate::viewport::Proj, p: egui::Pos2) -> bool {
+    handle_plane(app).is_some_and(|(plane, shift)| crate::plane_handle::contains_pointer(proj, &plane, shift, p))
+        || envelope_plane(app).is_some_and(|(plane, half)| crate::plane_handle::contains_pointer(proj, &plane, half, p))
+}
+
+/// Draw the cutter plane and drag it along its normal; let go, the cut is worked out again there,
+/// once (beside the window on a large scan, as any change of choice is).
+pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &crate::viewport::Proj) {
+    let Some((plane, shift)) = handle_plane(app) else { return };
+    if let Some(moved) = crate::plane_handle::show(app, ui, painter, proj, "split", plane, shift)
+        && let Some(Kind::ScanSplit(k)) = app.dialog.as_mut().map(|d| &mut d.kind)
+    {
+        k.shift = moved;
+    }
+    let Some((plane, half)) = envelope_plane(app) else { return };
+    if let Some(moved) = crate::plane_handle::show(app, ui, painter, proj, "split_envelope", plane, half)
+        && let Some(Kind::ScanSplit(k)) = app.dialog.as_mut().map(|d| &mut d.kind)
+    {
+        k.envelope = (2.0 * moved).max(0.0);
+    }
+}
+
 #[cfg(test)]
 fn first_crossing(app: &SolveApp) -> Option<solidcore_record::Vec3> {
     let Some(Kind::ScanSplit(k)) = app.dialog.as_ref().map(|d| &d.kind) else { return None };
@@ -410,6 +514,64 @@ mod tests {
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         let scans = h.app.session.model.state().bodies.iter().filter(|b| b.body.is_mesh()).count();
         assert_eq!(scans, 2, "the scan and the side behind the plane");
+    }
+
+    /// The envelope's arrow, at the side of the cutter plane, drags the slab's thickness: let go,
+    /// the cut is worked out again with that envelope, a slab of its own painted between two cuts
+    /// (scan audit X4: Split's envelope had no handle).
+    #[test]
+    fn the_envelopes_arrow_sets_its_thickness() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("block.stl");
+        std::fs::write(&path, box_stl()).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 8, "name": "Cut Here"})).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.step(&json!({"view_anim": "front"})).unwrap();
+        h.app.start("scan.split");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into() });
+        }
+        h.frames(3);
+        let (plane, half) = envelope_plane(&h.app).expect("the envelope's handle");
+        assert_eq!(half, 0.0, "no envelope yet");
+        let tip = plane.origin + plane.normal * (crate::plane_handle::ARROW * plane.half);
+        let to = tip + plane.normal * 3.0;
+        h.step(&json!({"drag": [{"world": [tip.x, tip.y, tip.z]}, {"world": [to.x, to.y, to.z]}], "steps": 8})).unwrap();
+        h.frames(3);
+        let Some(Kind::ScanSplit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        assert!((k.envelope - 6.0).abs() < 2.0, "about 3 mm each side: {}", k.envelope);
+        assert_eq!(k.shift, 0.0, "the cut itself stays");
+        let Some(Ok(m)) = k.shown.as_ref().map(|s| &s.result) else { panic!("worked out again") };
+        assert!(m.planned.cut.side.contains(&0), "a slab between the two cuts");
+    }
+
+    /// The cutter plane's arrow drags the cut along the plane's normal: let go, the crossing is
+    /// worked out again there and OK cuts there (scan audit X4: Split Mesh had no handle).
+    #[test]
+    fn the_cutter_planes_arrow_moves_the_cut() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("block.stl");
+        std::fs::write(&path, box_stl()).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 8, "name": "Cut Here"})).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.step(&json!({"view_anim": "front"})).unwrap();
+        h.app.start("scan.split");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into() });
+        }
+        h.frames(3);
+        let (plane, _) = handle_plane(&h.app).expect("the cutter plane's handle");
+        let tip = plane.origin + plane.normal * (crate::plane_handle::ARROW * plane.half);
+        let to = tip + plane.normal * 5.0;
+        h.step(&json!({"drag": [{"world": [tip.x, tip.y, tip.z]}, {"world": [to.x, to.y, to.z]}], "steps": 8})).unwrap();
+        h.frames(3);
+        let Some(Kind::ScanSplit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        let shift = k.shift;
+        assert!((shift - 5.0).abs() < 1.0, "moved up about 5 mm: {shift}");
+        let at = first_crossing(&h.app).expect("the cut worked out again");
+        assert!((at.z - (8.0 + shift)).abs() < 1e-6, "the crossing on the moved plane: {at:?}");
     }
 
     /// On a large scan the cut is worked out beside the window: the window goes on, the dialog says
