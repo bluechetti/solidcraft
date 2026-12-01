@@ -7469,6 +7469,7 @@ dependencies = [
  "solidcore-record",
  "solidcraft-geom",
  "solidcraft-kernel",
+ "solidcraft-profile",
 ]
 
 [[package]]
