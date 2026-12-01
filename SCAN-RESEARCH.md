@@ -124,9 +124,32 @@ a stack every 110 s; the release CLI of 34fedd8c79; limit 780 s).
 - **Check:** `sweep.py --timeouts-only`: the three runs above under 600 s, each wrap's patch
   count and deviation within tolerance of today's; a reductions-per-wrap count in the reply's
   timings, to see the tries fall.
-- **Not known:** how many reductions each run made (not counted; the stacks only show it is
-  always there); the door mirror (8 M) and the `point` variants, not run today; the memory
-  (6 GB) was not looked into.
+- **Built and run again, 2026-12-01** (fa8b670ea2; the release CLI of a0095d2d17 on the Pro, limit
+  780 s; `runs/timeouts-after-2026-12-01/`, `runs/timeouts-own-2026-12-01/`):
+
+  | Run | Before | After |
+  |---|---|---|
+  | Scan to CAD, pump | 664 s | 187 s, 6.5 GB |
+  | Wrap, pump | not done at 780 s | 245 s, 15.1 GB |
+  | Wrap, door mirror (8 M) | over 600 s on 11-29 | refused at 181 s: "the coarse mesh joined the two sides of a wall thinner than the tolerance near (175.6, 101.2, 256.1): a smaller tolerance keeps them apart" |
+  | Wrap, own scan | not done at 780 s | not done at 780 s; done in 1,497 s with a 1,500 s limit, 27.3 GB |
+
+- **The own scan's Wrap is another cause, found in its stacks.** The reduction is over inside
+  150 to 600 s. From 600 s to the end, 15 threads are in `Body::export_mesh` called from
+  `wrap_scan` (scan_wrap_scan.rs:163): the check that the wrap can be drawn, meshed at Standard
+  quality, with the memory climbing from 4 to 27 GB. The wrap it is meshing is not one to keep:
+  capped at 25,944 patches where the 0.1 mm tolerance asks for 1,092,645, 30.9 % of the scan
+  within 0.1 mm, p99 52.9 mm, max 109.7 mm.
+  - **Fix (not built; a choice of behaviour):** before the drawing check, a capped wrap that
+    holds the scan this badly is answered at once with what the cap can hold (the reply's
+    `holds` tolerance and `patches_wanted`), not meshed first; and the drawing check meshes
+    coarsely (it asks whether the faces can be followed, not for a fine mesh), with the fine
+    mesh left to the view.
+  - **Check:** the own scan's Wrap answers inside 600 s and under 8 GB; the pump's and the rim's
+    wraps as now.
+- **Not known:** why the pump's Wrap peaks at 15 GB (the same drawing check is the first place to
+  look); whether the door mirror's refusal is new (its earlier run never got that far); the
+  `point` variants, not run.
 
 ## Real parts, as people use them: audit of 2026-11-29, known failures
 

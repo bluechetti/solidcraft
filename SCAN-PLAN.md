@@ -73,10 +73,14 @@ sites moved out of the UI: plane handle maths in `solidcraft_scan::plane_handle`
   `crates/geom/src/compare.rs`): Wrap's reducing was the timeouts. The guard now asks the scan a
   yes or no (`TriangleTree::reaches`), the same mesh ten times as fast, and a capped wrap's tries
   go on from the last one. The rim, one round's reducing: 254 s → 26 s; Scan to CAD on the rim
-  98.6 % of the scan within 0.2 mm (98.3 % recorded), 243 s on the Air. Left: the pump and the
-  own scan not run again (`sweep.py --timeouts-only`, on the Pro); a capped ball fell 92.5 →
-  82.8 % (it used to fall to the unheld reduction), to watch on real capped wraps; a wrap under
-  its cap still reduces once a round, up to seven; the guard on threads not tried.
+  98.6 % of the scan within 0.2 mm (98.3 % recorded), 243 s on the Air. The sweep's runs again on
+  the Pro: Scan to CAD on the pump 664 → 187 s, its Wrap done in 245 s, the door mirror refused
+  with a reason at 181 s. **The own scan's Wrap still takes 1,497 s and 27 GB**: not the
+  reduction now but `export_mesh` in `wrap_scan` (the check that the wrap can be drawn), on a
+  capped wrap that holds 31 % of the scan (SCAN-RESEARCH.md, rank 14: a fix proposed, a choice
+  of behaviour, not built). Also left: a capped ball fell 92.5 → 82.8 % (it used to fall to the
+  unheld reduction), to watch on real capped wraps; a wrap under its cap still reduces once a
+  round, up to seven; the guard on threads not tried.
   **Test:** `cargo test -p solidcraft-scan --lib wrap_reduction_times -- --ignored --nocapture`
 - **#10** (`d17bb8d1e3`): Split's envelope has a handle beside the cutter plane (Split and Slice
   already had the plane arrow). No box dragger: no scan dialog takes a box yet. Holes Plate waits
