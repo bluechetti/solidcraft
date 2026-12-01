@@ -61,8 +61,9 @@ Not there yet:
 - SolidCraft and its contributors: everything this builds on (MIT OR Apache-2.0; the look and the
   name under LICENSE-BRAND).
 - [d0pawlus/SurfaceCraft](https://github.com/d0pawlus/SurfaceCraft) (MIT OR Apache-2.0): Wrap
-  Scan's rounds and quad layout, the held mesh reduction and the handle closer are adapted from it;
-  see `attribution/pending/scan-wrap-scan.md`.
+  Scan's rounds and quad layout, the held mesh reduction, the handle closer and the hole filler's
+  crossing test and membrane are adapted from it, and `tools/scan-corpus/fetch-artec-corpus.sh` is
+  its script; see `attribution/pending/scan-wrap-scan.md` and `scan-surfacecraft-round-2.md`.
 - "SurfaceCraft" elsewhere in `crates/scan` means this fork's author's own earlier, private app
   of that name, from which most of the scan tools were ported.
 - The scans in the documentation videos are credited in `attribution/pending/` (T-LESS and YCB
