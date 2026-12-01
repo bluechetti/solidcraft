@@ -303,6 +303,32 @@ pub struct ScanFitParams {
     /// the shape already). Default false.
     #[serde(default)]
     pub robust: Option<bool>,
+    /// Values typed over the fit, kept while the rest is fitted again to the same region: the
+    /// shape's numbers edited, with `rms`, `max` and `form_error` saying how far the scan lies from
+    /// the shape they make. Each must be one the shape has (a plane has only `axis`, its normal).
+    #[serde(default)]
+    pub hold: Option<ScanFitHold>,
+}
+
+/// Values of a fitted shape kept while the rest is fitted again (`hold`).
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanFitHold {
+    /// A cylinder's, cone's or torus's axis, or a plane's normal: a direction [x, y, z], not zero.
+    #[serde(default)]
+    pub axis: Option<[f64; 3]>,
+    /// A cylinder's or sphere's radius, a length above 0.
+    #[serde(default)]
+    pub radius: Option<LengthExpr>,
+    /// A cone's half-angle, above 0° and under 90°.
+    #[serde(default)]
+    pub half_angle: Option<AngleExpr>,
+    /// A torus's radius to the middle of its tube, a length of 0 or more.
+    #[serde(default)]
+    pub major: Option<LengthExpr>,
+    /// A torus's tube radius, a length above 0.
+    #[serde(default)]
+    pub minor: Option<LengthExpr>,
 }
 
 /// What a fitted shape is kept as.

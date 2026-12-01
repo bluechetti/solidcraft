@@ -577,6 +577,28 @@ fn fitted_shapes_are_kept_as_construction_features() {
     assert!(kept(&plane["feature"]["feature"]) && kept(&boss["feature"]["feature"]), "both in the history");
 }
 
+/// A fit's values typed over it (`hold`) are kept, the rest fitted again to the same region, and
+/// the figures say how far the scan lies from the shape they make; a value the shape has not got
+/// is refused.
+#[test]
+fn a_fit_keeps_the_values_typed_over_it() {
+    let (mut s, _) = session_with_a_plate_and_boss("fit-hold");
+    let free = run(&mut s, "scan.fit_cylinder", json!({"point": [40, 20, 15], "keep": false}));
+    let held = run(&mut s, "scan.fit_cylinder", json!({"point": [40, 20, 15], "keep": false, "hold": {"radius": "10.5 mm"}}));
+    assert!((held["cylinder"]["diameter"].as_f64().unwrap() - 21.0).abs() < 1e-9, "{held}");
+    assert_eq!(held["triangles"], free["triangles"], "the same region");
+    assert!((held["rms"].as_f64().unwrap() - 0.5).abs() < 0.05 && held["rms"].as_f64() > free["rms"].as_f64(), "{held} against {free}");
+    let tilted = run(&mut s, "scan.fit_cylinder", json!({"point": [40, 20, 15], "keep": false, "hold": {"axis": [0, 0.1, 1]}}));
+    let axis = &tilted["cylinder"]["axis"];
+    assert!((axis[1].as_f64().unwrap() / axis[2].as_f64().unwrap() - 0.1).abs() < 1e-9, "{tilted}");
+    let flat = run(&mut s, "scan.fit_plane", json!({"point": [8, 8, 8], "keep": false, "hold": {"axis": [0, 0, 1]}}));
+    assert!(flat["rms"].as_f64().unwrap() < 0.01, "{flat}");
+    let err = s.execute("scan.fit_plane", &json!({"point": [8, 8, 8], "hold": {"radius": 3}})).unwrap_err().to_string();
+    assert!(err.contains("a plane has no radius to hold"), "{err}");
+    let err = s.execute("scan.fit_cylinder", &json!({"point": [40, 20, 15], "hold": {"radius": "-2 mm"}})).unwrap_err().to_string();
+    assert!(err.contains("above 0"), "{err}");
+}
+
 /// Without a `point`, the fit grows from the point picked on the scan; a cylinder on a flat face
 /// and a fit with nothing picked are refused.
 #[test]

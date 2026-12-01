@@ -20,7 +20,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ScanSquareParams>(), &["body", "guide", "onto", "plane"]);
     assert_keys(
         input_schema_for::<ScanFitParams>(),
-        &["body", "cloud", "keep", "make", "point", "radius", "robust", "saved", "tolerance", "triangles"],
+        &["body", "cloud", "hold", "keep", "make", "point", "radius", "robust", "saved", "tolerance", "triangles"],
     );
     assert_keys(
         input_schema_for::<ScanDeviationParams>(),

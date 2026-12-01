@@ -554,6 +554,126 @@ pub fn refined(scan: &Scan, region: &[usize], shape: &Shape, limit: usize) -> Op
     Some(settled.moved(s.origin))
 }
 
+/// Values of a fitted shape held while the rest settles ([`refit_held`]): a fit the user edits.
+/// `axis` is a cylinder's, cone's or torus's axis, or a plane's normal; `radius` a cylinder's or
+/// sphere's; `half_angle` (radians) a cone's; `major` and `minor` a torus's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hold {
+    pub axis: Option<Vec3>,
+    pub radius: Option<f64>,
+    pub half_angle: Option<f64>,
+    pub major: Option<f64>,
+    pub minor: Option<f64>,
+}
+
+impl Hold {
+    /// What is held that `kind` has no such value for (a plane's radius): their names.
+    pub fn not_of(&self, kind: Kind) -> Vec<&'static str> {
+        let has = |name: &str| match kind {
+            Kind::Plane => name == "axis",
+            Kind::Cylinder => matches!(name, "axis" | "radius"),
+            Kind::Sphere => name == "radius",
+            Kind::Cone => matches!(name, "axis" | "half_angle"),
+            Kind::Torus => matches!(name, "axis" | "major" | "minor"),
+        };
+        [
+            ("axis", self.axis.is_some()),
+            ("radius", self.radius.is_some()),
+            ("half_angle", self.half_angle.is_some()),
+            ("major", self.major.is_some()),
+            ("minor", self.minor.is_some()),
+        ]
+        .into_iter()
+        .filter(|(name, held)| *held && !has(name))
+        .map(|(name, _)| name)
+        .collect()
+    }
+
+    /// `shape` with the held values put in.
+    fn applied(&self, shape: Shape) -> Shape {
+        let axis = |a: Vec3| self.axis.and_then(|h| h.normalized()).map_or(a, |h| if h.dot(a) < 0.0 { -h } else { h });
+        match shape {
+            Shape::Plane { point, normal } => Shape::Plane { point, normal: axis(normal) },
+            Shape::Cylinder { point, axis: a, radius } => Shape::Cylinder { point, axis: axis(a), radius: self.radius.unwrap_or(radius) },
+            Shape::Sphere { center, radius } => Shape::Sphere { center, radius: self.radius.unwrap_or(radius) },
+            Shape::Cone { apex, axis: a, half_angle } => Shape::Cone { apex, axis: axis(a), half_angle: self.half_angle.unwrap_or(half_angle) },
+            Shape::Torus { center, axis: a, major, minor } => {
+                Shape::Torus { center, axis: axis(a), major: self.major.unwrap_or(major), minor: self.minor.unwrap_or(minor) }
+            }
+        }
+    }
+}
+
+/// `row` and `step` with the numbers at `held` kept: their columns are zero, so the solve moves
+/// them by nothing, and a step leaves them where they are.
+fn holding<S, const N: usize>(
+    held: Vec<usize>,
+    row: impl Fn(&S, Vec3) -> (f64, [f64; N]),
+    step: impl Fn(&S, &[f64; N]) -> Option<S>,
+) -> (impl Fn(&S, Vec3) -> (f64, [f64; N]), impl Fn(&S, &[f64; N]) -> Option<S>) {
+    let (a, b) = (held.clone(), held);
+    (
+        move |state: &S, p: Vec3| {
+            let (r, mut j) = row(state, p);
+            for &i in &a {
+                j[i] = 0.0;
+            }
+            (r, j)
+        },
+        move |state: &S, change: &[f64; N]| {
+            let mut change = *change;
+            for &i in &b {
+                change[i] = 0.0;
+            }
+            step(state, &change)
+        },
+    )
+}
+
+/// `start` (a shape fitted to `region`) with the values in `hold` put in and kept, and the rest
+/// fitted again to the region: a fit whose radius or axis the user has typed. How far the region
+/// lies from the shape is in the figures, as a fit's always are.
+pub fn refit_held(scan: &Scan, region: &[usize], start: &Shape, hold: &Hold) -> Result<Fitted, FitError> {
+    let mut region: Vec<usize> = region.iter().copied().filter(|&t| scan.corners(t).is_some()).collect();
+    region.sort_unstable();
+    region.dedup();
+    if region.len() < 3 {
+        return Err(FitError::NotOnTheScan);
+    }
+    let s = samples(scan, &region, SOLVE_LIMIT).ok_or(FitError::NoFit)?;
+    let axis = if hold.axis.is_some() { [0usize, 1].as_slice() } else { &[] };
+    let with = |more: &[(bool, usize)]| -> Vec<usize> { axis.iter().copied().chain(more.iter().filter(|m| m.0).map(|m| m.1)).collect() };
+    let settled = match hold.applied(*start).moved(-s.origin) {
+        Shape::Plane { normal, .. } if hold.axis.is_some() => {
+            // The plane through the region's middle (the samples' origin), facing the way held.
+            Shape::Plane { point: Vec3::ZERO, normal }
+        }
+        Shape::Plane { .. } => plane(&s).ok_or(FitError::NoFit)?,
+        Shape::Cylinder { point, axis, radius } => {
+            let (row, step) = holding(with(&[(hold.radius.is_some(), 4)]), cylinder_row, cylinder_step);
+            let (c, _) = settle(&s, CylinderState::new(point, axis, radius), row, step);
+            Shape::Cylinder { point: c.point - c.axis * c.point.dot(c.axis), axis: c.axis, radius: c.radius }
+        }
+        Shape::Sphere { center, radius } => {
+            let held: Vec<usize> = hold.radius.is_some().then_some(3).into_iter().collect();
+            let (row, step) = holding(held, sphere_row, sphere_step);
+            let (c, _) = settle(&s, (center, radius), row, step);
+            Shape::Sphere { center: c.0, radius: c.1 }
+        }
+        Shape::Cone { apex, axis, half_angle } => {
+            let (row, step) = holding(with(&[(hold.half_angle.is_some(), 5)]), cone_row, cone_step);
+            let (c, _) = settle(&s, ConeState::new(apex, axis, half_angle), row, step);
+            Shape::Cone { apex: c.apex, axis: c.axis, half_angle: c.half_angle }
+        }
+        Shape::Torus { center, axis, major, minor } => {
+            let (row, step) = holding(with(&[(hold.major.is_some(), 5), (hold.minor.is_some(), 6)]), torus_row, torus_step);
+            let (c, _) = settle(&s, TorusState::new(center, axis, major, minor), row, step);
+            Shape::Torus { center: c.center, axis: c.axis, major: c.major, minor: c.minor }
+        }
+    };
+    summarize(scan, region, settled.moved(s.origin))
+}
+
 /// A cylinder's numbers as they settle for [`refined`].
 #[derive(Clone, Copy)]
 struct CylinderState {
@@ -2125,5 +2245,74 @@ mod hole_wall_tests {
             let Shape::Cylinder { axis: grown, .. } = grown.shape else { panic!("a cylinder") };
             assert!(grown.dot(axis).abs() > 2f64.to_radians().cos(), "grown sideways: {grown:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    /// A tube of `radius` about Z, 30 mm long, its points `noise` mm off at random.
+    fn tube(radius: f64, noise: f64) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let (sides, rows) = (72u32, 15u32);
+        let mut positions = Vec::new();
+        for k in 0..sides {
+            let a = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
+            for j in 0..=rows {
+                let s = (f64::from(k * 31 + j) * 12.9898).sin() * 43_758.545;
+                let r = radius + noise * (s - s.floor() - 0.5);
+                positions.push(Vec3::new(r * a.cos(), r * a.sin(), 30.0 * f64::from(j) / f64::from(rows)));
+            }
+        }
+        let mut triangles = Vec::new();
+        for k in 0..sides {
+            let (a, b) = (k * (rows + 1), ((k + 1) % sides) * (rows + 1));
+            for j in 0..rows {
+                triangles.push([a + j, b + j, b + j + 1]);
+                triangles.push([a + j, b + j + 1, a + j + 1]);
+            }
+        }
+        (positions, triangles)
+    }
+
+    #[test]
+    fn a_typed_radius_is_kept_and_the_fit_says_how_far_the_scan_lies_from_it() {
+        let (p, t) = tube(10.0, 0.02);
+        let scan = Scan::new(&p, &t);
+        let all: Vec<usize> = (0..t.len()).collect();
+        let free = fit_region(&scan, &all, Kind::Cylinder).unwrap();
+        let held = refit_held(&scan, &all, &free.shape, &Hold { radius: Some(10.5), ..Hold::default() }).unwrap();
+        let Shape::Cylinder { radius, axis, .. } = held.shape else { panic!("{:?}", held.shape) };
+        assert_eq!(radius, 10.5);
+        assert!(axis.dot(Vec3::Z).abs() > 0.9999, "{axis:?}");
+        assert!((held.rms - 0.5).abs() < 0.02 && held.rms > free.rms, "{} against {}", held.rms, free.rms);
+        let back = refit_held(&scan, &all, &held.shape, &Hold { radius: Some(10.0), ..Hold::default() }).unwrap();
+        assert!(back.rms < 0.02, "{}", back.rms);
+    }
+
+    #[test]
+    fn a_typed_axis_is_kept_and_the_radius_settles_to_it() {
+        let (p, t) = tube(8.0, 0.0);
+        let scan = Scan::new(&p, &t);
+        let all: Vec<usize> = (0..t.len()).collect();
+        let free = fit_region(&scan, &all, Kind::Cylinder).unwrap();
+        let tilted = Vec3::new(0.0, 0.05, 1.0).normalized().unwrap();
+        let held = refit_held(&scan, &all, &free.shape, &Hold { axis: Some(-tilted), ..Hold::default() }).unwrap();
+        let Shape::Cylinder { axis, .. } = held.shape else { panic!() };
+        assert!(axis.dot(tilted).abs() > 1.0 - 1e-12, "{axis:?}");
+        assert!(held.rms > free.rms);
+        assert!(Hold { radius: Some(1.0), ..Hold::default() }.not_of(Kind::Plane) == vec!["radius"]);
+        assert!(Hold { axis: Some(Vec3::Z), ..Hold::default() }.not_of(Kind::Sphere) == vec!["axis"]);
+    }
+
+    #[test]
+    fn a_plane_faces_the_way_typed_through_the_region_middle() {
+        let p = vec![Vec3::new(0.0, 0.0, 1.0), Vec3::new(10.0, 0.0, 1.0), Vec3::new(10.0, 10.0, 1.0), Vec3::new(0.0, 10.0, 1.0)];
+        let t = vec![[0, 1, 2], [0, 2, 3], [0, 1, 3]];
+        let scan = Scan::new(&p, &t);
+        let free = fit_region(&scan, &[0, 1, 2], Kind::Plane).unwrap();
+        let held = refit_held(&scan, &[0, 1, 2], &free.shape, &Hold { axis: Some(Vec3::new(0.0, 0.0, 2.0)), ..Hold::default() }).unwrap();
+        let Shape::Plane { point, normal } = held.shape else { panic!() };
+        assert!(normal.dot(Vec3::Z).abs() > 1.0 - 1e-12 && (point.z - 1.0).abs() < 1e-9 && held.rms < 1e-9);
     }
 }
