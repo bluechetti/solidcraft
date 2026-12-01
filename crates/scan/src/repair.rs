@@ -247,7 +247,7 @@ pub(crate) fn crossing_count_welded(scan: &Scan, weld: &[u32]) -> usize {
 
 /// The faces among `live` (on welded points) that pass through another face they share no edge
 /// with, and how many pairs cross. A grid of cells about a face across finds the pairs to test.
-fn crossing_faces(positions: &[Vec3], tris: &[[u32; 3]], live: &[usize]) -> (Vec<usize>, usize) {
+pub(crate) fn crossing_faces(positions: &[Vec3], tris: &[[u32; 3]], live: &[usize]) -> (Vec<usize>, usize) {
     crossing_faces_in(positions, tris, live, SLAB_FACES)
 }
 
@@ -435,7 +435,7 @@ const INSIDE: f64 = 1e-7;
 /// Whether two faces on welded points pass through each other. Faces sharing an edge are
 /// neighbours; faces sharing a corner can cross only through their edges away from it. Faces
 /// lying in one plane are not found.
-fn faces_cross(a: [u32; 3], b: [u32; 3], positions: &[Vec3]) -> bool {
+pub(crate) fn faces_cross(a: [u32; 3], b: [u32; 3], positions: &[Vec3]) -> bool {
     // The corners they share, counted, and the last one (no list made: this runs for every
     // pair of faces near each other).
     let (mut count, mut corner) = (0, (0usize, 0usize));

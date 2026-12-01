@@ -300,6 +300,43 @@ fn reconstruct_rest_cuts_a_pocket_the_body_fills() {
     assert!((at.z - 12.0).abs() < 0.05, "the pocket's floor is 12 mm up, not {}", at.z);
 }
 
+/// A block 60 × 40 × 20 with a blind hole Ø 8 × 8 deep in its top, its first body built with the
+/// hole drilled too deep (14 mm): the hole's floor in the scan lies out past the body, where only
+/// material added brings the body to it. The piece reads as a hole and a cut is proposed for it;
+/// the cut is not tried, and every step proposed and not kept says why. The rounds used to cut it
+/// deeper still, find the fit the same and take it back without a word (the Rebuild clip of
+/// 2026-11-29, a block whose pocket was cut too deep, looked as if it had failed).
+#[test]
+fn reconstruct_rest_says_why_it_keeps_nothing_where_the_body_lacks_material() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.cylinder", json!({"base": [30, 20, 12], "radius": 4, "height": 9, "operation": "cut", "targets": ["Part"]}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "hole-too-deep");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": built}));
+    run(&mut s, "solid.cylinder", json!({"base": [30, 20, 6], "radius": 4, "height": 15, "operation": "cut", "targets": [built]}));
+    let before = volume(&s, &built);
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({}));
+    let rounds = rest["rounds"].as_array().unwrap();
+    for round in rounds {
+        let proposed = round["proposed"].as_array().unwrap();
+        let kept = round["kept"].as_array().unwrap();
+        let back: Vec<&Value> = round["taken_back"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+        assert_eq!(proposed.len(), kept.len() + back.len(), "every step proposed is kept or said why not: {round}");
+        assert!(back.iter().all(|b| b["why"].as_str().is_some_and(|w| !w.is_empty())), "{round}");
+    }
+    let not_tried = rounds
+        .iter()
+        .flat_map(|r| r["taken_back"].as_array().cloned().unwrap_or_default())
+        .filter(|b| {
+            (b["command"] == "scan.cut_it" || b["command"] == "scan.hole_it") && b["why"].as_str().is_some_and(|w| w.starts_with("not tried"))
+        })
+        .count();
+    assert!(not_tried >= 1, "the hole's floor read as a hole, its cut not tried: {rest}");
+    assert!(volume(&s, &built) >= before - 1e-6, "the body lost no material: {rest}");
+}
+
 /// The same pocket selected as Reconstruct the Rest finds it, with no ring of the top grown on: its
 /// floor and walls only, the walls stopping half a millimetre short of the top, where the block
 /// explains the scan. As the plug it reads three ways alike (along its depth, and across it each way

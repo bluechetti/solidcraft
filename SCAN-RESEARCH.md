@@ -358,6 +358,34 @@ a pass, the same steps), the second matched the lock.
 7. The tour run, once its build and the wheel's untick are updated.
 8. Mesh from Points' clean-up.
 
+## Evening of 2026-11-30: CI fixed, Find All faster, the rim's turned profile researched
+
+Committed on scan-gaps and pushed (c1cfe6c5bc..a09f23f70c). Measured on the Pro; the rim is
+Artec's car rim (2.5 M triangles).
+
+| Item | Done | Measured |
+|---|---|---|
+| `cargo xtask mesh-decisions` failed on Thread It | The blank's phase read by exact rays (`raycast_face`), the scan's through `with_shown`; `coil::tooth_phase` (the first harmonic of how far each point lies from the axis) | `helix_phase` read the same thread 0.42 rad off; `tooth_phase` agrees within 0.02 rad on facets, rays and the scan. The kernel refuses joining a threaded blank turned 0.05, 0.1 or 0.22 rad (0.42 joins; one turned by almost nothing ran 15 min): turns under 0.05 rad are skipped, a refused turned join falls back to the blank as cut |
+| Stack It left refused extrudes in the timeline | `feature_or_take_back`: a refused feature is deleted before the step goes on another way | The rim: 12 failed features (slabs 3, 4, 7, 10, 29, 31, "the draft closes the wall before the far end") gone; the design saves; Stack It 123.4 s against 124.8 s |
+| Find All: holes along the axis | The six stud holes fitted at once, one weld for every cut, the reading not made twice | Holes and reading 9.3 s → 3.9 s, the same 7 cylinders |
+| Find All: shapes from seeds (31 of 41 s, one core) | Seeds tried a batch at a time on threads, taken in order; a try whose visits reached a triangle taken since is redone | Find All 54.5 s → 33.6 s (dev build), its reply identical |
+| Audit "dead options" (34 steps) | None was an app bug: sliders and number fields clicked as check boxes, display toggles judged by the readout, buttons with nothing selected. Number fields publish `dialog:number:<label>`, sliders `dialog:slider_value:<label>` | — |
+| Fork CI queued for hours | Upstream asks for Blacksmith runners; repo variable `CI_RUNNER=ubuntu-latest`, three workflows read it | Runs start. Failing before today: RustSec advisories, solidcore panic-site inventory and WR-1, vendored egui fmt, a runner shut down on the SolidCore test archive, `ui-containers` on `apps/solidcraft-ios` |
+
+**The rim's Revolve It (FINDINGS rank 5): the planned fix does not apply.**
+- `scan.revolve_it` thickens a one-sided skin only when the turned profile has an open side
+  (`closing`). On the rim it has none (`skin` empty), so `wall` changes nothing. The rim's wall
+  reads 6.2 mm median (p05 4.6, p95 34; 3,692 of 4,000 places). Revolve It as proposed: 13.1 %
+  of the scan within 0.2 mm, 17.4 % of the model.
+- The scan's own half section (`scan.section_sketch {axis, angle}`) revolved, six angles over a
+  spoke's 72°: 13–18 % within at every angle (0°: one outline of 50 pieces; 36° and 48°: three).
+  With the axis exactly along Z instead of the fitted one (0.09° off): 14.3 % and 16.3 %. So
+  neither the axis nor which faces Find All read explains it: a revolved section misses most
+  of the rim by more than 0.2 mm, while Stack It, slice by slice, has 52.9 % within.
+- Not yet known why: the cast rim out of round, the section's fitted curves, or how the
+  verdict scores a spoked body. The deviation map would show it, but on this flow it does not
+  appear on screen (the Air session is bisecting the steps). Picked up again after that.
+
 ## The weak results and the open items: causes and fixes, researched on 2026-11-30
 
 Nothing in the code was changed for this. **Confirmed** means measured or read in the code,

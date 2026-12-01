@@ -108,6 +108,11 @@ fn a_plan_measures_each_check_on_the_scan() {
     assert!(page.contains("3 of 5 checks pass") && page.contains("Bore"), "{page}");
     assert_eq!(std::fs::read_to_string(&csv).unwrap().lines().count(), 6, "a header and a line a check");
     assert!(s.inspection.as_ref().is_some_and(|i| i.current(&s) && i.results.len() == 5));
+    // The block hidden and shown again changes the view, not the design: the labels stay. On the
+    // revision alone they went with the first change of view (2026-11-30).
+    run(&mut s, "browser.visibility", json!({"items": ["Block"], "visible": false}));
+    run(&mut s, "browser.visibility", json!({"items": ["Block"], "visible": true}));
+    assert!(s.inspection.as_ref().is_some_and(|i| i.current(&s)), "a view change keeps the results");
 
     let first = s.doc.checks[0].id;
     let gone = run(&mut s, "inspect.check_remove", json!({"check": first}));

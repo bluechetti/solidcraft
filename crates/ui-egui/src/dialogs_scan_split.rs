@@ -8,7 +8,6 @@
 //! scan the cut is worked out beside the window, the last one staying drawn until the new one
 //! arrives, so changing a value never stops the window.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -32,9 +31,11 @@ const DOT_PIXELS: f32 = 3.0;
 /// The shapes a click on the scan fits, in the dialog's order.
 const KINDS: [&str; 5] = ["plane", "cylinder", "sphere", "cone", "torus"];
 
-thread_local! {
-    static VERSION: Cell<u64> = const { Cell::new(0) };
-}
+/// The painted triangles' version, one count for every thread: the marks are made on a worker thread (`scan_job::spawn`) and on the window thread, and a count kept by
+/// each thread gave the same version twice, so the view kept the first colours it was given
+/// (the renderer uploads a cloud again only for a new version; found by the Air session in Scan
+/// Run's preview, 2026-11-30).
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The Split Mesh dialog's values (the cutter is its selection input).
 #[derive(Clone, Debug, Default)]
@@ -207,10 +208,7 @@ impl Colours {
 fn remark(m: &mut Marked, keep: usize, colours: &Colours) {
     m.keep = keep;
     m.dots = Arc::new(marks(&m.planned, keep, colours));
-    m.version = VERSION.with(|v| {
-        v.set(v.get() + 1);
-        v.get()
-    });
+    m.version = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
 }
 
 /// The triangles painted on the scan: the side a new scan takes (with both) or the side that goes

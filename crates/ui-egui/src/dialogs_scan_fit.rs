@@ -9,7 +9,6 @@
 //! clicking again. On a large scan the fit is worked out beside the window, the last one staying
 //! painted until the new one arrives.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -52,9 +51,11 @@ pub const KEEP_FACE: usize = 0;
 pub const KEEP_CONSTRUCTION: usize = 1;
 pub const KEEP_BOTH: usize = 2;
 
-thread_local! {
-    static VERSION: Cell<u64> = const { Cell::new(0) };
-}
+/// The painted triangles' version, one count for every thread: the preview is made on a worker thread (`scan_job::spawn`), and a count kept by
+/// each thread gave the same version twice, so the view kept the first colours it was given
+/// (the renderer uploads a cloud again only for a new version; found by the Air session in Scan
+/// Run's preview, 2026-11-30).
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The Fit Shape dialog's values (the click on the scan is its selection input).
 #[derive(Clone, Debug, Default)]
@@ -143,10 +144,7 @@ fn compute(s: &solidcraft_engine::Session, p: &Value, shape: Shape, rgb: [u8; 3]
     let found = fit_preview_of(s, p, shape).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     crate::scan_dots::paint_corners(&mut out, found.region.iter().map(|&corners| (corners, 0.0, rgb)));
-    let version = VERSION.with(|v| {
-        v.set(v.get() + 1);
-        v.get()
-    });
+    let version = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     Ok(Painted { found, version, triangles: Arc::new(out) })
 }
 
@@ -469,6 +467,31 @@ mod tests {
         assert!((radius - r).abs() < 0.1, "radius {radius}");
         assert!(!p.triangles.is_empty(), "the region is painted");
         assert!(super::gpu_marks(&h.app).is_some());
+        // Worked out beside the window (as on a large scan, each on a thread of its own), a
+        // preview clicked elsewhere is a new version, so the view draws it: counted by each
+        // thread, every one was version 1 and the view kept the first colours.
+        crate::scan_job::force(true);
+        let mut versions = Vec::new();
+        for at in [Vec3::new(0.0, r, 10.0), Vec3::new(-r, 0.0, 8.0)] {
+            if let Some(d) = h.app.dialog.as_mut() {
+                d.inputs[0].items.clear();
+                d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: at });
+            }
+            let mut seen = None;
+            for _ in 0..400 {
+                h.frames(1);
+                let pending = matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanFit(k)) if k.pending.is_some());
+                if !pending && let Some(v) = super::gpu_marks(&h.app).map(|c| c.version) {
+                    seen = Some(v);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            versions.push(seen.expect("the preview worked out beside the window"));
+        }
+        crate::scan_job::force(false);
+        assert_ne!(versions[0], versions[1], "a new preview, a new version");
+        let Some(Kind::ScanFit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("still open") };
         let inputs = h.app.dialog.as_ref().map(|d| d.inputs.clone()).unwrap();
         let cmds = super::commands(k, &inputs).unwrap();
         assert_eq!(cmds[0].0, "scan.fit_cylinder");

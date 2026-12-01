@@ -220,8 +220,12 @@ const NOT_FINITE: &str = "the patch across it came out with a point that is no n
 /// none could be (it returns nothing then).
 pub fn unfillable(scan: &Scan, holes: &[&Ring], fair: bool) -> Vec<Unfilled> {
     let weld = welded(scan.positions);
-    let around = Surroundings::new(scan, &weld, holes);
-    holes.iter().filter_map(|ring| patch(ring, scan.positions, &around, fair).err().map(|why| unfilled(ring, scan.positions, why))).collect()
+    let around = Surroundings::new(scan, &weld, holes, fair);
+    holes
+        .iter()
+        .enumerate()
+        .filter_map(|(k, ring)| patch(k, ring, scan.positions, &around, fair).err().map(|why| unfilled(ring, scan.positions, why)))
+        .collect()
 }
 
 fn unfilled(ring: &Ring, positions: &[Vec3], why: &'static str) -> Unfilled {
@@ -241,12 +245,12 @@ pub fn fill_rings(scan: &Scan, holes: &[&Ring], fair: bool) -> Option<Filled> {
         return None;
     }
     let weld = welded(scan.positions);
-    let around = Surroundings::new(scan, &weld, holes);
+    let around = Surroundings::new(scan, &weld, holes, fair);
     let mut positions = scan.positions.to_vec();
     let mut triangles = scan.triangles.to_vec();
     let (mut filled, mut left) = (0, Vec::new());
-    for &ring in holes {
-        let patch = match patch(ring, scan.positions, &around, fair) {
+    for (k, &ring) in holes.iter().enumerate() {
+        let patch = match patch(k, ring, scan.positions, &around, fair) {
             Ok(patch) => patch,
             Err(why) => {
                 left.push(unfilled(ring, scan.positions, why));
@@ -264,25 +268,112 @@ pub fn fill_rings(scan: &Scan, holes: &[&Ring], fair: bool) -> Option<Filled> {
 }
 
 /// What the scan looks like round the holes: the triangles touching a ring (how the surface goes on
-/// past the hole, for the fairing) and the edges already joining two ring points (which a patch
-/// must not make again).
+/// past the hole, for the fairing), the edges already joining two ring points (which a patch
+/// must not make again), and the triangles near each ring (which a faired patch must not pass
+/// through).
 struct Surroundings {
     triangles: Vec<[u32; 3]>,
     at: HashMap<u32, Vec<usize>>,
     edges: HashSet<u64>,
+    /// For each ring, the scan's triangles (on welded points) whose box meets the ring's box grown
+    /// by its diagonal each way: a patch stays near its ring. Empty when nothing is faired.
+    near: Vec<Vec<[u32; 3]>>,
+}
+
+/// Rings' boxes in a grid over all of them, for finding the rings a triangle is near.
+struct NearRings {
+    boxes: Vec<(Vec3, Vec3)>,
+    low: Vec3,
+    cell: Vec3,
+    cells: Vec<Vec<u32>>,
+}
+
+impl NearRings {
+    /// Cells each way.
+    const SIDE: usize = 16;
+
+    fn new(positions: &[Vec3], rings: &[&Ring]) -> Option<Self> {
+        let boxes: Vec<(Vec3, Vec3)> = rings
+            .iter()
+            .map(|r| {
+                let at = |v: &u32| positions[*v as usize];
+                let low = r.points.iter().map(at).fold(Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::min);
+                let high = r.points.iter().map(at).fold(Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), Vec3::max);
+                let d = high.dist(low);
+                let pad = Vec3::new(d, d, d);
+                (low - pad, high + pad)
+            })
+            .collect();
+        let finite = |b: &&(Vec3, Vec3)| b.0.is_finite() && b.1.is_finite();
+        let low = boxes.iter().filter(finite).map(|b| b.0).reduce(Vec3::min)?;
+        let high = boxes.iter().filter(finite).map(|b| b.1).reduce(Vec3::max)?;
+        let side = Self::SIDE as f64;
+        let cell = Vec3::new(((high.x - low.x) / side).max(1e-300), ((high.y - low.y) / side).max(1e-300), ((high.z - low.z) / side).max(1e-300));
+        let mut grid = NearRings { boxes, low, cell, cells: vec![Vec::new(); Self::SIDE.pow(3)] };
+        for k in 0..grid.boxes.len() {
+            let b = grid.boxes[k];
+            if !(b.0.is_finite() && b.1.is_finite()) {
+                continue;
+            }
+            let (from, to) = (grid.cell_of(b.0), grid.cell_of(b.1));
+            for z in from[2]..=to[2] {
+                for y in from[1]..=to[1] {
+                    for x in from[0]..=to[0] {
+                        grid.cells[(z * Self::SIDE + y) * Self::SIDE + x].push(k as u32);
+                    }
+                }
+            }
+        }
+        Some(grid)
+    }
+
+    fn cell_of(&self, p: Vec3) -> [usize; 3] {
+        let along = |v: f64, low: f64, cell: f64| (((v - low) / cell).floor().max(0.0) as usize).min(Self::SIDE - 1);
+        [along(p.x, self.low.x, self.cell.x), along(p.y, self.low.y, self.cell.y), along(p.z, self.low.z, self.cell.z)]
+    }
+
+    /// The rings whose grown box meets the box from `low` to `high`, each once.
+    fn meeting(&self, low: Vec3, high: Vec3, found: &mut Vec<u32>) {
+        found.clear();
+        let (from, to) = (self.cell_of(low), self.cell_of(high));
+        for z in from[2]..=to[2] {
+            for y in from[1]..=to[1] {
+                for x in from[0]..=to[0] {
+                    for &k in &self.cells[(z * Self::SIDE + y) * Self::SIDE + x] {
+                        let b = &self.boxes[k as usize];
+                        let apart = low.x > b.1.x || high.x < b.0.x || low.y > b.1.y || high.y < b.0.y || low.z > b.1.z || high.z < b.0.z;
+                        if !apart && !found.contains(&k) {
+                            found.push(k);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Surroundings {
-    fn new(scan: &Scan, weld: &[u32], rings: &[&Ring]) -> Self {
+    /// `near` lists the triangles near each ring too (asked for when patches are faired).
+    fn new(scan: &Scan, weld: &[u32], rings: &[&Ring], near: bool) -> Self {
         let on: HashSet<u32> = rings.iter().flat_map(|r| r.points.iter().copied()).collect();
         let (mut triangles, mut at, mut edges) = (Vec::new(), HashMap::<u32, Vec<usize>>::new(), HashSet::new());
+        let grid = if near { NearRings::new(scan.positions, rings) } else { None };
+        let mut near = vec![Vec::new(); if grid.is_some() { rings.len() } else { 0 }];
+        let mut meeting = Vec::new();
         for (t, tri) in scan.triangles.iter().enumerate() {
-            if scan.corners(t).is_none() {
-                continue;
-            }
+            let Some(corners) = scan.corners(t) else { continue };
             let [a, b, c] = tri.map(|i| weld[i as usize]);
             if a == b || b == c || c == a {
                 continue;
+            }
+            if let Some(grid) = &grid {
+                let (low, high) = (corners[0].min(corners[1]).min(corners[2]), corners[0].max(corners[1]).max(corners[2]));
+                if low.is_finite() && high.is_finite() {
+                    grid.meeting(low, high, &mut meeting);
+                    for &k in &meeting {
+                        near[k as usize].push([a, b, c]);
+                    }
+                }
             }
             let flags = [on.contains(&a), on.contains(&b), on.contains(&c)];
             if !flags.iter().any(|f| *f) {
@@ -301,7 +392,55 @@ impl Surroundings {
                 }
             }
         }
-        Surroundings { triangles, at, edges }
+        Surroundings { triangles, at, edges, near }
+    }
+
+    /// The third point of the scan's triangle on the ring's side from `a` to `b` (the first found).
+    fn across(&self, a: u32, b: u32) -> Option<u32> {
+        self.at.get(&a)?.iter().map(|&k| self.triangles[k]).find(|t| t.contains(&b))?.into_iter().find(|&v| v != a && v != b)
+    }
+
+    /// Pairs of faces up to which a patch is tested face by face.
+    const PAIRS: usize = 200_000;
+
+    /// How many triangles of the patch `mesh` over ring `k` pass through the scan near it or
+    /// through each other (as Repair reads faces passing through each other: not those sharing an
+    /// edge).
+    fn crossed(&self, k: usize, ring: &Ring, positions: &[Vec3], mesh: &PatchMesh) -> usize {
+        let Some(near) = self.near.get(k) else { return 0 };
+        let mut local: HashMap<u32, u32> = ring.points.iter().enumerate().map(|(i, &v)| (v, i as u32)).collect();
+        let mut points = mesh.points.clone();
+        let mut faces: Vec<[u32; 3]> = Vec::with_capacity(near.len() + mesh.triangles.len());
+        for t in near {
+            faces.push(t.map(|v| {
+                *local.entry(v).or_insert_with(|| {
+                    points.push(positions[v as usize]);
+                    (points.len() - 1) as u32
+                })
+            }));
+        }
+        faces.extend(mesh.triangles.iter().map(|t| t.map(|v| v as u32)));
+        // A small patch (most holes are a few triangles): each of its triangles against every
+        // face whose box it meets, with no grid to build.
+        if mesh.triangles.len() * faces.len() <= Self::PAIRS {
+            let boxes: Vec<(Vec3, Vec3)> = faces
+                .iter()
+                .map(|f| {
+                    let [a, b, c] = f.map(|v| points[v as usize]);
+                    (a.min(b).min(c), a.max(b).max(c))
+                })
+                .collect();
+            let apart = |x: &(Vec3, Vec3), y: &(Vec3, Vec3)| {
+                x.0.x > y.1.x || x.1.x < y.0.x || x.0.y > y.1.y || x.1.y < y.0.y || x.0.z > y.1.z || x.1.z < y.0.z
+            };
+            return (near.len()..faces.len())
+                .filter(|&f| {
+                    (0..faces.len()).any(|g| g != f && !apart(&boxes[f], &boxes[g]) && crate::repair::faces_cross(faces[f], faces[g], &points))
+                })
+                .count();
+        }
+        let live: Vec<usize> = (0..faces.len()).collect();
+        crate::repair::crossing_faces(&points, &faces, &live).0.iter().filter(|&&f| f >= near.len()).count()
     }
 }
 
@@ -317,8 +456,9 @@ fn ring_normal(points: &[Vec3]) -> Option<Vec3> {
 
 /// The triangulation of the polygon `points` (in order) with the least total area, by dynamic
 /// programming over its sub-polygons, every triangle on three of its own points; a diagonal
-/// `forbidden` refuses is not used. `None` when nothing triangulates it.
-fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
+/// `forbidden` refuses is not used, and a triangle `flap` names (by a side and the point across
+/// it) is taken only where nothing else closes the polygon. `None` when nothing triangulates it.
+fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool, flap: impl Fn(usize, usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
     let n = points.len();
     if n < 3 {
         return None;
@@ -326,6 +466,9 @@ fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Opti
     if n == 3 {
         return Some(vec![[0, 1, 2]]);
     }
+    // The area the whole polygon could cost at most: a flap costs more than any way without one.
+    let reach = points.iter().map(|p| p.dist(points[0])).fold(0.0, f64::max);
+    let dear = 1e3 * (n as f64) * reach * reach;
     // A little for being long and thin breaks ties between equal areas toward compact triangles.
     let compactness = 0.01;
     // The way the ring winds (its Newell normal): a triangle turned against it (on a flat ring
@@ -353,7 +496,10 @@ fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Opti
                         continue;
                     }
                     let against = winding.is_some_and(|w| ik.cross(ij).dot(w) < 0.0);
-                    let area_cost = if against { 100.0 * area } else { area };
+                    let mut area_cost = if against { 100.0 * area } else { area };
+                    if flap(i, k, j) || flap(k, j, i) || flap(j, i, k) {
+                        area_cost += dear;
+                    }
                     let total = inner + area_cost + compactness * (edges / (4.0 * 3.0f64.sqrt()) - area);
                     if total < best.0 {
                         best = (total, k);
@@ -388,10 +534,10 @@ fn least_area(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Opti
 /// longer ones through every few of their points, then each stretch between.
 const WHOLE_RING: usize = 300;
 
-fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
+fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool, flap: impl Fn(usize, usize, usize) -> bool) -> Option<Vec<[usize; 3]>> {
     let n = points.len();
     if n <= WHOLE_RING {
-        return least_area(points, forbidden);
+        return least_area(points, forbidden, flap);
     }
     let step = n.div_ceil(WHOLE_RING);
     'starts: for offset in 0..step {
@@ -401,7 +547,10 @@ fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Op
             continue;
         }
         let coarse_points: Vec<Vec3> = corners.iter().map(|&k| points[k]).collect();
-        let Some(coarse) = least_area(&coarse_points, |a, b| forbidden(corners[a], corners[b])) else { continue };
+        let Some(coarse) = least_area(&coarse_points, |a, b| forbidden(corners[a], corners[b]), |a, b, c| flap(corners[a], corners[b], corners[c]))
+        else {
+            continue;
+        };
         let mut triangles: Vec<[usize; 3]> = coarse.iter().map(|t| t.map(|k| corners[k])).collect();
         for (j, &corner) in corners.iter().enumerate() {
             let stretch: Vec<usize> = (0..).map(|k| (corner + k) % n).take_while(|&k| k != next(j)).chain([next(j)]).collect();
@@ -409,7 +558,11 @@ fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Op
                 continue;
             }
             let stretch_points: Vec<Vec3> = stretch.iter().map(|&k| points[k]).collect();
-            let Some(filled) = least_area(&stretch_points, |a, b| forbidden(stretch[a], stretch[b])) else { continue 'starts };
+            let Some(filled) =
+                least_area(&stretch_points, |a, b| forbidden(stretch[a], stretch[b]), |a, b, c| flap(stretch[a], stretch[b], stretch[c]))
+            else {
+                continue 'starts;
+            };
             triangles.extend(filled.iter().map(|t| t.map(|k| stretch[k])));
         }
         return Some(triangles);
@@ -417,19 +570,37 @@ fn triangulated(points: &[Vec3], forbidden: impl Fn(usize, usize) -> bool) -> Op
     None
 }
 
+/// The cosine of the angle (10°) within which a patch's triangle lying back on the scan's triangle
+/// across their shared side is a flap.
+const FLAP: f64 = 0.985;
+
 /// The triangles that close one ring: points `0..n` are the ring's, the rest new.
 struct Patch {
     added: Vec<Vec3>,
     triangles: Vec<[usize; 3]>,
 }
 
-fn patch(ring: &Ring, positions: &[Vec3], around: &Surroundings, fair: bool) -> Result<Patch, &'static str> {
+fn patch(k: usize, ring: &Ring, positions: &[Vec3], around: &Surroundings, fair: bool) -> Result<Patch, &'static str> {
     let points: Vec<Vec3> = ring.points.iter().map(|&v| positions[v as usize]).collect();
     let forbidden = |i: usize, j: usize| around.edges.contains(&pair(ring.points[i], ring.points[j]));
-    let Some(coarse) = triangulated(&points, forbidden) else {
+    // A triangle on a side of the ring, lying back on the scan's own triangle there (within
+    // [`FLAP`] of it): a flap doubled over the surface, which closes nothing. At a rim's corner the
+    // least area cut the corner off with one, flat on the corner's own two triangles.
+    let n = points.len();
+    let across: Vec<Option<Vec3>> = (0..n).map(|e| around.across(ring.points[e], ring.points[(e + 1) % n]).map(|v| positions[v as usize])).collect();
+    let flap = |a: usize, b: usize, c: usize| {
+        if (a + 1) % n != b {
+            return false;
+        }
+        let Some(other) = across[a] else { return false };
+        let Some(along) = (points[b] - points[a]).normalized() else { return false };
+        let off = |p: Vec3| (p - points[a]) - along * (p - points[a]).dot(along);
+        let (u, v) = (off(other), off(points[c]));
+        u.dot(v) > FLAP * u.len() * v.len() && u.len2() > 0.0 && v.len2() > 0.0
+    };
+    let Some(coarse) = triangulated(&points, forbidden, flap) else {
         // Why: no three of its points make a triangle; or they do, but only across a pair of its
         // points the scan already joins; or neither, and it folds.
-        let n = points.len();
         // Points in one line wind about nothing, and neither do a few points doubled back on
         // themselves: the area they go round, against their length squared.
         let length: f64 = (0..n).map(|k| points[k].dist(points[(k + 1) % n])).sum();
@@ -459,19 +630,29 @@ fn patch(ring: &Ring, positions: &[Vec3], around: &Surroundings, fair: bool) -> 
     let mut mesh = PatchMesh::new(&points, coarse);
     mesh.refine(&forbidden);
     if fair && mesh.points.len() > points.len() {
-        // Faired only where that turns no triangle over: on a ragged flat ring fairing pulled
-        // points past the ring's dents and folded the patch (marker holes on a CAD plate drew
-        // crescents of folded triangles).
+        // Faired only where that turns no triangle over (on a ragged flat ring fairing pulled
+        // points past the ring's dents and folded the patch: marker holes on a CAD plate drew
+        // crescents of folded triangles) and passes through no more of the scan or of itself than
+        // the patch did as triangulated. Over a curved rim the fairing carries the surface on past
+        // the rim (the square cap of a dome): faired as a membrane instead, the patch stays within
+        // its ring's hull, and that is taken where it turns and crosses nothing more; else the
+        // patch stays as it was triangulated. (The crossing test and the membrane are after
+        // d0pawlus/SurfaceCraft's `holes/crossing.rs`.)
         let before = mesh.points.clone();
         let folded = |m: &PatchMesh| {
             ring_normal(&points).map_or(0, |w| {
                 m.triangles.iter().filter(|t| (m.points[t[1]] - m.points[t[0]]).cross(m.points[t[2]] - m.points[t[0]]).dot(w) < 0.0).count()
             })
         };
-        let was = folded(&mesh);
+        let (was, crossed) = (folded(&mesh), around.crossed(k, ring, positions, &mesh));
+        let worse = |m: &PatchMesh| !m.points.iter().all(|p| p.is_finite()) || folded(m) > was || around.crossed(k, ring, positions, m) > crossed;
         mesh.fair(&ring.points, positions, around);
-        if folded(&mesh) > was {
-            mesh.points = before;
+        if worse(&mesh) {
+            mesh.points.clone_from(&before);
+            mesh.membrane();
+            if worse(&mesh) {
+                mesh.points = before;
+            }
         }
     }
     let added = mesh.points[points.len()..].to_vec();
@@ -669,11 +850,43 @@ impl PatchMesh {
                 rows.push(row);
             }
         }
-        // Least squares: the sum over rows of |weights · x + constant|², by conjugate gradients
-        // with the diagonal as preconditioner.
+        self.least_squares(&rows);
+    }
+
+    /// Moves the new points to the tightest surface meeting the ring: each new point at the mean
+    /// of its neighbours (every edge of the patch a spring of the same stiffness), so the patch
+    /// stays within the hull of its ring.
+    fn membrane(&mut self) {
+        let n = self.ring;
+        let mut edges: HashSet<(usize, usize)> = HashSet::new();
+        for t in &self.triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                edges.insert((a.min(b), a.max(b)));
+            }
+        }
+        let mut edges: Vec<(usize, usize)> = edges.into_iter().filter(|&(_, b)| b >= n).collect();
+        edges.sort_unstable();
+        let rows: Vec<Row> = edges
+            .into_iter()
+            .map(|(a, b)| {
+                if a >= n {
+                    Row { columns: vec![a - n, b - n], weights: vec![1.0, -1.0], constant: Vec3::ZERO }
+                } else {
+                    Row { columns: vec![b - n], weights: vec![1.0], constant: self.points[a] * -1.0 }
+                }
+            })
+            .collect();
+        self.least_squares(&rows);
+    }
+
+    /// The new points where the sum over `rows` of |weights · x + constant|² is least, by
+    /// conjugate gradients with the diagonal as preconditioner, from where they are.
+    fn least_squares(&mut self, rows: &[Row]) {
+        let n = self.ring;
+        let free = self.points.len() - n;
         let multiply = |x: &[Vec3]| -> Vec<Vec3> {
             let mut out = vec![Vec3::ZERO; free];
-            for row in &rows {
+            for row in rows {
                 let value = row.columns.iter().zip(&row.weights).fold(Vec3::ZERO, |s, (&c, &w)| s + x[c] * w);
                 for (&c, &w) in row.columns.iter().zip(&row.weights) {
                     out[c] += value * w;
@@ -684,7 +897,7 @@ impl PatchMesh {
         let dot = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(p, q)| p.dot(*q)).sum::<f64>();
         let mut rhs = vec![Vec3::ZERO; free];
         let mut diagonal = vec![0f64; free];
-        for row in &rows {
+        for row in rows {
             for (&c, &w) in row.columns.iter().zip(&row.weights) {
                 rhs[c] -= row.constant * w;
                 diagonal[c] += w * w;
@@ -811,8 +1024,8 @@ mod tests {
     fn a_hole_blocked_every_way_across_is_closed_from_its_middle() {
         let positions = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0), Vec3::new(4.0, 4.0, 0.0), Vec3::new(0.0, 4.0, 0.0)];
         let ring = Ring { points: vec![0, 1, 2, 3], perimeter: 16.0, rim: false };
-        let ribs = Surroundings { triangles: Vec::new(), at: HashMap::new(), edges: HashSet::from([pair(0, 2), pair(1, 3)]) };
-        let patch = patch(&ring, &positions, &ribs, true).expect("closed from its middle");
+        let ribs = Surroundings { triangles: Vec::new(), at: HashMap::new(), edges: HashSet::from([pair(0, 2), pair(1, 3)]), near: Vec::new() };
+        let patch = patch(0, &ring, &positions, &ribs, true).expect("closed from its middle");
         assert_eq!(patch.added, vec![Vec3::new(2.0, 2.0, 0.0)]);
         assert_eq!(patch.triangles, vec![[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]);
         // An L of six corners, its two inside corners' way across blocked like every other: its
@@ -827,12 +1040,12 @@ mod tests {
         ];
         let ring = Ring { points: (0..6).collect(), perimeter: 40.0, rim: false };
         let every: HashSet<u64> = (0..6u32).flat_map(|i| (i + 2..6).map(move |j| pair(i, j))).collect();
-        let blocked = Surroundings { triangles: Vec::new(), at: HashMap::new(), edges: every };
-        assert_eq!(super::patch(&ring, &ell, &blocked, true).err(), Some(BLOCKED));
+        let blocked = Surroundings { triangles: Vec::new(), at: HashMap::new(), edges: every, near: Vec::new() };
+        assert_eq!(super::patch(0, &ring, &ell, &blocked, true).err(), Some(BLOCKED));
         let line = vec![Vec3::ZERO, Vec3::X, Vec3::X * 2.0, Vec3::X * 3.0];
         let ring = Ring { points: vec![0, 1, 2, 3], perimeter: 6.0, rim: false };
-        let open = Surroundings { triangles: Vec::new(), at: HashMap::new(), edges: HashSet::new() };
-        assert_eq!(super::patch(&ring, &line, &open, true).err(), Some(IN_A_LINE));
+        let open = Surroundings { triangles: Vec::new(), at: HashMap::new(), edges: HashSet::new(), near: Vec::new() };
+        assert_eq!(super::patch(0, &ring, &line, &open, true).err(), Some(IN_A_LINE));
     }
 
     #[test]
@@ -883,5 +1096,104 @@ mod tests {
         let flat = fill(&scan, &found, 300, false).unwrap();
         let flat_worst = flat.positions[positions.len()..].iter().map(|p| (p.len() - r).abs()).fold(0.0, f64::max);
         assert!(worst < flat_worst, "fairing carries the curve: {worst} < {flat_worst}");
+    }
+    /// A square cap of a sphere, open all round. `across`: every corner cell split across its
+    /// corner; else two are split through theirs, and the cut that takes such a corner off lies
+    /// flat on the corner's two triangles.
+    fn convex_dish(across: bool) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let (cells, half, r) = (30u32, 18.0, 30.0f64);
+        let step = 2.0 * half / f64::from(cells);
+        let mut positions = Vec::new();
+        for j in 0..=cells {
+            for i in 0..=cells {
+                let (x, y) = (-half + step * f64::from(i), -half + step * f64::from(j));
+                positions.push(Vec3::new(x, y, (r * r - x * x - y * y).sqrt()));
+            }
+        }
+        let at = |i: u32, j: u32| j * (cells + 1) + i;
+        let mut triangles = Vec::new();
+        for j in 0..cells {
+            for i in 0..cells {
+                if across && (i < cells / 2) == (j < cells / 2) {
+                    triangles.push([at(i, j), at(i + 1, j), at(i, j + 1)]);
+                    triangles.push([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+                } else {
+                    triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                    triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+                }
+            }
+        }
+        (positions, triangles)
+    }
+
+    /// The dish's rim capped: the fairing carried the dome on past the rim and folded the cap
+    /// (d0pawlus/SurfaceCraft's case, where it passed through the dish). The cap is faired as a
+    /// membrane instead: it crosses nothing, and bows towards the dome rather than lying flat.
+    #[test]
+    fn the_faired_cap_of_a_convex_dish_does_not_pass_through_the_dish() {
+        let (positions, triangles) = convex_dish(true);
+        let scan = Scan::new(&positions, &triangles);
+        let found = survey(&scan);
+        assert_eq!(found.rings.len(), 1);
+        let done = fill_rings(&scan, &[&found.rings[0]], true).unwrap();
+        assert_eq!(done.filled, 1);
+        let closed = Scan::new(&done.positions, &done.triangles);
+        assert_eq!(crate::repair::crossing_count(&closed), 0);
+        assert_eq!(&done.positions[..positions.len()], &positions[..], "the scan stays where it was");
+        let flat = fill_rings(&scan, &[&found.rings[0]], false).unwrap();
+        assert_eq!(flat.triangles, done.triangles);
+        let moved = done.positions.iter().zip(&flat.positions).filter(|(a, b)| a.dist(**b) > 1e-6).count();
+        assert!(moved > 0, "faired, not left as triangulated");
+        let (low, high) = positions.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p.z), h.max(p.z)));
+        assert!(done.positions[positions.len()..].iter().all(|p| p.z > low - 1e-9 && p.z < high + 1e-9), "within the rim's hull");
+    }
+
+    /// A rim's corner whose two triangles lie in one plane with its neighbours on the rim: the
+    /// least area took the corner off with a triangle flat on those two (Repair read six faces
+    /// passing through others). No patch triangle lies back on the scan now.
+    #[test]
+    fn a_corner_of_a_rim_is_not_cut_off_by_a_flap_lying_on_the_scan() {
+        let (positions, triangles) = convex_dish(false);
+        let scan = Scan::new(&positions, &triangles);
+        let found = survey(&scan);
+        for fair in [false, true] {
+            let done = fill_rings(&scan, &[&found.rings[0]], fair).unwrap();
+            assert_eq!((done.filled, done.failed), (1, 0));
+            let closed = Scan::new(&done.positions, &done.triangles);
+            assert_eq!(crate::repair::crossing_count(&closed), 0, "fair {fair}");
+            let after = survey(&closed);
+            assert_eq!((after.rings.len(), after.unfillable_edges), (0, 0), "closed, fair {fair}");
+        }
+    }
+
+    /// A patch pushed through a sheet lying over its hole is read as crossing; left flat it is not.
+    #[test]
+    fn a_patch_through_a_sheet_over_its_hole_is_read_as_crossing() {
+        let (mut positions, mut triangles) = plate(6, |i, j| (2..4).contains(&i) && (2..4).contains(&j));
+        let base = positions.len() as u32;
+        let (cx, cy) = {
+            let low = positions.iter().copied().reduce(Vec3::min).unwrap();
+            let high = positions.iter().copied().reduce(Vec3::max).unwrap();
+            ((low.x + high.x) / 2.0, (low.y + high.y) / 2.0)
+        };
+        let side = positions[1].dist(positions[0]);
+        positions.extend([(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)].map(|(x, y)| Vec3::new(cx + x * side, cy + y * side, 0.3 * side)));
+        triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]]);
+        let scan = Scan::new(&positions, &triangles);
+        let found = survey(&scan);
+        let hole = found.rings.iter().find(|r| !r.rim && r.points.iter().all(|&v| v < base)).expect("the hole");
+        let weld = welded(scan.positions);
+        let around = Surroundings::new(&scan, &weld, &[hole], true);
+        let points: Vec<Vec3> = hole.points.iter().map(|&v| positions[v as usize]).collect();
+        let n = points.len();
+        let middle = Vec3::new(cx, cy, 0.0);
+        let fan = |apex: Vec3| {
+            let mut mesh = PatchMesh::new(&points, (0..n).map(|k| [k, (k + 1) % n, n]).collect());
+            mesh.points.push(apex);
+            mesh.scale.push(side);
+            mesh
+        };
+        assert_eq!(around.crossed(0, hole, &positions, &fan(middle)), 0);
+        assert!(around.crossed(0, hole, &positions, &fan(middle + Vec3::new(0.0, 0.0, side))) > 0);
     }
 }
