@@ -333,8 +333,9 @@ fn rewrite_now(text: &str, measured: &BTreeMap<(String, usize), f64>, stamp: &st
     let mut pending: Option<f64> = None;
     let flush = |out: &mut Vec<String>, pending: &mut Option<f64>| {
         if let Some(value) = pending.take() {
-            // Before the blank lines that end the block.
-            let at = out.iter().rposition(|l| !l.trim().is_empty()).map_or(out.len(), |i| i + 1);
+            // Before the blank lines and comments that end the block (a comment there heads the
+            // next block).
+            let at = out.iter().rposition(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).map_or(out.len(), |i| i + 1);
             out.insert(at, format!("recorded = \"{stamp}\""));
             out.insert(at, format!("now = {}", (value * 1e4).round() / 1e4));
         }
@@ -393,10 +394,10 @@ mod tests {
 
     #[test]
     fn recording_replaces_each_measured_checks_value_and_leaves_the_rest() {
-        let text = "# heading\n[[scan]]\nname = \"s\"\n\n[[job]]\nname = \"a\"\nscan = \"s\"\n[[job.check]]\nwhat = \"one\"\nat_least = 0.9\nnow = 0.5\nrecorded = \"old\"\n\n[[job.check]]\nwhat = \"two\"\nat_most = 0.1\n\n[[job]]\nname = \"b\"\n[[job.check]]\nwhat = \"three\"\nnow = 0.7\n";
+        let text = "# heading\n[[scan]]\nname = \"s\"\n\n[[job]]\nname = \"a\"\nscan = \"s\"\n[[job.check]]\nwhat = \"one\"\nat_least = 0.9\nnow = 0.5\nrecorded = \"old\"\n\n[[job.check]]\nwhat = \"two\"\nat_most = 0.1\n\n# about b\n[[job]]\nname = \"b\"\n[[job.check]]\nwhat = \"three\"\nnow = 0.7\n";
         let measured = BTreeMap::from([(("a".to_string(), 0), 0.61234), (("a".to_string(), 1), 0.05)]);
         let got = rewrite_now(text, &measured, "2026-12-01: why");
-        let want = "# heading\n[[scan]]\nname = \"s\"\n\n[[job]]\nname = \"a\"\nscan = \"s\"\n[[job.check]]\nwhat = \"one\"\nat_least = 0.9\nnow = 0.6123\nrecorded = \"2026-12-01: why\"\n\n[[job.check]]\nwhat = \"two\"\nat_most = 0.1\nnow = 0.05\nrecorded = \"2026-12-01: why\"\n\n[[job]]\nname = \"b\"\n[[job.check]]\nwhat = \"three\"\nnow = 0.7\n";
+        let want = "# heading\n[[scan]]\nname = \"s\"\n\n[[job]]\nname = \"a\"\nscan = \"s\"\n[[job.check]]\nwhat = \"one\"\nat_least = 0.9\nnow = 0.6123\nrecorded = \"2026-12-01: why\"\n\n[[job.check]]\nwhat = \"two\"\nat_most = 0.1\nnow = 0.05\nrecorded = \"2026-12-01: why\"\n\n# about b\n[[job]]\nname = \"b\"\n[[job.check]]\nwhat = \"three\"\nnow = 0.7\n";
         assert_eq!(got, want);
     }
 }
