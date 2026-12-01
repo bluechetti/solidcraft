@@ -230,7 +230,6 @@ impl CloudDraws {
         self.0.retain(|id, _| clouds.iter().any(|c| c.id == *id));
         for c in clouds {
             if self.0.get(&c.id).is_none_or(|u| u.version != c.version) {
-                let _span = solidcraft_profile::span("view", "cloud upload").arg("bytes", c.dots.len() + c.segments.len() + c.triangles.len());
                 let style = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("sc_cloud_style"),
                     size: STYLE_SIZE,
