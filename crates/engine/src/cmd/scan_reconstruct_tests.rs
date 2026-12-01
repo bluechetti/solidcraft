@@ -2586,4 +2586,3 @@ fn section_to_sketch_draws_the_main_loop_and_its_holes_or_the_loops_picked() {
     assert!(picked["outlines"] == 1 && picked["circles"] == 1, "the pin: {picked}");
     assert!(s.execute("scan.section_sketch", &json!({"body": scan, "plane": "XY", "offset": 4, "loops": "some"})).is_err());
 }
-

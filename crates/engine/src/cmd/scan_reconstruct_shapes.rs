@@ -993,7 +993,15 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
             .collect()
     };
     let scan_phase = super::super::with_shown(s, &view.found.scan, |positions, triangles| {
-        solidcraft_scan::coil::tooth_phase(&teeth_only(solidcraft_scan::coil::triangle_samples(positions, triangles)), thread.point, thread.axis, pitch, thread.right, 0.5 * thread.minor, 0.5 * thread.major)
+        solidcraft_scan::coil::tooth_phase(
+            &teeth_only(solidcraft_scan::coil::triangle_samples(positions, triangles)),
+            thread.point,
+            thread.axis,
+            pitch,
+            thread.right,
+            0.5 * thread.minor,
+            0.5 * thread.major,
+        )
     })
     .flatten();
     // The blank's teeth read on its exact faces: rays in toward the axis over two pitches in the
