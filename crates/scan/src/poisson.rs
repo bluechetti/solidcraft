@@ -418,6 +418,101 @@ pub fn layer_thickness(points: &[Vec3], spacing: f64) -> f64 {
 /// How far round a point [`layer_thickness`] reads the layer, in spacings.
 const LAYER_REACH: f64 = 8.0;
 
+/// Sheets of a cloud that lie apart: what [`sheets_apart`] reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sheets {
+    /// The share (0 to 1) of the places looked at where a second sheet of points lies along the
+    /// normal, facing the same way.
+    pub share: f64,
+    /// How far apart the sheets are there (the median, mm; 0 with none).
+    pub apart: f64,
+    /// How many places were looked at.
+    pub places: usize,
+}
+
+/// Where a cloud is more than one sheet: passes merged millimetres apart, each a clean surface
+/// of its own. [`layer_thickness`] cannot see them (it reads [`LAYER_REACH`] spacings round a
+/// point, and a sheet farther off than that is not in it: a car door's cloud whose passes lay up
+/// to 10 mm apart over two fifths of it read 0.11 mm thick, 2026-12-01), and a surface made or
+/// fitted there lies between the sheets, millimetres from each.
+///
+/// At places spread through the cloud, the points within [`SHEET_ROUND`] spacings of the line
+/// along the place's normal, up to [`SHEET_REACH`] spacings either way, that face the way it
+/// does (a thin wall's far side faces the other way, and is no second sheet): where they fall
+/// into runs along the line more than [`SHEET_GAP`] spacings apart, each of [`SHEET_POINTS`]
+/// points or more, there are sheets. A step or a rib of the part reads the same, so a clean
+/// cloud reads a few hundredths, not 0 (clean panels and a door: 0.003 to 0.017).
+///
+/// `None` without a normal for each point, or with too few places to tell.
+pub fn sheets_apart(points: &[Vec3], normals: &[Vec3], spacing: f64) -> Option<Sheets> {
+    if points.len() < 16 || normals.len() != points.len() || !(spacing > 0.0 && spacing.is_finite()) {
+        return None;
+    }
+    let (reach, round, gap) = (SHEET_REACH * spacing, SHEET_ROUND * spacing, SHEET_GAP * spacing);
+    let grid = PointGrid::new(points, reach / 2.0);
+    let stride = (points.len() / SHEET_PLACES).max(1);
+    let picked: Vec<usize> = (0..points.len()).step_by(stride).collect();
+    // For each place judged: how far apart its sheets are, `None` with one sheet.
+    let read: Vec<Option<f64>> = par::map(picked.len(), |i| {
+        let (at, facing) = (points[picked[i]], normals[picked[i]]);
+        let facing = facing.normalized()?;
+        let mut along = Vec::new();
+        grid.within(at, reach, |q, _| {
+            let d = points[q as usize] - at;
+            let t = d.dot(facing);
+            if d.dot(d) - t * t <= round * round && normals[q as usize].dot(facing) >= SHEET_FACING {
+                along.push(t);
+            }
+        });
+        if along.len() < 2 * SHEET_POINTS {
+            return None;
+        }
+        along.sort_by(f64::total_cmp);
+        // The runs along the line, as (where each starts, how many points it holds).
+        let mut runs: Vec<(f64, usize)> = Vec::new();
+        let mut last = f64::NEG_INFINITY;
+        for t in along {
+            match runs.last_mut() {
+                Some(run) if t - last <= gap => run.1 += 1,
+                _ => runs.push((t, 1)),
+            }
+            last = t;
+        }
+        runs.retain(|run| run.1 >= SHEET_POINTS);
+        let (first, end) = (runs.first()?, runs.last()?);
+        Some((runs.len() > 1).then_some(end.0 - first.0))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    if read.len() < LEAST_SHEET_PLACES {
+        return None;
+    }
+    let mut gaps: Vec<f64> = read.iter().filter_map(|g| *g).collect();
+    gaps.sort_by(f64::total_cmp);
+    Some(Sheets { share: gaps.len() as f64 / read.len() as f64, apart: gaps.get(gaps.len() / 2).copied().unwrap_or(0.0), places: read.len() })
+}
+
+/// How far along a place's normal [`sheets_apart`] looks for another sheet, how far round the
+/// line a point may lie, and how far apart two runs of points along it are two sheets, all in
+/// spacings (at a laser line scanner's 0.5 mm: 15 mm, 2 mm and 0.8 mm).
+const SHEET_REACH: f64 = 30.0;
+const SHEET_ROUND: f64 = 4.0;
+const SHEET_GAP: f64 = 1.6;
+/// A run of fewer points than this along the line is stray points, not a sheet.
+const SHEET_POINTS: usize = 4;
+/// A point faces the way the place does within about 45° (the cosine).
+const SHEET_FACING: f64 = 0.7;
+/// The places [`sheets_apart`] looks at, and the fewest it needs to tell (a sparse cloud has too
+/// few points round the line at most of them).
+const SHEET_PLACES: usize = 1500;
+const LEAST_SHEET_PLACES: usize = 100;
+
+/// A cloud with sheets apart at more than this share of its places is passes that do not lie on
+/// each other, not a part's steps and ribs: clean scans read under 0.02, the door with its passes
+/// apart 0.41.
+pub const SHEETS_APART: f64 = 0.1;
+
 /// The points thinned to one a `cell`: each cell's mean, with its normals' mean.
 fn thinned(points: &[Vec3], normals: Option<&[Vec3]>, cell: f64) -> (Vec<Vec3>, Option<Vec<Vec3>>) {
     let grid = PointGrid::new(points, cell);
@@ -1318,6 +1413,42 @@ mod tests {
         assert!((v - exact).abs() < 0.02 * exact, "{v} against {exact}");
         assert!(made.distances.rms < 0.15, "{:?}", made.distances);
         assert!(made.estimated_normals);
+    }
+
+    /// A flat pass of points 0.5 mm apart is one sheet. A second pass over half of it, 5 mm up and
+    /// facing the same way, is sheets apart over about half the places, 5 mm apart; the far side
+    /// of a 2 mm wall, facing the other way, is not.
+    #[test]
+    fn passes_lying_millimetres_apart_read_as_sheets_and_a_walls_far_side_does_not() {
+        let pass = |x0: i32, z: f64| -> Vec<Vec3> {
+            (x0..200).flat_map(|i| (0..120).map(move |j| Vec3::new(0.5 * f64::from(i), 0.5 * f64::from(j) + 0.1 * f64::from(i % 3), z))).collect()
+        };
+        let one = pass(0, 0.0);
+        let up = vec![Vec3::Z; one.len()];
+        let spacing = typical_spacing(&one);
+        let alone = sheets_apart(&one, &up, spacing).unwrap();
+        assert_eq!((alone.share, alone.apart), (0.0, 0.0), "{alone:?}");
+        assert!(layer_thickness(&one, spacing) < LAYERED * spacing);
+
+        let mut two = one.clone();
+        two.extend(pass(100, 5.0));
+        let facing = vec![Vec3::Z; two.len()];
+        let spacing = typical_spacing(&two);
+        let read = sheets_apart(&two, &facing, spacing).unwrap();
+        // Two thirds of the points are where both passes lie (half the first, all the second).
+        assert!((read.share - 2.0 / 3.0).abs() < 0.06 && (read.apart - 5.0).abs() < 0.01, "{read:?}");
+        assert!(read.share > SHEETS_APART);
+        // The measure this adds to cannot see them: each pass is thin where it lies.
+        assert!(layer_thickness(&two, spacing) < LAYERED * spacing, "{}", layer_thickness(&two, spacing));
+
+        let mut wall = one.clone();
+        wall.extend(pass(0, -2.0));
+        let mut sides = vec![Vec3::Z; one.len()];
+        sides.extend(vec![-Vec3::Z; one.len()]);
+        assert_eq!(sheets_apart(&wall, &sides, typical_spacing(&wall)).map(|r| r.share), Some(0.0));
+        // No normals, or too few points to tell: not read.
+        assert_eq!(sheets_apart(&two, &[], spacing), None);
+        assert_eq!(sheets_apart(&one[..60], &up[..60], spacing), None);
     }
 
     /// Three passes of one sphere merged without lying on each other (each moved 1 mm another way)

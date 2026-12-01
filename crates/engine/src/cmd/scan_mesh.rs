@@ -31,7 +31,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("dots")
         .contract(&FROM_POINTS_CONTRACT)
         .output(output_schema_for::<ScanMeshFromPointsResult>)
-        .params("cloud?: point cloud id or name (default: the only one); depth?: 5–12 (the finest grid is 2^depth cells across; default: about the points' spacing, and no finer than twice the layer of points is thick, so passes merged apart make one surface); trim?: 0–1 (default 0.5: where the points are sparse the surface stops; 0 keeps it closed); name?: the body's name: a mesh body made from the points by screened Poisson reconstruction (their normals estimated and turned to agree where the cloud states none), one undo step → body, triangles, vertices, depth, trim, points, points_used, estimated_normals, cell, spacing, trimmed, rms, p95, max, thickness, warning? (the points lie in a layer thicker than they are apart: passes that do not lie on each other), feature"),
+        .params("cloud?: point cloud id or name (default: the only one); depth?: 5–12 (the finest grid is 2^depth cells across; default: about the points' spacing, and no finer than twice the layer of points is thick, so passes merged apart make one surface); trim?: 0–1 (default 0.5: where the points are sparse the surface stops; 0 keeps it closed); name?: the body's name: a mesh body made from the points by screened Poisson reconstruction (their normals estimated and turned to agree where the cloud states none), one undo step → body, triangles, vertices, depth, trim, points, points_used, estimated_normals, cell, spacing, trimmed, rms, p95, max, thickness, sheets_share?, sheets_apart?, warning? (the points lie in a layer thicker than they are apart: passes that do not lie on each other), feature"),
     CommandSpec::new("scan.denoise", "Denoise", crate::checked!("scan.denoise", denoise_scan))
         .at("SCAN", "CLEAN")
         .icon("c_smooth")
@@ -292,6 +292,8 @@ pub(super) fn mesh_from_points(s: &mut Session, p: &Value) -> Result<Value> {
     let spacing = poisson::typical_spacing(&points);
     let thickness = poisson::layer_thickness(&points, spacing);
     let layered = thickness > poisson::LAYERED * spacing;
+    // Passes lying millimetres apart, which the layer's thickness cannot see.
+    let sheets = normals.as_deref().and_then(|normals| poisson::sheets_apart(&points, normals, spacing));
     let asked = p.get("depth").filter(|v| !v.is_null()).is_some();
     let depth = match p.get("depth").filter(|v| !v.is_null()) {
         Some(v) => {
@@ -350,13 +352,28 @@ pub(super) fn mesh_from_points(s: &mut Session, p: &Value) -> Result<Value> {
         p95: made.distances.p95,
         max: made.distances.max,
         thickness,
-        warning: layered.then(|| {
-            format!(
-                "the points lie in a layer {thickness:.2} mm thick, {:.1} times as far as they are apart: passes merged without lying on each other; the surface is made through the middle of the layer with cells of {:.2} mm, align the passes (Align All Scans) before merging them for a finer one",
-                thickness / spacing.max(1e-12),
-                made.cell
-            )
-        }),
+        sheets_share: sheets.map(|sheets| sheets.share),
+        sheets_apart: sheets.map(|sheets| sheets.apart),
+        warning: {
+            let thick = layered.then(|| {
+                format!(
+                    "the points lie in a layer {thickness:.2} mm thick, {:.1} times as far as they are apart: passes merged without lying on each other; the surface is made through the middle of the layer with cells of {:.2} mm, align the passes (Align All Scans) before merging them for a finer one",
+                    thickness / spacing.max(1e-12),
+                    made.cell
+                )
+            });
+            let apart = sheets.filter(|sheets| sheets.share > poisson::SHEETS_APART).map(|sheets| {
+                format!(
+                    "over {:.0}% of the cloud the points lie in sheets about {:.1} mm apart that face the same way: passes that do not lie on each other; the mesh has a surface for each, and a surface fitted there lies between them, millimetres from both. Align the passes before merging them (Align All Scans), or scan it again",
+                    100.0 * sheets.share,
+                    sheets.apart
+                )
+            });
+            match (thick, apart) {
+                (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+                (a, b) => a.or(b),
+            }
+        },
         feature,
         param_warnings: Vec::new(),
     })
