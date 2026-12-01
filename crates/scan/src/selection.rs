@@ -903,6 +903,39 @@ impl Topology {
         out
     }
 
+    /// The way the scan faces on `from`'s side of its edge `x`–`y` (the one it shares with
+    /// `past`): the area-weighted normal of the triangles within [`SIDE_RINGS`] steps across edges
+    /// from `from` that lie on its side of the edge, `past` and the triangles beyond it left out.
+    fn side_normal(&self, scan: &Scan, from: usize, past: usize, x: Vec3, y: Vec3) -> Vec3 {
+        let (own, normal, _) = face_of(scan, from);
+        let Some(along) = (y - x).normalized() else { return normal };
+        // Which side of the edge a triangle's middle lies on, across the surface.
+        let across = along.cross(normal);
+        let side = |m: Vec3| (m - x).dot(across);
+        let mine = side(own) >= 0.0;
+        let mut seen = std::collections::HashSet::from([from, past]);
+        let (mut ring, mut sum) = (vec![from], Vec3::ZERO);
+        for step in 0..=SIDE_RINGS {
+            let mut next = Vec::new();
+            for &g in &ring {
+                let (m, n, area) = face_of(scan, g);
+                if g != from && (side(m) >= 0.0) != mine {
+                    continue;
+                }
+                sum += n * area;
+                if step < SIDE_RINGS {
+                    for &k in self.across.get(g).into_iter().flatten() {
+                        if k != NONE && seen.insert(k as usize) {
+                            next.push(k as usize);
+                        }
+                    }
+                }
+            }
+            ring = next;
+        }
+        sum.normalized().unwrap_or(normal)
+    }
+
     /// What `p` (a place on the scan) snaps to within `reach` mm: a corner (a vertex on the scan's
     /// outline or on a crease where they turn), else the nearest point of the scan's edge or of a
     /// crease (two triangles meeting at more than `crease_degrees`), else the nearest vertex within
@@ -941,7 +974,13 @@ impl Topology {
                     Some(SnapKind::Boundary)
                 } else {
                     let other = face_of(&scan, across as usize).1;
-                    (own.dot(other) < cos).then_some(SnapKind::Crease)
+                    // Two triangles meeting sharply on a noisy scan are often noise: a crease is
+                    // where the surface on each side, a few triangles across, still meets at the
+                    // angle (2026-11-30: Curve on Scan marked creases and corners all over a
+                    // scanned blade's smooth face, and clicks snapped onto them).
+                    (own.dot(other) < cos
+                        && self.side_normal(&scan, f, across as usize, x, y).dot(self.side_normal(&scan, across as usize, f, x, y)) < cos)
+                        .then_some(SnapKind::Crease)
                 };
                 let Some(kind) = kind else { continue };
                 if let Some(d) = (y - x).normalized() {
@@ -982,6 +1021,9 @@ impl Topology {
         best_vertex.map(|(_, at)| Snap { at, kind: SnapKind::Vertex })
     }
 }
+
+/// How many steps across edges each side of a crease is read, to tell a crease from noise.
+const SIDE_RINGS: usize = 2;
 
 /// How a view draws a place: where on the picture (for a perspective view, the tangent from the
 /// eye) and how deep. None for a view with no direction.
@@ -1829,6 +1871,51 @@ mod tests {
         assert!(not_fold(topology.snap(click, 1.0, 30.0)), "8 mm away in straight distance");
         // Seen from straight above, the same click is 8 mm from the fold on the screen too.
         assert!(not_fold(topology.snap_seen(click, Some(Vec3::new(0.0, 0.0, -1.0)), 1.0, 30.0)));
+    }
+
+    /// A gently curved sheet (a cylinder of radius 100 mm) in triangles 0.5 mm across with scan noise
+    /// of 0.1 mm: two neighbouring triangles often meet at more than 30 degrees, but the surface a
+    /// few triangles to each side does not, so no click away from its edge snaps to a crease or a
+    /// corner. Judged by two triangles alone, clicks all over a scanned blade's smooth face read
+    /// creases and corners, and Curve on Scan's points snapped onto them (2026-11-30).
+    #[test]
+    fn noise_on_a_smooth_scan_is_no_crease_or_corner() {
+        let (n, cell, radius, noise) = (80usize, 0.5, 100.0, 0.1);
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut wobble = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let mut positions = Vec::new();
+        for i in 0..=n {
+            for j in 0..=n {
+                let (u, y) = (i as f64 * cell, j as f64 * cell);
+                let a = u / radius;
+                let r = radius + noise * wobble();
+                positions.push(Vec3::new(r * a.sin(), y, r * a.cos() - radius));
+            }
+        }
+        let at = |i: usize, j: usize| (i * (n + 1) + j) as u32;
+        let mut triangles = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        let topology = Topology::new(&Scan::new(&positions, &triangles));
+        let mut false_features = 0;
+        for i in (10..n - 10).step_by(3) {
+            for j in (10..n - 10).step_by(3) {
+                let click = positions[at(i, j) as usize];
+                if topology.snap(click, 1.0, 30.0).is_some_and(|s| matches!(s.kind, SnapKind::Crease | SnapKind::Corner)) {
+                    false_features += 1;
+                }
+            }
+        }
+        assert_eq!(false_features, 0, "clicks on the smooth face read creases or corners");
     }
 
     /// On a box a click near its top's edge snaps to the crease, near a corner to the corner, in
