@@ -1865,8 +1865,13 @@ CHECKBOX_LEFT = 54
 
 
 def field_handle(d, label):
-    """The handle of the value field in the row `label` (`dialog:length:…`, `dialog:angle:…`, …)."""
-    for h in d.ui("ui.handles"):
+    """The handle of the value field in the row `label` (`dialog:length:…`, `dialog:angle:…`, …;
+    a slider's value box, not its middle, which is on the track: a click there sets the value
+    where it lands, and Wrap's Stiffness "typed" 5 and 40 both read 22 %)."""
+    handles = d.ui("ui.handles")
+    if any(h["name"] == f"dialog:slider_value:{label}" for h in handles):
+        return f"dialog:slider_value:{label}"
+    for h in handles:
         name = h["name"]
         # dialog:<kind>:<label>: not the row, and not dialog:<label> (a check box of the same name).
         if name.startswith("dialog:") and name.endswith(f":{label}") and name.count(":") >= 2 and not name.startswith(("dialog:row:", "dialog:cell:", "dialog:clear:")):
@@ -2751,7 +2756,8 @@ def every(d, row, skip=(), only=None, hold=2.0, note=None, restore=True):
 
 
 def dialog_rows(d):
-    """The dialog's drop-downs and check boxes by their row labels (not its pick fields)."""
+    """The dialog's drop-downs and check boxes by their row labels (not its pick fields, nor its
+    sliders)."""
     dlg = d.ui("ui.inspect").get("dialog") or {}
     picks = {i.get("label") for i in (dlg.get("inputs") or [])} if isinstance(dlg, dict) else set()
     names = [h["name"] for h in d.ui("ui.handles")]
@@ -2760,7 +2766,9 @@ def dialog_rows(d):
     for n in names:
         if n.startswith("dialog:row:"):
             r = n[len("dialog:row:") :]
-            if r not in picks and f"dialog:{r}" in have and f"dialog:clear:{r}" not in have and r not in rows:
+            # A slider's row is a value, swept, not a check box to tick.
+            slider = f"dialog:slider:{r}" in have
+            if r not in picks and f"dialog:{r}" in have and f"dialog:clear:{r}" not in have and not slider and r not in rows:
                 rows.append(r)
     return rows
 

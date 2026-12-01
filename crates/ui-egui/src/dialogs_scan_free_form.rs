@@ -1243,14 +1243,19 @@ mod tests {
         // The radius, how far off the part is and the rms are lengths, not areas or volumes.
         let found = painted_text(&mut h).into_iter().find(|t| t.contains("cylinder of radius")).expect("the note on the net found");
         assert!(found.contains(" mm") && !found.contains('²') && !found.contains('³'), "{found}");
-        // Stiffness is the dialog's too, and OK passes it.
-        if let Some(Kind::ScanWrapSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.stiffness = 0.1;
-        }
-        h.frames(2);
+        // Stiffness is the dialog's too, typed into the slider's value box as a percentage, and
+        // OK passes it (the audit's tour clicked the slider's middle, on the track, and typed into
+        // nothing).
+        let value_box = format!("dialog:slider_value:{}", tr("ui.scan_free_form_stiffness"));
+        h.step(&json!({"click": {"handle": value_box}})).unwrap();
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": "40"})).unwrap();
+        h.step(&json!({"key": "Tab"})).unwrap();
+        h.frames(3);
         let d = h.app.dialog.as_ref().unwrap();
         let Kind::ScanWrapSurface(k) = &d.kind else { panic!("the dialog") };
-        assert_eq!(wrap_commands(&h.app, k, &d.inputs).unwrap()[0].1["stiffness"], 0.1);
+        assert!(k.stiffness_set && (k.stiffness - 0.4).abs() < 1e-9, "typed 40 %: {}", k.stiffness);
+        assert_eq!(wrap_commands(&h.app, k, &d.inputs).unwrap()[0].1["stiffness"], 0.4);
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
         assert!(h.app.session.model.state().body("FreeForm1").is_some(), "kept");

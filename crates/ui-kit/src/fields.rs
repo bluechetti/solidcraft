@@ -2264,6 +2264,12 @@ pub fn slider<T: egui::emath::Numeric>(ui: &mut Ui, value: &mut T, range: std::o
         response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), value.to_f64(), solidcraft_ui_text::tr_label(label(ui))));
         solidcraft_ui_registry::publish_rect(&format!("dialog:slider_track:{}", label(ui)), slider);
         solidcraft_ui_registry::publish_target(&format!("dialog:slider:{}", label(ui)), response.rect);
+        // The value box right of the track, where a value is typed: the slider's own handle is
+        // the middle of the whole control, on the track, where a click sets the value there.
+        let editor = egui::Rect::from_min_max(egui::pos2(slider.max.x + ui.spacing().item_spacing.x, response.rect.min.y), response.rect.max);
+        if options.show_value && editor.is_positive() {
+            solidcraft_ui_registry::publish_target(&format!("dialog:slider_value:{}", label(ui)), editor);
+        }
         response
     })
 }
