@@ -11,10 +11,13 @@ Drives a running SolidCraft over its control channel (docs/control-protocol.md):
 
 and writes one JSON file of the results. Start the app first, for example:
 
-  SOLIDCRAFT_CONTROL_TOKEN=$(openssl rand -hex 32) \\
-    target/profiling/solidcraft --control 47800
+  export SOLIDCRAFT_CONTROL_TOKEN=$(openssl rand -hex 32)
+  HOME=/tmp/sc-perf SOLIDCRAFT_NO_TELEMETRY=1 target/profiling/solidcraft --control 47800
 
-then:
+(a home of its own, so a recover-unsaved prompt or the usage notice can't block the run; the
+exported token is how the script finds its way in, as the token file lands under that home)
+
+then, in a shell with the same token:
 
   python3 scripts/scan-perf.py --port 47800 --mesh ~/scans/car-rim.stl --out perf-air.json
 
@@ -180,7 +183,7 @@ def main():
             steps[name] = {"error": str(e)}
         print(f"  {json.dumps(steps[name])[:300]}", flush=True)
 
-    ctl.call("diagnostics.profile", {"reset": True, "enabled": True})
+    ctl.execute("diagnostics.profile", {"reset": True, "enabled": True})[0]
 
     def insert():
         params = {"path": str(mesh)}
@@ -195,10 +198,10 @@ def main():
 
     if not args.skip_find_all:
         def find_all():
-            ctl.call("diagnostics.profile", {"reset": True, "enabled": True})
+            ctl.execute("diagnostics.profile", {"reset": True, "enabled": True})[0]
             _, ms = ctl.execute("scan.find_all", {})
             settle = ctl.wait_idle(args.timeout)
-            top = ctl.call("diagnostics.profile", {"top": 10})
+            top = ctl.execute("diagnostics.profile", {"top": 10})[0]
             return {"reply_ms": round(ms, 1), "until_idle_ms": round(ms + settle, 1), "profile_top": top}
 
         step("find_all", find_all)
