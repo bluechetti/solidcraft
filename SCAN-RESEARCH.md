@@ -27,6 +27,103 @@ literature for the fixes.
 
 ---
 
+## The plan's unresearched items, researched on 2026-12-01 (ranks 5, 13, 14)
+
+SCAN-PLAN.md's open items that had no cause or fix written down. Research only: nothing here is
+built yet. The one red test left over, `an_stl_section_is_fitted_with_the_parts_lines_arcs_and_circles`,
+is in `tests/KNOWN_FAILING_TESTS` (this fork's mesh sections, on purpose): nothing to research.
+
+### Rank 13, the engine side: `scan.edit_surface` takes 0.19 s (measured, cause confirmed)
+- **Measured** on the Air, one control point moved on an 8 × 8 Fit Surface, a 180,000 triangle
+  dome: 186–198 ms a call. By stage: `surface::covered` 159 ms, `surface_edit::distance` 36 ms;
+  reading the surface, the STEP text, `write_back` with its refresh, and undo are each under
+  0.5 ms. On a 3,200 triangle dome: 39 ms (22 + 16).
+- **Cause:** both find a foot on the surface for each scan point one by one, on one thread.
+  `covered_facing` (surface_edit.rs:163) does it for up to 24,000 triangle middles (three times
+  `REFIT_POINTS`), then `distance` (surface_edit.rs:196) again for the 6,162 kept. Each foot is a
+  search of 100 guesses and up to 12 Gauss–Newton steps. It runs on every edit while the design
+  has a scan, refit or not, only for the reply's rms and max.
+- **It is once per OK, not per frame.** The drag (the "very slow" a person felt) was the Air's
+  fix, 99 → 16.5 ms a frame. This is what is left when the dialog's OK runs the command.
+- **Fix, tried:** the feet found side by side with `crate::par::map` (in order, as
+  `network::shade_values` does since 00f2153d84). 190 → **37 ms** (covered 31, distance 6.4) on
+  the Air, rms and max the same to the last digit. The patch was not kept (the Pro's file).
+- **Further, not tried:** `distance` could start each foot from the (u, v) `covered` found, and
+  the pass over every triangle for the box (what is left of the 31 ms) could use the scan's grid.
+- **Check:** an ignored timing beside the Air's (`edit_surface_drag_frame_times`): the command
+  on the 180,000 triangle dome under 50 ms, its reply's rms and max unchanged.
+
+### Rank 5, the rim's Revolve It: the section route works (measured; none of the three suspects)
+Scripts and output: `~/Projects/scan-audit/runs/rim-round-2026-12-01/` on the Pro (`ceiling5.out`,
+`section.out`).
+- **The old 13–18 % was the axis-point bug** 55e6f1112d fixed, not the cast, the curves or the
+  verdict. One raw half-section revolved (simulated; share of the scan within 0.2 mm): 21–28 %
+  with the axis 0.85 mm off; 52–69 % about Revolve It's axis now; 65.5–77 % about an axis fitted
+  again to the barrel (72–77 % through a spoke centre).
+- **Out of round: no.** The barrel over 34 height bands: ovality 0.05 mm median. But it is
+  0.09 mm off centre about Revolve It's axis, 0.23 mm at the far lip: the axis leans 0.065°.
+  `turning_axis` (reconstruct.rs:1040) averages its members' directions and takes any plane
+  within 5°; a 3,730 mm² plane 4° off gives about a third of the lean, cone 1's own 0.13° most of
+  the rest.
+- **Fitted curves: no.** With the product's own commands (`scan.section_sketch` with `loops`
+  through the barrel wall at 84°, `solid.revolve` about the refitted axis): one outline of 45 arcs
+  and 10 lines, **66.2 % of the scan within 0.2 mm**, 67 % of the model, no windows cut yet
+  (Revolve It 35.2 %, Stack It 52.9 %).
+- **The verdict: a bound, not a fault.** The barrel is 74.5 % of the scan's area, the hub 10.0 %,
+  the spokes 15.5 %. Every scan vertex counts, so hub and spokes score as out today. Best single
+  section by zone: barrel 86–90 %, hub 50–60 %, spokes at most 29 % (crowned, not turned). A pure
+  revolve tops out near 75 %.
+- **Fix, in order:**
+  1. The axis fitted again on the scan: loose planes left out of the direction, then centre and
+     lean fitted to the turned faces' triangles (the first harmonic of r round the axis, band by
+     band; one pass leaves 0.008°). On today's model alone: 38.7 → 51.6 % in the same measure.
+  2. On a wheel (`spokes` set), the profile from `scan.section_sketch`'s main loop on the turned
+     plane at a spoke centre, not from Find All's faces (`turned_profile_of`, profile.rs:2097).
+     The angles are there: `wheel::spokes_seen` (wheel.rs:188), `between_spokes` (profile.rs:2261);
+     the recipe by hand is at scan_reconstruct.rs:672.
+  3. The window cut and pattern as now (`wheel::opening`, wheel.rs:149).
+  4. The spokes need something else (worth at most 4.5 points to a revolve): Stack It's slabs on
+     the spoke band only, or a fitted surface.
+- **Check:** the rim off centre under 0.1 mm at both lips; Revolve It 65 % or more of the scan
+  within 0.2 mm; one solid; 5 windows 72° apart.
+- **Not known:** the score once the windows are cut from the section body; whether the section's
+  loop closes at every spoke angle (tried at 84° only); why cone 1 fits 0.13° off. Line numbers
+  are the Air's checkout; scan-gaps is ahead.
+
+### Rank 14, the sweep's timeouts: Wrap reduces the whole scan again and again, on one thread (measured)
+Runs and stacks: `~/Projects/scan-audit/runs/timeouts-2026-12-01/` on the Pro (`work/*/sample-*.txt`,
+a stack every 110 s; the release CLI of 34fedd8c79; limit 780 s).
+
+| Run | Result | Where the time was |
+|---|---|---|
+| Scan to CAD, pump | ok in 664 s, 6.6 GB | Reconstruct first, then Wrap's reduction at 440 s; `regular_nets` on 15 threads at 660 s |
+| Wrap, pump | not done at 780 s, 6.2 GB | `Reducer::run` on one thread at 110–550 s; meshing the patches on 15 threads at 660 s |
+| Wrap, own scan | not done at 780 s, 6.1 GB | `Reducer::run` on one thread in every stack to 770 s |
+
+- **Slow, not stuck.** Scan to CAD on the pump finishes a minute past the sweep's 600 s; the
+  pump's Wrap was past the reduction and on its patches when stopped.
+- **Cause:** `wrap` (wrap_scan.rs:2112) calls `reduce_once` each round, and each call starts
+  `reduce::reduce_held` (reduce.rs:94) from the full scan: once at scale 1, then up to
+  `FIT_TRIES` = 5 more at other scales to land under the patch cap, in up to `ROUNDS` = 7 rounds.
+  A reduction is one thread, and under `Reducer::run` the time is `TriangleTree::nearest`
+  (compare.rs:403): every collapse tried is measured against the original scan. The code's own
+  note: at 10 M triangles each reduction is minutes.
+- **Fix, best payoff first** (none tried):
+  1. One reduction shared by the tries. A collapse allowed under a budget is allowed under a
+     looser one, so a try at a larger scale can go on from the tighter try's mesh, not from the
+     scan; and a later round can start from a first reduction held to a small share of the
+     tolerance. To settle first: whether going on gives the same mesh as starting over (the
+     heap's order differs), and whether the goldens hold.
+  2. The guard's measuring side by side: the candidates of a batch of edges that share no
+     triangle measured on threads, taken in the heap's order (as Find All's seeds, 9558ff69a0).
+  3. Progress and Cancel while reducing, so a long Wrap reads as working.
+- **Check:** `sweep.py --timeouts-only`: the three runs above under 600 s, each wrap's patch
+  count and deviation within tolerance of today's; a reductions-per-wrap count in the reply's
+  timings, to see the tries fall.
+- **Not known:** how many reductions each run made (not counted; the stacks only show it is
+  always there); the door mirror (8 M) and the `point` variants, not run today; the memory
+  (6 GB) was not looked into.
+
 ## Real parts, as people use them: audit of 2026-11-29, known failures
 
 Six real scans were each given the job a person would bring, worked over MCP with only the bundled
