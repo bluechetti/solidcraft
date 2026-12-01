@@ -37,6 +37,9 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("inspect.hole_table", "
 #[derive(Clone, Debug, PartialEq)]
 pub struct HoleTable {
     pub revision: u64,
+    /// The design it was read from: the numbers stand while the design is the same, whatever is
+    /// hidden or shown (the revision also moves for a view change, which took the numbers away).
+    pub doc: Arc<solidcraft_doc::Document>,
     /// Each hole's number, where it starts, and its label's facts.
     pub holes: Vec<ShownHole>,
 }
@@ -54,7 +57,7 @@ pub struct ShownHole {
 impl HoleTable {
     /// Whether it still stands for the design: nothing has changed since it was read.
     pub fn current(&self, s: &Session) -> bool {
-        self.revision == s.revision
+        self.revision == s.revision || Arc::ptr_eq(&self.doc, &s.doc)
     }
 }
 
@@ -223,6 +226,7 @@ fn hole_table(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.hole_table = Some(Arc::new(HoleTable {
         revision: s.revision,
+        doc: s.doc.clone(),
         holes: rows
             .iter()
             .map(|r| ShownHole {

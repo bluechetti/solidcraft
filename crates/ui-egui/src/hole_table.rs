@@ -65,6 +65,11 @@ mod tests {
         let tag = label(&h.app, &table.holes[0]);
         assert!(tag.starts_with('1') && tag.contains("Ø6") && tag.contains("through"), "{tag}");
         assert!(crate::toolbar::shows_pressed(&h.app, "inspect.hole_table"));
+        // Hiding a body and showing it again change only the view: the numbers stay (a scan
+        // hidden to see the part took them away).
+        h.app.run("browser.visibility", json!({"items": ["Plate"], "visible": false})).unwrap();
+        h.app.run("browser.visibility", json!({"items": ["Plate"], "visible": true})).unwrap();
+        assert!(shown(&h.app), "the numbers stay through hiding and showing");
         h.app.start("inspect.hole_table");
         assert!(!shown(&h.app), "pressed again, the numbers go");
         h.app.start("inspect.hole_table");
