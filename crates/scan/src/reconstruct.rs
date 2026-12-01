@@ -1039,6 +1039,7 @@ fn about(face: &Face, axis: &Axis, size: f64) -> Option<bool> {
 /// nearest all their axes. `None` without a round.
 pub fn turning_axis(shapes: &[(Shape, f64)], size: f64) -> Option<Axis> {
     let lines: Vec<(Vec3, Vec3, f64)> = shapes.iter().filter_map(|&(shape, weight)| shape.axis().map(|(p, d)| (p, unit(d), weight))).collect();
+    let cones: Vec<bool> = shapes.iter().filter(|(shape, _)| shape.axis().is_some()).map(|(shape, _)| matches!(shape, Shape::Cone { .. })).collect();
     if lines.is_empty() {
         return None;
     }
@@ -1069,10 +1070,25 @@ pub fn turning_axis(shapes: &[(Shape, f64)], size: f64) -> Option<Axis> {
     let direction = total.normalized()?;
     // The point nearest all the members' axes: Σ w (I − d dᵀ) x = Σ w (I − d dᵀ) p, with a little
     // of the mean point along the axis, which the lines leave free.
+    // Each line is taken where the part is: slid along its own direction to the level of the
+    // members that are not cones. A cone's point is its apex, which on a barrel's shallow cone
+    // lies a metre and more off the part; slid along the shared direction instead, a cone tilted
+    // by a thousandth put the axis 1 to 3 mm off at the part (a car rim, 2026-12-01: its revolve
+    // 0.85 mm off centre, one side of the barrel inside the scan and the other out past it).
+    let near: Vec<usize> = chosen.iter().copied().filter(|&k| !cones[k]).collect();
+    let near_weight: f64 = near.iter().map(|&k| lines[k].2).sum();
+    let level = (near_weight > 0.0).then(|| near.iter().map(|&k| lines[k].0.dot(direction) * lines[k].2).sum::<f64>() / near_weight);
+    let at_level = |k: usize| -> Vec3 {
+        let (p, own) = (lines[k].0, agree(lines[k].1));
+        match level {
+            Some(level) if cones[k] && own.dot(direction) > 0.5 => p + own * ((level - p.dot(direction)) / own.dot(direction)),
+            _ => p,
+        }
+    };
     let (mut matrix, mut right, mut mean, mut weight) = ([[0.0f64; 3]; 3], Vec3::ZERO, Vec3::ZERO, 0.0);
     let d = [direction.x, direction.y, direction.z];
     for &k in &chosen {
-        let (p, w) = (lines[k].0, lines[k].2);
+        let (p, w) = (at_level(k), lines[k].2);
         let along = p.dot(direction);
         right += (p - direction * along) * w;
         mean += p * w;
