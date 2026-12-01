@@ -1187,6 +1187,32 @@ fn ui_vr_press(app: &mut SolveApp, p: &Value) -> Outcome {
     ok(json!({"queued": app.services.vr_script.len()}))
 }
 
+/// `ui.inspect`'s `frame_rate`: the readout's recent frames as numbers a script can compare
+/// between machines. Null while the readout (`show_frame_rate`) is off, as it records nothing then.
+fn frame_rate_state(app: &SolveApp) -> Value {
+    if !app.preferences.show_frame_rate {
+        return Value::Null;
+    }
+    let f = &app.frame_rate;
+    let (slowest_1pct, worst) = f.slowest().map_or((None, None), |(low, worst)| (Some(low), Some(worst)));
+    let histogram: Vec<Value> = crate::frame_rate::BUCKETS
+        .iter()
+        .zip(f.histogram())
+        .map(|(up_to, frames)| json!({"up_to_ms": up_to.is_finite().then_some(*up_to), "frames": frames}))
+        .collect();
+    json!({
+        "fps": f.fps(),
+        "idle": f.idle(),
+        "frames": f.samples().len(),
+        "rebuilt": f.samples().filter(|s| s.rebuilt).count(),
+        "median_ms": f.quantile(0.5),
+        "p95_ms": f.quantile(0.95),
+        "slowest_1pct_ms": slowest_1pct,
+        "worst_ms": worst,
+        "histogram": histogram,
+    })
+}
+
 /// `ui.inspect`: UI state, viewport rect, camera, tool and dialog.
 fn ui_inspect(app: &SolveApp) -> Outcome {
     ok(json!({
@@ -1206,6 +1232,7 @@ fn ui_inspect(app: &SolveApp) -> Outcome {
         "snap_points": crate::snap_wake::inspect(app),
         "renderer": if app.viewport.gpu.is_some() { "gpu" } else { "cpu" },
         "frame_ms": app.frame_ms,
+        "frame_rate": frame_rate_state(app),
         "draw": app.viewport.draw_stats.as_ref().and_then(|s| s.lock().ok().map(|d| json!({
             "draw_calls": d.draw_calls, "triangles": d.triangles, "line_segments": d.line_segments, "supersampled": d.supersampled,
             "gpu": d.gpu.map(|g| json!({

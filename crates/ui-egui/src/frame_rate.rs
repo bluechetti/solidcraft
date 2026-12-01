@@ -103,6 +103,23 @@ impl FrameRate {
         Some((ms.iter().take(n).sum::<f32>() / n as f32, worst))
     }
 
+    /// The last gap between frames was a pause: the view is idle.
+    pub fn idle(&self) -> bool {
+        self.idle
+    }
+
+    /// The history's frame time (ms) at quantile `q` (0 the fastest, 1 the slowest), by nearest
+    /// rank: a time some frame actually took. `None` without a history or for a `q` outside 0-1.
+    pub fn quantile(&self, q: f64) -> Option<f32> {
+        if !(0.0..=1.0).contains(&q) {
+            return None;
+        }
+        let mut ms: Vec<f32> = self.samples.iter().map(|s| s.ms).collect();
+        ms.sort_by(f32::total_cmp);
+        let rank = (q * ms.len() as f64).ceil() as usize;
+        ms.get(rank.saturating_sub(1)).copied()
+    }
+
     /// How many of the history's frames fall in each of [`BUCKETS`].
     pub fn histogram(&self) -> [u32; BUCKETS.len()] {
         let mut counts = [0; BUCKETS.len()];
@@ -519,6 +536,14 @@ mod tests {
         assert_eq!(h.iter().sum::<u32>(), HISTORY as u32);
         assert_eq!((h[2], h[8]), (HISTORY as u32 - 2, 2), "10 ms frames up to 12 ms, two stutters over 100 ms");
         assert_eq!(BUCKETS.last(), Some(&f32::INFINITY), "the last bucket takes every slower frame");
+        // Two stutters in 240 frames: the median and the 95th percentile read the steady frames,
+        // the slowest frame reads a stutter.
+        assert_eq!((f.quantile(0.5), f.quantile(0.95), f.quantile(1.0)), (Some(10.0), Some(10.0), Some(120.0)));
+        assert_eq!(f.quantile(0.0), Some(10.0), "q 0 is the fastest frame");
+        for q in [-0.1, 1.1, f64::NAN] {
+            assert_eq!(f.quantile(q), None, "q {q} is outside 0-1");
+        }
+        assert_eq!(FrameRate::default().quantile(0.5), None, "no history, no quantile");
     }
 
     /// Clicking the readout shows the details and clicking it again hides them; the choice is a
@@ -539,6 +564,17 @@ mod tests {
         assert!(h.app.frame_rate.samples().len() >= 2, "frames are kept for the graph");
         let inspect = h.call("ui.inspect", json!({}));
         assert!(inspect["result"].get("draw").is_some() && inspect["result"].get("adapter").is_some(), "{inspect}");
+        // The recent frames as numbers, for scripts comparing machines.
+        let frames = &inspect["result"]["frame_rate"];
+        assert_eq!(frames["frames"].as_u64(), Some(h.app.frame_rate.samples().len() as u64), "{frames}");
+        assert!(frames["median_ms"].as_f64().is_some() && frames["worst_ms"].as_f64().is_some(), "{frames}");
+        assert_eq!(frames["histogram"].as_array().map(Vec::len), Some(BUCKETS.len()), "{frames}");
+        assert!(frames["histogram"][BUCKETS.len() - 1]["up_to_ms"].is_null(), "the last bucket has no top");
+        h.call("ui.prefs", json!({"show_frame_rate": false}));
+        h.frames(1);
+        assert!(h.call("ui.inspect", json!({}))["result"]["frame_rate"].is_null(), "off, it records nothing");
+        h.call("ui.prefs", json!({"show_frame_rate": true}));
+        h.frames(2);
         let readout = handle_at("viewport:frame_rate").expect("the readout is still drawn");
         h.call("ui.click", json!({"x": readout.x, "y": readout.y}));
         h.frames(2);
