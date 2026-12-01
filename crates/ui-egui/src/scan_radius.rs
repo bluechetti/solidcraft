@@ -1,7 +1,9 @@
 //! Radius from Scan (`scan.radius`) in the view: the button asks for taps on rounds of the scan;
 //! each tap's round is labelled with its radius, whether it is an outside or an inside round and
 //! the angle it turns, and when an edge of the model runs along it a confirmation offers to fillet
-//! that edge at the radius. Pressing the button again ends it.
+//! that edge at the radius. Pressing the button again ends it. With the pointer resting on the
+//! scan, the round a tap there would read is labelled faintly first (scan audit X1: nothing showed
+//! the tool was on, or what a tap would read).
 
 use std::cell::RefCell;
 
@@ -33,7 +35,23 @@ enum State {
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    static HOVER: RefCell<Hover> = RefCell::new(Hover::default());
 }
+
+/// The round under the resting pointer: what a tap there would read.
+#[derive(Default)]
+struct Hover {
+    /// Where the pointer is, and since when it has rested there.
+    at: Option<(egui::Pos2, std::time::Instant)>,
+    /// Where the round shown (or being read) was read.
+    read_at: Option<egui::Pos2>,
+    pending: Option<std::sync::Arc<crate::scan_job::Job<[u64; 2], Option<Round>>>>,
+    round: Option<Round>,
+}
+
+/// How long the pointer rests before the round under it is read, and how far it may drift.
+const REST: std::time::Duration = std::time::Duration::from_millis(250);
+const DRIFT: f32 = 4.0;
 
 fn state() -> Option<State> {
     STATE.with(|s| s.borrow().clone())
@@ -70,18 +88,96 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
         set(Some(State::Picking(None)));
         return;
     };
-    let middle = reply["middle"].as_array().and_then(|m| Some(Vec3::new(m.first()?.as_f64()?, m.get(1)?.as_f64()?, m.get(2)?.as_f64()?)));
-    let (Some(radius), Some(middle)) = (reply["radius"].as_f64(), middle) else { return };
-    set(Some(State::Picking(Some(Round {
+    if let Some(round) = round_of(scan, at, &reply) {
+        set(Some(State::Picking(Some(round))));
+    }
+}
+
+/// The round `scan.radius` read at `at` on `scan`, from its reply.
+fn round_of(scan: String, at: [f64; 3], reply: &serde_json::Value) -> Option<Round> {
+    let middle = reply["middle"].as_array().and_then(|m| Some(Vec3::new(m.first()?.as_f64()?, m.get(1)?.as_f64()?, m.get(2)?.as_f64()?)))?;
+    Some(Round {
         scan,
         at,
-        radius,
+        radius: reply["radius"].as_f64()?,
         convex: reply["convex"].as_bool().unwrap_or(true),
         swept: reply["swept"].as_f64().unwrap_or(0.0),
         middle,
         edge_on: reply["edge"]["body"].as_str().map(str::to_owned),
         answered: false,
-    }))));
+    })
+}
+
+/// The pointer over the view while tapping (`None` off it, or while the view moves): once it has
+/// rested [`REST`] on the scan, the round under it is read (beside the window on a large scan),
+/// and shown until the pointer moves on.
+pub(crate) fn track(app: &SolveApp, proj: &crate::viewport::Proj, pointer: Option<egui::Pos2>) {
+    if !picking(app) {
+        HOVER.with(|h| *h.borrow_mut() = Hover::default());
+        return;
+    }
+    let _ = hover_read(app, proj, pointer);
+}
+
+/// How soon the view should draw again for the hover: while the pointer rests unread or a read
+/// is being worked out (a resting pointer sends no events of its own).
+pub(crate) fn repaint_after() -> Option<std::time::Duration> {
+    HOVER.with(|h| {
+        let h = h.borrow();
+        (h.pending.is_some() || (h.at.is_some() && h.read_at.is_none())).then_some(std::time::Duration::from_millis(50))
+    })
+}
+
+fn hover_read(app: &SolveApp, proj: &crate::viewport::Proj, pointer: Option<egui::Pos2>) -> Option<()> {
+    let now = std::time::Instant::now();
+    let read = HOVER.with(|h| {
+        let mut h = h.borrow_mut();
+        if let Some(job) = h.pending.clone() {
+            match job.poll() {
+                crate::scan_job::Poll::Working => {}
+                crate::scan_job::Poll::Done(round) => (h.round, h.pending) = (round, None),
+                crate::scan_job::Poll::Lost => h.pending = None,
+            }
+        }
+        let Some(p) = pointer else {
+            h.at = None;
+            h.round = None;
+            return None;
+        };
+        if h.at.is_none_or(|(at, _)| at.distance(p) > DRIFT) {
+            h.at = Some((p, now));
+        }
+        if h.read_at.is_some_and(|r| r.distance(p) > DRIFT) {
+            (h.read_at, h.round) = (None, None);
+        }
+        let rested = h.at.is_some_and(|(_, since)| now.duration_since(since) >= REST);
+        (rested && h.read_at.is_none() && h.pending.is_none()).then_some(p)
+    })?;
+    let (scan, q) = crate::scan_snap::scan_under(app, proj, read)?;
+    let at = [q.x, q.y, q.z];
+    let params = json!({"scan": scan, "at": at});
+    let key = [read.x.to_bits() as u64, read.y.to_bits() as u64];
+    let job = crate::scan_job::beside_window(app)
+        .then(|| {
+            let (scan, params) = (scan.clone(), params.clone());
+            crate::scan_job::spawn(app, key, move |s| {
+                let mut copy = s.scratch();
+                copy.execute("scan.radius", &params).ok().and_then(|reply| round_of(scan, at, &reply))
+            })
+        })
+        .flatten();
+    HOVER.with(|h| {
+        let mut h = h.borrow_mut();
+        h.read_at = Some(read);
+        match job {
+            Some(job) => h.pending = Some(std::sync::Arc::new(job)),
+            None => {
+                let mut copy = app.session.scratch();
+                h.round = copy.execute("scan.radius", &params).ok().and_then(|reply| round_of(scan, at, &reply));
+            }
+        }
+    });
+    Some(())
 }
 
 /// A round's tag: its radius, outside or inside, and the angle it turns.
@@ -101,16 +197,20 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     let font = egui::FontId::proportional(t.font_small);
     let hint = painter.clip_rect().center_top() + vec2(0.0, 24.0);
     painter.text(hint, egui::Align2::CENTER_TOP, solidcraft_ui_text::tr("ui.scan_radius_pick"), font.clone(), t.text);
-    let Some(r) = last else { return };
-    let Some(at) = proj.to_screen(r.middle) else { return };
-    let galley = painter.layout_no_wrap(label(app, &r), font, t.text);
     let mut tags = crate::view_tags::Tags::default();
-    let rect = tags.place(at, galley.size() + vec2(10.0, 6.0));
-    painter.line_segment([at, rect.left_bottom()], Stroke::new(1.0, t.accent));
-    painter.circle_filled(at, 3.0, t.accent);
-    painter.rect_filled(rect, 3.0, t.panel);
-    painter.rect_stroke(rect, 3.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
-    painter.galley(rect.min + vec2(5.0, 3.0), galley, t.text);
+    // The round under the resting pointer, faint (a tap keeps it), unless it is the one tapped.
+    let hovered = HOVER.with(|h| h.borrow().round.clone()).filter(|h| last.as_ref().is_none_or(|l| l.at != h.at));
+    let rounds = last.iter().map(|r| (r, t.accent, t.text)).chain(hovered.iter().map(|r| (r, t.text_dim, t.text_dim)));
+    for (r, line, ink) in rounds {
+        let Some(at) = proj.to_screen(r.middle) else { continue };
+        let galley = painter.layout_no_wrap(label(app, r), font.clone(), ink);
+        let rect = tags.place(at, galley.size() + vec2(10.0, 6.0));
+        painter.line_segment([at, rect.left_bottom()], Stroke::new(1.0, line));
+        painter.circle_filled(at, 3.0, line);
+        painter.rect_filled(rect, 3.0, t.panel);
+        painter.rect_stroke(rect, 3.0, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+        painter.galley(rect.min + vec2(5.0, 3.0), galley, ink);
+    }
 }
 
 /// The offer once a tap's round runs along an edge of the model: OK fillets that edge.
@@ -152,6 +252,43 @@ mod tests {
         set(Some(State::Picking(Some(r.clone()))));
         assert!(label(&h.app, &r).contains('3'));
         assert!(!label(&h.app, &r).contains('²'), "a radius is a length: {}", label(&h.app, &r));
+        set(None);
+    }
+
+    /// With the pointer resting on a round of the scan, the round a tap there would read is read
+    /// and shown before any tap (scan audit X1: nothing showed the tool was on, or what a tap
+    /// would read); moved off the scan, it goes.
+    #[test]
+    fn the_round_under_the_resting_pointer_is_read_before_a_tap() {
+        let mut h = crate::scenario::Harness::new();
+        let dir = std::env::temp_dir().join(format!("solidcraft-scan-radius-hover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stl = dir.join("rounded.stl");
+        h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Rounded"})).unwrap();
+        h.app.run("solid.fillet", json!({"edges": [[30, 0, 20]], "radius": 5, "body": "Rounded"})).unwrap();
+        h.app.run("file.export_stl", json!({"path": stl, "bodies": ["Rounded"], "quality": "finest"})).unwrap();
+        h.app.run("edit.undo", json!({})).unwrap();
+        h.app.run("edit.undo", json!({})).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": stl})).unwrap();
+        h.step(&json!({"view_anim": "iso"})).unwrap();
+        h.app.start("scan.radius");
+        let c = 5.0 * std::f64::consts::FRAC_PI_4.cos();
+        h.step(&json!({"move": {"world": [30.0, 5.0 - c, 15.0 + c]}})).unwrap();
+        let mut read = None;
+        for _ in 0..200 {
+            h.frames(1);
+            read = HOVER.with(|v| v.borrow().round.as_ref().map(|r| r.radius));
+            if read.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(read.is_some_and(|r| (r - 5.0).abs() < 0.2), "the 5 mm round read under the pointer: {read:?}");
+        assert!(round().is_none(), "nothing tapped");
+        h.step(&json!({"move": [5.0, 5.0]})).unwrap();
+        h.frames(2);
+        assert!(HOVER.with(|v| v.borrow().round.is_none()), "moved off, it goes");
         set(None);
     }
 
