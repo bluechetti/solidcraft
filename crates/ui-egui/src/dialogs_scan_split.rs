@@ -418,9 +418,29 @@ fn scan_bounds(app: &SolveApp, name: &str) -> Option<solidcraft_engine::geom::Aa
     Some(b)
 }
 
-/// A press on the cutter plane's arrow drags the plane, not the view.
+/// The envelope's handle (scan audit X4: Split's envelope had none): a small square at the side of
+/// the cutter plane, on the slab's face in front, its arrow dragging that face out or in, so the
+/// envelope is half as far each side. Not while only the crossing is kept (no envelope then).
+fn envelope_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
+    let (plane, shift) = handle_plane(app)?;
+    let Some(Kind::ScanSplit(k)) = app.dialog.as_ref().map(|d| &d.kind) else { return None };
+    if k.keep == 3 {
+        return None;
+    }
+    let cutter = solidcraft_engine::cmd::scan::plane_handle::Plane { origin: plane.origin, normal: plane.normal };
+    let at = cutter.shifted(shift)?.beside(ENVELOPE_AT * plane.half)?;
+    Some((crate::plane_handle::Plane { origin: at.origin, normal: at.normal, half: ENVELOPE_HALF * plane.half }, k.envelope / 2.0))
+}
+
+/// Where the envelope's square sits from the plane's middle, and its half side, against the cutter
+/// plane's half side: off the cutter's own arrow, so each is taken on its own.
+const ENVELOPE_AT: f64 = 0.8;
+const ENVELOPE_HALF: f64 = 0.2;
+
+/// A press on the cutter plane's arrow, or the envelope's, drags it, not the view.
 pub(crate) fn handle_contains(app: &SolveApp, proj: &crate::viewport::Proj, p: egui::Pos2) -> bool {
     handle_plane(app).is_some_and(|(plane, shift)| crate::plane_handle::contains_pointer(proj, &plane, shift, p))
+        || envelope_plane(app).is_some_and(|(plane, half)| crate::plane_handle::contains_pointer(proj, &plane, half, p))
 }
 
 /// Draw the cutter plane and drag it along its normal; let go, the cut is worked out again there,
@@ -431,6 +451,12 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Pain
         && let Some(Kind::ScanSplit(k)) = app.dialog.as_mut().map(|d| &mut d.kind)
     {
         k.shift = moved;
+    }
+    let Some((plane, half)) = envelope_plane(app) else { return };
+    if let Some(moved) = crate::plane_handle::show(app, ui, painter, proj, "split_envelope", plane, half)
+        && let Some(Kind::ScanSplit(k)) = app.dialog.as_mut().map(|d| &mut d.kind)
+    {
+        k.envelope = (2.0 * moved).max(0.0);
     }
 }
 
@@ -488,6 +514,36 @@ mod tests {
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         let scans = h.app.session.model.state().bodies.iter().filter(|b| b.body.is_mesh()).count();
         assert_eq!(scans, 2, "the scan and the side behind the plane");
+    }
+
+    /// The envelope's arrow, at the side of the cutter plane, drags the slab's thickness: let go,
+    /// the cut is worked out again with that envelope, a slab of its own painted between two cuts
+    /// (scan audit X4: Split's envelope had no handle).
+    #[test]
+    fn the_envelopes_arrow_sets_its_thickness() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("block.stl");
+        std::fs::write(&path, box_stl()).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 8, "name": "Cut Here"})).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.step(&json!({"view_anim": "front"})).unwrap();
+        h.app.start("scan.split");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into() });
+        }
+        h.frames(3);
+        let (plane, half) = envelope_plane(&h.app).expect("the envelope's handle");
+        assert_eq!(half, 0.0, "no envelope yet");
+        let tip = plane.origin + plane.normal * (crate::plane_handle::ARROW * plane.half);
+        let to = tip + plane.normal * 3.0;
+        h.step(&json!({"drag": [{"world": [tip.x, tip.y, tip.z]}, {"world": [to.x, to.y, to.z]}], "steps": 8})).unwrap();
+        h.frames(3);
+        let Some(Kind::ScanSplit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        assert!((k.envelope - 6.0).abs() < 2.0, "about 3 mm each side: {}", k.envelope);
+        assert_eq!(k.shift, 0.0, "the cut itself stays");
+        let Some(Ok(m)) = k.shown.as_ref().map(|s| &s.result) else { panic!("worked out again") };
+        assert!(m.planned.cut.side.contains(&0), "a slab between the two cuts");
     }
 
     /// The cutter plane's arrow drags the cut along the plane's normal: let go, the crossing is

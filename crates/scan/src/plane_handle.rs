@@ -40,6 +40,13 @@ impl Plane {
         Some([c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0), c(-1.0, -1.0)])
     }
 
+    /// The plane with its origin moved `along` its first axis ([`Plane::axes`]): where a second,
+    /// smaller handle on the same plane sits, off the first one's arrow.
+    pub fn beside(self, along: f64) -> Option<Plane> {
+        let (x, _) = self.axes()?;
+        Some(Plane { origin: self.origin + x * along, normal: self.normal })
+    }
+
     /// The arrow's foot (the origin) and tip, `length` along the normal.
     pub fn arrow(self, length: f64) -> Option<(Vec3, Vec3)> {
         let n = self.normal.normalized()?;
@@ -64,6 +71,8 @@ mod tests {
         }
         let (foot, tip) = moved.arrow(4.0).unwrap();
         assert_eq!((foot, tip), (Vec3::new(1.0, 2.0, 5.0), Vec3::new(1.0, 2.0, 9.0)));
+        let beside = moved.beside(2.0).unwrap();
+        assert!((beside.origin.z - 5.0).abs() < 1e-12 && (beside.origin.dist(moved.origin) - 2.0).abs() < 1e-12, "on the plane, 2 off");
     }
 
     #[test]
