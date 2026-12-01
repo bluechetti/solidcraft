@@ -119,7 +119,19 @@ recorded), and is the **Test:** for each of these, with `--only <job>`:
 | 13 | **Free Form very slow** | Air measures (frame and edit times), Pro fixes the engine side | M | Times before and after, on the Air |
 | 14 | **Sweep timeouts** (Scan to CAD and Wrap on the pump, Scan.stl, the 8 M door) and **68 commands never past "invalid parameters"** | Pro | M | A recipe per command in sweep.py; the timeouts timed with the profiler |
 | 15 | **Audit scripts**: rows picked by label, each click's target logged, Free Form / Reconstruct Selection / Fit Cylinder clips rewritten | Pro | M | Before the next overnight run (which waits for the user) |
-| 16 | **"To look at"**: Select Polygon "very weird", Flatten "kinda weird", Range Radius "confusing", E2E Holes Plate "makes no sense" | the user first | – | The user says what felt wrong (a sentence each); then it is sized and ranked. *2026-12-01 (Pro): stills sent, other apps researched, proposals in UX-16-RESEARCH.md; waiting on the user* |
+| 16 | **"To look at"**: Select Polygon "very weird", Flatten "kinda weird", Range Radius "confusing", E2E Holes Plate "makes no sense". *2026-12-01: the user said to use the proposals in SCAN-UX-16.md as they stand; sized below (16a–16d)* | see below | – | see below |
+
+### Rank 16, sized (2026-12-01: "use the proposals", SCAN-UX-16.md)
+
+Built from parts SolidCraft already has, as that file's last section says. In the order a person
+feels them: a wrong result first, then what is unclear.
+
+| # | Tool | Who | Size | Done when |
+|---|---|---|---|---|
+| 16a | **Select Polygon** picks scattered patches | Pro (`crates/scan/src/selection.rs`: the depth test, "any part inside"), then Air (the outline, keys) | M | First a test on the bunny that fails on the patches (likely cause: the coarse depth grid and middles-only in `seen_inside`). Then: the outline a screen polygon like the view's box select, closed by its first corner or Enter, Backspace takes a corner back, Esc cancels, Shift adds and Ctrl/Cmd toggles; a UI scenario |
+| 16b | **Range Radius** reads as jargon and vanishes | Pro (in hand: `scan_radius.rs`, `quick_measure.rs`) | M | The read goes to Quick Measure's readout; a click pins it; the round under the pointer is lit and its arc drawn; the words say convex or concave, the error, and "no round here" |
+| 16c | **Flatten** shows a dashed oval away from the part | Air | M now, L with the rest | Now: the flat piece filled, beside the part, the camera framed on both, the dialog's words plain, and what OK makes said. Later: stretch colours on both with a legend, DXF through the sheet metal Flat Pattern's export |
+| 16d | **Holes Plate walkthrough** frames all look the same | Air | M | After OK the scan is drawn as a translucent ghost and the solid as a body; Find All says counts by type; the deviation legend is one line (share within, the worst places); an edited hole shows "Ø8 → Ø12". Ranks 3 and 7 (colours hide with the scan, hole labels) are done |
 
 Already in hand outside this list: Stack It's lip on the rim and Find All's stage profile (Pro);
 the viewport frame rate on the Air, supersampling and mesh LOD (Air).
