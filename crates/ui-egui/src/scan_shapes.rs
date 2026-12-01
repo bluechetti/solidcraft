@@ -54,6 +54,13 @@ pub(crate) fn current(app: &SolveApp) -> Option<Arc<ScanShapes>> {
     app.session.scan_shapes.clone().filter(|k| k.shown && k.current(&app.session))
 }
 
+/// What Find All found, to draw: as [`current`], while its scan is shown. A hidden scan takes its
+/// regions' colours with it (they stood over the solid built from it: a wheel's spokes still
+/// coloured after its eye was clicked).
+fn drawn(app: &SolveApp) -> Option<Arc<ScanShapes>> {
+    current(app).filter(|k| app.body_visible(&k.scan))
+}
+
 /// Whether the regions are shown: the Find All button shows pressed.
 pub(crate) fn shown(app: &SolveApp) -> bool {
     current(app).is_some()
@@ -74,7 +81,7 @@ fn colour(shapes: &ScanShapes, k: u32, freeform: [u8; 3]) -> [u8; 3] {
 
 /// The regions as a cloud for the GPU viewport, or nothing when none are shown.
 pub(crate) fn gpu_cloud(app: &SolveApp) -> Option<GpuCloud> {
-    let shapes = current(app)?;
+    let shapes = drawn(app)?;
     let selected = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.scan == shapes.scan);
     let key = Key { shapes: shapes.clone(), freeform: freeform(), selected };
     let (version, dots) = BUILT.with(|b| {
@@ -145,7 +152,7 @@ fn records(
 /// The key while the regions are shown: a line of what Find All found, and the largest shapes,
 /// then freeform.
 pub(crate) fn legend(app: &SolveApp) -> Option<(String, Vec<(egui::Color32, String, bool)>)> {
-    let shapes = current(app)?;
+    let shapes = drawn(app)?;
     let c = |rgb: [u8; 3]| crate::theme::model_color(rgb);
     let found = shapes.reading.faces.len();
     let summary = solidcraft_ui_text::format(
@@ -245,6 +252,14 @@ mod tests {
         assert!(summary.starts_with('6'), "{summary}");
         assert_eq!(rows.len(), 6, "{rows:?}");
         assert!(crate::viewport::analysis_legend_data(&h.app).is_some(), "the corner key");
+        // The scan hidden (its eye clicked): its regions' dots and key go with it, and come back
+        // with it.
+        let scan = h.app.session.model.state().bodies.iter().find(|b| b.body.is_mesh()).map(|b| b.name.clone()).unwrap();
+        h.app.session.visibility.hidden_bodies.push(scan.clone());
+        assert!(shown(&h.app), "still found, and the button still pressed");
+        assert!(gpu_cloud(&h.app).is_none() && legend(&h.app).is_none(), "hidden with the scan");
+        h.app.session.visibility.hidden_bodies.retain(|b| b != &scan);
+        assert!(gpu_cloud(&h.app).is_some() && legend(&h.app).is_some(), "shown again with it");
         h.app.start("scan.find_all");
         assert!(!shown(&h.app) && gpu_cloud(&h.app).is_none(), "pressed again, the colouring goes");
     }
