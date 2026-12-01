@@ -566,7 +566,9 @@ mod tests {
         assert!(inspect["result"].get("draw").is_some() && inspect["result"].get("adapter").is_some(), "{inspect}");
         // The recent frames as numbers, for scripts comparing machines.
         let frames = &inspect["result"]["frame_rate"];
-        assert_eq!(frames["frames"].as_u64(), Some(h.app.frame_rate.samples().len() as u64), "{frames}");
+        // The call runs frames of its own, so the count it read is at most the history's now.
+        let counted = frames["frames"].as_u64().unwrap_or(0);
+        assert!((2..=h.app.frame_rate.samples().len() as u64).contains(&counted), "{frames}");
         assert!(frames["median_ms"].as_f64().is_some() && frames["worst_ms"].as_f64().is_some(), "{frames}");
         assert_eq!(frames["histogram"].as_array().map(Vec::len), Some(BUCKETS.len()), "{frames}");
         assert!(frames["histogram"][BUCKETS.len() - 1]["up_to_ms"].is_null(), "the last bucket has no top");
