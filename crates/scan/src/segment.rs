@@ -240,10 +240,18 @@ impl<'a> Reading<'a> {
     /// (the two triangles' directions within [`CREASE`]), so the patch keeps to the one face the
     /// seed is on.
     fn patch(&mut self, seed: usize, reach: f64, limit: usize, smooth: bool) -> Vec<usize> {
-        let visit = self.visit();
+        let mut visits = std::mem::take(&mut self.visits);
+        let found = self.patch_with(&mut visits, seed, reach, limit, smooth);
+        self.visits = visits;
+        found
+    }
+
+    /// [`Reading::patch`] with the visits `visits` (a thread's own).
+    fn patch_with(&self, visits: &mut Visits, seed: usize, reach: f64, limit: usize, smooth: bool) -> Vec<usize> {
+        let visit = visits.visit();
         let at = self.middles[seed];
         let cos = CREASE.cos();
-        self.seen(seed, visit);
+        visits.seen(seed, visit);
         let mut found = vec![seed];
         let mut head = 0;
         while let Some(&t) = found.get(head) {
@@ -257,7 +265,7 @@ impl<'a> Reading<'a> {
                         (Some(x), Some(y)) => x.dot(y) < cos,
                         _ => true,
                     };
-                if self.is_open(n) && !crease && self.middles[n].dist(at) <= reach && !self.seen(n, visit) {
+                if self.is_open(n) && !crease && self.middles[n].dist(at) <= reach && !visits.seen(n, visit) {
                     found.push(n);
                 }
             }
@@ -270,13 +278,14 @@ impl<'a> Reading<'a> {
     /// the seed whatever its creases. A face smaller than the reach (a counterbore's wall, a
     /// boss's side on a large part) is then fitted on its own, not mixed with the faces round it
     /// into a patch no shape fits.
-    fn seed_patch(&mut self, seed: usize, reach: f64, options: &Options) -> Vec<usize> {
+    /// With the visits `visits` (a thread's own).
+    fn seed_patch(&self, visits: &mut Visits, seed: usize, reach: f64, options: &Options) -> Vec<usize> {
         for smooth in [true, false] {
-            let mut patch = self.patch(seed, reach, options.patch_limit, smooth);
+            let mut patch = self.patch_with(visits, seed, reach, options.patch_limit, smooth);
             let mut wider = reach;
             while patch.len() < options.seed_triangles && wider < 4.0 * reach {
                 wider *= 2.0;
-                patch = self.patch(seed, wider, options.patch_limit, smooth);
+                patch = self.patch_with(visits, seed, wider, options.patch_limit, smooth);
             }
             if patch.len() >= options.seed_triangles / 2 {
                 return patch;
@@ -1048,6 +1057,109 @@ fn refitted(
     kept
 }
 
+/// A thread's visits for trying seeds: one for the seed's patch, one for each kind grown.
+struct Slot {
+    patch: Visits,
+    kinds: Vec<std::sync::Mutex<Visits>>,
+}
+
+impl Slot {
+    fn new(n: usize) -> Slot {
+        Slot { patch: Visits::new(n), kinds: KINDS.iter().map(|_| std::sync::Mutex::new(Visits::new(n))).collect() }
+    }
+
+    /// Each visits' count now, patch first, kinds after.
+    fn counts(&self) -> Vec<u16> {
+        std::iter::once(self.patch.now).chain(self.kinds.iter().map(|k| k.lock().map_or(0, |k| k.now))).collect()
+    }
+
+    /// Whether the try whose visits ran over `windows` (each visits' count before and after it)
+    /// saw triangle `t`, taken or passed over; also when a count wrapped round in it, which
+    /// clears the stamps (seen, to be safe).
+    fn reached(&self, t: usize, windows: &[(u16, u16)]) -> bool {
+        let stamped = |v: &Visits, (before, after): (u16, u16)| after < before || v.stamp.get(t).is_some_and(|&s| s > before && s <= after);
+        let mut all = std::iter::once(windows.first().is_some_and(|w| stamped(&self.patch, *w)));
+        all.any(|x| x) || self.kinds.iter().zip(windows.iter().skip(1)).any(|(k, w)| k.lock().map_or(true, |k| stamped(&k, *w)))
+    }
+}
+
+/// What trying one seed found: the shape and region it keeps (with its area), the triangles set
+/// aside as tried, and the windows of its slot's visits it ran over ([`Slot::reached`]).
+struct Tried {
+    found: Option<(Shape, Vec<usize>, f64)>,
+    set_aside: Vec<usize>,
+    windows: Vec<(u16, u16)>,
+}
+
+/// One seed tried, with the visits of `slot`, against `reading` as it stands. Its patch at the
+/// full reach; where no shape fits it (a journal of a long shaft, its patch taking in the rounds
+/// and webs it runs into in tangency), at half the reach, down to an eighth
+/// ([`SMALLER_REACHES`]). Where one fits only the patch it fits is set aside; where none does,
+/// the full patch, as without the retry.
+fn try_seed(reading: &Reading, slot: &mut Slot, seed: usize, reach: f64, options: &Options, tolerance: f64, size: f64) -> Tried {
+    let before = slot.counts();
+    let mut found: Option<(Shape, Vec<usize>, f64)> = None;
+    let mut full_area = None;
+    let mut first_patch: Option<Vec<usize>> = None;
+    let mut last_patch = Vec::new();
+    let mut at = reach;
+    for _ in 0..=SMALLER_REACHES {
+        let patch = reading.seed_patch(&mut slot.patch, seed, at, options);
+        if patch.len() < options.seed_triangles / 2 {
+            break;
+        }
+        let patch_area = reading.area_of(&patch);
+        let full = *full_area.get_or_insert(patch_area);
+        // Each kind grown; the one that takes most, or a simpler one taking nearly as much. At a
+        // smaller reach only a cylinder, as a shaft's journal between its webs is: a flat or
+        // organic region tried again would only break into pieces. The kinds are grown side by
+        // side, each with its own visits; kept in the kinds' order.
+        let kinds: &[Kind] = if at == reach { &KINDS } else { &SMALLER_KINDS };
+        let kind_visits = &slot.kinds;
+        let grown: Vec<(Shape, Vec<usize>, f64)> = crate::par::map(kinds.len(), |i| {
+            let kind = kinds.get(i)?;
+            // A kind's own visits: SMALLER_KINDS' cylinder those of KINDS' cylinder.
+            let k = KINDS.iter().position(|x| x == kind)?;
+            let mut visits = kind_visits.get(k)?.lock().ok()?;
+            let (shape, region) = grow_kind(reading, &mut visits, seed, &patch, *kind, tolerance, size)?;
+            let area = reading.area_of(&region);
+            Some((shape, region, area))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+        if first_patch.is_none() {
+            first_patch = Some(patch.clone());
+        }
+        last_patch = patch;
+        let chosen =
+            grown.iter().map(|g| g.2).max_by(f64::total_cmp).and_then(|most| grown.into_iter().find(|g| g.2 >= options.simpler_share * most));
+        // A shape read off a smaller patch must be a round of about the patch's size (a journal),
+        // not a wide curve any small patch of a freeform surface fits, and grow into a face of the
+        // full patch's scale.
+        let small_round = |shape: &Shape| matches!(*shape, Shape::Cylinder { radius, .. } if radius <= SMALL_ROUND * reach);
+        if let Some(g) = chosen.filter(|g| at == reach || (g.2 >= GROWN_SHARE * full && small_round(&g.0))) {
+            found = Some(g);
+            break;
+        }
+        at *= 0.5;
+    }
+    let set_aside = if found.is_some() { last_patch } else { first_patch.unwrap_or(last_patch) };
+    let windows = before.into_iter().zip(slot.counts()).collect();
+    Tried { found, set_aside, windows }
+}
+
+/// How many seeds are tried at once on a scan of `n` triangles: as many as there are threads,
+/// while their visits ([`Slot`], two bytes a triangle for the patch and each kind) take no more
+/// than [`SEED_SLOTS_MEMORY`]; one, as before, on a scan too large for two.
+fn seed_batch(n: usize) -> usize {
+    let slot = 2 * n.max(1) * (KINDS.len() + 1);
+    (SEED_SLOTS_MEMORY / slot).clamp(1, crate::par::threads())
+}
+
+/// The most memory the visits of seeds tried at once take: 1 GiB.
+const SEED_SLOTS_MEMORY: usize = 1 << 30;
+
 /// The shapes on `reading`, each its triangles labelled; and whether it stopped because it was
 /// asked to. With `give_up`, it stops after that many seeds if they found next to nothing.
 fn shapes_on(
@@ -1073,89 +1185,80 @@ fn shapes_on(
     order.sort_by_key(|&t| (std::cmp::Reverse(depth[t as usize]), t));
     drop(seeding);
     let mut tried = vec![false; n];
-    // Each kind's visits, kept from seed to seed (one stamp array a kind, not one a seed).
-    let kind_visits: Vec<std::sync::Mutex<Visits>> = KINDS.iter().map(|_| std::sync::Mutex::new(Visits::new(n))).collect();
+    // Seeds are tried a batch at a time, each on a thread with visits of its own, then taken in
+    // order as one after another would take them: a seed an earlier one in the batch took is
+    // passed over, and one whose patch or growing reached a triangle an earlier one took is tried
+    // again, so the shapes are the same whatever the threads (one after another, the seeds were
+    // 31 of a 2.5 M triangle wheel's 41 s, 2026-11-30).
+    let slots: Vec<std::sync::Mutex<Slot>> = (0..seed_batch(n)).map(|_| std::sync::Mutex::new(Slot::new(n))).collect();
     let mut shapes: Vec<(Shape, Vec<usize>)> = Vec::new();
     let mut seeds = 0usize;
     let mut stopped = false;
-    for seed in order.iter().map(|&t| t as usize) {
-        if seeds >= options.maximum_seeds || give_up.is_some_and(|k| seeds >= k && found_area < FOUND_NOTHING * total) {
+    let mut next = 0usize;
+    'seeds: loop {
+        // The next seeds one after another would try, as things stand.
+        let mut batch: Vec<usize> = Vec::new();
+        while batch.len() < slots.len() && batch.len() < options.maximum_seeds.saturating_sub(seeds) {
+            let Some(&seed) = order.get(next) else { break };
+            next += 1;
+            let seed = seed as usize;
+            if !tried[seed] && reading.is_open(seed) {
+                batch.push(seed);
+            }
+        }
+        if batch.is_empty() {
             break;
         }
-        if tried[seed] || !reading.is_open(seed) {
-            continue;
-        }
-        if cancelled() {
-            stopped = true;
-            break;
-        }
-        // How much of the scan the shapes found so far take, in tenths of a percent: not how far
-        // the search is (an organic part never reaches 100), so the step says so.
-        crate::progress::stage("finding shapes, the scan in shapes so far", (1000.0 * found_area / total.max(f64::MIN_POSITIVE)) as usize, 1000);
-        seeds += 1;
-        // The seed's patch at the full reach; where no shape fits it (a journal of a long shaft,
-        // its patch taking in the rounds and webs it runs into in tangency), at half the reach,
-        // down to an eighth ([`SMALLER_REACHES`]). Where one fits only the patch it fits is set
-        // aside; where none does, the full patch, as without the retry.
-        let mut found: Option<(Shape, Vec<usize>, f64)> = None;
-        let mut full_area = None;
-        let mut first_patch: Option<Vec<usize>> = None;
-        let mut last_patch = Vec::new();
-        let mut at = reach;
-        for _ in 0..=SMALLER_REACHES {
-            let patch = reading.seed_patch(seed, at, options);
-            if patch.len() < options.seed_triangles / 2 {
-                break;
+        let shared: &Reading = reading;
+        let tries: Vec<Option<Tried>> = crate::par::map(batch.len(), |i| {
+            let mut slot = slots.get(i)?.lock().ok()?;
+            Some(try_seed(shared, &mut slot, batch[i], reach, options, tolerance, size))
+        });
+        // The triangles the seeds before it in this batch took.
+        let mut taken_now: Vec<usize> = Vec::new();
+        for (i, (seed, early)) in batch.iter().copied().zip(tries).enumerate() {
+            if seeds >= options.maximum_seeds || give_up.is_some_and(|k| seeds >= k && found_area < FOUND_NOTHING * total) {
+                break 'seeds;
             }
-            let patch_area = reading.area_of(&patch);
-            let full = *full_area.get_or_insert(patch_area);
-            // Each kind grown; the one that takes most, or a simpler one taking nearly as much.
-            // At a smaller reach only a cylinder, as a shaft's journal between its webs is: a
-            // flat or organic region tried again would only break into pieces. The kinds are
-            // grown side by side, each with its own visits; kept in the kinds' order.
-            let kinds: &[Kind] = if at == reach { &KINDS } else { &SMALLER_KINDS };
-            let shared: &Reading = reading;
-            let grown: Vec<(Shape, Vec<usize>, f64)> = crate::par::map(kinds.len(), |i| {
-                let (kind, slot) = (kinds.get(i)?, kind_visits.get(i)?);
-                let mut visits = slot.lock().ok()?;
-                let (shape, region) = grow_kind(shared, &mut visits, seed, &patch, *kind, tolerance, size)?;
-                let area = shared.area_of(&region);
-                Some((shape, region, area))
-            })
-            .into_iter()
-            .flatten()
-            .collect();
-            if first_patch.is_none() {
-                first_patch = Some(patch.clone());
+            if tried[seed] || !reading.is_open(seed) {
+                continue;
             }
-            last_patch = patch;
-            let chosen =
-                grown.iter().map(|g| g.2).max_by(f64::total_cmp).and_then(|most| grown.into_iter().find(|g| g.2 >= options.simpler_share * most));
-            // A shape read off a smaller patch must be a round of about the patch's size (a
-            // journal), not a wide curve any small patch of a freeform surface fits, and grow into
-            // a face of the full patch's scale.
-            let small_round = |shape: &Shape| matches!(*shape, Shape::Cylinder { radius, .. } if radius <= SMALL_ROUND * reach);
-            if let Some(g) = chosen.filter(|g| at == reach || (g.2 >= GROWN_SHARE * full && small_round(&g.0))) {
-                found = Some(g);
-                break;
+            if cancelled() {
+                stopped = true;
+                break 'seeds;
             }
-            at *= 0.5;
+            // How much of the scan the shapes found so far take, in tenths of a percent: not how
+            // far the search is (an organic part never reaches 100), so the step says so.
+            crate::progress::stage("finding shapes, the scan in shapes so far", (1000.0 * found_area / total.max(f64::MIN_POSITIVE)) as usize, 1000);
+            seeds += 1;
+            let still = |r: &Tried| {
+                slots.get(i).and_then(|slot| slot.lock().ok()).is_some_and(|slot| !taken_now.iter().any(|&t| slot.reached(t, &r.windows)))
+            };
+            let result = match early {
+                Some(r) if still(&r) => r,
+                // Its patch or growing reached a triangle taken since: tried again as things stand
+                // (on the first slot, whose own seed, the batch's first, is done with).
+                _ => {
+                    let Some(mut slot) = slots.first().and_then(|slot| slot.lock().ok()) else { break 'seeds };
+                    try_seed(reading, &mut slot, seed, reach, options, tolerance, size)
+                }
+            };
+            for &t in &result.set_aside {
+                tried[t] = true;
+            }
+            tried[seed] = true;
+            let Some((shape, region, area)) = result.found else { continue };
+            if region.len() < options.minimum_triangles || area < least_area {
+                continue;
+            }
+            let id = shapes.len() as u32;
+            for &t in &region {
+                reading.label[t] = id;
+            }
+            taken_now.extend_from_slice(&region);
+            found_area += area;
+            shapes.push((shape, region));
         }
-        let set_aside = if found.is_some() { last_patch } else { first_patch.unwrap_or(last_patch) };
-        for &t in &set_aside {
-            tried[t] = true;
-        }
-        tried[seed] = true;
-        let Some((shape, region, area)) = found else { continue };
-        if region.len() < options.minimum_triangles || area < least_area {
-            continue;
-        }
-        let id = shapes.len() as u32;
-        for &t in &region {
-            reading.label[t] = id;
-        }
-        found_area += area;
-        shapes.push((shape, region));
     }
 
     let shapes = retaken(reading, shapes, tolerance, options.minimum_triangles, least_area);

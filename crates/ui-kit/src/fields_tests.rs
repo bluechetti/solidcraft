@@ -198,6 +198,39 @@ fn tab_visits_expression_fields_in_row_order() {
     assert_eq!(second, "2");
 }
 
+/// A number field and a slider each publish where their value is typed (`dialog:number:<label>`,
+/// `dialog:slider_value:<label>`), apart from the row's own `dialog:<label>`, which a check box
+/// publishes too: a script that took the row for a check box clicked a slider's track (setting the
+/// value there) or only focused a number field, and read both as options with no effect.
+#[test]
+fn number_fields_and_sliders_publish_where_their_value_is_typed() {
+    let ctx = crate::test_support::context();
+    let (mut count, mut share) = (5.0f64, 10.0f64);
+    let mut draw = |ui: &mut Ui| {
+        row(ui, "Count", |ui| {
+            number_field(ui, &mut count, 1.0..=60.0, 0.2, "");
+        });
+        row(ui, "Share", |ui| {
+            slider(ui, &mut share, 0.0..=100.0, Slider { format: |v| format!("{v:.0} %"), ..Slider::default() });
+        });
+    };
+    frame(&ctx, vec![], &mut draw);
+    for (handle, typed) in [("dialog:number:Count", "12"), ("dialog:slider_value:Share", "40")] {
+        let at = registry::handle_at(handle).unwrap_or_else(|| panic!("{handle} published"));
+        frame(&ctx, pointer(at, true), &mut draw);
+        frame(&ctx, pointer(at, false), &mut draw);
+        frame(
+            &ctx,
+            vec![egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }],
+            &mut draw,
+        );
+        frame(&ctx, vec![egui::Event::Text(typed.to_string())], &mut draw);
+        frame(&ctx, key(egui::Key::Tab), &mut draw);
+        frame(&ctx, vec![], &mut draw);
+    }
+    assert_eq!((count, share), (12.0, 40.0));
+}
+
 struct UnitExpressions;
 
 impl Expressions for UnitExpressions {

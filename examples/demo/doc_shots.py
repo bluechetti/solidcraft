@@ -2534,7 +2534,7 @@ def scan_curve_drawn(d):
 #   STUCK     it was still working after the step's time;
 #   SAME AS   two choices of one drop-down give the same readout and the same commands (one of them
 #             does nothing);
-#   NO EFFECT a value or tick changed and neither the readout nor the commands did.
+#   NO EFFECT a value or tick changed and neither the readout, the commands nor the view did.
 # A flag is also put on the clip as a caption, so the sheet shows it at the frame it happened.
 
 
@@ -2694,8 +2694,12 @@ def tour_step(d, caption, act=None, hold=2.0, change=True, timeout=120):
         flags.append(f"REFUSED: {st['waiting'].split(': ', 1)[-1]}")
     if st.get("stuck"):
         flags.append(f"STUCK: still working after {timeout} s")
-    if change and before and not st.get("closed") and not before.get("closed") and (st.get("rows"), st.get("commands")) == (before.get("rows"), before.get("commands")):
-        flags.append("NO EFFECT: readout and what OK runs unchanged")
+    # A display option (Color by mismatch, Draw a guide, Deviation colours) changes the view and
+    # not the readout or what OK runs: that is what it is for, so only a step that changed
+    # neither the view nor those is flagged.
+    view_still = moved is None or moved < VIEW_CHANGED
+    if change and before and not st.get("closed") and not before.get("closed") and (st.get("rows"), st.get("commands")) == (before.get("rows"), before.get("commands")) and view_still:
+        flags.append("NO EFFECT: readout, what OK runs and the view unchanged")
     open_now = not st.get("closed") and before is not None and not before.get("closed")
     if change and open_now and moved is not None and moved < VIEW_CHANGED:
         flags.append(f"NO PREVIEW: the view did not change ({100 * moved:.2f} % of it)")
@@ -2756,8 +2760,8 @@ def every(d, row, skip=(), only=None, hold=2.0, note=None, restore=True):
 
 
 def dialog_rows(d):
-    """The dialog's drop-downs and check boxes by their row labels (not its pick fields, nor its
-    sliders)."""
+    """The dialog's drop-downs and check boxes by their row labels (not its pick fields, sliders or
+    number fields)."""
     dlg = d.ui("ui.inspect").get("dialog") or {}
     picks = {i.get("label") for i in (dlg.get("inputs") or [])} if isinstance(dlg, dict) else set()
     names = [h["name"] for h in d.ui("ui.handles")]
@@ -2766,9 +2770,11 @@ def dialog_rows(d):
     for n in names:
         if n.startswith("dialog:row:"):
             r = n[len("dialog:row:") :]
-            # A slider's row is a value, swept, not a check box to tick.
-            slider = f"dialog:slider:{r}" in have
-            if r not in picks and f"dialog:{r}" in have and f"dialog:clear:{r}" not in have and not slider and r not in rows:
+            # A slider's or a number field's row is a value, swept, not a check box to tick
+            # (clicked as one, a slider took the value under the click and a number field only
+            # took the focus: both read NO EFFECT on 2026-11-29).
+            value = f"dialog:slider:{r}" in have or f"dialog:number:{r}" in have
+            if r not in picks and f"dialog:{r}" in have and f"dialog:clear:{r}" not in have and not value and r not in rows:
                 rows.append(r)
     return rows
 

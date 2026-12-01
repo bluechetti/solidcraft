@@ -432,10 +432,10 @@ fn lean_slab(
         };
         // Loops the kernel will not taper (a wheel's spokes, 2026-11-29: "refused the joined
         // surface") are built straight, as a slab that does not lean is.
-        let feature = match run(s, "solid.extrude", merged(extrude(taper), operation.clone())) {
+        let feature = match feature_or_take_back(s, "solid.extrude", merged(extrude(taper), operation.clone())) {
             Err(_) if taper != 0 => {
                 straightened = true;
-                run(s, "solid.extrude", merged(extrude(0), operation))
+                feature_or_take_back(s, "solid.extrude", merged(extrude(0), operation))
             }
             done => done,
         };
@@ -467,6 +467,21 @@ fn lean_slab(
     Ok(match done {
         Some((sketch, feature)) => LeanSlab::Built(Leaned { sketch, feature, lines, arcs, straightened, skipped, bodies }),
         None => LeanSlab::Empty,
+    })
+}
+
+/// The feature command `command` run with `params`, and when the kernel refuses it, the feature
+/// it added taken out of the timeline again. A feature the kernel refuses stays in the design, failed, with the
+/// error returned (a command run on its own is undone whole); a step that goes on another way
+/// after a refusal must take it out: Stack It left 12 failed extrudes in a wheel's timeline, the
+/// tapered tries of slabs it then built straight, and the design would not save (2026-11-30).
+pub(super) fn feature_or_take_back(s: &mut Session, command: &str, params: Value) -> Result<Value> {
+    let before: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
+    run(s, command, params).inspect_err(|_| {
+        let added: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(|id| !before.contains(id)).collect();
+        for id in added.into_iter().rev() {
+            let _ = run(s, "timeline.delete", json!({"feature": id}));
+        }
     })
 }
 
@@ -978,7 +993,15 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
             .collect()
     };
     let scan_phase = super::super::with_shown(s, &view.found.scan, |positions, triangles| {
-        solidcraft_scan::coil::tooth_phase(&teeth_only(solidcraft_scan::coil::triangle_samples(positions, triangles)), thread.point, thread.axis, pitch, thread.right, 0.5 * thread.minor, 0.5 * thread.major)
+        solidcraft_scan::coil::tooth_phase(
+            &teeth_only(solidcraft_scan::coil::triangle_samples(positions, triangles)),
+            thread.point,
+            thread.axis,
+            pitch,
+            thread.right,
+            0.5 * thread.minor,
+            0.5 * thread.major,
+        )
     })
     .flatten();
     // The blank's teeth read on its exact faces: rays in toward the axis over two pitches in the

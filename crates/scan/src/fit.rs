@@ -344,6 +344,12 @@ pub fn fit_region(scan: &Scan, region: &[usize], kind: Kind) -> Result<Fitted, F
 /// circles of about the same size, set the axis through their centres. The cylinder is through
 /// the circle at `at`, the region the triangles that cut crosses.
 pub fn hole_by_sections(scan: &Scan, at: Vec3, tolerance: f64) -> Result<Fitted, FitError> {
+    hole_by_sections_welded(scan, &crate::welded(scan.positions), at, tolerance)
+}
+
+/// [`hole_by_sections`] with the scan's points already welded (`weld`, as [`crate::welded`] gives
+/// them), for many holes in one scan.
+pub(crate) fn hole_by_sections_welded(scan: &Scan, weld: &[u32], at: Vec3, tolerance: f64) -> Result<Fitted, FitError> {
     let seed = crate::base::nearest_triangle(scan, at).ok_or(FitError::NotOnTheScan)?;
     let [a, b, c] = scan.corners(seed).ok_or(FitError::NotOnTheScan)?;
     let wall = (b - a).cross(c - a).normalized().ok_or(FitError::NotOnTheScan)?;
@@ -370,7 +376,7 @@ pub fn hole_by_sections(scan: &Scan, at: Vec3, tolerance: f64) -> Result<Fitted,
         let x = axis.any_perp().normalized()?;
         let y = axis.cross(x);
         let plane = solidcore_record::Plane { origin: from, x, y };
-        let runs = crate::section::section(scan, &plane);
+        let runs = crate::section::section_welded(scan, weld, &plane);
         let origin = solidcore_record::Vec2::new(0.0, 0.0);
         let run = runs
             .iter()

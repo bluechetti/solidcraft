@@ -2488,6 +2488,11 @@ fn bounded_number_field<T: egui::emath::Numeric>(
         info
     });
     super::layout::publish_geometry(ui, &response);
+    // Named as a number, as a length or angle field is: a check box of the row's name publishes
+    // `dialog:<label>` too, and a script that clicks it to tick it only focused the field.
+    if !label(ui).is_empty() {
+        solidcraft_ui_registry::publish_target(&format!("dialog:number:{}", label(ui)), response.rect);
+    }
     response
 }
 
