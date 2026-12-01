@@ -2224,7 +2224,7 @@ fn openings_cut(
 }
 
 /// A wheel's turned body from the scan's own half section through the spoke at `angle` round
-/// `axis` (radians, in the directions [`profile::turned_plane`] lays square to it): the section's
+/// `axis` (radians, as the reading's spokes give theirs): the section's
 /// largest closed outline on that side of the axis, sketched and revolved about it. The sketch,
 /// the revolve's reply and what was drawn; why not, with the design as it was left for the caller
 /// to put back.
@@ -2236,16 +2236,12 @@ fn section_revolved(
     operation: &Value,
 ) -> Result<(u64, Value, Drawn)> {
     let cmd = "scan.revolve_it";
-    let along = axis.direction;
-    // The directions square to the axis the spokes' angles are measured in, and the spoke's own.
-    let other = profile::turned_plane(axis).y;
-    let across = other.cross(along);
-    let spoke = across * angle.cos() + other * angle.sin();
-    // The same direction as Section to Sketch turns its plane to (`angle`, from the level one).
-    let level = Vec3::Z.cross(along).normalized().unwrap_or(Vec3::X);
-    let turn = spoke.dot(along.cross(level)).atan2(spoke.dot(level)).to_degrees();
-    let cut =
-        run(s, "scan.section_sketch", json!({"body": scan, "axis": {"origin": at(axis.point), "dir": at(along)}, "angle": turn, "loops": "main"}))?;
+    let turn = solidcraft_scan::wheel::spoke_turn(axis, angle);
+    let cut = run(
+        s,
+        "scan.section_sketch",
+        json!({"body": scan, "axis": {"origin": at(axis.point), "dir": at(axis.direction)}, "angle": turn, "loops": "main"}),
+    )?;
     let sketch = cut.get("sketch").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "the section's sketch was not made"))?;
     if cut.get("outlines").and_then(Value::as_u64) != Some(1) {
         return Err(bad(cmd, "the section through the spoke is not one closed outline"));

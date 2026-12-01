@@ -67,6 +67,11 @@ const ON_CIRCLE: f64 = 0.01;
 /// The bore's middle is within this share of the circle's radius of the circle's middle.
 const BORE_ABOUT: f64 = 0.15;
 
+/// `v` as a direction: unit length, `None` when it is zero or not finite.
+pub fn direction(v: Vec3) -> Option<Vec3> {
+    v.is_finite().then(|| v.normalized()).flatten()
+}
+
 /// The bolt pattern of `scan` seen along `axis` (any point of the part and the normal of the face
 /// the holes are in), each hole read within `tolerance`. `None` where fewer than three holes of
 /// one size lie on a circle.

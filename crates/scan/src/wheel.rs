@@ -353,6 +353,19 @@ fn trace(cells: &[usize], n: usize, cell: f64, reach: f64) -> Option<Vec<Vec2>> 
     (points.len() >= 4).then_some(points)
 }
 
+/// How far a plane through `axis` is turned to pass through the spoke at `angle` (radians, in
+/// [`crate::in_plane`]'s directions square to the axis, as [`crate::reconstruct::Spokes::angles`]
+/// are), in degrees, as Section to Sketch turns its half plane: from the direction square to the
+/// axis nearest level (the world's Z crossed with the axis; the world's X for an upright axis),
+/// about the axis.
+pub fn spoke_turn(axis: &Axis, angle: f64) -> f64 {
+    let along = axis.direction;
+    let (across, other) = crate::in_plane(along);
+    let spoke = across * angle.cos() + other * angle.sin();
+    let level = Vec3::Z.cross(along).normalized().unwrap_or(Vec3::X);
+    spoke.dot(along.cross(level)).atan2(spoke.dot(level)).to_degrees()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -422,16 +422,18 @@ impl TriangleTree {
         hit.map(|i| (best2.sqrt(), i))
     }
 
-    /// Whether the surface comes within `radius` of `p`: what `nearest(p)` says with its distance
-    /// held to `radius`, found sooner. It stops at the first triangle near enough and never looks
-    /// in a box farther off than `radius`, where [`Self::nearest`] goes on to the nearest of all
-    /// (a reduction held to a scan asks this millions of times, of points that mostly are within).
-    pub fn reaches(&self, p: Vec3, radius: f64) -> bool {
+    /// Whether `near` says yes of any triangle whose box comes within `radius` of `p`: the
+    /// triangles are offered nearest box first and the search stops at the first yes, never
+    /// looking in a box clearly farther off than `radius`. With `near` asking whether a triangle
+    /// itself comes within `radius`, this is what [`Self::nearest`] says with its distance held to
+    /// `radius`, found sooner (a reduction held to a scan asks it millions of times, of points
+    /// that mostly are within, where `nearest` goes on to the nearest of all).
+    pub fn any_near(&self, p: Vec3, radius: f64, mut near: impl FnMut([Vec3; 3]) -> bool) -> bool {
         if !p.is_finite() || !(radius >= 0.0) || self.ids.is_empty() {
             return false;
         }
         // A box is left out only when it is clearly farther than the radius: a triangle is judged
-        // by its own distance, as `nearest` judges it, never by its box's rounding.
+        // by `near`, never by its box's rounding.
         let limit = radius * radius * (1.0 + 1e-9) + f64::MIN_POSITIVE;
         let mut stack: Vec<u32> = Vec::with_capacity(64);
         stack.push(0);
@@ -442,8 +444,8 @@ impl TriangleTree {
             }
             if node.leaf {
                 for k in node.a..node.b {
-                    let Some([a, b, c]) = self.tri(k as usize) else { continue };
-                    if (closest_on_triangle(p, a, b, c) - p).len2().sqrt() <= radius {
+                    let Some(corners) = self.tri(k as usize) else { continue };
+                    if near(corners) {
                         return true;
                     }
                 }

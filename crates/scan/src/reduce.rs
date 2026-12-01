@@ -139,6 +139,12 @@ impl<'a> Kept<'a> {
     }
 }
 
+/// Whether `tree`'s surface comes within `radius` of `p`: what its `nearest(p)` says with the
+/// distance held to `radius`, stopping at the first triangle near enough.
+fn reaches(tree: &TriangleTree, p: Vec3, radius: f64) -> bool {
+    tree.any_near(p, radius, |[a, b, c]| (solidcraft_geom::compare::closest_on_triangle(p, a, b, c) - p).len2().sqrt() <= radius)
+}
+
 /// A held reduction refuses a collapse that shrinks a face below this share of its area.
 const HELD_SLIVER: f64 = 1e-3;
 /// …and one that leaves a needle (shape below this, about a 12° smallest angle, longer than
@@ -631,7 +637,7 @@ impl<'a> Reducer<'a> {
                 let bound = h.budget[ia].min(h.budget[ib]);
                 // Asked of the tree as a yes or no (it stops at the first triangle within the
                 // bound): nearly all of a held reduction's time is these questions.
-                let far = |q: Vec3| !h.tree.reaches(q, bound);
+                let far = |q: Vec3| !reaches(h.tree, q, bound);
                 if far(p) {
                     return false;
                 }
