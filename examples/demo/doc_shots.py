@@ -1518,6 +1518,15 @@ def click_scan(d, at, dur=0.6):
     d.click(d.at(world=list(at)), dur=dur, settle=0.6)
 
 
+def rest_on_scan(d, at, rest=1.0):
+    """The pointer moved onto the scan at the world point `at` (mm) and left there `rest` s, with
+    no click: what a tool shows under a resting pointer (Select's Region, Radius from Scan: scan
+    audit X1) is seen, and a tour step checks the view changed."""
+    x, y = d.at(world=list(at))
+    d.ui("ui.move", {"x": x, "y": y})
+    d.wait(rest)
+
+
 @shot("scan-reconstruct/find-all", "clip", setup=scan_open(PLATE))
 def scan_find_all(d):
     """Find All on the holes plate: planes, cylinders, cones and freeform, each its own colour."""
@@ -1576,6 +1585,8 @@ def scan_radius(d):
     d.caption("Radius from Scan (Reconstruct drop-down): tap a round")
     d.tool("scan.radius", panel="panel:SCAN:RECONSTRUCT")
     d.settle_camera()
+    d.caption("The pointer resting on the round: what a tap there would read, faintly")
+    rest_on_scan(d, (48.54, 28.54, 6), rest=1.5)
     click_scan(d, (48.54, 28.54, 6))
     d.settle_camera()
     d.caption("Its radius, side and angle, read off the scan")
@@ -2928,11 +2939,14 @@ def tour_survey(d):
     explore(d)
 
 
-def tour_plain(command, panel=None, first="", ok="OK", click=None, skip=(), skip_options=(), sweeps=(), then=None):
-    """A tool's tour: open it, (click), every drop-down and check box, the sweeps, OK."""
+def tour_plain(command, panel=None, first="", ok="OK", click=None, skip=(), skip_options=(), sweeps=(), then=None, rest=None):
+    """A tool's tour: open it, (the pointer rested on the scan at `rest`), (click), every drop-down
+    and check box, the sweeps, OK."""
 
     def run(d):
         tour(command, panel)(d)
+        if rest:
+            tour_step(d, "The pointer resting on the scan, no click", lambda: rest_on_scan(d, rest))
         if click:
             tour_click(d, first, click)
         else:
@@ -2968,8 +2982,8 @@ shot("scan-tour/remove-markers", "clip", setup=markers_plate)(
 
 
 def tour_select_with(tools, find_all=False):
-    """Select on Scan: each of `tools` ({Tool: (caption, action(d))}) used once, its options gone
-    through, then Grow, Shrink, Invert and Clear."""
+    """Select on Scan: each of `tools` ({Tool: (caption, action(d)[, a world point the pointer
+    rests on first])}) used once, its options gone through, then Grow, Shrink, Invert and Clear."""
 
     def run(d):
         if find_all:
@@ -2980,8 +2994,11 @@ def tour_select_with(tools, find_all=False):
                 time.sleep(0.25)
         tour("scan.select")(d)
         tour_step(d, "Select on Scan", change=False)
-        for t, (caption, act) in tools.items():
+        for t, (caption, act, *rest) in tools.items():
             tour_step(d, f"Tool: {t}", lambda t=t: choose(d, "dialog:Tool", t), change=False, hold=0.8)
+            # A tool that shows what a click would take under the resting pointer (Region).
+            if rest:
+                tour_step(d, f"{t}: the pointer resting on the scan, no click", lambda at=rest[0]: rest_on_scan(d, at))
             tour_step(d, f"{t}: {caption}", lambda act=act: act(d))
             explore(d, skip=("Tool", "Selection", "Name"))
         for b in ("Grow", "Shrink", "Invert", "Clear"):
@@ -3013,7 +3030,7 @@ shot("scan-tour/select", "clip", setup=scan_open(BUNNY, "m", upright=True))(tour
 }))
 # Region and Shape on the holes plate (creases and fitted shapes: what they stop at).
 shot("scan-tour/select-region", "clip", setup=scan_open(PLATE))(tour_select_with({
-    "Region": ("click the top: grows to its creases", lambda d: click_scan(d, (15, 0, 12))),
+    "Region": ("click the top: grows to its creases", lambda d: click_scan(d, (15, 0, 12)), (15, 0, 12)),
     "Shape": ("click a counterbore wall: that shape", lambda d: click_scan(d, (-35 - 3.9, -15 + 3.9, 10))),
 }, find_all=True))
 
@@ -3063,7 +3080,7 @@ shot("scan-tour/align-all", "clip", setup=three_passes)(
 shot("scan-tour/combine", "clip", setup=three_passes)(tour_plain("scan.combine", "panel:SCAN:ALIGN", first="Combine: three passes into one scan"))
 shot("scan-tour/find-all", "clip", setup=scan_open(PLATE))(tour_plain("scan.find_all", first="Find All on the holes plate", ok=None))
 shot("scan-tour/rebuild", "clip", setup=scan_open(PLATE))(tour_plain("scan.reconstruct", first="Rebuild the holes plate: the steps that build it", ok="OK: features in the timeline"))
-shot("scan-tour/radius", "clip", setup=scan_open(PLATE))(tour_plain("scan.radius", "panel:SCAN:RECONSTRUCT", first="Radius from Scan: the corner round (R5)", click=(48.54, 28.54, 6), ok=None))
+shot("scan-tour/radius", "clip", setup=scan_open(PLATE))(tour_plain("scan.radius", "panel:SCAN:RECONSTRUCT", first="Radius from Scan: the corner round (R5)", click=(48.54, 28.54, 6), ok=None, rest=(48.54, 28.54, 6)))
 shot("scan-tour/fillet", "clip", setup=plate_and_model())(tour_plain("scan.fillet", "panel:SCAN:RECONSTRUCT", first="Fillet from Scan: the model's sharp corner, the scan rounded R5", click=(50, -30, 6)))
 
 
