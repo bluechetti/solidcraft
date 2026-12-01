@@ -109,8 +109,6 @@ crates/doc/src/eval.rs:flat_to_end dot
 crates/doc/src/eval.rs:hole_depth_to dot
 crates/doc/src/eval.rs:hole_dir_into_face dot,normalized
 crates/doc/src/eval.rs:hole_run_on cross,dot
-crates/doc/src/eval.rs:hole_spots normalized
-crates/doc/src/eval.rs:hole_spots_raw normalized
 crates/doc/src/eval.rs:hole_threads dot
 crates/doc/src/eval.rs:hole_tools_reaching dot
 crates/doc/src/eval.rs:least_turn atan2,cross,dot
@@ -144,7 +142,6 @@ crates/doc/src/eval.rs:tangent_face_chain dot,normalized,triangles
 crates/doc/src/eval.rs:trim_to_curved_face dot
 crates/doc/src/eval.rs:trim_to_face dot
 crates/doc/src/eval.rs:trim_to_plane dot
-crates/doc/src/eval.rs:with_named_face_points normalized
 crates/doc/src/eval_frame.rs:SectionView::section_point dot
 crates/doc/src/eval_frame.rs:add_corner dot,normalized
 crates/doc/src/eval_frame.rs:along dot
@@ -250,7 +247,6 @@ crates/doc/src/name_lookup.rs:nearest_on_face triangles
 crates/doc/src/naming.rs:FaceIndex::new triangles
 crates/doc/src/naming.rs:carried_face_names triangles
 crates/doc/src/naming.rs:closest dot
-crates/doc/src/naming.rs:face_name_at_body triangles
 crates/doc/src/naming.rs:geometric_names cross
 crates/doc/src/naming.rs:normals cross,normalized,triangles
 crates/doc/src/naming.rs:polyline_dist dot
@@ -259,9 +255,7 @@ crates/doc/src/naming.rs:role_name cross,dot,normalized
 crates/doc/src/naming.rs:roomiest cross,triangles
 crates/doc/src/naming.rs:samples_up_to triangles
 crates/doc/src/placed_mesh.rs:PlacedMesh::moved triangles
-crates/doc/src/placed_mesh.rs:mesh_outlines cross,dot,normalized
 crates/doc/src/placed_mesh.rs:proper_rigid cross,dot
-crates/doc/src/placed_mesh.rs:straight_runs dot,normalized
 crates/doc/src/placement_reuse.rs:same_feature triangles
 crates/doc/src/point_cloud.rs:PointCloud::isolated_points triangles
 crates/doc/src/point_cloud.rs:PointCloud::local_ray normalized
@@ -403,7 +397,6 @@ crates/doc/src/sheet_surface_features.rs:part_rip dot,normalized
 crates/doc/src/sheet_surface_features.rs:reach_from dot
 crates/doc/src/sheet_surface_features.rs:reaches dot
 crates/doc/src/sheet_surface_features.rs:runs_along cross,dot
-crates/doc/src/sheet_surface_features.rs:set_back_past cross,dot
 crates/doc/src/sheet_surface_features.rs:straight normalized
 crates/doc/src/sheet_surface_features.rs:to_line atan2,cross,dot,normalized
 crates/doc/src/sheet_surface_fold.rs:Folded::chain normalized
@@ -481,7 +474,6 @@ crates/engine/src/cmd/features.rs:axis_line_object normalized
 crates/engine/src/cmd/features.rs:beyond_coarse_sizes dot
 crates/engine/src/cmd/features.rs:edge_points dot
 crates/engine/src/cmd/features.rs:extrude_reach dot
-crates/engine/src/cmd/features.rs:hole_with normalized
 crates/engine/src/cmd/features.rs:leaving normalized
 crates/engine/src/cmd/features.rs:move_bodies normalized
 crates/engine/src/cmd/features_more.rs:align dot,normalized
@@ -560,8 +552,6 @@ crates/engine/src/cmd/sketch.rs:rect_three_point dot,normalized
 crates/engine/src/cmd/sketch.rs:slot_overall normalized
 crates/engine/src/cmd/sketch.rs:slot_parts normalized
 crates/engine/src/cmd/sketch.rs:tangent_at dot,normalized
-crates/engine/src/cmd/sketch_3d.rs:dimension_3d dot
-crates/engine/src/cmd/sketch_3d.rs:toggle_driven_3d dot
 crates/engine/src/cmd/sketch_canvas.rs:straighten atan2
 crates/engine/src/cmd/sketch_constraints.rs:guess cross,dot,normalized
 crates/engine/src/cmd/sketch_constraints.rs:run_auto cross,normalized
@@ -800,7 +790,6 @@ crates/geom/src/vec.rs:Vec3::any_perp cross,normalized
 crates/geom/src/vec.rs:Vec3::dist_to_segment dot
 crates/geom/src/vec.rs:Vec3::len2 dot
 crates/io/src/design.rs:decode_complex triangles
-crates/io/src/design.rs:decode_mesh triangles
 crates/io/src/design.rs:encode_complex triangles
 crates/io/src/design.rs:encode_mesh triangles
 crates/io/src/design.rs:encode_preview triangles
@@ -902,7 +891,6 @@ crates/kernel/src/blend_variable.rs:edge_frame dot
 crates/kernel/src/blend_variable.rs:extension_fits cross,dot,normalized
 crates/kernel/src/body.rs:Body::classify_point closest_on_triangle,triangles
 crates/kernel/src/body.rs:Body::crossed_faces dot
-crates/kernel/src/body.rs:Body::faces cross,dot,normalized,triangles
 crates/kernel/src/body.rs:Body::fire_ray dot,normalized
 crates/kernel/src/body.rs:Body::projected_on_cylinder cross,dot
 crates/kernel/src/body.rs:Body::retained_bytes triangles
@@ -1014,17 +1002,11 @@ crates/kernel/src/matchsurf.rs:match_surface dot,normalized
 crates/kernel/src/matchsurf.rs:seam_continuity dot,normalized
 crates/kernel/src/matchsurf.rs:shape dot
 crates/kernel/src/matchsurf.rs:support_faces dot
-crates/kernel/src/meshbody.rs:Body::from_packed_flat_mesh_indexed triangles
 crates/kernel/src/meshbody.rs:Body::mesh_transformed cross,normalized,triangles
 crates/kernel/src/meshbody.rs:Body::triangle_mesh triangles
-crates/kernel/src/meshbody.rs:TriMesh::edge_count triangles
-crates/kernel/src/meshbody.rs:TriMesh::face_count triangles
-crates/kernel/src/meshbody.rs:TriMesh::to_mesh cross,dot,normalized,triangles
 crates/kernel/src/meshbody.rs:TriMesh::volume6 cross,dot,triangles
-crates/kernel/src/meshbody.rs:finish_mesh triangles
 crates/kernel/src/meshbody.rs:mesh_ray cross,dot,normalized,raycast,triangles
 crates/kernel/src/meshbody.rs:unify_winding triangles
-crates/kernel/src/meshbody.rs:weld_mesh normalized,triangles
 crates/kernel/src/native/preview.rs:native_preview_mesh triangles
 crates/kernel/src/network.rs:EndCondition::natural dot
 crates/kernel/src/network.rs:EndCondition::scale dot
@@ -1151,7 +1133,6 @@ crates/kernel/src/surface_ruled.rs:far_curves solve
 crates/kernel/src/surface_ruled.rs:normal_at cross,normalized
 crates/kernel/src/surface_ruled.rs:planned dot,normalized
 crates/kernel/src/surface_ruled.rs:ruled_surface_with dot
-crates/kernel/src/surface_trim.rs:nearest_faces triangles
 crates/kernel/src/surfaces.rs:extend cross,dot,normalized
 crates/kernel/src/surfaces.rs:extrude_sheet normalized
 crates/kernel/src/surfaces.rs:imp::at cross,normalized
@@ -1343,7 +1324,6 @@ crates/ui-egui/src/mouse_gesture.rs:sector atan2
 crates/ui-egui/src/move_preview.rs:MovePreview::compute normalized,triangles
 crates/ui-egui/src/move_preview.rs:draw triangles
 crates/ui-egui/src/move_preview.rs:drawn_points triangles
-crates/ui-egui/src/move_preview.rs:ghost triangles
 crates/ui-egui/src/navigation.rs:device atan2,dot
 crates/ui-egui/src/navigation.rs:kept_view_middle distance
 crates/ui-egui/src/navigation.rs:navigator_home_centre distance
@@ -1382,7 +1362,6 @@ crates/ui-egui/src/prefs.rs:same_orientation dot
 crates/ui-egui/src/preview.rs:SurfaceIndex::new triangles
 crates/ui-egui/src/preview.rs:build_copies triangles
 crates/ui-egui/src/preview.rs:build_scene triangles
-crates/ui-egui/src/preview.rs:build_tool triangles
 crates/ui-egui/src/preview.rs:new_faces triangles
 crates/ui-egui/src/preview.rs:point_triangle_dist cross,dot,normalized
 crates/ui-egui/src/preview.rs:same triangles
