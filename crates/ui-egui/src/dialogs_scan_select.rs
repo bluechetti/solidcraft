@@ -79,6 +79,8 @@ pub struct ScanSelect {
     /// Shape clicked on a scan Find All has not read: what to select once Find All, started for
     /// it, is in.
     after_find_all: Option<Value>,
+    /// Region: what a click where the pointer is would take, lit on the scan before the click.
+    hovered: Option<Hovered>,
     /// What the last command said, when it was refused.
     error: Option<String>,
 }
@@ -101,6 +103,7 @@ impl Default for ScanSelect {
             stroke_cloud: None,
             asked: None,
             after_find_all: None,
+            hovered: None,
             error: None,
         }
     }
@@ -205,7 +208,7 @@ pub(crate) fn radius_wheel(app: &mut SolveApp, ctx: &egui::Context, rect: egui::
 }
 
 /// The dialog's rows.
-pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanSelect) -> bool {
+pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanSelect, preview: &mut bool) -> bool {
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     if let Some((id, _, points)) = cloud_target(app, k) {
         return cloud_rows(app, ui, k, id, points);
@@ -233,6 +236,11 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanSelect) -> bool {
         }
         REGION => {
             form_row(ui, tr("ui.scan_select_angle"), |ui| ui_kit::number_field(ui, &mut k.angle, 1.0..=90.0, 0.5, "°"));
+            let words =
+                k.hovered.as_ref().map(|h| solidcraft_ui_text::format("ui.scan_select_region_would_take", &[("triangles", &h.count.to_string())]));
+            let words = words.unwrap_or_else(|| tr("ui.scan_select_region_point").to_owned());
+            let switch = ui_kit::preview_row(ui, solidcraft_ui_text::tr_label("Preview"), preview, Some(&words));
+            crate::scenario::publish_handle("dialog:preview", switch.rect.center());
         }
         SHAPE => {
             form_row(ui, tr("ui.scan_select_like"), |ui| check(ui, &mut k.like));
@@ -433,6 +441,75 @@ fn cloud_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanSelect, id: u64, po
 /// OK closes the dialog: what is selected stays selected.
 pub fn commands(_k: &ScanSelect) -> Result<Vec<(String, Value)>, String> {
     Ok(Vec::new())
+}
+
+/// The region a Region click would take where the pointer is: on which scan, at which angle,
+/// its triangles, and how it is painted for the GPU.
+#[derive(Clone, Debug)]
+pub struct Hovered {
+    body: String,
+    angle: f64,
+    flags: std::sync::Arc<Vec<bool>>,
+    count: usize,
+    version: u64,
+    cells: std::sync::Arc<Vec<u8>>,
+}
+
+/// Counts the hovered regions painted, for the renderer to upload each new one.
+static HOVER_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The hover preview's id among the clouds the viewport draws.
+const HOVER_ID: u64 = u64::MAX - 31;
+
+/// Work out what a Region click at `at` on `body` would take, unless the pointer is still in the
+/// region already lit (moving within it costs nothing; only a new region is grown and painted).
+fn hover_region(app: &mut SolveApp, under: Option<(String, Vec3)>) {
+    let Some((angle, lit)) = dialog(app).map(|k| (k.angle, k.hovered.clone())) else { return };
+    let Some((body, at)) = under else {
+        if let Some(k) = dialog(app) {
+            k.hovered = None;
+        }
+        return;
+    };
+    let Ok(topology) = engine_select::topology(&app.session, &body, "scan.select") else { return };
+    let Some((seed, _)) = topology.nearest(at) else { return };
+    let still = lit.is_some_and(|h| h.body == body && h.angle == angle && h.flags.get(seed) == Some(&true));
+    if still {
+        return;
+    }
+    let flags = topology.smooth_region(seed, angle.to_radians());
+    let Some(mesh) = solidcraft_engine::cmd::scan::shown_mesh(&app.session, &body) else { return };
+    let (positions, triangles) = (mesh.positions.as_slice(), mesh.triangles.as_slice());
+    let count = flags.iter().filter(|f| **f).count();
+    let c = solidcraft_theme::Tokens::get().hover_edge;
+    let rgb = [c.r(), c.g(), c.b()];
+    let step = count.div_ceil(crate::scan_dots::PAINT_MOST).max(1);
+    let lifts = crate::scan_dots::PaintLifts::of(positions, triangles);
+    let mut cells = Vec::with_capacity(count / step * crate::scan_dots::DOT_SIZE);
+    for tri in triangles.iter().zip(flags.iter()).filter(|(_, f)| **f).map(|(t, _)| t).step_by(step) {
+        lifts.paint(&mut cells, positions, *tri, 0.0, rgb);
+    }
+    let version = HOVER_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if let Some(k) = dialog(app) {
+        k.hovered = Some(Hovered { body, angle, flags: std::sync::Arc::new(flags), count, version, cells: std::sync::Arc::new(cells) });
+    }
+}
+
+/// The region a Region click would take, lit on the scan for the GPU viewport while the pointer is
+/// over it (with Preview on): the tool shows what it does before the click (scan audit X1).
+pub(crate) fn gpu_hover(app: &SolveApp) -> Option<solidcraft_viewport_gpu::view::GpuCloud> {
+    use solidcraft_viewport_gpu::view::{CloudStyle, ColorMode, GpuCloud};
+    let d = app.dialog.as_ref().filter(|d| d.preview_enabled)?;
+    let Kind::ScanSelect(k) = &d.kind else { return None };
+    let h = k.hovered.as_ref().filter(|_| k.tool == REGION)?;
+    Some(GpuCloud {
+        id: HOVER_ID,
+        version: h.version,
+        dots: crate::scan_dots::none(),
+        segments: crate::scan_dots::none(),
+        triangles: h.cells.clone(),
+        style: CloudStyle { mode: ColorMode::Own, range: [0.0, 1.0], filters: Default::default(), point_size: 3.0 },
+    })
 }
 
 /// What [`ScanSelect::asked`] holds for the Find All button: started as its own button starts it.
@@ -714,6 +791,14 @@ pub(crate) fn draw(app: &mut SolveApp, painter: &egui::Painter, proj: &crate::vi
     for (i, c) in corners.iter().enumerate().filter(|_| tool == POLYGON) {
         painter.circle_filled(*c, 3.0, if i == 0 { t.accent } else { t.text });
     }
+    // Region with Preview on: what a click here would take, lit before the click.
+    let preview = app.dialog.as_ref().is_some_and(|d| d.preview_enabled);
+    if tool == REGION && preview {
+        let on_scan = hover.and_then(|h| scan_at(app, proj, h));
+        hover_region(app, on_scan);
+    } else if let Some(k) = dialog(app) {
+        k.hovered = None;
+    }
     let under = hover.and_then(|h| {
         scan_at(app, proj, h).map(|(_, at)| at).or_else(|| {
             let k = dialog(app).map(|k| k.clone())?;
@@ -847,6 +932,53 @@ mod tests {
         h.frames(2);
         assert!(h.app.dialog.is_none());
         assert!(engine_select::selected(&h.app.session).is_some(), "the selection stays");
+    }
+
+    /// Region shows what a click takes before the click: with the pointer on the box's top, the
+    /// top is lit on the scan and the dialog counts it; moving within it works nothing out again;
+    /// the side is another region; Preview off lights nothing (scan audit X1: "Select Region: no
+    /// preview").
+    #[test]
+    fn region_lights_what_a_click_would_take() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.viewport.gpu = Some(solidcraft_viewport_gpu::view::GpuTarget {
+            format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm,
+            depth: None,
+            samples: 1,
+            tess: false,
+            oit: false,
+            edges: false,
+        });
+        let path = h.dir.join("box.stl");
+        std::fs::write(&path, box_stl(24)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "iso"})).unwrap();
+        h.app.start("scan.select");
+        h.frames(2);
+        kind(&mut h).tool = REGION;
+        h.frames(1);
+        assert!(gpu_hover(&h.app).is_none(), "nothing under the pointer, nothing lit");
+        h.step(&json!({"move": {"world": [15.0, 10.0, 10.0]}})).unwrap();
+        h.frames(2);
+        let lit = gpu_hover(&h.app).expect("the top lit before the click");
+        let top = kind(&mut h).hovered.as_ref().map(|r| (r.count, r.flags.len())).expect("what a click takes");
+        assert_eq!(top.0, top.1 / 6, "the top face, one of six");
+        assert!(engine_select::selected(&h.app.session).is_none(), "nothing selected yet");
+        h.step(&json!({"move": {"world": [12.0, 8.0, 10.0]}})).unwrap();
+        h.frames(2);
+        assert_eq!(gpu_hover(&h.app).map(|c| c.version), Some(lit.version), "within the same region: not worked out again");
+        h.step(&json!({"move": {"world": [30.0, 10.0, 5.0]}})).unwrap();
+        h.frames(2);
+        assert_ne!(gpu_hover(&h.app).map(|c| c.version), Some(lit.version), "the side: another region");
+        h.step(&json!({"click": {"world": [30.0, 10.0, 5.0]}})).unwrap();
+        h.frames(2);
+        let picked = engine_select::selected(&h.app.session).map(|s| s.count);
+        assert_eq!(picked, kind(&mut h).hovered.as_ref().map(|r| r.count), "the click takes what was lit");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.preview_enabled = false;
+        }
+        h.frames(2);
+        assert!(gpu_hover(&h.app).is_none(), "Preview off: nothing lit");
     }
 
     /// Shape (with All like it) on a scan Find All has not read: the dialog says so and offers Find

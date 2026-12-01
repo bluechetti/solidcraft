@@ -1,0 +1,6 @@
+{
+  "en": {
+    "ui.scan_select_region_point": "Point at the scan: the region a click would take is lit.",
+    "ui.scan_select_region_would_take": "A click here takes {triangles} triangles (lit on the scan)."
+  }
+}

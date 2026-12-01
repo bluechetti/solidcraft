@@ -1822,7 +1822,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
         Kind::ScanDenoise(k) => enter |= crate::dialogs_scan_denoise::rows(app, ui, k, &d.inputs),
         Kind::ScanTogether(k) => enter |= crate::dialogs_scan_together::rows(app, ui, k, &d.inputs),
         Kind::Deform(k) => enter |= crate::dialogs_deform::rows(app, ui, k, &d.inputs),
-        Kind::ScanSelect(k) => enter |= crate::dialogs_scan_select::rows(app, ui, k),
+        Kind::ScanSelect(k) => enter |= crate::dialogs_scan_select::rows(app, ui, k, &mut d.preview_enabled),
         Kind::ScanEdgeCurve(k) => enter |= crate::dialogs_scan_edge::rows(app, ui, k),
         Kind::ScanReconstruct(k) => enter |= crate::dialogs_scan_reconstruct::rows(app, ui, k),
         Kind::ScanSurvey(k) => enter |= crate::dialogs_scan_survey::rows(app, ui, k),
