@@ -591,6 +591,48 @@ fn a_wheels_stud_holes_too_small_for_find_all_are_read_along_its_axis() {
     assert!((mouth[0].hypot(mouth[1]) - 69.85).abs() < 0.2, "on the 139.7 circle: {mouth:?}");
 }
 
+/// The same wheel's bolt pattern, read in one step with no Find All: six stud holes Ø 18.5 on a
+/// 139.7 circle about the axis, and the bore Ø 60 at its middle; with a point on the disc's face,
+/// along that face's normal, and the face flat. Along X nothing is seen through the wheel.
+#[test]
+fn a_wheels_bolt_pattern_is_read_off_its_scan() {
+    let mut part = Session::default();
+    run(&mut part, "solid.cylinder", json!({"radius": 250, "height": 6, "body_name": "Wheel"}));
+    run(&mut part, "solid.cylinder", json!({"radius": 50, "height": 20, "base": [0, 0, 6], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 30, "height": 26, "operation": "cut", "targets": ["Wheel"]}));
+    run(
+        &mut part,
+        "solid.cylinder",
+        json!({"base": [69.85, 0, 0], "radius": 9.25, "height": 6, "operation": "cut", "targets": ["Wheel"], "name": "Stud"}),
+    );
+    run(&mut part, "solid.pattern.circular", json!({"features": ["Stud"], "axis": "Z", "count": 6}));
+    let (mut s, _) = scanned(&part, "Wheel", 1, "wheel-bolt-pattern");
+    let before = s.doc.clone();
+    let read = run(&mut s, "scan.bolt_pattern", json!({}));
+    let number = |v: &Value| v.as_f64().unwrap_or_else(|| panic!("{read}"));
+    assert_eq!(read["count"], 6, "{read}");
+    assert!((number(&read["pcd"]) - 139.7).abs() < 0.1, "{read}");
+    assert!((number(&read["hole_diameter"]) - 18.5).abs() < 0.1, "{read}");
+    assert!(number(&read["hole_diameter_most"]) - number(&read["hole_diameter_least"]) < 0.1, "{read}");
+    assert!(number(&read["off_circle"]) < 0.1 && number(&read["off_even"]) < 0.2, "{read}");
+    assert!(number(&read["direction"][2]).abs() > 0.999, "along the wheel's axis: {read}");
+    assert!(number(&read["middle"][0]).hypot(number(&read["middle"][1])) < 0.1, "about the axis: {read}");
+    assert!((number(&read["bore"]["diameter"]) - 60.0).abs() < 0.1 && number(&read["bore_off"]) < 0.1, "{read}");
+    assert!(read.get("face").is_none() && read.get("others").is_none(), "{read}");
+    assert_eq!(s.doc, before, "it changes nothing");
+    // A point on the disc's face: along its normal, the same pattern, and the face flat.
+    let faced = run(&mut s, "scan.bolt_pattern", json!({"point": [150, 0, 6]}));
+    assert_eq!(faced["count"], 6, "{faced}");
+    assert!((faced["pcd"].as_f64().unwrap() - 139.7).abs() < 0.1, "{faced}");
+    assert!(faced["face"]["normal"][2].as_f64().unwrap().abs() > 0.999 && faced["face"]["rms"].as_f64().unwrap() < 0.01, "{faced}");
+    let e = s.execute("scan.bolt_pattern", &json!({"direction": "X"})).unwrap_err().to_string();
+    assert!(e.contains("no three round holes"), "{e}");
+    let e = s.execute("scan.bolt_pattern", &json!({"direction": "Z", "point": [150, 0, 6]})).unwrap_err().to_string();
+    assert!(e.contains("not both"), "{e}");
+    let e = s.execute("scan.bolt_pattern", &json!({"direction": [0, 0, 0]})).unwrap_err().to_string();
+    assert!(e.contains("`direction`"), "{e}");
+}
+
 /// A block 40 × 30 × 10 with its four upright edges rounded R 5: Find All finds its two ends,
 /// four sides and four rounds; Reconstruct reads one prism, and Extrude It builds it back as a
 /// sketch of lines and arcs extruded, the part's own volume.

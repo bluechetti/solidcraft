@@ -171,12 +171,87 @@ at_least = 0.9
 now = 0.5295
 recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 
-# The same wheel, for what the person came for. Nothing reads a bolt pattern off a scan in one
-# step yet: the holes are found by hand, with sections.
+# The same wheel, for what the person came for: its bolt pattern (6 on 139.7, a 5.5 inch circle),
+# its stud holes of one size evenly round it, and its bore about the same middle. The mounting
+# face's flatness is not held here: it needs a point on the face.
 [[job]]
 name = "rim-bolt-pattern"
 scan = "car-rim"
 person = "I'm making hub-centric spacers for this wheel. I need its bolt pattern, stud hole size, centre bore and the mounting face."
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.quick_align", "params": {}},
+ {"command": "scan.tolerance", "params": {"tolerance": 0.2}},
+ {"command": "scan.bolt_pattern", "params": {}}
+]
+"""
+
+[[job.check]]
+what = "six stud holes (no fewer)"
+step = 3
+value = "/count"
+at_least = 6.0
+now = 6
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "six stud holes (no more)"
+step = 3
+value = "/count"
+at_most = 6.0
+now = 6
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the bolt circle within 0.3 mm of 139.7 (from below)"
+step = 3
+value = "/pcd"
+at_least = 139.4
+now = 139.6363
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the bolt circle within 0.3 mm of 139.7 (from above)"
+step = 3
+value = "/pcd"
+at_most = 140.0
+now = 139.6363
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the holes evenly round the circle, in degrees"
+step = 3
+value = "/off_even"
+at_most = 0.2
+slack = 0.05
+now = 0.071
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the smallest stud hole within 0.1 mm of 18.5"
+step = 3
+value = "/hole_diameter_least"
+at_least = 18.4
+now = 18.4993
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the largest stud hole within 0.1 mm of 18.5"
+step = 3
+value = "/hole_diameter_most"
+at_most = 18.6
+now = 18.5431
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the bore's middle from the bolt circle's, in mm"
+step = 3
+value = "/bore_off"
+at_most = 0.1
+slack = 0.03
+now = 0.0745
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
 
 # A cast bracket with a bore, a square flange, four bolt holes and ribs, copied as it was scanned.
 [[job]]

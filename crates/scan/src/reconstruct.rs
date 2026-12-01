@@ -2369,18 +2369,7 @@ pub fn with_holes_seen(scan: &Scan, mut outcome: Outcome) -> (Outcome, Option<Re
     let candidates: Vec<&crate::wheel::SeenHole> = seen.iter().filter(|hole| !read_already(hole, &outcome.segments)).collect();
     let fits = crate::par::map(candidates.len(), |k| {
         let hole = candidates[k];
-        // A point on its wall: the triangle facing square to the axis whose middle lies nearest the
-        // hole's radius from its line, within half the radius of it.
-        let at = (0..scan.triangle_count())
-            .filter_map(|t| {
-                let [a, b, c] = scan.corners(t)?;
-                let n = (b - a).cross(c - a).normalized()?;
-                let middle = (a + b + c) / 3.0;
-                let off = (off_line(middle, hole.middle, along) - hole.radius).abs();
-                (n.dot(along).abs() <= 0.5 && off <= 0.5 * hole.radius).then_some((middle, off))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(middle, _)| middle)?;
+        let at = crate::wheel::wall_point(scan, hole, along)?;
         crate::fit::hole_by_sections_welded(scan, &weld, at, tolerance).ok()
     });
     let mut added: Vec<Segment> = Vec::new();

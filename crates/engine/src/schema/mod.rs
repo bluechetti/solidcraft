@@ -156,6 +156,7 @@ pub mod save_mesh;
 pub mod scan;
 pub mod scan_align;
 pub mod scan_align_passes;
+pub mod scan_bolt_pattern;
 pub mod scan_fillet;
 pub mod scan_flatten;
 pub mod scan_furring;

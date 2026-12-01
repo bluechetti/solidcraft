@@ -43,6 +43,9 @@ struct LookedThrough {
     /// Cells along each side of the grid.
     n: usize,
     pieces: Vec<Vec<usize>>,
+    /// The enclosed empty piece holding the grid's middle (a wheel's bore, with the axis through
+    /// it), which is none of the `pieces`.
+    bore: Option<Vec<usize>>,
 }
 
 impl LookedThrough {
@@ -139,8 +142,9 @@ fn looked_through(scan: &Scan, axis: &Axis) -> Option<LookedThrough> {
         let (i, j) = (c % n, c / n);
         i == 0 || j == 0 || i + 1 == n || j + 1 == n
     };
-    pieces.retain(|cells| !cells.contains(&middle) && !cells.iter().any(|&c| edge(c)));
-    Some(LookedThrough { x, y, front, back, reach, cell, n, pieces })
+    pieces.retain(|cells| !cells.iter().any(|&c| edge(c)));
+    let bore = pieces.iter().position(|cells| cells.contains(&middle)).map(|at| pieces.swap_remove(at));
+    Some(LookedThrough { x, y, front, back, reach, cell, n, pieces, bore })
 }
 
 /// The largest of the openings between a wheel's spokes, when the scan seen along `axis` has at
@@ -236,20 +240,50 @@ const LEAST_HOLE_CELLS: f64 = 3.0;
 /// on their circle (2026-11-30).
 pub fn holes_seen(scan: &Scan, axis: &Axis) -> Vec<SeenHole> {
     let Some(seen) = looked_through(scan, axis) else { return Vec::new() };
-    let least = std::f64::consts::FRAC_PI_4 * LEAST_HOLE_CELLS * LEAST_HOLE_CELLS;
-    let mut holes: Vec<SeenHole> = seen
-        .pieces
-        .iter()
-        .filter(|cells| cells.len() as f64 >= least)
-        .filter_map(|cells| {
-            let (middle, far) = seen.middle(cells);
-            let area = cells.len() as f64 * seen.cell * seen.cell;
-            (area >= ROUND * std::f64::consts::PI * far * far)
-                .then(|| SeenHole { middle: axis.point + seen.x * middle.x + seen.y * middle.y, radius: (area / std::f64::consts::PI).sqrt() })
-        })
-        .collect();
+    let mut holes: Vec<SeenHole> = seen.pieces.iter().filter_map(|cells| round_of(&seen, axis, cells)).collect();
     holes.sort_by(|a, b| b.radius.total_cmp(&a.radius));
     holes
+}
+
+/// [`holes_seen`] with the round opening the axis itself passes through, where there is one (a
+/// wheel's bore, when the axis is the wheel's): every round hole through the part seen along
+/// `axis`, largest first. For reading a bolt pattern, whose bore is one of its sizes and whose
+/// axis may be anywhere on the part.
+pub fn rounds_seen(scan: &Scan, axis: &Axis) -> Vec<SeenHole> {
+    let Some(seen) = looked_through(scan, axis) else { return Vec::new() };
+    let mut holes: Vec<SeenHole> = seen.pieces.iter().chain(&seen.bore).filter_map(|cells| round_of(&seen, axis, cells)).collect();
+    holes.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+    holes
+}
+
+/// The round hole a piece of the look is, if it is one: at least [`LEAST_HOLE_CELLS`] across and
+/// [`ROUND`].
+fn round_of(seen: &LookedThrough, axis: &Axis, cells: &[usize]) -> Option<SeenHole> {
+    let least = std::f64::consts::FRAC_PI_4 * LEAST_HOLE_CELLS * LEAST_HOLE_CELLS;
+    if (cells.len() as f64) < least {
+        return None;
+    }
+    let (middle, far) = seen.middle(cells);
+    let area = cells.len() as f64 * seen.cell * seen.cell;
+    (area >= ROUND * std::f64::consts::PI * far * far)
+        .then(|| SeenHole { middle: axis.point + seen.x * middle.x + seen.y * middle.y, radius: (area / std::f64::consts::PI).sqrt() })
+}
+
+/// A point on the wall of a hole seen along `along` (a unit direction): the middle of the triangle
+/// facing square to it that lies nearest the hole's radius from its line, within half the radius
+/// of it. `None` where the scan holds no such wall (the hole was seen through a thin sheet).
+pub fn wall_point(scan: &Scan, hole: &SeenHole, along: Vec3) -> Option<Vec3> {
+    (0..scan.triangle_count())
+        .filter_map(|t| {
+            let [a, b, c] = scan.corners(t)?;
+            let n = (b - a).cross(c - a).normalized()?;
+            let middle = (a + b + c) / 3.0;
+            let v = middle - hole.middle;
+            let off = ((v - along * v.dot(along)).len() - hole.radius).abs();
+            (n.dot(along).abs() <= 0.5 && off <= 0.5 * hole.radius).then_some((middle, off))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(middle, _)| middle)
 }
 
 /// Whether `p` lies inside the triangle `a`, `b`, `c` (either way round).
