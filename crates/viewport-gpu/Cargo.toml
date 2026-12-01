@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Timed spans of the frame's costly steps (`SOLIDCRAFT_PROFILE=1`, `diagnostics.profile`): nothing while not recording.
+solidcraft-profile = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 solidcore-record = { workspace = true }

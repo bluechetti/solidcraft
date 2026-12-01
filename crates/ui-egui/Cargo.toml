@@ -19,6 +19,8 @@ default = ["usage-stats"]
 usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 
 [dependencies]
+# Timed spans of the frame's costly steps (`SOLIDCRAFT_PROFILE=1`, `diagnostics.profile`): nothing while not recording.
+solidcraft-profile = { workspace = true }
 craft-plugin = { workspace = true }
 solidcraft-viewport-egui = { workspace = true }
 solidcraft-viewport-gpu = { workspace = true }
