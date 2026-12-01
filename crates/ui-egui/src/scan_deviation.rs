@@ -335,7 +335,7 @@ pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
         *p = Some((map.clone(), colours, key, scale.clone()));
         (key, scale)
     });
-    Some(crate::scan_paint::Painting { scan: map.scan.clone(), key, scale, colours })
+    Some(crate::scan_paint::Painting { scan: map.scan.clone(), key, scale, colours, own: None })
 }
 
 /// The map as a cloud for the GPU viewport, or nothing when none is shown or it is painted on the
