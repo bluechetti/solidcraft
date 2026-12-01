@@ -171,6 +171,35 @@ at_least = 0.9
 now = 0.5295
 recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
 
+# The same wheel by the automatic route, as a person who knows no tool's name would run it.
+[[job]]
+name = "rim-automatic"
+scan = "car-rim"
+person = "Turn this scan into a model of the rim."
+seconds_max = 2400
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the model"
+step = 1
+value = "/verdict/scan_within"
+at_least = 0.9
+now = 0.9833
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+[[job.check]]
+what = "the model within 0.2 mm of the scan"
+step = 1
+value = "/verdict/model_within"
+at_least = 0.9
+now = 0.9825
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
 # The same wheel, for what the person came for: its bolt pattern (6 on 139.7, a 5.5 inch circle),
 # its stud holes of one size evenly round it, and its bore about the same middle. The mounting
 # face's flatness is not held here: it needs a point on the face.
@@ -253,11 +282,13 @@ slack = 0.03
 now = 0.0745
 recorded = "2026-12-01: Bolt Pattern reads it in one step"
 
-# A cast bracket with a bore, a square flange, four bolt holes and ribs, copied as it was scanned.
+# A cast bracket with a bore, a square flange, four bolt holes and ribs, by the automatic route.
+# Its features hold 88 % of the scan, so the second try wraps it and the wrap is kept: close to
+# the scan, but a freeform body. The job after this one holds the editable model.
 [[job]]
 name = "bracket-copy"
 scan = "industrial-part"
-person = "Copy this as scanned, as editable CAD."
+person = "Copy this as scanned."
 seconds_max = 1800
 steps = """
 [
@@ -271,8 +302,37 @@ what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
+now = 0.9998
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+[[job.check]]
+what = "the model within 0.2 mm of the scan"
+step = 1
+value = "/verdict/model_within"
+at_least = 0.9
+now = 0.9997
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+# The same bracket as features to edit: the automatic route's own model, with no second try.
+[[job]]
+name = "bracket-editable"
+scan = "industrial-part"
+person = "Copy this as scanned, as editable CAD."
+seconds_max = 1800
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2, "second_try": false}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the model"
+step = 1
+value = "/verdict/scan_within"
+at_least = 0.9
 now = 0.8802
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
@@ -280,4 +340,4 @@ step = 1
 value = "/verdict/model_within"
 at_least = 0.9
 now = 0.8542
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"

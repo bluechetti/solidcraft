@@ -2665,3 +2665,52 @@ fn section_to_sketch_draws_the_main_loop_and_its_holes_or_the_loops_picked() {
     assert!(picked["outlines"] == 1 && picked["circles"] == 1, "the pin: {picked}");
     assert!(s.execute("scan.section_sketch", &json!({"body": scan, "plane": "XY", "offset": 4, "loops": "some"})).is_err());
 }
+
+/// Scan to CAD's second try, on a part its route builds badly: a block 60 × 40 × 10 with a ball
+/// R 22 through it, a smaller ball on a corner and a ring on its top. The route reads the block
+/// and extrudes it, which holds under half of the scan. The scan is then wrapped too, and the
+/// wrap, holding nearly all of it both ways, is kept in the route's place: `second_try` says
+/// which and why, the route's features are gone, the verdict is the wrap's, and the loss says the
+/// body is freeform. One undo takes it all back. With `second_try` false the route's own model
+/// stands, as it did before there was a second try.
+#[test]
+fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 10, "body_name": "Part"}));
+    run(&mut part, "solid.sphere", json!({"radius": 22, "center": [30, 20, -4], "operation": "join", "targets": ["Part"]}));
+    run(&mut part, "solid.sphere", json!({"radius": 9, "center": [8, 8, 9], "operation": "join", "targets": ["Part"]}));
+    run(&mut part, "solid.torus", json!({"major": 12, "minor": 4, "center": [45, 28, 10], "operation": "join", "targets": ["Part"]}));
+    let (mut s, scan) = scanned(&part, "Part", 1, "to-cad-second-try");
+    let route_body = format!("{scan} Reconstructed");
+    let features = s.doc.features.len();
+
+    let plain = run(&mut s, "scan.to_cad", json!({"clean": false, "second_try": false}));
+    assert!(plain.get("second_try").is_none() && plain["solid"] == json!(route_body), "{plain}");
+    assert!(plain["steps"].as_array().unwrap().iter().all(|st| st["command"] != "scan.wrap_scan"), "{plain}");
+    let route_share = plain["verdict"]["scan_within"].as_f64().unwrap();
+    assert!(route_share < 0.6, "the block alone holds under half of the scan: {plain}");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.features.len(), features);
+
+    let done = run(&mut s, "scan.to_cad", json!({"clean": false}));
+    let second = &done["second_try"];
+    assert_eq!(second["kept"], "wrap", "{done}");
+    assert!((second["route"].as_f64().unwrap() - route_share).abs() < 1e-9, "the route's share is what it was alone: {done}");
+    let wrap_share = second["wrap"].as_f64().unwrap();
+    assert!(wrap_share > 0.9, "{done}");
+    let wrap_body = second["wrap_body"].as_str().unwrap().to_owned();
+    assert_eq!((second["route_body"].as_str(), done["solid"].as_str()), (Some(route_body.as_str()), Some(wrap_body.as_str())), "{done}");
+    assert!(second["why"].as_str().unwrap().contains(&wrap_body) && done["next"].as_str().unwrap().contains(&wrap_body), "{done}");
+    assert!(s.model.state().body(&wrap_body).is_some() && s.model.state().body(&route_body).is_none(), "the wrap alone is in the design");
+    assert_eq!(s.doc.features.len(), features + 1, "the route's features are taken out: {done}");
+    let (scan_within, model_within) = (done["verdict"]["scan_within"].as_f64().unwrap(), done["verdict"]["model_within"].as_f64().unwrap());
+    assert!((scan_within.min(model_within) - wrap_share).abs() < 1e-9, "the verdict is the wrap's: {done}");
+    assert!(done.get("rest").is_none(), "the rest rounds were the route's: {done}");
+    assert!(
+        done["losses"].as_array().unwrap().iter().any(|l| l["code"] == "freeform" && l["message"].as_str().unwrap().contains("second_try")),
+        "{done}"
+    );
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.features.len(), features, "one undo step");
+    assert!(s.execute("scan.to_cad", &json!({"second_try": "yes"})).is_err_and(|e| e.to_string().contains("`second_try`")));
+}
