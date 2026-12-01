@@ -335,7 +335,7 @@ pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
         *p = Some((map.clone(), colours, key, scale.clone()));
         (key, scale)
     });
-    Some(crate::scan_paint::Painting { scan: map.scan.clone(), key, scale, colours })
+    Some(crate::scan_paint::Painting { scan: map.scan.clone(), key, scale, colours, own: None })
 }
 
 /// The map as a cloud for the GPU viewport, or nothing when none is shown or it is painted on the
@@ -641,6 +641,19 @@ mod tests {
         assert_eq!(paint.levels[0].len(), mesh.tris.vertex_count());
         assert!(paint.levels[0].iter().all(|c| *c == within), "every point within: {:?}", paint.levels[0]);
         assert_eq!(crate::scan_paint::paintings(&h.app)[0].scan, scan);
+        // Hiding the model to see the map, and showing it again, change only the view: the map
+        // stays (scan audit X3: it went with any change to what was shown).
+        h.app.run("browser.visibility", json!({"items": ["Model"], "visible": false})).unwrap();
+        h.frames(1);
+        assert!(shown(&h.app), "the map stays with the model hidden");
+        h.app.run("browser.visibility", json!({"items": ["Model"], "visible": true})).unwrap();
+        assert!(shown(&h.app), "and shown again");
+        // A change to the model does take it away: it no longer measures what is there.
+        h.app
+            .run("solid.box", json!({"body_name": "Other", "operation": "new", "length": 5, "width": 5, "height": 5, "corner": [40, 0, 0]}))
+            .unwrap();
+        assert!(!shown(&h.app), "the design changed: the map is gone");
+        h.app.run("scan.deviation", json!({"body": "Model"})).unwrap();
 
         h.app.ui.visual_style = 2;
         assert!(gpu_cloud(&h.app).is_some_and(|c| !c.triangles.is_empty()), "in wireframe, the cloud");

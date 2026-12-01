@@ -1,6 +1,7 @@
-//! Find All's regions (`scan.find_all`) in the viewport: the scan's points drawn as dots in the
-//! 3D pass, each in its region's colour, through the point-cloud path as the scan deviation map
-//! is, so a scan of millions of triangles stays interactive. Each shape takes an identification
+//! Find All's regions (`scan.find_all`) in the viewport: painted on the scan's own triangles in a
+//! shaded view on the GPU ([`painting`], [`crate::scan_paint`]), as the scan deviation map is, so
+//! a scan of millions of triangles is drawn from its coarser levels and stays interactive; in
+//! wireframe, or without a GPU, its points as dots in the 3D pass. Each shape takes an identification
 //! colour, as Colored Components gives each component; freeform is the dim text colour. The
 //! corner key names the largest shapes.
 
@@ -54,6 +55,13 @@ pub(crate) fn current(app: &SolveApp) -> Option<Arc<ScanShapes>> {
     app.session.scan_shapes.clone().filter(|k| k.shown && k.current(&app.session))
 }
 
+/// What Find All found, to draw: as [`current`], while its scan is shown. A hidden scan takes its
+/// regions' colours with it (they stood over the solid built from it: a wheel's spokes still
+/// coloured after its eye was clicked).
+fn drawn(app: &SolveApp) -> Option<Arc<ScanShapes>> {
+    current(app).filter(|k| app.body_visible(&k.scan))
+}
+
 /// Whether the regions are shown: the Find All button shows pressed.
 pub(crate) fn shown(app: &SolveApp) -> bool {
     current(app).is_some()
@@ -74,7 +82,11 @@ fn colour(shapes: &ScanShapes, k: u32, freeform: [u8; 3]) -> [u8; 3] {
 
 /// The regions as a cloud for the GPU viewport, or nothing when none are shown.
 pub(crate) fn gpu_cloud(app: &SolveApp) -> Option<GpuCloud> {
-    let shapes = current(app)?;
+    // Painted on the scan's own triangles instead ([`painting`]).
+    if crate::scan_paint::on_scan(app) {
+        return None;
+    }
+    let shapes = drawn(app)?;
     let selected = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.scan == shapes.scan);
     let key = Key { shapes: shapes.clone(), freeform: freeform(), selected };
     let (version, dots) = BUILT.with(|b| {
@@ -111,6 +123,69 @@ fn records(
     freeform: [u8; 3],
     selected: Option<&solidcraft_engine::cmd::scan::select::ScanSelected>,
 ) -> Option<Vec<u8>> {
+    let shown = solidcraft_engine::cmd::scan::shown_mesh(&app.session, &shapes.scan)?;
+    let (region, taken) = vertex_regions(app, shapes, selected)?;
+    let mut out = Vec::with_capacity(shown.positions.len() * crate::scan_dots::DOT_SIZE);
+    for ((p, &k), _) in shown.positions.iter().zip(&region).zip(&taken).filter(|(_, t)| !**t) {
+        let dot = Dot { at: [p.x as f32, p.y as f32, p.z as f32], value: k as f32, rgb: colour(shapes, k, freeform) };
+        cloud_dot(&mut out, &dot);
+    }
+    Some(out)
+}
+
+thread_local! {
+    /// The colours last painted on the scan's own triangles: for which regions, freeform colour
+    /// and selection, the painting's key and each of the scan's vertices' colour.
+    static PAINTED: RefCell<Option<(Key, u64, Arc<Vec<u32>>)>> = const { RefCell::new(None) };
+}
+
+/// The regions painted on the scan's own triangles ([`crate::scan_paint`]) in a shaded view on the
+/// GPU, in place of a dot for each of its points: a scan of millions of triangles is then drawn
+/// from its coarser levels while it is small on screen, as it is with no regions shown (a 2.5
+/// million triangle wheel turned at 30 frames a second on a MacBook Air under 1.3 million dots,
+/// and at 60 painted). Hidden with the scan, as its own triangles are. The selection's vertices are
+/// left unpainted, so its colour shows there.
+pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
+    if !crate::scan_paint::on_scan(app) {
+        return None;
+    }
+    let shapes = drawn(app)?;
+    let selected = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.scan == shapes.scan);
+    let key = Key { shapes: shapes.clone(), freeform: freeform(), selected };
+    let (painting_key, own) = PAINTED.with(|p| {
+        let mut p = p.borrow_mut();
+        if let Some((k, painting_key, own)) = p.as_ref()
+            && *k == key
+        {
+            return Some((*painting_key, own.clone()));
+        }
+        let (region, taken) = vertex_regions(app, &shapes, key.selected.as_deref())?;
+        let own: Vec<u32> = region
+            .iter()
+            .zip(&taken)
+            .map(|(&k, &t)| if t { 0 } else { solidcraft_viewport_gpu::view::paint_colour(colour(&shapes, k, key.freeform)) })
+            .collect();
+        let own = Arc::new(own);
+        let painting_key = crate::dialogs_scan_surface::next_shade_version();
+        *p = Some((key.clone(), painting_key, own.clone()));
+        Some((painting_key, own))
+    })?;
+    Some(crate::scan_paint::Painting {
+        scan: shapes.scan.clone(),
+        key: painting_key,
+        scale: Arc::new(Vec::new()),
+        colours: crate::scan_deviation::colours(),
+        own: Some(own),
+    })
+}
+
+/// Each of the scan's points' region (the first a triangle of it is in, `u32::MAX` for none), and
+/// whether it is in what is selected.
+fn vertex_regions(
+    app: &SolveApp,
+    shapes: &ScanShapes,
+    selected: Option<&solidcraft_engine::cmd::scan::select::ScanSelected>,
+) -> Option<(Vec<u32>, Vec<bool>)> {
     let state = app.session.model.state();
     state.body(&shapes.scan)?;
     let shown = solidcraft_engine::cmd::scan::shown_mesh(&app.session, &shapes.scan)?;
@@ -134,18 +209,13 @@ fn records(
             }
         }
     }
-    let mut out = Vec::with_capacity(positions.len() * crate::scan_dots::DOT_SIZE);
-    for ((p, &k), _) in positions.iter().zip(&region).zip(&taken).filter(|(_, t)| !**t) {
-        let dot = Dot { at: [p.x as f32, p.y as f32, p.z as f32], value: k as f32, rgb: colour(shapes, k, freeform) };
-        cloud_dot(&mut out, &dot);
-    }
-    Some(out)
+    Some((region, taken))
 }
 
 /// The key while the regions are shown: a line of what Find All found, and the largest shapes,
 /// then freeform.
 pub(crate) fn legend(app: &SolveApp) -> Option<(String, Vec<(egui::Color32, String, bool)>)> {
-    let shapes = current(app)?;
+    let shapes = drawn(app)?;
     let c = |rgb: [u8; 3]| crate::theme::model_color(rgb);
     let found = shapes.reading.faces.len();
     let summary = solidcraft_ui_text::format(
@@ -245,8 +315,60 @@ mod tests {
         assert!(summary.starts_with('6'), "{summary}");
         assert_eq!(rows.len(), 6, "{rows:?}");
         assert!(crate::viewport::analysis_legend_data(&h.app).is_some(), "the corner key");
+        // The scan hidden (its eye clicked): its regions' dots and key go with it, and come back
+        // with it.
+        let scan = h.app.session.model.state().bodies.iter().find(|b| b.body.is_mesh()).map(|b| b.name.clone()).unwrap();
+        h.app.session.visibility.hidden_bodies.push(scan.clone());
+        assert!(shown(&h.app), "still found, and the button still pressed");
+        assert!(gpu_cloud(&h.app).is_none() && legend(&h.app).is_none(), "hidden with the scan");
+        h.app.session.visibility.hidden_bodies.retain(|b| b != &scan);
+        assert!(gpu_cloud(&h.app).is_some() && legend(&h.app).is_some(), "shown again with it");
         h.app.start("scan.find_all");
         assert!(!shown(&h.app) && gpu_cloud(&h.app).is_none(), "pressed again, the colouring goes");
+    }
+
+    /// On the GPU in a shaded view, Find All paints the scan's own triangles (drawn from its coarser
+    /// levels while small on screen) in place of a dot for each of its 1.3 million points, which
+    /// held a 2.5 million triangle wheel to 30 frames a second on a MacBook Air.
+    #[test]
+    fn find_all_on_the_gpu_paints_the_scan_not_dots() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.viewport.gpu = Some(solidcraft_viewport_gpu::view::GpuTarget {
+            format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm,
+            depth: None,
+            samples: 1,
+            tess: false,
+            oit: false,
+            edges: false,
+        });
+        cube(&mut h);
+        assert!(painting(&h.app).is_none(), "nothing found yet");
+        h.app.start("scan.find_all");
+        assert!(shown(&h.app));
+        assert!(gpu_cloud(&h.app).is_none(), "no dots");
+        let p = painting(&h.app).expect("the regions painted on the scan");
+        let own = p.own.clone().expect("each vertex's own colour");
+        let points =
+            h.app.session.model.state().bodies.iter().find(|b| b.body.is_mesh()).and_then(|b| b.body.triangle_mesh()).map(|(p, _)| p.len()).unwrap();
+        assert_eq!(own.len(), points, "one colour per point");
+        let colours: std::collections::HashSet<u32> = own.iter().copied().filter(|c| *c != 0).collect();
+        assert!(colours.len() >= 6, "the six faces in colours of their own: {colours:?}");
+        assert_eq!(painting(&h.app).map(|again| again.key), Some(p.key), "the same painting until the regions change");
+        assert!(crate::scan_paint::paintings(&h.app).iter().any(|q| q.key == p.key), "among the scans painted");
+        // The scan hidden (its eye clicked): its regions' colours and key go with it, dots or paint.
+        h.app.session.visibility.hidden_bodies.push(p.scan.clone());
+        assert!(painting(&h.app).is_none() && legend(&h.app).is_none(), "hidden with the scan");
+        h.app.ui.visual_style = 2;
+        assert!(gpu_cloud(&h.app).is_none(), "no dots over a hidden scan in wireframe either");
+        h.app.ui.visual_style = 0;
+        h.app.session.visibility.hidden_bodies.retain(|b| b != &p.scan);
+        assert!(painting(&h.app).is_some(), "shown again, painted again");
+        h.app.start("scan.find_all");
+        assert!(painting(&h.app).is_none(), "pressed again, the paint goes");
+        // Wireframe draws no scan triangles to paint: the dots are back.
+        h.app.start("scan.find_all");
+        h.app.ui.visual_style = 2;
+        assert!(painting(&h.app).is_none() && gpu_cloud(&h.app).is_some());
     }
 
     /// Find All works through the whole scan (45 s on 10 million triangles): its button computes

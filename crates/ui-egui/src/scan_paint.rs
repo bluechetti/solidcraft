@@ -26,13 +26,16 @@ use crate::scan_deviation::Colours;
 
 /// A scan painted: which, an identity of the colouring (a new one whenever it changes), where
 /// each of its vertices sits on the colour scale (-1 to 1, 0 within the tolerance; not a number
-/// for a vertex left unpainted), and the scale's colours.
+/// for a vertex left unpainted), and the scale's colours. Or, for a colouring that is no scale
+/// (Find All's regions), each vertex's own colour in `own` ([`paint_colour`], 0 for one left
+/// unpainted), which `scale` and `colours` then give way to.
 #[derive(Clone)]
 pub(crate) struct Painting {
     pub scan: String,
     pub key: u64,
     pub scale: Arc<Vec<f32>>,
     pub colours: Colours,
+    pub own: Option<Arc<Vec<u32>>>,
 }
 
 /// Whether the scans' triangles are painted in the view now (a shaded view on the GPU): when not,
@@ -52,6 +55,7 @@ pub(crate) fn paintings(app: &SolveApp) -> Vec<Painting> {
         .chain(crate::dialogs_scan_free_form::painting(app))
         .chain(crate::dialogs_scan_patches::painting(app))
         .chain(crate::dialogs_scan_surface::edit_painting(app))
+        .chain(crate::scan_shapes::painting(app))
         .collect()
 }
 
@@ -82,7 +86,8 @@ pub(crate) fn paint(
     tris: &Arc<SharedTris>,
     levels: &[(Arc<SharedTris>, f32)],
 ) -> Option<(Arc<InstancePaint>, Vec<(Arc<SharedTris>, f32)>)> {
-    if painting.scale.len() != mesh.positions.len() {
+    let vertices = painting.own.as_ref().map_or(painting.scale.len(), |own| own.len());
+    if vertices != mesh.positions.len() {
         return None;
     }
     let whole = whole_colours(painting, mesh, tris)?;
@@ -146,7 +151,10 @@ fn whole_colours(painting: &Painting, mesh: &Mesh, tris: &Arc<SharedTris>) -> Op
     if let Some(found) = with_store(|s| s.whole.get(&at).filter(|(t, _)| Arc::ptr_eq(t, tris)).map(|(_, c)| c.clone())).flatten() {
         return Some(found);
     }
-    let per_vertex: Vec<u32> = painting.scale.iter().map(|s| colour_of(painting.colours, *s)).collect();
+    let per_vertex: Vec<u32> = match &painting.own {
+        Some(own) => own.as_ref().clone(),
+        None => painting.scale.iter().map(|s| colour_of(painting.colours, *s)).collect(),
+    };
     let made = if tris.shares_mesh_vertices() { per_vertex } else { tris.from_mesh_vertices(&mesh.triangles, &per_vertex)? };
     let made = Arc::new(made);
     with_store(|s| s.whole.insert(at, (tris.clone(), made.clone())));
@@ -170,10 +178,14 @@ fn level_colours(painting: &Painting, mesh: &Arc<Mesh>, level: &Arc<SharedTris>)
     if let Err(found) = start {
         return found;
     }
-    let (scale, colours, mesh, made) = (painting.scale.clone(), painting.colours, mesh.clone(), level.clone());
+    let (scale, colours, own, mesh, made) = (painting.scale.clone(), painting.colours, painting.own.clone(), mesh.clone(), level.clone());
     let job = move || {
-        let painted = strongest_on(&mesh.positions, &scale, &made);
-        let painted = painted.map(|scale| Arc::new(scale.iter().map(|s| colour_of(colours, *s)).collect::<Vec<u32>>()));
+        let painted = match own {
+            Some(own) => nearest_on(&mesh.positions, &own, &made).map(Arc::new),
+            None => {
+                strongest_on(&mesh.positions, &scale, &made).map(|scale| Arc::new(scale.iter().map(|s| colour_of(colours, *s)).collect::<Vec<u32>>()))
+            }
+        };
         with_store(|s| {
             s.levels.insert(at, Level::Made(made, painted));
             s.making = s.making.saturating_sub(1);
@@ -229,6 +241,46 @@ fn strongest_on(positions: &[Vec3], scale: &[f32], level: &SharedTris) -> Option
                     && (slot.is_nan() || best.abs() > slot.abs())
                 {
                     *slot = best;
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Each vertex of `level` in its own colour: that of the closest of the scan's vertices nearest it
+/// (`positions`, coloured `own`, 0 unpainted), so a region keeps its colour on a coarse level
+/// rather than mixing with the next one's. A level vertex no painted scan vertex is nearest takes
+/// a neighbour's, twice over, so no unpainted speck shows in a painted area. `None` for a level
+/// with no vertices or not in a box.
+fn nearest_on(positions: &[Vec3], own: &[u32], level: &SharedTris) -> Option<Vec<u32>> {
+    let at: Vec<[f32; 3]> = level.positions().collect();
+    let grid = Grid::over(&at, level.indices().as_chunks::<3>().0)?;
+    let mut out = vec![0u32; at.len()];
+    let mut closest = vec![f32::INFINITY; at.len()];
+    for (p, &colour) in positions.iter().zip(own) {
+        if colour == 0 {
+            continue;
+        }
+        let p = [p.x as f32, p.y as f32, p.z as f32];
+        let Some(v) = grid.nearest(&at, p) else { continue };
+        let (Some(q), Some(best), Some(slot)) = (at.get(v), closest.get_mut(v), out.get_mut(v)) else { continue };
+        let d = (0..3).map(|k| (p[k] - q[k]) * (p[k] - q[k])).sum::<f32>();
+        if d < *best {
+            (*best, *slot) = (d, colour);
+        }
+    }
+    let triangles = level.indices().as_chunks::<3>().0;
+    for _ in 0..2 {
+        let before = out.clone();
+        for t in triangles {
+            for (k, i) in t.iter().enumerate() {
+                if before.get(*i as usize).is_none_or(|c| *c != 0) {
+                    continue;
+                }
+                let near = [t[(k + 1) % 3], t[(k + 2) % 3]].iter().filter_map(|j| before.get(*j as usize).copied()).find(|c| *c != 0);
+                if let (Some(c), Some(slot)) = (near, out.get_mut(*i as usize)) {
+                    *slot = c;
                 }
             }
         }
@@ -350,6 +402,37 @@ mod tests {
         assert!(!painted[121].is_nan(), "the far vertex takes its neighbours'");
     }
 
+    /// A painting in colours of its own (Find All's regions): the scan takes them as they are, and
+    /// a coarse level's vertex the colour of the closest scan vertex nearest it, so two regions
+    /// stay apart rather than mixing; a level vertex no painted scan vertex comes to takes its
+    /// neighbours'.
+    #[test]
+    fn colours_of_its_own_keep_their_regions_on_a_coarse_level() {
+        let (positions, triangles) = sheet(41);
+        let (left, right) = (paint_colour([200, 40, 40]), paint_colour([40, 40, 200]));
+        let own: Vec<u32> = positions.iter().map(|p| if p.x < 20.0 { left } else { right }).collect();
+        let mesh = Arc::new(Mesh { positions: positions.clone(), triangles, ..Default::default() });
+        let tris = Arc::new(SharedTris::of(&mesh));
+        let colours: Colours = [[0; 3]; 5];
+        let painting = Painting { scan: "Scan".into(), key: 9_000_003, scale: Arc::new(Vec::new()), colours, own: Some(Arc::new(own.clone())) };
+        let (painted, _) = paint(&painting, &mesh, &tris, &[]).expect("painted");
+        assert_eq!(painted.levels[0].as_slice(), own.as_slice(), "the scan in its own colours");
+        let (coarse, coarse_triangles) = sheet(11);
+        let mut at: Vec<Vec3> = coarse.iter().map(|p| *p * 4.0).collect();
+        at.push(Vec3::new(1000.0, 1000.0, 0.0));
+        let mut coarse_triangles = coarse_triangles;
+        coarse_triangles.push([121, 0, 1]);
+        let level =
+            SharedTris::from_level(&solidcraft_engine::geom::simplify::Level { positions: at.clone(), triangles: coarse_triangles, error: 0.0 });
+        let on_level = nearest_on(&positions, &own, &level).expect("painted");
+        for (v, p) in at.iter().enumerate().take(121) {
+            assert_eq!(on_level[v], if p.x < 20.0 { left } else { right }, "level vertex {v} at {p:?}");
+        }
+        assert_ne!(on_level[121], 0, "the far vertex takes its neighbours'");
+        let short = Painting { own: Some(Arc::new(vec![left; 3])), key: 9_000_004, ..painting };
+        assert!(paint(&short, &mesh, &tris, &[]).is_none(), "colours that do not fit the scan paint nothing");
+    }
+
     /// A scan's own colours: unpainted vertices take none (alpha 0), the rest the scale's colour; a
     /// painting that does not fit the scan's vertices paints nothing.
     #[test]
@@ -361,7 +444,7 @@ mod tests {
         let mut scale = vec![0.0f32; 9];
         scale[4] = 1.0;
         scale[8] = f32::NAN;
-        let painting = Painting { scan: "Scan".into(), key: 9_000_001, scale: Arc::new(scale), colours };
+        let painting = Painting { scan: "Scan".into(), key: 9_000_001, scale: Arc::new(scale), colours, own: None };
         let (painted, levels) = paint(&painting, &mesh, &tris, &[]).expect("painted");
         assert!(levels.is_empty());
         let whole = &painted.levels[0];

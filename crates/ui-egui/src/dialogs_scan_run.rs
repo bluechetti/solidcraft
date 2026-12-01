@@ -74,15 +74,19 @@ pub(crate) fn cap_previews(most: Option<usize>) {
     PREVIEW_CAP.with(|c| c.set(most));
 }
 
+/// The most edges a Remesh preview draws over the scan; past that, every so many.
+const EDGES_MOST: usize = 600_000;
+
 /// The radius Remove and Fill's Round the click starts at, mm: a stamp or a boss.
 const REMOVE_RADIUS: f64 = 5.0;
 
 /// The preview's id among the clouds the viewport draws.
 const CLOUD_ID: u64 = u64::MAX - 13;
 
-thread_local! {
-    static VERSION: Cell<u64> = const { Cell::new(0) };
-}
+/// Counts the previews worked out, for the renderer to upload each new one: one count for every
+/// thread, as each preview is worked out on a thread of its own (a count per thread gave every
+/// preview the same version, and a new cell size was never drawn: scan audit X1).
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// What OK would do: what the command replied on a copy of the design, and what it moved, made or
 /// changed, painted where it is then.
@@ -95,6 +99,8 @@ pub struct Placed {
     count: Option<(usize, usize)>,
     version: u64,
     triangles: Arc<Vec<u8>>,
+    /// The edges of a scan it remeshed, as lines over its paint: the cells it makes.
+    edges: Arc<Vec<u8>>,
     /// The commands it ran, and what they made, for OK to take ([`kept_for_ok`]) while they are
     /// still what OK would run on the design as it is.
     ran: Vec<(String, Value)>,
@@ -304,8 +310,9 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     Some((Kind::ScanRun(k), inputs))
 }
 
-/// The dialog's rows (after its inputs).
-pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInput]) -> bool {
+/// The dialog's rows (after its inputs), and the shared Preview switch (`preview`, the dialog's
+/// own): off, nothing is worked out or drawn before OK.
+pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInput], preview: &mut bool) -> bool {
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     match k.id {
         "scan.remesh" | "scan.combine" => {
@@ -378,8 +385,14 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInp
         }
         _ => {}
     }
-    place(app, k, inputs);
-    placed_rows(app, ui, k);
+    let switch = ui_kit::preview_row(ui, solidcraft_ui_text::tr_label("Preview"), preview, None);
+    crate::scenario::publish_handle("dialog:preview", switch.rect.center());
+    if *preview {
+        place(app, k, inputs);
+        placed_rows(app, ui, k);
+    } else {
+        (k.placed, k.placing, k.too_large) = (None, None, None);
+    }
     if let Some(help) = crate::command_help::help(k.id) {
         ui_kit::text(ui, &help, ui_kit::Text::Hint("scan_run_help"));
     }
@@ -510,10 +523,17 @@ fn placed_on_copy(s: &solidcraft_engine::Session, id: &str, p: &Value, rgb: [u8;
     let total: usize = meshes.iter().map(|(_, t)| t.len()).sum();
     let step = total.div_ceil(crate::scan_dots::PAINT_MOST).max(1);
     let mut out = Vec::with_capacity((total / step + 1) * crate::scan_dots::DOT_SIZE);
+    // Remesh changes the triangles, not the shape: in one colour its preview looked the same
+    // whatever the cell size (scan audit X1), so its edges are drawn over it.
+    let edged = id == "scan.remesh";
+    let mut edges = Vec::new();
     for (positions, triangles) in &meshes {
         let lifts = crate::scan_dots::PaintLifts::of(positions, triangles);
         for tri in triangles.iter().step_by(step) {
             lifts.paint(&mut out, positions, *tri, 0.0, rgb);
+        }
+        if edged {
+            lifts.edges(&mut edges, positions, triangles, rgb.map(|c| c / 3), EDGES_MOST);
         }
     }
     // A scan it remade: its triangles before and after.
@@ -521,10 +541,7 @@ fn placed_on_copy(s: &solidcraft_engine::Session, id: &str, p: &Value, rgb: [u8;
         .then(|| moved.first())
         .flatten()
         .and_then(|b| Some((s.model.state().body(b)?.body.kept_mesh()?.triangles.len(), state.body(b)?.body.kept_mesh()?.triangles.len())));
-    let version = VERSION.with(|v| {
-        v.set(v.get() + 1);
-        v.get()
-    });
+    let version = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     drop(state);
     Ok(Placed {
         reply,
@@ -532,6 +549,7 @@ fn placed_on_copy(s: &solidcraft_engine::Session, id: &str, p: &Value, rgb: [u8;
         count,
         version,
         triangles: Arc::new(out),
+        edges: Arc::new(edges),
         ran,
         computed: Computed(Arc::new(std::sync::Mutex::new(Some(prepared)))),
     })
@@ -728,7 +746,7 @@ pub(crate) fn gpu_preview(app: &SolveApp) -> Option<GpuCloud> {
         id: CLOUD_ID,
         version: placed.version,
         dots: crate::scan_dots::none(),
-        segments: crate::scan_dots::none(),
+        segments: placed.edges.clone(),
         triangles: placed.triangles.clone(),
         style: CloudStyle { mode: ColorMode::Own, range: [0.0, 1.0], filters: Default::default(), point_size: 3.0 },
     })
@@ -1100,7 +1118,32 @@ mod tests {
         let (before, after) = placed.count.expect("its triangles before and after");
         assert_eq!(before, triangles);
         assert!(after > before, "1 mm cells on a 20 mm box make more triangles: {after}");
-        assert!(super::gpu_preview(&h.app).is_some(), "what OK makes is painted");
+        let fine = super::gpu_preview(&h.app).expect("what OK makes is painted");
+        // Its edges over the paint: the cells show, and a coarser cell draws fewer of them (in one
+        // colour, a new cell size looked the same: scan audit X1).
+        let edges = |c: &solidcraft_viewport_gpu::view::GpuCloud| c.segments.len() / crate::scan_dots::DOT_SIZE;
+        assert!(edges(&fine) >= after, "every remeshed edge drawn: {} for {after} triangles", edges(&fine));
+        if let Some(Kind::ScanRun(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.cell = Some(4.0);
+            k.placed = None;
+        }
+        wait(&mut h);
+        let coarse = super::gpu_preview(&h.app).expect("worked out again for the new cell");
+        assert!(edges(&coarse) < edges(&fine), "4 mm cells, fewer edges: {} against {}", edges(&coarse), edges(&fine));
+        assert_ne!(coarse.version, fine.version, "drawn again");
+        // The shared Preview switch: off, nothing is worked out or drawn before OK; on again, it is.
+        assert!(crate::scenario::handle_at("dialog:preview").is_some(), "the switch is drawn");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.preview_enabled = false;
+        }
+        h.frames(2);
+        assert!(super::gpu_preview(&h.app).is_none(), "off: nothing drawn");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanRun(k)) if k.placed.is_none() && k.placing.is_none()));
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.preview_enabled = true;
+        }
+        wait(&mut h);
+        assert!(super::gpu_preview(&h.app).is_some(), "on again: drawn again");
         h.app.dialog = None;
         super::cap_previews(Some(triangles - 1));
         h.app.start("scan.remesh");

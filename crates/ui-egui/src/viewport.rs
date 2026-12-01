@@ -9104,6 +9104,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 // The selection first: painted colourings are drawn where nothing nearer is yet,
                 // so of two on the same triangles the first wins (after Find All, which Select's
                 // Shape tool needs, its colours hid the selection).
+                // A Region click's region, lit before the click: over the selection, as it is what
+                // the click changes.
+                .chain(crate::dialogs_scan_select::gpu_hover(app))
                 .chain(crate::scan_selection::gpu_cloud(app))
                 .chain(crate::dialogs_scan_run::gpu_preview(app))
                 .chain(crate::scan_deviation::gpu_cloud(app))
@@ -10140,6 +10143,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::scan_snap::draw(&painter, &proj);
     crate::dialogs_scan_free_form::draw(app, &painter, &proj);
     crate::dialogs_scan_slice::draw(app, &painter, &proj);
+    crate::dialogs_scan_slice::handle(app, ui, &painter, &proj);
     crate::dialogs_scan_split::draw(app, &painter, &proj);
     crate::dialogs_scan_align_passes::draw(app, &painter, &proj);
     crate::dialogs_scan_flatten::draw(app, &painter, &proj);

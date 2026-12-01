@@ -122,6 +122,19 @@ fn check_row(ui: &mut Ui, label: &str, icon: &str, value: &mut bool, mixed: bool
     response
 }
 
+/// The Preview switch every dialog that shows its result before OK carries, the same in each:
+/// a check box labelled `label` and, while it is on, `readout` under it (what the preview
+/// shows, in words, such as "2,400 → 18,000 triangles"). Off, the dialog works nothing out and
+/// draws nothing until OK. Without it a person could not tell whether a tool was on or what OK
+/// would do (scan audit X1). Tokens: as [`checkbox`], and [`super::Text::Note`] for the readout.
+pub fn preview_row(ui: &mut Ui, label: &str, on: &mut bool, readout: Option<&str>) -> Response {
+    let response = checkbox(ui, label, on);
+    if *on && let Some(words) = readout.filter(|w| !w.is_empty()) {
+        super::layout::text(ui, words, super::Text::Note("preview_readout"));
+    }
+    response
+}
+
 #[cfg(test)]
 #[path = "checks_tests.rs"]
 pub(super) mod tests;

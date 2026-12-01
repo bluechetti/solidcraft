@@ -2,9 +2,9 @@
 //! say what unit they are in: the dialog of [`crate::mesh_units`] asks before a person's file comes
 //! in, millimetres first, and a script or agent gives `units` or none for millimetres. A scan saved
 //! in metres and read as millimetres comes in a thousand times too small (the Stanford bunny 0.16
-//! mm across). When a mesh file just inserted or opened in millimetres comes in under [`TINY_MM`]
-//! across, a note over the view (the shared toast, as the stand-up note) says how big it is and
-//! offers Meters or Inches: `mesh.units` scales the import where it is, in one undo step. It goes
+//! mm across). When a mesh file just inserted or opened in millimetres comes in under
+//! [`PLAUSIBLE_IN_INCHES_MM`] across, a note over the view (the shared toast, as the stand-up
+//! note) says how big it is and offers Meters or Inches: `mesh.units` scales the import where it is, in one undo step. It goes
 //! by itself after [`NOTE_SECONDS`], or as soon as the design changes; Preferences › Design ›
 //! "Offer to scale a mesh that comes in tiny" turns it off. A file read in another unit its caller
 //! chose gets no note, and nor do 3MF and glTF files, which state their own.
@@ -17,6 +17,12 @@ use crate::SolveApp;
 /// unit: a part scanned or printed is rarely so small, while one saved in metres (up to 3 m) or
 /// in inches (up to 3 in) reads this small as millimetres.
 pub const TINY_MM: f64 = 3.0;
+
+/// A mesh this size across or larger (mm) gets no note: read in inches it would be over a metre
+/// across, and in metres a building, while a part drawn in inches is rarely over 40 in. A 98 mm
+/// pipe or a 440 mm wheel scanned in millimetres is as it should be, and a note asking about
+/// metres or inches only stood over it (scan audit, 2026-11-30).
+pub const PLAUSIBLE_IN_INCHES_MM: f64 = 40.0;
 
 /// How long the note stays when nobody is pointing at it, in seconds.
 pub const NOTE_SECONDS: f64 = 15.0;
@@ -66,9 +72,10 @@ pub fn offer(app: &mut SolveApp, path: &str, result: Option<&Value>) {
     }
     let across = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max);
     let (Some(body), Some(feature)) = (bodies.first(), feature) else { return };
-    // Any size: a part saved in inches comes in a plausible few millimetres across, and only the
-    // person knows its real size. The note's words differ for one that is surely wrong.
-    if across.is_finite() && across > 0.0 {
+    // A part saved in inches comes in a plausible few millimetres across, and only the person
+    // knows its real size, so a small mesh gets the note; the note's words differ for one that is
+    // surely wrong. One too big for any other unit to make sense gets none.
+    if across.is_finite() && across > 0.0 && across < PLAUSIBLE_IN_INCHES_MM {
         app.mesh_units_note = Some(Offer { body: (*body).to_string(), feature, across, revision: None, since: None });
     }
 }
@@ -227,6 +234,13 @@ mod tests {
         let said = super::note_due(&mut h.app, &h.ctx).expect("its words");
         assert!(said.starts_with("Read in milli") && said.contains("20 mm"), "{said}");
         super::leave(&mut h.app);
+        // A 98 mm pipe or a 440 mm wheel scanned in millimetres: in inches 2.5 m or 11 m across,
+        // in metres a building. No other unit makes sense, so no note.
+        for (name, side) in [("pipe.stl", 98.0), ("wheel.stl", 440.0), ("edge.stl", super::PLAUSIBLE_IN_INCHES_MM)] {
+            h.app.insert_path(&triangle(&h.dir, name, side));
+            h.frames(2);
+            assert!(h.app.mesh_units_note.is_none(), "{name}, {side} mm across, is as it should be");
+        }
         // Read in another unit its caller chose (0.015 cm is 0.15 mm): as it was asked for.
         let tiny = triangle(&h.dir, "tiny.stl", 0.015);
         let r = h.app.run("file.insert_mesh", json!({"path": tiny, "units": "cm"})).unwrap();

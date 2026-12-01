@@ -365,8 +365,15 @@ pub(crate) fn shapes(s: &mut Session, p: &Value, cmd: &str, show: bool) -> Resul
         let stop = || solidcraft_kernel::watch::current().is_some_and(|w| w.cancelled());
         let outcome = segment::find_all(&scan, &segment::Options { least_tolerance: least, ..segment::Options::default() }, &stop);
         // The round holes along a turned part's axis Find All is too coarse to read (a wheel's studs).
-        let (outcome, reading) = reconstruct::with_holes_seen(&scan, outcome);
-        let reading = reading.unwrap_or_else(|| reconstruct::read(&scan, &outcome));
+        let (outcome, reading) = {
+            let _span = solidcraft_profile::span("scan", "find all: holes along the axis");
+            reconstruct::with_holes_seen(&scan, outcome)
+        };
+        let reading = reading.unwrap_or_else(|| {
+            let _span = solidcraft_profile::span("scan", "find all: shapes read");
+            reconstruct::read(&scan, &outcome)
+        });
+        let _span = solidcraft_profile::span("scan", "find all: regions and fingerprint");
         let mut regions = vec![u32::MAX; triangles.len()];
         for (k, segment) in outcome.segments.iter().enumerate() {
             for &t in &segment.triangles {

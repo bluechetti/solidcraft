@@ -25,12 +25,15 @@ pub struct SliceSurface {
     /// only be refused).
     pub cap: bool,
     pub cap_set: bool,
+    /// How far (mm) the plane is moved along its normal from the one picked: dragged by its arrow
+    /// ([`crate::plane_handle`]) or typed.
+    pub shift: f64,
     shown: Option<Box<Shown>>,
 }
 
 impl Default for SliceSurface {
     fn default() -> Self {
-        SliceSurface { keep: 0, cap: true, cap_set: false, shown: None }
+        SliceSurface { keep: 0, cap: true, cap_set: false, shift: 0.0, shown: None }
     }
 }
 
@@ -60,7 +63,12 @@ fn surface(inputs: &[SelInput]) -> Option<String> {
 }
 
 /// The plane chosen, as `scan.slice_surface` takes it: a plane by its name, or a flat face's.
-fn plane(app: &SolveApp, inputs: &[SelInput]) -> Option<Value> {
+fn plane(app: &SolveApp, shift: f64, inputs: &[SelInput]) -> Option<Value> {
+    // Moved by its arrow: the plane picked, as origin and normal, that far along.
+    if shift != 0.0 {
+        let (origin, normal) = crate::plane_handle::picked(app, items(inputs, 1).first()?)?;
+        return Some(crate::plane_handle::shifted(origin, normal, shift));
+    }
     match items(inputs, 1).first()? {
         Sel::Plane { name } => Some(json!(name)),
         Sel::Face { body, index, point } => {
@@ -73,7 +81,7 @@ fn plane(app: &SolveApp, inputs: &[SelInput]) -> Option<Value> {
 
 /// Work out the slice again when the choices or the design have changed.
 fn look(app: &SolveApp, k: &mut SliceSurface, inputs: &[SelInput]) {
-    let Some(plane) = plane(app, inputs) else {
+    let Some(plane) = plane(app, k.shift, inputs) else {
         k.shown = None;
         return;
     };
@@ -101,6 +109,8 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SliceSurface, inputs: &[S
     look(app, k, inputs);
     let sides = [tr("ui.scan_slice_front"), tr("ui.scan_slice_back")];
     choice_row(ui, tr("ui.scan_slice_keep"), "scan_slice_keep", &mut k.keep, &sides);
+    let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
+    form_row(ui, tr("ui.scan_slice_shift"), |ui| ui_kit::length_field(ui, &mut k.shift, &units, decimals));
     if !k.cap_set
         && let Some(Ok((found, _))) = k.shown.as_ref().map(|s| &s.result)
     {
@@ -131,7 +141,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SliceSurface, inputs: &[S
 
 /// What OK runs: the slice as shown.
 pub fn commands(app: &SolveApp, k: &SliceSurface, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
-    let plane = plane(app, inputs).ok_or_else(|| tr("ui.scan_slice_hint").to_owned())?;
+    let plane = plane(app, k.shift, inputs).ok_or_else(|| tr("ui.scan_slice_hint").to_owned())?;
     let (found, _) = k.shown.as_ref().ok_or("still slicing")?.result.as_ref().map_err(Clone::clone)?;
     if k.cap && found.loops.is_empty() {
         return Err(tr("ui.scan_slice_open").into());
@@ -149,18 +159,40 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     let pl = &found.plane;
     let n = pl.normal();
     let centre = *middle - n * pl.height(*middle);
-    let half = 0.6 * found.size;
-    let corners: Vec<egui::Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)]
-        .iter()
-        .filter_map(|(a, b)| proj.to_screen(centre + pl.x * (a * half) + pl.y * (b * half)))
-        .collect();
-    painter.add(egui::Shape::line(corners, egui::Stroke::new(1.5, t.accent)));
+    // The plane itself, and its arrow to drag it along its normal: [`handle`].
     let side = if (found.keep - pl.origin).dot(n) >= 0.0 { n } else { -n };
     if let (Some(a), Some(b)) = (proj.to_screen(centre), proj.to_screen(centre + side * (0.25 * found.size))) {
         painter.arrow(a, b - a, egui::Stroke::new(2.0, t.accent));
     }
     for q in found.loops.iter().flatten().filter_map(|q| proj.to_screen(*q)) {
         painter.circle_filled(q, 3.0, t.accent);
+    }
+}
+
+/// The plane's handle while the dialog is open: the plane picked, centred on the surface, with the
+/// shift so far.
+fn handle_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
+    let d = app.dialog.as_ref()?;
+    let Kind::ScanSliceSurface(k) = &d.kind else { return None };
+    let (origin, normal) = crate::plane_handle::picked(app, items(&d.inputs, 1).first()?)?;
+    let n = normal.normalized()?;
+    let Some(Ok((found, middle))) = k.shown.as_ref().map(|s| &s.result) else { return None };
+    let centre = *middle - n * (*middle - origin).dot(n);
+    Some((crate::plane_handle::Plane { origin: centre, normal: n, half: 0.6 * found.size }, k.shift))
+}
+
+/// A press on the plane's arrow drags the plane, not the view.
+pub(crate) fn handle_contains(app: &SolveApp, proj: &crate::viewport::Proj, p: egui::Pos2) -> bool {
+    handle_plane(app).is_some_and(|(plane, shift)| crate::plane_handle::contains_pointer(proj, &plane, shift, p))
+}
+
+/// Draw the plane and drag it along its normal; let go, the slice is worked out again there, once.
+pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &crate::viewport::Proj) {
+    let Some((plane, shift)) = handle_plane(app) else { return };
+    if let Some(moved) = crate::plane_handle::show(app, ui, painter, proj, "slice", plane, shift)
+        && let Some(Kind::ScanSliceSurface(k)) = app.dialog.as_mut().map(|d| &mut d.kind)
+    {
+        k.shift = moved;
     }
 }
 
@@ -208,5 +240,45 @@ mod tests {
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         let faces = h.app.session.model.state().body("FreeForm1").map(|b| b.body.face_count());
         assert_eq!(faces, Some(5), "four sides and a cap");
+    }
+
+    /// The plane's arrow drags it along its normal: let go, the slice is worked out again there,
+    /// once; the plane sent is the one picked moved that far (scan audit X4: the plane could not
+    /// be dragged).
+    #[test]
+    fn the_planes_arrow_moves_the_slice() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("strip.stl");
+        std::fs::write(&path, strip_stl()).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        for corners in [
+            json!([[0, 0, -20], [20, 0, -20], [20, 0, 20], [0, 0, 20]]),
+            json!([[20, 0, -20], [20, 20, -20], [20, 20, 20], [20, 0, 20]]),
+            json!([[20, 20, -20], [0, 20, -20], [0, 20, 20], [20, 20, 20]]),
+            json!([[0, 20, -20], [0, 0, -20], [0, 0, 20], [0, 20, 20]]),
+        ] {
+            h.app.run("scan.free_form", json!({"corners": corners, "fit": "off"})).unwrap();
+        }
+        h.app.run("scan.merge_surfaces", json!({})).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.step(&json!({"view_anim": "front"})).unwrap();
+        h.app.start("scan.slice_surface");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[1].items.push(Sel::Plane { name: "XY".into() });
+        }
+        h.frames(3);
+        let handle = crate::plane_handle::handle_name("slice");
+        assert!(crate::scenario::handle_at(&handle).is_some(), "the plane's arrow is drawn");
+        // From the arrow's tip to 8 mm above it: the plane moves as far as the arrow is pulled.
+        let (plane, _) = handle_plane(&h.app).expect("the plane");
+        let tip = plane.origin + plane.normal * (crate::plane_handle::ARROW * plane.half);
+        let to = tip + plane.normal * 8.0;
+        h.step(&json!({"drag": [{"world": [tip.x, tip.y, tip.z]}, {"world": [to.x, to.y, to.z]}], "steps": 8})).unwrap();
+        h.frames(3);
+        let Some(Kind::ScanSliceSurface(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        assert!((k.shift - 8.0).abs() < 1.0, "moved up about 8 mm: {}", k.shift);
+        let Some(Ok((found, _))) = k.shown.as_ref().map(|s| s.result.clone()) else { panic!("sliced there") };
+        assert!((found.plane.origin.z - k.shift).abs() < 1e-6, "the plane sent is moved as far: {:?}", found.plane.origin);
+        assert_eq!(found.loops.len(), 1, "still one loop round the strip");
     }
 }

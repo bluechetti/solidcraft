@@ -16,6 +16,7 @@ What it records, as nested spans on each thread:
 | `command` | each `Session::execute`, by command id |
 | `sketch` | the stages of a sketch feature's evaluation: its clone, links, offsets, solve, profiles, 3D profiles, loose ends |
 | `io` | import, export, design read and write |
+| `scan` | Find All's stages: how coarse the scan is, each reading (set-up, noise, seed order, shapes from seeds, joins, finishing, a smoothed copy and the refit on the scan), a finer or coarser copy, the holes along a turned part's axis, the shapes read, and the regions |
 
 Self time is a span's time less the spans inside it; its total counts only its outermost run
 on a thread, so a command run by a command is not counted twice. Work handed to other threads

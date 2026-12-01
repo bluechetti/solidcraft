@@ -1162,6 +1162,10 @@ pub struct DeviationMap {
     pub scan: String,
     pub body: String,
     pub revision: u64,
+    /// The design it was measured on: the map stands while the design is the same, whatever is
+    /// hidden or shown (the revision also moves for a view change: hiding the model to see the
+    /// map took the map away, scan audit X3).
+    pub doc: std::sync::Arc<solidcraft_doc::Document>,
     pub values: Vec<f32>,
     pub tolerance: f64,
     pub limit: f64,
@@ -1204,7 +1208,7 @@ impl DeviationMap {
 
     /// Whether it still stands for the design: nothing has changed since it was measured.
     pub fn current(&self, s: &Session) -> bool {
-        self.revision == s.revision
+        self.revision == s.revision || std::sync::Arc::ptr_eq(&self.doc, &s.doc)
     }
 
     /// Where a point's value sits on the colour scale, -1 to 1 (0 within the tolerance); `None` for
@@ -1491,6 +1495,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         scan: mesh.body.clone(),
         body: model_name.clone(),
         revision: s.revision,
+        doc: s.doc.clone(),
         values: d.values,
         tolerance,
         limit,
