@@ -3049,6 +3049,7 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
 /// bodies' edges are simplified rebuilds just the blocks those bodies are in
 /// ([`patch_edge_steps`]).
 fn build_scene_published(app: &SolveApp) -> (GpuScene, PublishedBlocks) {
+    let _span = solidcraft_profile::span("view", "build scene");
     // Bodies where their occurrences place them.
     let st = crate::open_meshing::shown_world(app);
     // The blocks the last scene built, reused when their bodies come back as they were.
@@ -8796,6 +8797,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
 }
 
 fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let _span = solidcraft_profile::span("view", "frame");
     let scene_slot = app.viewport.scene_slot();
     if app.viewport.scene_target != scene_slot {
         app.viewport.invalidate_view_uploads();

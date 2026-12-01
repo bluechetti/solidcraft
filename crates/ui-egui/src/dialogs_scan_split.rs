@@ -155,6 +155,7 @@ fn params(app: &SolveApp, k: &SplitMesh, inputs: &[SelInput]) -> Option<Value> {
 
 /// Work the cut out again when the choices or the design have changed.
 fn look(app: &SolveApp, k: &mut SplitMesh, inputs: &[SelInput]) {
+    let _span = solidcraft_profile::span("view", "split look");
     let Some(p) = params(app, k, inputs) else {
         k.shown = None;
         k.pending = None;
@@ -198,6 +199,7 @@ fn look(app: &SolveApp, k: &mut SplitMesh, inputs: &[SelInput]) {
 
 /// The cut `p` makes, and its marks for `keep`.
 fn compute(s: &solidcraft_engine::Session, p: &Value, keep: usize, colours: &Colours) -> Result<Marked, String> {
+    let _span = solidcraft_profile::span("view", "split compute");
     let planned = split::plan(s, p, "scan.split").map_err(|e| e.to_string())?;
     let mut m = Marked { planned: Arc::new(planned), version: 0, dots: crate::scan_dots::none(), keep };
     remark(&mut m, keep, colours);
@@ -388,12 +390,32 @@ fn handle_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
     }
     let (origin, normal) = crate::plane_handle::picked(app, &first)?;
     let n = normal.normalized()?;
-    let state = app.session.model.state();
-    let b = state.body(&scan)?.body.outline_bounds();
+    let b = scan_bounds(app, &scan)?;
     let middle = (b.min + b.max) * 0.5;
     let size = (b.max - b.min).len();
     let centre = middle - n * (middle - origin).dot(n);
     Some((crate::plane_handle::Plane { origin: centre, normal: n, half: 0.4 * size }, k.shift))
+}
+
+thread_local! {
+    /// The scan's box, by its mesh: read once, not every frame (on a 2.5 million triangle scan the
+    /// handle's box walked 1.25 million points several times a frame).
+    static BOUNDS: std::cell::RefCell<Option<(usize, usize, solidcraft_engine::geom::Aabb3)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The box of the scan `name` as shown, kept while its mesh is the same.
+fn scan_bounds(app: &SolveApp, name: &str) -> Option<solidcraft_engine::geom::Aabb3> {
+    let mesh = solidcraft_engine::cmd::scan::shown_mesh(&app.session, name)?;
+    let key = (mesh.positions.as_ptr() as usize, mesh.positions.len());
+    if let Some(b) = BOUNDS.with(|c| c.borrow().filter(|(p, n, _)| (*p, *n) == key).map(|(.., b)| b)) {
+        return Some(b);
+    }
+    let mut b = solidcraft_engine::geom::Aabb3::EMPTY;
+    for p in &mesh.positions {
+        b.add(*p);
+    }
+    BOUNDS.with(|c| *c.borrow_mut() = Some((key.0, key.1, b)));
+    Some(b)
 }
 
 /// A press on the cutter plane's arrow drags the plane, not the view.
