@@ -29,6 +29,7 @@ mod python;
 mod render_assets;
 mod rustfmt;
 mod scan_bench;
+mod scan_jobs;
 mod shared;
 mod skills;
 mod solidcore_paths;
@@ -112,6 +113,12 @@ commands:
                   that came back wrong and marked good, or whose numbers differ from
                   tests/scan-bench.lock.json (--bless writes it). --full adds the heaviest noise
                   and the variants (missing surface, a pose, specks); --scorer adds a second judge
+  scan-jobs [--scans DIR] [--only NAME] [--cli PATH] [--record WHY]
+                  real scans, each with the job a person brings it for (tests/scan-jobs.toml),
+                  run headless and held to that job's checks: met, short of its target but no
+                  worse than recorded, or worse (fails). The scans are not in the repository:
+                  they are looked for in DIR (or SOLIDCRAFT_SCANS), and a job whose scan is not
+                  there is not run. --record writes the values measured as the new record
   action-matrix [--bless] [--results FILE] [--from DIR]
                   try every ordinary action on every face, edge, vertex and body of the design
                   corpus and compare with tests/action_matrix/baseline.json (--bless rewrites it;
@@ -210,6 +217,7 @@ fn main() -> ExitCode {
         Some("kernel-cases") => kernel_cases::run(&rest),
         Some("known-failing") => known_failing::run(&root(), &rest),
         Some("scan-bench") => scan_bench::run(&root(), &rest),
+        Some("scan-jobs") => scan_jobs::run(&root(), &rest),
         Some("oracle") => cmd_oracle(rest.iter().position(|a| *a == "--cli").and_then(|i| rest.get(i + 1)).copied()),
         Some("action-matrix") => {
             let arg = |name: &str| rest.iter().position(|a| *a == name).and_then(|i| rest.get(i + 1)).copied();
