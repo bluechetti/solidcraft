@@ -2527,6 +2527,25 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
     }
 }
 
+/// A feature the kernel refuses is taken out of the timeline again when a scan step goes on
+/// another way: a round of 100 mm on a 10 mm box's edge is refused, and the 1 mm round tried after
+/// it is the only feature added. Refused, a feature stays in the design, failed: Stack It left 12
+/// of its slabs' tapered extrudes so in a wheel's timeline, built straight after, and the design
+/// would not save (2026-11-30).
+#[test]
+fn a_feature_the_kernel_refuses_is_taken_out_and_leaves_no_failed_feature() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Box"}));
+    let features = |s: &Session| s.doc.features.len();
+    let before = features(&s);
+    let too_big = json!({"edges": [[5, 0, 10]], "radius": 100});
+    assert!(super::shapes::feature_or_take_back(&mut s, "solid.fillet", too_big).is_err(), "a 100 mm round on a 10 mm box");
+    assert_eq!(features(&s), before, "the refused round is taken out");
+    super::shapes::feature_or_take_back(&mut s, "solid.fillet", json!({"edges": [[5, 0, 10]], "radius": 1})).unwrap();
+    assert_eq!(features(&s), before + 1);
+    assert!(s.doc.features.iter().all(|f| s.model.result(f.id).is_none_or(|r| r.error.is_none())), "no failed feature left");
+}
+
 /// A bracket with no round shape (an L, 60 × 40 × 30), turned 25° and 17° off the grid: no axis,
 /// so Stack It was refused. Stacked along whichever way its walls stand, it is one slab, its
 /// volume the part's within 1 %: its cut (a CAD mesh's, a point or two along each side) keeps its
@@ -2567,3 +2586,4 @@ fn section_to_sketch_draws_the_main_loop_and_its_holes_or_the_loops_picked() {
     assert!(picked["outlines"] == 1 && picked["circles"] == 1, "the pin: {picked}");
     assert!(s.execute("scan.section_sketch", &json!({"body": scan, "plane": "XY", "offset": 4, "loops": "some"})).is_err());
 }
+
