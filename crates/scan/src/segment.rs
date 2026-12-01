@@ -690,12 +690,21 @@ fn tolerance_of(options: &Options, noise: f64, size: f64) -> f64 {
 /// coarse (a fusion scanner's mesh) is read as it is first, and cut finer only when that finds
 /// less than [`READ_WELL`] of it in shapes; the answer with more in shapes is kept.
 pub fn find_all(scan: &Scan, options: &Options, cancelled: &dyn Fn() -> bool) -> Outcome {
+    let _span = solidcraft_profile::span("scan", "find all").arg("triangles", scan.triangle_count());
     let cut = || {
-        let finer = crate::subdivide::finer(scan, COARSE * scan.extent(), MOST_CUT)?;
+        let finer = {
+            let _span = solidcraft_profile::span("scan", "find all: cut finer");
+            crate::subdivide::finer(scan, COARSE * scan.extent(), MOST_CUT)?
+        };
         let found = read(&finer.scan(), options, cancelled);
+        let _span = solidcraft_profile::span("scan", "find all: carried back");
         Some(carried_back(scan, &finer, found, options))
     };
-    match coarse(scan) {
+    let how = {
+        let _span = solidcraft_profile::span("scan", "find all: how coarse");
+        coarse(scan)
+    };
+    match how {
         Coarse::Very => cut().unwrap_or_else(|| read(scan, options, cancelled)),
         Coarse::Somewhat => {
             let plain = read(scan, options, cancelled);
@@ -746,7 +755,10 @@ fn coarser(scan: &Scan, options: &Options, plain: &Outcome, cancelled: &dyn Fn()
     if !(target >= 4 && 2 * target <= scan.triangle_count()) {
         return None;
     }
-    let reduced = crate::reduce::reduce(scan, crate::reduce::Settings { target, max_error: 0.0, keep_rim: true })?;
+    let reduced = {
+        let _span = solidcraft_profile::span("scan", "find all: coarser copy");
+        crate::reduce::reduce(scan, crate::reduce::Settings { target, max_error: 0.0, keep_rim: true })?
+    };
     let copy = Scan::new(&reduced.positions, &reduced.triangles);
     let found = read(&copy, options, cancelled);
     // Each of the copy's triangles' segment, and each of the scan's the one nearest its middle.
@@ -882,10 +894,17 @@ fn refitted_on(
 
 /// Find All on `scan` as it is.
 fn read(scan: &Scan, options: &Options, cancelled: &dyn Fn() -> bool) -> Outcome {
-    let mut reading = Reading::new(*scan);
+    let _span = solidcraft_profile::span("scan", "read").arg("triangles", scan.triangle_count());
+    let mut reading = {
+        let _span = solidcraft_profile::span("scan", "read: set up");
+        Reading::new(*scan)
+    };
     let size = scan.extent();
     let total: f64 = reading.areas.iter().sum();
-    let noise = noise(&mut reading, options, size);
+    let noise = {
+        let _span = solidcraft_profile::span("scan", "read: noise");
+        noise(&mut reading, options, size)
+    };
     let edge = crate::remesh::typical_edge(scan);
     let tolerance = tolerance_of(options, noise, size).max(coarse_tolerance(edge, size));
     let least_area = options.minimum_area_share * total;
@@ -897,11 +916,18 @@ fn read(scan: &Scan, options: &Options, cancelled: &dyn Fn() -> bool) -> Outcome
     if !noisy || first.cancelled || first.in_shapes >= FOUND_ENOUGH {
         return first;
     }
-    let Some(copy) = smoothed(&reading, options, edge, size) else { return first };
+    let copy = {
+        let _span = solidcraft_profile::span("scan", "read: smoothed copy");
+        smoothed(&reading, options, edge, size)
+    };
+    let Some(copy) = copy else { return first };
     // Only the directions are the copy's to give: how close a shape must lie is the scan's.
     let mut on_copy = reading.on(&copy);
     let (found, stopped) = shapes_on(&mut on_copy, options, tolerance, least_area, None, cancelled);
-    let shapes = refitted(&mut reading, &on_copy, found, noise, tolerance, size);
+    let shapes = {
+        let _span = solidcraft_profile::span("scan", "read: refitted on the scan");
+        refitted(&mut reading, &on_copy, found, noise, tolerance, size)
+    };
     drop(on_copy);
     let second = finished(&mut reading, shapes, noise, tolerance, options.minimum_triangles, least_area, stopped);
     if second.in_shapes > first.in_shapes { second } else { first }
@@ -1032,6 +1058,7 @@ fn shapes_on(
     give_up: Option<usize>,
     cancelled: &dyn Fn() -> bool,
 ) -> (Vec<(Shape, Vec<usize>)>, bool) {
+    let _span = solidcraft_profile::span("scan", "read: shapes from seeds");
     let n = reading.count();
     let total: f64 = reading.areas.iter().sum();
     let mut found_area = 0.0;
@@ -1039,10 +1066,12 @@ fn shapes_on(
     let reach = options.seed_radius_share * size;
 
     // Seeds, deepest first.
+    let seeding = solidcraft_profile::span("scan", "read: seed order");
     let depth = depths(reading);
     // As u32 (a scan's triangles are numbered so): half the memory of usize, 0.4 GB at 92 million.
     let mut order: Vec<u32> = (0..n).filter(|&t| reading.areas[t] > 0.0).map(|t| t as u32).collect();
     order.sort_by_key(|&t| (std::cmp::Reverse(depth[t as usize]), t));
+    drop(seeding);
     let mut tried = vec![false; n];
     // Each kind's visits, kept from seed to seed (one stamp array a kind, not one a seed).
     let kind_visits: Vec<std::sync::Mutex<Visits>> = KINDS.iter().map(|_| std::sync::Mutex::new(Visits::new(n))).collect();
@@ -1130,6 +1159,7 @@ fn shapes_on(
     }
 
     let shapes = retaken(reading, shapes, tolerance, options.minimum_triangles, least_area);
+    let _span = solidcraft_profile::span("scan", "read: shapes joined");
     (joined(reading, shapes, tolerance), stopped)
 }
 
@@ -1144,6 +1174,7 @@ fn finished(
     least_area: f64,
     stopped: bool,
 ) -> Outcome {
+    let _span = solidcraft_profile::span("scan", "read: finished");
     let total: f64 = reading.areas.iter().sum();
     let mut segments: Vec<Segment> = shapes
         .into_iter()
