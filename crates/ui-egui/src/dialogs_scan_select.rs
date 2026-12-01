@@ -459,7 +459,7 @@ pub struct Hovered {
 static HOVER_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The hover preview's id among the clouds the viewport draws.
-const HOVER_ID: u64 = u64::MAX - 31;
+const HOVER_ID: u64 = u64::MAX - 15;
 
 /// Work out what a Region click at `at` on `body` would take, unless the pointer is still in the
 /// region already lit (moving within it costs nothing; only a new region is grown and painted).
