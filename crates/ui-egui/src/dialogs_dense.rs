@@ -1828,7 +1828,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
         Kind::ScanSurvey(k) => enter |= crate::dialogs_scan_survey::rows(app, ui, k),
         Kind::ScanVerdict(k) => enter |= crate::dialogs_scan_verdict::rows(app, ui, k),
         Kind::ScanAlignChoose(k) => enter |= crate::dialogs_scan_align_passes::choose_rows(app, ui, k),
-        Kind::ScanRun(k) => enter |= crate::dialogs_scan_run::rows(app, ui, k, &d.inputs),
+        Kind::ScanRun(k) => enter |= crate::dialogs_scan_run::rows(app, ui, k, &d.inputs, &mut d.preview_enabled),
         Kind::EndCap(k) => enter |= crate::dialogs_end_cap::rows(app, ui, k, &d.inputs),
         Kind::Dogbone(k) => enter |= crate::dialogs_dogbone::rows(app, ui, k, &mut d.extra),
         Kind::Pulley(k) => enter |= crate::dialogs_pulley::rows(app, ui, k),

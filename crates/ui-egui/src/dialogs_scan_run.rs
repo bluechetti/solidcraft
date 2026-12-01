@@ -310,8 +310,9 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     Some((Kind::ScanRun(k), inputs))
 }
 
-/// The dialog's rows (after its inputs).
-pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInput]) -> bool {
+/// The dialog's rows (after its inputs), and the shared Preview switch (`preview`, the dialog's
+/// own): off, nothing is worked out or drawn before OK.
+pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInput], preview: &mut bool) -> bool {
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     match k.id {
         "scan.remesh" | "scan.combine" => {
@@ -384,8 +385,14 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInp
         }
         _ => {}
     }
-    place(app, k, inputs);
-    placed_rows(app, ui, k);
+    let switch = ui_kit::preview_row(ui, solidcraft_ui_text::tr_label("Preview"), preview, None);
+    crate::scenario::publish_handle("dialog:preview", switch.rect.center());
+    if *preview {
+        place(app, k, inputs);
+        placed_rows(app, ui, k);
+    } else {
+        (k.placed, k.placing, k.too_large) = (None, None, None);
+    }
     if let Some(help) = crate::command_help::help(k.id) {
         ui_kit::text(ui, &help, ui_kit::Text::Hint("scan_run_help"));
     }
@@ -1124,6 +1131,19 @@ mod tests {
         let coarse = super::gpu_preview(&h.app).expect("worked out again for the new cell");
         assert!(edges(&coarse) < edges(&fine), "4 mm cells, fewer edges: {} against {}", edges(&coarse), edges(&fine));
         assert_ne!(coarse.version, fine.version, "drawn again");
+        // The shared Preview switch: off, nothing is worked out or drawn before OK; on again, it is.
+        assert!(crate::scenario::handle_at("dialog:preview").is_some(), "the switch is drawn");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.preview_enabled = false;
+        }
+        h.frames(2);
+        assert!(super::gpu_preview(&h.app).is_none(), "off: nothing drawn");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanRun(k)) if k.placed.is_none() && k.placing.is_none()));
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.preview_enabled = true;
+        }
+        wait(&mut h);
+        assert!(super::gpu_preview(&h.app).is_some(), "on again: drawn again");
         h.app.dialog = None;
         super::cap_previews(Some(triangles - 1));
         h.app.start("scan.remesh");
