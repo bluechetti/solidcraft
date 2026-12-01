@@ -14,6 +14,7 @@ use solidcraft_scan::base::{self, Base};
 pub use solidcraft_scan::fit as fitting;
 use solidcraft_scan::fit::{self, Fitted, Kind, Shape};
 use solidcraft_scan::place::{self, Rigid};
+pub use solidcraft_scan::plane_handle;
 use solidcraft_scan::symmetry::{self, Guide, Mirror};
 
 use super::CommandSpec;

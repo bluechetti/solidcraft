@@ -478,17 +478,20 @@ fn hover_region(app: &mut SolveApp, under: Option<(String, Vec3)>) {
         return;
     }
     let flags = topology.smooth_region(seed, angle.to_radians());
-    let Some(mesh) = solidcraft_engine::cmd::scan::shown_mesh(&app.session, &body) else { return };
-    let (positions, triangles) = (mesh.positions.as_slice(), mesh.triangles.as_slice());
     let count = flags.iter().filter(|f| **f).count();
     let c = solidcraft_theme::Tokens::get().hover_edge;
     let rgb = [c.r(), c.g(), c.b()];
     let step = count.div_ceil(crate::scan_dots::PAINT_MOST).max(1);
-    let lifts = crate::scan_dots::PaintLifts::of(positions, triangles);
-    let mut cells = Vec::with_capacity(count / step * crate::scan_dots::DOT_SIZE);
-    for tri in triangles.iter().zip(flags.iter()).filter(|(_, f)| **f).map(|(t, _)| t).step_by(step) {
-        lifts.paint(&mut cells, positions, *tri, 0.0, rgb);
-    }
+    let Some(cells) = solidcraft_engine::cmd::scan::with_shown(&app.session, &body, |positions, triangles| {
+        let lifts = crate::scan_dots::PaintLifts::of(positions, triangles);
+        let mut cells = Vec::with_capacity(count / step * crate::scan_dots::DOT_SIZE);
+        for tri in triangles.iter().zip(flags.iter()).filter(|(_, f)| **f).map(|(t, _)| t).step_by(step) {
+            lifts.paint(&mut cells, positions, *tri, 0.0, rgb);
+        }
+        cells
+    }) else {
+        return;
+    };
     let version = HOVER_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if let Some(k) = dialog(app) {
         k.hovered = Some(Hovered { body, angle, flags: std::sync::Arc::new(flags), count, version, cells: std::sync::Arc::new(cells) });

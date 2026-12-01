@@ -157,9 +157,11 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     // (2026-11-29: refused, and Scan to CAD wrapped it).
     let axis = reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis);
     let asked = match p.get("direction").filter(|v| !v.is_null()) {
-        Some(v) => {
-            Some(crate::params::vec3(v).and_then(|d| d.normalized()).ok_or_else(|| bad(cmd, "`direction` must be a direction [x, y, z], not zero"))?)
-        }
+        Some(v) => Some(
+            crate::params::vec3(v)
+                .and_then(solidcraft_scan::stack::direction)
+                .ok_or_else(|| bad(cmd, "`direction` must be a direction [x, y, z], not zero"))?,
+        ),
         None => None,
     };
     let planes: Vec<Vec3> = {
