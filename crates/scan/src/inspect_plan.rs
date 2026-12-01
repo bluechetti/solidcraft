@@ -72,7 +72,7 @@ fn on_cylinder(points: &[Vec3], c: &Cylinder, band: f64) -> Vec<[f64; 2]> {
 }
 
 /// A circle through 2D points: Kåsa's algebraic fit, then a few geometric (Gauss–Newton) steps.
-fn circle(q: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
+pub(crate) fn circle(q: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
     if q.len() < 3 {
         return None;
     }

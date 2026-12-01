@@ -1,0 +1,343 @@
+# Real scans, each with the job a person brings it for: `cargo xtask scan-jobs --scans DIR`.
+#
+# The scan benchmark (tests/scan-bench.toml) proves generated machined parts whose answer is
+# known. These are the parts people actually scan: castings, panels, clouds of several passes.
+# Each job says what the person asks for in their own words, the commands that do it, and the
+# numbers that say whether it is done.
+#
+# A check has a target (`at_least` or `at_most`: the job is done at or past it) and the value
+# recorded (`now`). A run reports each check as met, short (not there yet, no worse than
+# recorded), better, or WORSE, which fails the run. Record new values with a reason:
+#
+#     cargo xtask scan-jobs --scans DIR --record "why the numbers moved"
+#
+# A target is never lowered to make a job pass, and a job nothing does yet is written down with
+# no `steps`, so that it is not forgotten.
+#
+# The scans are 100 MB and more, so none is in the repository. Each is looked for by the paths
+# given under the scans folder and held to its SHA-256; a job whose scan is not there is "not
+# run". `from` says where it comes from. An own scan is its owner's and is on their disk only.
+
+[[scan]]
+name = "car-rim"
+paths = ["car-rim.stl", "artec-open/car-rim.stl"]
+sha256 = "4e61e2d1944b5c844e69284975add467bceedcbf061ab5f23049acd481a47022"
+from = "tools/scan-corpus/fetch-artec-corpus.sh"
+licence = "Artec Group inc., CC BY (see tools/scan-corpus/README.md); used unmodified"
+
+[[scan]]
+name = "industrial-part"
+paths = ["industrial-part.obj", "artec-open/industrial-part.obj"]
+sha256 = "050092850f8e1c181cb482755eb67234af21f02f680d7f1fba5eb243ba7db443"
+from = "tools/scan-corpus/fetch-artec-corpus.sh"
+licence = "Artec Group inc., CC BY (see tools/scan-corpus/README.md); used unmodified"
+
+[[scan]]
+name = "car-door"
+paths = ["rigil-exscan/g20-car-door-with-frame/cloud.ply"]
+sha256 = "876c17d4449a730e85a4fbf06e119538ead538bb613c3555de91a05532e1ddd4"
+from = "own scan (a laser line scanner, 6.3 million points, with normals): not published"
+licence = "the fork author's own scan; not distributed"
+
+[[scan]]
+name = "car-door-passes-apart"
+paths = ["rigil-exscan/g15-car-door/cloud.ply"]
+sha256 = "003ff5000cc4ec135970af7a2c5e4a3ceb28fdddf60f6e7fb113e2ff57d44c73"
+from = "own scan (a laser line scanner, 5.4 million points, with normals): not published"
+licence = "the fork author's own scan; not distributed"
+
+# A car door's outer skin as one smooth surface. The cloud is one clean sheet (1.6 % of it reads
+# as sheets apart, a part's steps and edges). The skin is fitted at two places a person would
+# click, grown to where the scan turns away, and whole, each with a tolerance of 0.3 mm.
+[[job]]
+name = "door-skin"
+scan = "car-door"
+person = "A smooth surface of the outer skin, so I can design a trim strip on it."
+seconds_max = 1800
+steps = """
+[
+ {"command": "pointcloud.insert", "params": {"path": "{scan}", "max_points": 7000000}},
+ {"command": "scan.mesh_from_points", "params": {"name": "door"}},
+ {"command": "scan.remove_floating", "params": {"body": "door"}},
+ {"command": "scan.fit_patches", "params": {"body": "door", "point": [-175.2, 137.8, 455.8], "grow": 15, "tolerance": 0.3}},
+ {"command": "scan.fit_patches", "params": {"body": "door", "point": [-138.2, 537.8, 654.8], "grow": 15, "tolerance": 0.3}},
+ {"command": "scan.select", "params": {"body": "door", "region": {"point": [-138.2, 537.8, 654.8], "angle": 2, "until": "crease"}}},
+ {"command": "scan.fit_patches", "params": {"body": "door", "tolerance": 0.3}}
+]
+"""
+
+[[job.check]]
+what = "the cloud is one sheet (the share of it in sheets apart)"
+step = 1
+value = "/sheets_share"
+at_most = 0.1
+now = 0.0161
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+[[job.check]]
+what = "the lower skin within 0.3 mm of its surface"
+step = 3
+value = "/within"
+at_least = 0.95
+now = 0.9717
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+[[job.check]]
+what = "the lower skin's surface does not fold"
+step = 3
+value = "/folds"
+at_most = 0.0
+now = 0
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+[[job.check]]
+what = "the middle skin within 0.3 mm of its surface"
+step = 4
+value = "/within"
+at_least = 0.95
+now = 0.9807
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+[[job.check]]
+what = "the middle skin's surface does not fold"
+step = 4
+value = "/folds"
+at_most = 0.0
+now = 0
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+# The whole skin, up to its edges and creases (0.67 m²), as one surface.
+[[job.check]]
+what = "the whole skin within 0.3 mm of its surface"
+step = 6
+value = "/within"
+at_least = 0.95
+now = 0.9726
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+[[job.check]]
+what = "the whole skin's surface does not fold"
+step = 6
+value = "/folds"
+at_most = 0.0
+now = 0
+recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+
+# The same kind of door from a cloud whose passes lie up to 10 mm apart. Nothing in SolidCraft
+# can line them up (the merged cloud keeps no pass for each point), and a surface fitted to it
+# lies between the sheets. What the person must get is to be told so, before they fit anything.
+[[job]]
+name = "door-passes-apart"
+scan = "car-door-passes-apart"
+person = "Line up the passes, then a smooth surface of the outer skin."
+seconds_max = 1800
+steps = """
+[
+ {"command": "pointcloud.insert", "params": {"path": "{scan}", "max_points": 7000000}},
+ {"command": "scan.mesh_from_points", "params": {"name": "door"}}
+]
+"""
+
+[[job.check]]
+what = "the passes lying apart are read (the share of the cloud in sheets apart)"
+step = 1
+value = "/sheets_share"
+at_least = 0.1
+now = 0.4208
+recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+
+# A cast wheel: a turned barrel, freeform spokes, drilled stud holes. The whole rim as a solid,
+# built by Stack It along its axis.
+[[job]]
+name = "rim-whole"
+scan = "car-rim"
+person = "A model of the whole rim, for a fitment check."
+seconds_max = 1800
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.quick_align", "params": {}},
+ {"command": "scan.tolerance", "params": {"tolerance": 0.2}},
+ {"command": "scan.find_all", "params": {"tolerance": 0.2, "limit": 5}},
+ {"command": "scan.stack_it", "params": {}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the rim built"
+step = 4
+value = "/fit/after/within"
+at_least = 0.9
+now = 0.5295
+recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+
+# The same wheel by the automatic route, as a person who knows no tool's name would run it.
+[[job]]
+name = "rim-automatic"
+scan = "car-rim"
+person = "Turn this scan into a model of the rim."
+seconds_max = 2400
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the model"
+step = 1
+value = "/verdict/scan_within"
+at_least = 0.9
+now = 0.9833
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+[[job.check]]
+what = "the model within 0.2 mm of the scan"
+step = 1
+value = "/verdict/model_within"
+at_least = 0.9
+now = 0.9825
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+# The same wheel, for what the person came for: its bolt pattern (6 on 139.7, a 5.5 inch circle),
+# its stud holes of one size evenly round it, and its bore about the same middle. The mounting
+# face's flatness is not held here: it needs a point on the face.
+[[job]]
+name = "rim-bolt-pattern"
+scan = "car-rim"
+person = "I'm making hub-centric spacers for this wheel. I need its bolt pattern, stud hole size, centre bore and the mounting face."
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.quick_align", "params": {}},
+ {"command": "scan.tolerance", "params": {"tolerance": 0.2}},
+ {"command": "scan.bolt_pattern", "params": {}}
+]
+"""
+
+[[job.check]]
+what = "six stud holes (no fewer)"
+step = 3
+value = "/count"
+at_least = 6.0
+now = 6
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "six stud holes (no more)"
+step = 3
+value = "/count"
+at_most = 6.0
+now = 6
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the bolt circle within 0.3 mm of 139.7 (from below)"
+step = 3
+value = "/pcd"
+at_least = 139.4
+now = 139.6363
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the bolt circle within 0.3 mm of 139.7 (from above)"
+step = 3
+value = "/pcd"
+at_most = 140.0
+now = 139.6363
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the holes evenly round the circle, in degrees"
+step = 3
+value = "/off_even"
+at_most = 0.2
+slack = 0.05
+now = 0.071
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the smallest stud hole within 0.1 mm of 18.5"
+step = 3
+value = "/hole_diameter_least"
+at_least = 18.4
+now = 18.4993
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the largest stud hole within 0.1 mm of 18.5"
+step = 3
+value = "/hole_diameter_most"
+at_most = 18.6
+now = 18.5431
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+[[job.check]]
+what = "the bore's middle from the bolt circle's, in mm"
+step = 3
+value = "/bore_off"
+at_most = 0.1
+slack = 0.03
+now = 0.0745
+recorded = "2026-12-01: Bolt Pattern reads it in one step"
+
+# A cast bracket with a bore, a square flange, four bolt holes and ribs, by the automatic route.
+# Its features hold 88 % of the scan, so the second try wraps it and the wrap is kept: close to
+# the scan, but a freeform body. The job after this one holds the editable model.
+[[job]]
+name = "bracket-copy"
+scan = "industrial-part"
+person = "Copy this as scanned."
+seconds_max = 1800
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the model"
+step = 1
+value = "/verdict/scan_within"
+at_least = 0.9
+now = 0.9998
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+[[job.check]]
+what = "the model within 0.2 mm of the scan"
+step = 1
+value = "/verdict/model_within"
+at_least = 0.9
+now = 0.9997
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+# The same bracket as features to edit: the automatic route's own model, with no second try.
+[[job]]
+name = "bracket-editable"
+scan = "industrial-part"
+person = "Copy this as scanned, as editable CAD."
+seconds_max = 1800
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2, "second_try": false}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the model"
+step = 1
+value = "/verdict/scan_within"
+at_least = 0.9
+now = 0.8802
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+
+[[job.check]]
+what = "the model within 0.2 mm of the scan"
+step = 1
+value = "/verdict/model_within"
+at_least = 0.9
+now = 0.8542
+recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"

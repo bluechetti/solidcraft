@@ -114,6 +114,16 @@ pub struct ScanMeshFromPointsResult {
     /// How thick the layer of points is across the surface, mm: a clean pass reads its noise,
     /// passes merged without lying on each other their gap.
     pub thickness: f64,
+    /// Where the cloud is more than one sheet: the share (0 to 1) of the places looked at with a
+    /// second sheet of points along the normal, facing the same way, and how far apart the sheets
+    /// are there (the median, mm). Passes merged millimetres apart, which `thickness` cannot see;
+    /// a part's steps and ribs read a few hundredths. Absent without normals, or on a cloud too
+    /// sparse to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets_share: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets_apart: Option<f64>,
+    /// Said for passes in sheets apart over more than a tenth of the cloud, and where
     /// The points lie in a layer thicker than they are apart (passes that do not lie on each
     /// other): the surface goes through the layer's middle, with cells no finer than it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

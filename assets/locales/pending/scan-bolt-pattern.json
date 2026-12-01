@@ -1,0 +1,26 @@
+{
+  "ar": {
+    "cmd.scan_bolt_pattern": "نمط البراغي"
+  },
+  "de": {
+    "cmd.scan_bolt_pattern": "Lochkreis"
+  },
+  "en": {
+    "cmd.scan_bolt_pattern": "Bolt Pattern"
+  },
+  "he": {
+    "cmd.scan_bolt_pattern": "תבנית ברגים"
+  },
+  "ja": {
+    "cmd.scan_bolt_pattern": "ボルトパターン"
+  },
+  "ko": {
+    "cmd.scan_bolt_pattern": "볼트 패턴"
+  },
+  "vi": {
+    "cmd.scan_bolt_pattern": "Kiểu lỗ bu lông"
+  },
+  "zh": {
+    "cmd.scan_bolt_pattern": "螺栓孔分布"
+  }
+}

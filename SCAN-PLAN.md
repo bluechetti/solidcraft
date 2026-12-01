@@ -84,6 +84,22 @@ Already done (see FINDINGS.md for the finding): Wrap stiffness (the tour's fault
 the Align and Flat Template shots, the macOS bench lock, Scan to CAD Cancel, the units notice
 (Air's `d16b428`, on `air-frame-stats`).
 
+**Status 2026-12-01 midday (Pro), a second line of work beside the ranked items:** real scans
+now have checks in the repository. `cargo xtask scan-jobs --scans DIR` runs the jobs in
+`tests/scan-jobs.toml` (a person's words, the commands, numbers with a target and the value
+recorded), and is the **Test:** for each of these, with `--only <job>`:
+- Mesh from Points warns of passes lying millimetres apart (0a753749b2). Job `door-passes-apart`.
+- Fit Patches: a tolerance goes on to as many control points as it takes, up to 100 each way on
+  a banded solve, and the reply says the share within (625fe2a90d, c9949d117d). Job `door-skin`:
+  a whole door skin 97.3 % within 0.3 mm.
+- Bolt Pattern, `scan.bolt_pattern` (6554b82b8d). Job `rim-bolt-pattern`: 6 on 139.64, 1 s. Not
+  on the ribbon: **left for the Air**, a button, help text and the holes labelled in the view.
+- Scan to CAD's second try: a part its route builds badly is wrapped too and the wrap kept when
+  it holds clearly more; `second_try: false` keeps the route's features. Jobs `rim-automatic`
+  (25 → 98 %), `bracket-copy` (88 → 100 %), `bracket-editable` (88 %, short). **Left for the
+  Air:** a tick box for it in the Scan to CAD dialog, and `second_try.why` on the verdict card.
+- Still short: `rim-whole` by Stack It (53 % of 90), `bracket-editable` (88 % of 90).
+
 ## Ranked
 
 | # | Finding | Who | Size | Done when |

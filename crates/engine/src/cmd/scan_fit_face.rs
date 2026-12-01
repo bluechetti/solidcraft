@@ -222,17 +222,26 @@ fn thin_ring(ring: &[[f64; 2]], eps: f64) -> Vec<[f64; 2]> {
 }
 
 /// A plane's region: its outline and the holes in it, in the plane's frame, thinned.
-fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64) -> Vec<Vec<[f64; 2]>> {
+fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64, close: f64) -> Vec<Vec<[f64; 2]>> {
     let mut rings: Vec<Vec<[f64; 2]>> = boundary_loops(mesh, triangles)
         .iter()
         .map(|l| l.iter().filter_map(|&v| mesh.positions.get(v as usize)).map(|p| in_plane(plane, *p)).collect())
         .collect();
     rings.sort_by(|a, b| area(b).abs().total_cmp(&area(a).abs()));
-    let Some(outer) = rings.first() else { return Vec::new() };
-    let whole = area(outer).abs();
+    let Some(outer) = rings.first().cloned() else { return Vec::new() };
     let (lo, hi) =
         outer.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
     let size = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+    // Inlets narrower than `close` of the outline's size filled (a crest's gap in the area round a
+    // click); the holes inside are kept as they are.
+    if close > 0.0 {
+        let shut = solidcraft_scan::wall_outline::closed_ring(&outer, close * size);
+        match shut {
+            Some(shut) => rings[0] = shut,
+            None => return Vec::new(),
+        }
+    }
+    let whole = area(&rings[0]).abs();
     // An outline of triangle edges steps in and out by about an edge: thinned within an edge's
     // length, the steps go and the corners (the points farthest out) stay where they are.
     let mut edges: Vec<f64> = outer.iter().zip(outer.iter().cycle().skip(1)).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).collect();
@@ -256,8 +265,31 @@ fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64) -> 
 
 /// A sketch on `plane` of the outline of the scan's `triangles` and the holes in it, seen square to
 /// the plane and thinned; its id.
-pub(super) fn outline_sketch(s: &mut Session, mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64, name: &str, cmd: &str) -> Result<u64> {
-    let rings = outlines(mesh, triangles, plane, tolerance);
+///
+/// With `close` above 0, the outline's inlets narrower than that share of its size are filled
+/// first ([`solidcraft_scan::wall_outline::closed_ring`]). Refused when a thinned outline crosses
+/// itself: trimmed along it, the sheet would come out broken.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn outline_sketch(
+    s: &mut Session,
+    mesh: &Mesh,
+    triangles: &[usize],
+    plane: &Plane,
+    tolerance: f64,
+    close: f64,
+    name: &str,
+    cmd: &str,
+) -> Result<u64> {
+    let rings = outlines(mesh, triangles, plane, tolerance, close);
+    if close > 0.0 && rings.is_empty() {
+        return Err(bad(cmd, "the area's outline could not be closed over its inlets"));
+    }
+    let crossing = |r: &[[f64; 2]]| {
+        solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| solidcore_record::Vec2::new(p[0], p[1])).collect::<Vec<_>>())
+    };
+    if rings.iter().any(|r| crossing(r)) {
+        return Err(bad(cmd, "the area's outline crosses itself once thinned"));
+    }
     if rings.is_empty() {
         return Err(bad(cmd, "the region has no outline to make a face of: it closes round on itself"));
     }
@@ -304,7 +336,7 @@ pub(super) fn keep_face(s: &mut Session, mesh: &Mesh, fitted: &Fitted, tolerance
         Shape::Plane { normal, .. } => {
             let x = normal.any_perp().normalized().unwrap_or(Vec3::X);
             let plane = Plane { origin: fitted.middle, x, y: normal.cross(x) };
-            let sketch = outline_sketch(s, mesh, &fitted.triangles, &plane, tolerance, "Fitted Face", cmd)?;
+            let sketch = outline_sketch(s, mesh, &fitted.triangles, &plane, tolerance, 0.0, "Fitted Face", cmd)?;
             let profiles = super::reconstruct::material_profiles(s, sketch);
             let mut p = json!({"sketch": sketch, "name": "Fitted Face"});
             if let Some(list) = profiles {

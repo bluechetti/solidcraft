@@ -382,3 +382,48 @@ fn denoise_and_reduce_work_on_an_area() {
     let reply = run(&mut s, "scan.reduce", json!({"body": scan, "ratio": 0.5}));
     assert!(reply["triangles"].as_u64().unwrap() <= whole as u64 / 2 + 1, "{reply}");
 }
+
+/// A cloud of one pass, or of two with `apart` mm between them over half of it, written as a PLY
+/// with normals and inserted: points 0.5 mm apart over 100 × 60 mm, facing +Z.
+fn insert_passes(s: &mut Session, apart: Option<f64>) -> String {
+    let mut points = Vec::new();
+    for (x0, z) in std::iter::once((0, 0.0)).chain(apart.map(|z| (100, z))) {
+        for i in x0..200 {
+            for j in 0..120 {
+                points.push((0.5 * f64::from(i), 0.5 * f64::from(j) + 0.1 * f64::from(i % 3), z));
+            }
+        }
+    }
+    let mut ply = format!(
+        "ply\nformat ascii 1.0\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nend_header\n",
+        points.len()
+    );
+    for (x, y, z) in points {
+        ply.push_str(&format!("{x} {y} {z} 0 0 1\n"));
+    }
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-passes-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("passes.ply");
+    std::fs::write(&path, ply).unwrap();
+    run(s, "pointcloud.insert", json!({"path": path.to_string_lossy()}))["name"].as_str().unwrap().to_owned()
+}
+
+/// Mesh from Points says when the cloud's passes lie millimetres apart (sheets the layer's
+/// thickness cannot see, and a surface fitted there lies between), and says nothing of one pass.
+#[test]
+fn mesh_from_points_warns_of_passes_lying_millimetres_apart() {
+    let mut s = Session::default();
+    let cloud = insert_passes(&mut s, None);
+    let one = run(&mut s, "scan.mesh_from_points", json!({"cloud": cloud}));
+    assert_eq!(one["sheets_share"], 0.0, "{one}");
+    assert!(one.get("warning").is_none(), "{one}");
+
+    let mut s = Session::default();
+    let cloud = insert_passes(&mut s, Some(5.0));
+    let two = run(&mut s, "scan.mesh_from_points", json!({"cloud": cloud}));
+    let (share, apart) = (two["sheets_share"].as_f64().unwrap(), two["sheets_apart"].as_f64().unwrap());
+    assert!((share - 2.0 / 3.0).abs() < 0.06 && (apart - 5.0).abs() < 0.01, "{two}");
+    let warning = two["warning"].as_str().unwrap_or_else(|| panic!("{two}"));
+    assert!(warning.contains("sheets about 5.0 mm apart") && warning.contains("Align All Scans"), "{warning}");
+}

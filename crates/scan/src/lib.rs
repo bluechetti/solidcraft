@@ -56,6 +56,7 @@
 
 pub mod align;
 pub mod base;
+pub mod bolt_pattern;
 pub mod boundary_face;
 pub mod cage;
 pub mod cage_fit;

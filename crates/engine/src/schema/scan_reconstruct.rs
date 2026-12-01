@@ -629,6 +629,12 @@ pub struct ScanRestResult {
     /// How many steps were kept in all, and why it stopped.
     pub kept: usize,
     pub stop: String,
+    /// False when no step was kept: the body is as it was.
+    pub changed: bool,
+    /// With nothing kept, what was read and why nothing was built, in a sentence for the status
+    /// line (a run that changes nothing is no failure, but it must say so).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Whether the body is done, as `scan.verdict` says it (absent when it could not be read).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<serde_json::Value>,
@@ -659,6 +665,12 @@ pub struct ScanToCadParams {
     /// Rounds of Reconstruct the Rest after the proposed steps, 0 to 20 (0: none). Default: 6.
     #[serde(default)]
     pub rest: Option<u64>,
+    /// Whether a part the route builds badly (under the plan's target share of the scan within
+    /// the tolerance of the model, or nothing built) is also wrapped (Wrap Scan), and the wrap
+    /// kept in the route's place when it holds clearly more of the scan. Default: true. False
+    /// keeps the route's own model, whatever it holds: features to edit, not a freeform body.
+    #[serde(default)]
+    pub second_try: Option<bool>,
 }
 
 /// One step Scan to CAD ran: the command, whether it is in the design, and for a build step its
@@ -698,6 +710,28 @@ pub struct ScanLoss {
     pub at: Option<[f64; 3]>,
 }
 
+/// Scan to CAD's second try: the scan wrapped because the route's own model held too little of
+/// it, and which of the two is in the design.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanSecondTry {
+    /// `wrap` (the wrap is in the design, the route's features taken out) or `route` (the
+    /// route's model is, the wrap taken back).
+    pub kept: String,
+    /// The share of the scan within the tolerance of the route's model (0 when it built none),
+    /// and the least of the two shares, scan to wrap and wrap to scan, for the wrap (absent when
+    /// the wrap was refused).
+    pub route: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<f64>,
+    /// The route's body, where it built one, and the wrap's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap_body: Option<String>,
+    /// Why, in words.
+    pub why: String,
+}
+
 /// What Scan to CAD did.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanToCadResult {
@@ -714,6 +748,9 @@ pub struct ScanToCadResult {
     /// Whether the body is done, as `scan.verdict` says it (absent when there is no body).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<serde_json::Value>,
+    /// The second try, when the route's own model fell short and the scan was wrapped too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_try: Option<ScanSecondTry>,
     /// What to do next, in words: why nothing was built, or that the verdict lists what is open.
     pub next: String,
     /// What the scan shows that the model does not hold, or holds worse, each with a code, a severity and where

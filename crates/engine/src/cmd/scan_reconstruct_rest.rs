@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{built_name, reply, run};
 use crate::params::bad;
-use crate::schema::scan_reconstruct::{ScanLoss, ScanRestResult, ScanRestRound, ScanRestTakenBack, ScanToCadResult, ScanToCadStep};
+use crate::schema::scan_reconstruct::{ScanLoss, ScanRestResult, ScanRestRound, ScanRestTakenBack, ScanSecondTry, ScanToCadResult, ScanToCadStep};
 use crate::{Result, Session};
 
 /// Rounds at most, and the default; pieces passed over in a row before it stops.
@@ -122,7 +122,34 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     let _ = run(s, "scan.select", json!({"body": scan, "none": true}));
     // Whether the body is done: an automatic route ends saying so, not with `ok` alone.
     let verdict = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok();
-    reply(ScanRestResult { body: scan, solid, rounds: done, kept: kept_all, stop, verdict, param_warnings: Vec::new() })
+    let note = (kept_all == 0).then(|| nothing_kept(&done, &stop));
+    reply(ScanRestResult { body: scan, solid, changed: kept_all > 0, note, rounds: done, kept: kept_all, stop, verdict, param_warnings: Vec::new() })
+}
+
+/// What a run that kept nothing says: how many pieces were read, and why the first was not built
+/// (each step's reason, else why nothing could be proposed), then why it stopped.
+fn nothing_kept(rounds: &[ScanRestRound], stop: &str) -> String {
+    let Some(first) = rounds.first() else { return format!("Reconstruct the Rest built nothing: {stop}") };
+    let why = if first.taken_back.is_empty() {
+        first.note.clone().unwrap_or_else(|| "nothing could be proposed for it".into())
+    } else {
+        first.taken_back.iter().map(|t| format!("{} {}", step_name(&t.command), t.why)).collect::<Vec<_>>().join("; ")
+    };
+    let pieces = if rounds.len() == 1 { "1 piece".to_string() } else { format!("{} pieces", rounds.len()) };
+    format!("Reconstruct the Rest read {pieces} of the scan the body leaves out and built none (the largest, {:.0} mm²: {why}); {stop}", first.area)
+}
+
+/// A step's name as the Reconstruct dialog lists it.
+fn step_name(command: &str) -> &str {
+    match command {
+        "scan.extrude_it" => "Extrude It",
+        "scan.cut_it" => "Cut It",
+        "scan.hole_it" => "Hole It",
+        "scan.revolve_it" => "Revolve It",
+        "scan.pattern_it" => "Pattern It",
+        "scan.fillet_it" => "Fillet It",
+        other => other,
+    }
 }
 
 /// The steps that only take material away.
@@ -181,15 +208,20 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
             let note = round.get("note").and_then(Value::as_str).unwrap_or("nothing could be proposed for it");
             loss("unexplained_piece", "lost", subject, format!("a piece of the scan the model does not hold, and no step builds it: {note}"))
         } else {
-            loss(
-                "rest_step_not_kept",
-                "lost",
-                subject,
-                format!(
-                    "a piece of the scan the model does not hold: {} was tried and none of it kept (taken back as worse, or refused)",
-                    proposed.join(", ")
-                ),
-            )
+            loss("rest_step_not_kept", "lost", subject, {
+                let whys: Vec<String> = round
+                    .get("taken_back")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| Some(format!("{} {}", t.get("command")?.as_str()?, t.get("why")?.as_str()?)))
+                    .collect();
+                if whys.is_empty() {
+                    format!("a piece of the scan the model does not hold: {} proposed and none of it kept", proposed.join(", "))
+                } else {
+                    format!("a piece of the scan the model does not hold: none of the steps proposed kept ({})", whys.join("; "))
+                }
+            })
         };
         one.area = round.get("area").and_then(Value::as_f64);
         out.push(one);
@@ -229,6 +261,10 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
     out
 }
 
+/// The wrap takes the route's place when it holds this much more of the scan (a share, 0 to 1):
+/// under it the two are as good, and the route's model is the one with features to edit.
+const SECOND_TRY_MARGIN: f64 = 0.02;
+
 /// The clean steps Survey may name that Scan to CAD runs, as the scripted benchmark does.
 const CLEAN: [&str; 5] = ["scan.repair", "scan.remove_floating", "scan.fill_holes", "scan.tolerance", "scan.denoise"];
 
@@ -251,6 +287,10 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => Some(v.as_f64().filter(|t| t.is_finite() && *t > 0.0).ok_or_else(|| bad(cmd, "`tolerance` must be a length in mm above 0"))?),
         None => None,
     };
+    let second = match p.get("second_try").filter(|v| !v.is_null()) {
+        Some(v) => v.as_bool().ok_or_else(|| bad(cmd, "`second_try` is true or false"))?,
+        None => true,
+    };
     let mut steps: Vec<ScanToCadStep> = Vec::new();
     let survey = run(s, "scan.survey", json!({"body": scan}))?;
     // Two scans the route must not build on: one in the wrong unit (a part a thousand times too
@@ -262,6 +302,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         kept: 0,
         rest: None,
         verdict: None,
+        second_try: None,
         losses: vec![loss("nothing_built", "lost", "scan", why.clone())],
         next: why,
         param_warnings: Vec::new(),
@@ -309,6 +350,8 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         ),
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
+    // The features in the design before the route builds: what it adds is the route's model.
+    let before: std::collections::BTreeSet<u64> = s.doc.features.iter().map(|f| f.id).collect();
     let mut kept = 0;
     let mut losses: Vec<ScanLoss> = Vec::new();
     for step in proposals {
@@ -360,9 +403,109 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         steps.push(record("scan.wrap_scan", done.is_ok(), done.err().map(|e| e.to_string())));
     }
     let built = s.model.state().body(&solid).is_some();
-    let rest = (built && rest > 0)
+    let mut rest = (built && rest > 0)
         .then(|| run(s, "scan.reconstruct_rest", json!({"body": scan, "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()})));
-    let verdict = built.then(|| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok()).flatten();
+    let mut verdict = built.then(|| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok()).flatten();
+    // The second try. The route builds one kind of model, chosen by what the whole part reads as;
+    // on a part that is more than one kind (a cast wheel: a turned barrel, freeform spokes) that
+    // model can hold a small share of the scan, and was kept all the same. Where it holds less
+    // than the plan's target of the scan, or nothing was built, the scan is wrapped as well, and
+    // the wrap kept in its place when it holds clearly more. Only the scan's share is read for the
+    // route: a model right where the scan has surface, on a scan with surface missing, is not short.
+    let share = |v: &Option<Value>, key: &str| v.as_ref().and_then(|v| v.get(key)).and_then(Value::as_f64);
+    let route_share = share(&verdict, "scan_within").unwrap_or(0.0);
+    let short = !built || share(&verdict, "target").is_none_or(|target| route_share < target);
+    let wrapped_already = steps.iter().any(|st| st.command == "scan.wrap_scan");
+    let mut model = built.then(|| solid.clone());
+    let mut second_try = None;
+    if second && short && !wrapped_already {
+        let mark = s.checkpoint();
+        let wrap = run(s, "scan.wrap_scan", json!({"body": scan}));
+        steps.push(record("scan.wrap_scan", wrap.is_ok(), wrap.as_ref().err().map(|e| e.to_string())));
+        let wrap_body = wrap.as_ref().ok().and_then(|w| w.get("surface")).and_then(Value::as_str).map(str::to_owned);
+        let wrap_verdict = wrap_body.as_ref().and_then(|body| run(s, "scan.verdict", json!({"body": scan, "model": body})).ok());
+        let wrap_share = match (share(&wrap_verdict, "scan_within"), share(&wrap_verdict, "model_within")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            _ => None,
+        };
+        let takes = wrap_share.is_some_and(|w| w > route_share + SECOND_TRY_MARGIN);
+        // The route's features taken out, the wrap left; a route that cannot be taken out keeps
+        // its place.
+        let mine: Vec<Value> = s.doc.features.iter().map(|f| f.id).filter(|id| !before.contains(id)).map(|id| json!(id)).collect();
+        let wrap_feature = wrap.as_ref().ok().and_then(|w| w.pointer("/feature/feature")).and_then(Value::as_u64);
+        let route_features: Vec<Value> = mine.into_iter().filter(|id| id.as_u64() != wrap_feature).collect();
+        let taken_out = takes && (route_features.is_empty() || run(s, "timeline.delete", json!({"features": route_features})).is_ok());
+        let percent = |x: f64| format!("{:.0}%", 100.0 * x);
+        if taken_out {
+            let body = wrap_body.clone().unwrap_or_default();
+            verdict = run(s, "scan.verdict", json!({"body": scan, "model": body})).ok();
+            kept = 1;
+            // The rest rounds were the route's: with its model gone, so is what they left open.
+            rest = None;
+            model = Some(body.clone());
+            let why = if built {
+                format!(
+                    "the route's model `{solid}` held {} of the scan within the tolerance; the wrap `{body}` holds {} (the least of the scan on it and it on the scan), so the wrap is kept and the route's features taken out",
+                    percent(route_share),
+                    percent(wrap_share.unwrap_or(0.0))
+                )
+            } else {
+                format!(
+                    "the route built nothing; the wrap `{body}` holds {} of the scan within the tolerance, both ways",
+                    percent(wrap_share.unwrap_or(0.0))
+                )
+            };
+            losses.push(loss(
+                "freeform",
+                "degraded",
+                "scan",
+                format!("{why}. A wrap is a freeform body: its faces are not features to edit. For the route's own model, run scan.to_cad {{\"second_try\": false}}"),
+            ));
+            second_try = Some(ScanSecondTry {
+                kept: "wrap".into(),
+                route: route_share,
+                wrap: wrap_share,
+                route_body: built.then(|| solid.clone()),
+                wrap_body,
+                why,
+            });
+        } else {
+            s.restore_checkpoint(mark)?;
+            // The verdict kept for the design as it is now: the route's again.
+            if built {
+                verdict = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok();
+            }
+            if let Some(last) = steps.last_mut() {
+                last.kept = false;
+            }
+            let why = match (wrap_share, wrap.as_ref()) {
+                (Some(w), _) if takes => {
+                    format!(
+                        "the wrap holds {} of the scan against the route's {}, but the route's features could not be taken out, so they stay",
+                        percent(w),
+                        percent(route_share)
+                    )
+                }
+                (Some(w), _) => format!(
+                    "the wrap holds {} of the scan, no clear gain on the route's {}, so the route's model is kept",
+                    percent(w),
+                    percent(route_share)
+                ),
+                (None, Err(e)) => format!("Wrap Scan was refused: {e}"),
+                (None, Ok(_)) => "the wrap could not be read against the scan".to_owned(),
+            };
+            second_try = Some(ScanSecondTry {
+                kept: "route".into(),
+                route: route_share,
+                wrap: wrap_share,
+                route_body: built.then(|| solid.clone()),
+                wrap_body: None,
+                why,
+            });
+        }
+    }
+    let built = model.is_some();
+    let solid = model.clone().unwrap_or(solid);
     let next = if !built {
         let why = note.unwrap_or_else(|| "Reconstruct read no prism, turned part or other route it can build".to_owned());
         format!(
@@ -383,5 +526,5 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(note) = coarse_tolerance(super::super::tolerance::of(s, &scan), size) {
         losses.insert(0, note);
     }
-    reply(ScanToCadResult { body: scan, solid: built.then_some(solid), steps, kept, rest, verdict, next, losses, param_warnings: Vec::new() })
+    reply(ScanToCadResult { body: scan, solid: model, steps, kept, rest, verdict, second_try, next, losses, param_warnings: Vec::new() })
 }

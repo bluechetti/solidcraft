@@ -25,5 +25,14 @@ tools/scan-corpus/fetch-artec-corpus.sh ~/scan-corpus
 cargo run --example wrap_bench -p solidcraft-scan --profile fast -- ~/scan-corpus/car-rim.stl
 ```
 
+The jobs people bring such scans for, and whether each is done, are in `tests/scan-jobs.toml`:
+
+```sh
+cargo xtask scan-jobs --scans ~/scan-corpus
+```
+
+A job whose scan is not in the folder is not run (some are a person's own scans, on their disk
+only).
+
 The script is from [d0pawlus/SurfaceCraft](https://github.com/d0pawlus/SurfaceCraft)
 (`xtask/fetch-artec-corpus.sh` at `73392cb`, MIT OR Apache-2.0); only its header comment changed.
