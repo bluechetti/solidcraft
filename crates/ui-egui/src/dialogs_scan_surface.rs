@@ -1171,6 +1171,7 @@ fn show(k: &mut EditSurface, surface: NurbsSurface, dragging: bool) {
 /// Show `faces`, with how far the scan is from them: the scan's places on the faces `touched`
 /// marks found again (on all with `None`), and the colouring with them.
 fn show_faces(k: &mut EditSurface, faces: Vec<NurbsSurface>, dragging: bool, touched: Option<&[bool]>) {
+    let _span = solidcraft_profile::span("view", "edit surface: show");
     // With Symmetry on, exactly a mirror image: each pair at the mean of the two.
     let faces = match &k.mirror {
         Some(pairs) => pairs.kept(&faces, &k.joins).unwrap_or(faces),
@@ -1180,9 +1181,12 @@ fn show_faces(k: &mut EditSurface, faces: Vec<NurbsSurface>, dragging: bool, tou
     k.shown_dots = network::dots(&faces, &k.joins);
     // Coarser while a drag goes (it runs every frame), as Surface Check itself once it is let go.
     let grid = if dragging { CHECK_GRID } else { edit::SURFACE_CHECK_GRID };
+    let checking = solidcraft_profile::span("view", "edit surface: check");
     k.check = faces.iter().filter_map(|f| edit::check_surface(f, grid)).collect();
+    drop(checking);
     k.fit = None;
     if let Some(sh) = k.shade.as_mut() {
+        let _span = solidcraft_profile::span("view", "edit surface: deviation");
         network::shade_values(&mut sh.shade, &faces, touched, &mut sh.values);
         let (mut squares, mut max, mut n) = (0.0, 0.0f64, 0usize);
         for v in sh.values.iter().map(|v| f64::from(*v).abs()).filter(|v| v.is_finite()) {
@@ -1219,6 +1223,7 @@ fn preview(k: &EditSurface, moves: &[(usize, Vec3)]) -> Option<NurbsSurface> {
 /// The surface with its net at `net` (the points `now` moved by hand and those `carried` with
 /// them), refitted as Refit says.
 fn refitted(k: &EditSurface, net: Vec<Vec3>, now: &[usize], carried: &[bool]) -> Option<NurbsSurface> {
+    let _span = solidcraft_profile::span("view", "edit surface: refit");
     let l = loaded(k)?;
     let mut moved = k.moved.clone();
     for &index in now {
@@ -2697,6 +2702,7 @@ fn begin_choice_drag(k: &mut EditSurface, from: Vec3, axis: Option<(usize, f64)>
 
 /// The handle dragged to `to` on the screen.
 pub(crate) fn drag_to(app: &mut SolveApp, proj: &crate::viewport::Proj, to: egui::Pos2) {
+    let _span = solidcraft_profile::span("view", "edit surface: drag");
     if let Some(k) = dialog(app).filter(|k| k.marquee.is_some()) {
         select::drag_box(k, proj, to);
         return;
@@ -2992,6 +2998,7 @@ pub(crate) fn shade_cloud(id: u64, version: u64, shaded: &Shaded) -> GpuCloud {
 
 /// The colouring built again when the values, the tolerance or the theme's colours have changed.
 fn recolour(k: &mut EditSurface) {
+    let _span = solidcraft_profile::span("view", "edit surface: recolour");
     let tolerance = tolerance_now(k);
     let Some(sh) = k.shade.as_mut() else { return };
     let key = (tolerance.to_bits(), crate::scan_deviation::colours());
