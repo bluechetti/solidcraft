@@ -133,8 +133,16 @@ class Demo:
         if "error: Some(" in dialog:
             raise RuntimeError(f"the previous UI operation was refused: {dialog}")
         handles = self.ui("ui.handles")
-        if panel and not any(h["name"] == f"toolbar:{command}" for h in handles):
+        want = f"toolbar:{command}"
+        if panel and not any(h["name"] == want for h in handles):
             self.click(self.at(handle=panel), settle=0.3)
+        elif not panel and not any(h["name"] == want for h in handles):
+            # Not on the ribbon itself: look in each panel's drop-down for it.
+            for p in [h["name"] for h in handles if h["name"].startswith("panel:")]:
+                self.click(self.at(handle=p), settle=0.3)
+                if any(h["name"] == want for h in self.ui("ui.handles")):
+                    break
+                self.key("Escape")
         self.click(self.at(handle=f"toolbar:{command}"), settle=0.35)
 
     def type(self, text, enter=True):

@@ -1785,7 +1785,7 @@ def clear_of_dialog(d, points, tries=8):
     bad = []
     for _ in range(tries):
         screen = d.ui("ui.worldToScreen", {"points": [list(p) for p in points]})
-        box = dialog_box(d, margin=24)
+        box = dialog_box(d, margin=170)  # handles are centres: the nearest sits ~145 pt in from the dialog edge
         view = d.ui("ui.inspect").get("viewport")
         bad = []
         for p, (x, y) in zip(points, screen):
@@ -3322,7 +3322,7 @@ def tour_stand_on_base(d):
 @shot("scan-tour/align", "clip", setup=scan_open(TLESS5, then=TILTED))
 def tour_align(d):
     """Align: each of its buttons, Quick Align first."""
-    tour("scan.align")(d)
+    tour("scan.align_scans")(d)
     tour_step(d, "Align: the ways to lay a scan", change=False)
     explore(d)
     tour_step(d, "Quick Align", lambda: d.click(d.at(handle="dialog:button::Quick Align"), dur=0.6, settle=0.6), change=False)
@@ -3335,7 +3335,7 @@ def tour_align(d):
 shot("scan-tour/symmetry", "clip", setup=scan_open(TLESS5, then=TURNED))(
     tour_plain("scan.symmetry", "panel:SCAN:ALIGN", first="Find Symmetry on T-LESS 5 turned 28 degrees", ok="OK: as On OK said"))
 shot("scan-tour/align-all", "clip", setup=three_passes)(
-    tour_plain("scan.align", first="Three raw passes of the bunny", ok=None,
+    tour_plain("scan.align_scans", first="Three raw passes of the bunny", ok=None,
                then=lambda d: (tour_step(d, "Align All Scans", lambda: d.click(d.at(handle="dialog:button::Align All Scans"), dur=0.6, settle=0.6), change=False), explore(d), tour_ok(d, "OK: the passes together"))))
 shot("scan-tour/combine", "clip", setup=three_passes)(tour_plain("scan.combine", "panel:SCAN:ALIGN", first="Combine: three passes into one scan"))
 shot("scan-tour/find-all", "clip", setup=scan_open(PLATE))(tour_plain("scan.find_all", first="Find All on the holes plate", ok=None))
