@@ -210,6 +210,70 @@ Causes found by reading, none run yet; each names the test that would confirm it
   piece filled as its preview and frame the view on scan and pattern together with no new
   command: SCAN-UX-16.md's proposal as it stands, UI work only.
 
+### The rim after the section route: where the 38 % still out is, and what to do next (measured, 2026-12-01)
+Scripts and output: `~/Projects/scan-audit/runs/rim-spokes-2026-12-01/` on the Pro
+(`zones-revolve.out`). Revolve It at 5e4ba05613, 61.9 % reproduced on the Pro.
+
+| Zone | Share of the scan | Within 0.2 mm | Out, in points of the whole |
+|---|---|---|---|
+| Spoke band (r 110–195) | 15.4 % | 12.4 % | 13.5 |
+| Barrel skins | 52.9 % | 83.8 % | 8.6 |
+| Barrel lips and flanges | 21.8 % | 54.0 % | 10.0 |
+| Hub | 9.9 % | 48.2 % | 5.1 |
+
+- **The spoke band is no disc with windows.** 61 % of it is more than 3 mm off, most of that
+  scan lying inside the model's disc: only about 9° either side of a spoke's centre fits, the
+  rest is sloped pockets running down to small windows.
+- **The window cut harms the barrel.** The same section with no windows cut: 64.9 % against
+  62.8 %; the barrel skins 87.3 % against 83.8 %. `cut_openings` (scan_reconstruct.rs) extrudes
+  twice the wheel's depth both ways, so the window's outline grazes the barrel's inner skin
+  along all its height. The outline itself is right (within 0 to 0.8 mm of the scan's edge).
+- **The spoke's angle is a small lever and a fragile one.** By hand, 6° to 18° off a spoke's
+  centre: 64.6 % (the engine's) to 66.1 %. At 24° the main loop is a fragment (5.6 %), and
+  `section_revolved` would take it: it asks only for one outline, and that reply had `left_out`
+  1 and `closed_on_axis` 2. **A fault in 5e4ba05613 to mend.**
+- **The barrel's near misses are the largest cheap part:** 12.6 points of the scan lie 0.2 to
+  0.5 mm off on the barrel, one spoke's section standing for the whole turn (the barrel's
+  ceiling was 86–90 %).
+- Reconstruct the Rest builds nothing on it after (3 pieces, all freeform).
+
+**Next, in order:**
+1. The windows cut only through the disc's own depth where they are (the section's front and
+   back there, plus the tolerance). Measured: +2.1 points.
+2. The barrel's part of the profile from the middle of several half-sections (`turned_sliced`,
+   profile.rs, cuts eight already), the spoke's section kept for hub and web. Up to about +6
+   points; not measured.
+3. The section guarded (`left_out` 0, one loop closed on the axis), each spoke tried and the
+   best fit kept. About +1.5 points.
+4. The pockets as cuts patterned by the wheel's count, read as the plug Reconstruct the Rest
+   already reads (`plug`, scan_reconstruct_rest.rs), which reads prisms only today: it needs a
+   stacked or lofted reading of a sloped plug. The long piece: 13.5 + 5 points lie there.
+
+   Other routes looked at for the spokes: Stack It on the band alone (commands there, no way to
+   select a band round the axis, about 30 features); a fitted surface a pocket (no command cuts
+   a solid with it; a sculpted face); a loft of spoke sections (each slice must be one closed
+   loop, and these spokes run into the disc: does not apply); a wrap of one sector (Wrap takes
+   the whole scan; a dumb surface, and Scan to CAD's whole wrap gives 98.6 % already).
+- **Check:** `rim-revolve` in tests/scan-jobs.toml near its 0.7 after steps 1 to 3; the barrel
+  skins 87 % or more with the windows cut.
+- **Not known:** what step 2 gains; whether the kernel builds drafted pocket cuts on this body;
+  what the hub's misses are (stud holes or pockets behind it).
+
+**Stack It's lip, as the code is now.** The earlier fix is in, another way: `specks`
+(scan_reconstruct_shapes.rs, 0c4d436388) decides contact by exact boxes and the kernel's join of
+neighbouring slabs, and the later note says the overhang "is not specks". The suspect is lip slab
+29: it leans, the kernel would not taper it, and it was built straight. Open first step: a slab
+built straight is trimmed or rebuilt from its neighbour's outline when its area jumps.
+`axis_on_scan` moves Stack It's default direction by about 0.05°: its numbers may shift.
+
+**Reconstruct the Rest's extra slab (rank 6), as the code is now.** The signed reading is partly
+there: `scan.select {unexplained}` gives each piece's `side`, `reconstruct_rest` reads an `extra`
+piece again as a plug and refuses cuts on `missing` ones, the deviation reply has `volume_above`
+and `volume_below`. Missing is the slab: one flat scan face inside the body reads as "no prism"
+and nothing is proposed. First step: an `extra` piece that is one plane with the body's material
+past it proposes cutting the body back to that plane, kept only on a better fit; the block test
+of b10cb43975 holds it.
+
 ## Real parts, as people use them: audit of 2026-11-29, known failures
 
 Six real scans were each given the job a person would bring, worked over MCP with only the bundled
