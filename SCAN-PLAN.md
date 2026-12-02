@@ -129,8 +129,11 @@ audit's fixes for the Air's rows (report: `~/Projects/scan-audit-air/AIR-FIXES-R
   < 50 ms) and `edit_surface_command_stays_within_its_budget` (< 100 ms). The onto-the-scan drag
   is over 50 ms, so it stays a timing only. No GPU or in-app frame number yet.
 
-**Status 2026-12-02 (Pro, branch `pro-fixes`)** off scan-gaps af4c16479d; seven commits, not
-pushed or merged. Report: `~/Projects/scan-audit/PRO-FIXES-REPORT.md`; numbers and the probes that
+**Status 2026-12-02 (Pro, branch `pro-fixes`)** off scan-gaps af4c16479d; seven commits of work
+and a clippy fix (6764c115a8), not pushed or merged. `cargo xtask fast` on it: exit 1, six stages
+red; only clippy was this branch's (two lines in the probes, fixed after the run). Tests 31,500
+of 31,544: of the 44 that fail, 16 are listed and none of the rest traced to this branch (the
+report lists them). Report: `~/Projects/scan-audit/PRO-FIXES-REPORT.md`; numbers and the probes that
 took them: `~/Projects/scan-audit/PRO-MEASUREMENTS.md`.
 - **Measured first** (d4f107558b, four `#[ignore]`d probes, `SOLIDCRAFT_SCANS=<corpus>`): the
   stack's 252.3 against 248.5 is gone since the axis was held to the scan, but eight of the rim's
