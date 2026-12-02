@@ -2120,22 +2120,33 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     let mut tried: Vec<ScanWheelSpoke> = Vec::new();
     if let Some(axis) = axis.as_ref().filter(|_| wall.is_none()) {
         let before = s.doc.clone();
+        // Every spoke's section is turned and measured against the scan, and the one the scan
+        // lies closest to is kept: the first to close was taken, whatever it held (a cast rim's
+        // spokes differ by a casting mark, a valve hole, a patch the scanner missed: 64.6 to
+        // 66.1 % of the scan within 0.2 mm by the spoke, 2026-12-01). The first of equals.
+        let (mut best, mut best_score) = (None, f64::NEG_INFINITY);
         for &angle in &seen {
             // The spoke's angle as Section to Sketch takes it with this axis (`angle`), so the
             // section can be made again by hand.
             let turn = solidcraft_scan::wheel::spoke_turn(axis, angle);
             match section_revolved(s, &found.scan, axis, angle, &operation) {
                 Ok(made) => {
-                    tried.push(ScanWheelSpoke { angle: turn, refused: None, within: None });
-                    sectioned = Some((made, turn));
-                    break;
+                    let within = super::step_fit::sample(s, &found.scan, &solid).map(|fit| fit.within);
+                    tried.push(ScanWheelSpoke { angle: turn, refused: None, within });
+                    let score = within.unwrap_or(0.0);
+                    if score > best_score {
+                        (best, best_score) = (Some((s.doc.clone(), made, turn)), score);
+                    }
                 }
-                Err(e) => {
-                    tried.push(ScanWheelSpoke { angle: turn, refused: Some(e.to_string()), within: None });
-                    s.doc = before.clone();
-                    s.refresh();
-                }
+                Err(e) => tried.push(ScanWheelSpoke { angle: turn, refused: Some(e.to_string()), within: None }),
             }
+            s.doc = before.clone();
+            s.refresh();
+        }
+        if let Some((doc, made, turn)) = best {
+            s.doc = doc;
+            s.refresh();
+            sectioned = Some((made, turn));
         }
     }
     if let Some(((sketch, feature, drawn), angle)) = sectioned {
@@ -2159,7 +2170,8 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             allowance: None,
             changed: None,
             note: Some(format!(
-                "a wheel: its profile is the scan's own section through a spoke, the one at {angle:.1}° round the axis as scan.section_sketch takes `angle` (the hub and spokes have no face Find All reads)"
+                "a wheel: its profile is the scan's own section through a spoke, the one at {angle:.1}° round the axis as scan.section_sketch takes `angle`{} (the hub and spokes have no face Find All reads)",
+                chosen_of(wheel.as_ref())
             )),
             fit: None,
             wheel,
@@ -2258,6 +2270,28 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// How the spoke sectioned was chosen, for the note: of how many, and how the others held.
+fn chosen_of(wheel: Option<&ScanWheelBuilt>) -> String {
+    let Some(wheel) = wheel else { return String::new() };
+    let held: Vec<f64> = wheel.spokes.iter().filter_map(|k| k.within).collect();
+    let refused = wheel.spokes.iter().filter(|k| k.refused.is_some()).count();
+    let (low, high) = held.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), w| (l.min(*w), h.max(*w)));
+    match (held.len(), refused) {
+        (0 | 1, 0) => String::new(),
+        (0 | 1, n) => format!(", the only one of {} whose section closed", n + held.len()),
+        (n, 0) => format!(
+            ", the one of {n} the scan lies closest to ({:.1} % of it within tolerance before the windows; the others from {:.1} %)",
+            100.0 * high,
+            100.0 * low
+        ),
+        (n, r) => format!(
+            ", the one of {n} the scan lies closest to ({:.1} % of it within tolerance before the windows; the others from {:.1} %; {r} more did not close)",
+            100.0 * high,
+            100.0 * low
+        ),
+    }
+}
+
 /// What became of a wheel's openings ([`openings_judged`]).
 struct OpeningsJudged {
     /// How many were cut and kept.
@@ -2291,16 +2325,18 @@ impl OpeningsJudged {
 /// measurements read the same places, and a mesh of the body made again moves a share by less.
 const WITHIN_STEP: f64 = 0.002;
 
-/// Whether a wheel's openings, cut, leave the body no farther from the scan than it was: the
-/// share of the scan within its tolerance has not fallen, and the step is not worse as every
-/// Reconstruct step is judged (the share explained less the share the scan does not have).
+/// Whether a wheel's openings, cut, leave the scan no farther from the body than it was: the
+/// share of the scan within its tolerance has not fallen. Not judged by the share of the body's
+/// surface the scan lacks, as other steps are: a window cut straight through where the casting's
+/// pocket walls slope adds walls the scan does not have, and by that measure a real rim's five
+/// windows were taken out again with the scan's share unchanged (62.9 % both ways, 2026-12-02).
 fn openings_hold(before: &ScanFitSample, after: &ScanFitSample) -> bool {
-    after.within >= before.within - WITHIN_STEP && super::step_fit::verdict(Some(before), after) != "worse"
+    after.within >= before.within - WITHIN_STEP
 }
 
 /// [`openings_cut`], judged as a step of its own: the body is measured against the scan before
-/// the openings are cut and after, and a cut that leaves it farther from the scan is taken out
-/// again and said (a car rim, 2026-12-01: 64.9 % of the scan within 0.2 mm without the windows,
+/// the openings are cut and after, and a cut that lowers the share of the scan within its
+/// tolerance is taken out again and said (a car rim, 2026-12-01: 64.9 % of the scan within 0.2 mm without the windows,
 /// 62.8 % with them cut through all its height, and they were kept: a first build's verdict is
 /// always "first"). A cut the kernel refuses part-way leaves nothing behind either.
 fn openings_judged(

@@ -3265,3 +3265,44 @@ fn an_outlines_box_takes_in_the_far_side_of_each_arc_it_passes() {
     assert!(near(low, Vec2::new(8.0, -2.0)) && near(high, Vec2::new(10.0, 2.0)), "{low:?} {high:?}");
     assert!(super::shapes::outline_box(&Outline::Chain(Vec::new())).is_none());
 }
+
+/// A wheel whose spokes are not alike: four of the five carry a casting pad across the web (each
+/// its own height and distance out), one none. A section through a padded spoke turns the pad
+/// into a ring all the way round, which the scan does not have. The first spoke whose section
+/// closed was taken whatever it held; here that is a padded one. Revolve It now turns every
+/// spoke's section, measures each against the scan and keeps the one the scan lies closest to:
+/// each spoke tried is in the reply with the share of the scan it held, the one kept is the one
+/// that held most (not the first), and the body kept is that spoke's. (The pads also move the
+/// axis read off this small wheel, so the body is not held to the padless wheel's volume here.)
+#[test]
+fn revolve_it_keeps_the_spoke_whose_section_the_scan_lies_closest_to() {
+    let mut part = spoked_wheel();
+    for (turn, out, height) in [(36.0f64, 52.0, 4.0), (108.0, 54.0, 5.0), (252.0, 56.0, 6.0), (324.0, 53.0, 7.0)] {
+        // A pad 12 along the spoke and 40 across it, set on the web and turned to its spoke.
+        run(&mut part, "solid.box", json!({"corner": [out, -20, 34], "length": 12, "width": 40, "height": height, "body_name": "Pad"}));
+        run(&mut part, "solid.move", json!({"bodies": ["Pad"], "axis": [0, 0, 1], "angle": format!("{turn} deg")}));
+        run(&mut part, "solid.combine", json!({"operation": "join", "target": "Wheel", "tools": ["Pad"]}));
+    }
+    let (mut s, scan) = scanned(&part, "Wheel", 2, "spoked-wheel-best");
+    run(&mut s, "scan.find_all", json!({}));
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    assert_eq!(read["spokes"]["count"].as_u64(), Some(5), "{read}");
+    let made = run(&mut s, "scan.revolve_it", json!({}));
+    let wheel = &made["wheel"];
+    assert_eq!(wheel["profile"], "section", "{made}");
+    let spokes = wheel["spokes"].as_array().expect("each spoke tried");
+    assert_eq!(spokes.len(), 5, "{made}");
+    let held: Vec<(f64, f64)> = spokes.iter().filter_map(|k| Some((k["angle"].as_f64()?, k["within"].as_f64()?))).collect();
+    assert!(held.len() >= 2, "more than one section closed and was measured: {made}");
+    let best = held.iter().copied().fold((0.0, f64::NEG_INFINITY), |best, k| if k.1 > best.1 { k } else { best });
+    let angle = wheel["spoke_angle"].as_f64().expect("the spoke kept");
+    assert!((angle - best.0).abs() < 1e-9, "the spoke kept is the one that held most: {made}");
+    assert!(held[0].1 < best.1 - 0.005, "which is not the first one tried: {held:?}");
+    assert!(held.iter().filter(|k| k.1 < best.1 - 0.005).count() >= 3, "the padded spokes' sections hold clearly less: {held:?}");
+    assert!(made["note"].as_str().is_some_and(|n| n.contains("the one of 5 the scan lies closest to")), "{made}");
+    // The body kept is that spoke's: measured before its windows it held what the reply says of it.
+    let before = wheel["within_before"].as_f64().expect("measured before the windows");
+    assert!((before - best.1).abs() < 1e-9, "{made}");
+    assert_eq!(made["count"].as_u64(), Some(5), "five windows cut: {made}");
+    let _ = scan;
+}
