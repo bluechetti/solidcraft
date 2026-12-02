@@ -23,12 +23,13 @@ use solidcraft_sketch::{ConstraintKind, Sketch};
 
 use super::CommandSpec;
 use crate::params::{bad, bool_, str_};
+use crate::schema::scan_reconstruct::ScanFitSample;
 use crate::schema::scan_reconstruct::{
     ScanBuildResult, ScanChamferItParams, ScanChamferItResult, ScanChamfered, ScanCutItParams, ScanEdgeChamfer, ScanEdgeRound, ScanExtrudeItParams,
     ScanFilletItParams, ScanFilletItResult, ScanFilleted, ScanFindAllParams, ScanFindAllResult, ScanHole, ScanHoleForm, ScanHoleItParams,
     ScanNestParams, ScanPatternItParams, ScanPrism, ScanReconstructParams, ScanReconstructResult, ScanReconstructSelectionParams, ScanRepeat,
     ScanRestParams, ScanRestResult, ScanRevolveItParams, ScanRotational, ScanShapeFound, ScanShapeItParams, ScanShell, ScanShellItParams, ScanSpokes,
-    ScanStackItParams, ScanToCadParams, ScanToCadResult, ScanTurned,
+    ScanStackItParams, ScanToCadParams, ScanToCadResult, ScanTurned, ScanWheelBuilt, ScanWheelSpoke,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
@@ -83,7 +84,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("auto_constrain")
         .contract(&REST_CONTRACT)
         .output(output_schema_for::<ScanRestResult>)
-        .params("body?: mesh body (default: the selected or only one); rounds?: 1 to 20 (default 6): after the steps Reconstruct proposes have built `<scan> Reconstructed`, what it leaves of the scan unexplained, piece by piece: each round selects the largest piece the body does not explain yet (scan.select unexplained), reads it as a part of its own (scan.reconstruct_selection) and runs the steps proposed for it, taking back each that is refused or leaves the body no closer to the scan (its fit verdict); a piece that adds nothing is passed over for the next, three in a row end it; the selection is cleared after; one undo step → body, solid, rounds [{piece, area, proposed, kept}], kept, stop"),
+        .params("body?: mesh body (default: the selected or only one); rounds?: 1 to 20 (default 6): after the steps Reconstruct proposes have built `<scan> Reconstructed`, what it leaves of the scan unexplained, piece by piece: each round selects the largest piece the body does not explain yet (scan.select unexplained), reads it as a part of its own (scan.reconstruct_selection) and runs the steps proposed for it, taking back each that is refused or leaves the body no closer to the scan (its fit verdict); a piece that adds nothing is passed over for the next, three in a row end it; the selection is cleared after; one undo step → body, solid, changed, note? (when nothing was kept: why), rounds [{piece, area, proposed, kept, taken_back [{command, why}], note?}], kept, stop (why it ended; a scan that could not be read against the body is said here), verdict?"),
     CommandSpec::new("scan.to_cad", "Scan to CAD", crate::checked!("scan.to_cad", rest::to_cad))
         .icon("auto_constrain")
         .contract(&TO_CAD_CONTRACT)
@@ -98,7 +99,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("revolve")
         .contract(&REVOLVE_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
-        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); wall?: mm (one side of a skin, a profile open at both ends, `skin` in the reply: revolved as a surface and thickened this much away from the scanned side, not closed into a solid); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the turned part's profile sketched on a plane through its axis, each face held to the axis (cylinders level, ends upright, rounds tangent), and revolved all the way round, one undo step → sketch, feature, solid, operation, lines, arcs, tangents, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); wall?: mm (one side of a skin, a profile open at both ends, `skin` in the reply: revolved as a surface and thickened this much away from the scanned side, not closed into a solid); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the turned part's profile sketched on a plane through its axis, each face held to the axis (cylinders level, ends upright, rounds tangent), and revolved all the way round, one undo step → sketch, feature, solid, operation, lines, arcs, tangents, count? and openings? (a wheel's windows), wheel? {profile: section|barrel_only, spoke_angle?, spokes [{angle, refused?, within?}], openings: kept|taken_back|not_cut|none, within_before?, within_after?} (a wheel whose spokes were seen as windows: the spoke sectioned, each section refused and why, and the windows judged as a step of their own), fallbacks? [barrel_only_profile | openings_taken_back] (each also said in note or openings), note?, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.cut_it", "Cut It", crate::checked!("scan.cut_it", fitted_cut_it))
         .icon("hole")
         .contract(&CUT_IT_CONTRACT)
@@ -1717,6 +1718,8 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
                 (after - before).max(0.0)
             )),
             fit: None,
+            wheel: None,
+            fallbacks: Vec::new(),
             param_warnings: Vec::new(),
         });
     }
@@ -1746,6 +1749,8 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
         changed: None,
         note,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }
@@ -1900,6 +1905,8 @@ pub(super) fn nest(s: &mut Session, p: &Value) -> Result<Value> {
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }
@@ -2010,6 +2017,8 @@ fn nest_turned(s: &mut Session, p: &Value, view: &View) -> Result<Value> {
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }
@@ -2099,23 +2108,35 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     // spoke's section closes or turns.
     let seen: Vec<f64> = view.reading().spokes.as_ref().filter(|sp| sp.faces.is_empty()).map(|sp| sp.angles.clone()).unwrap_or_default();
     let mut sectioned = None;
+    // Each spoke's section tried, and why it was refused: a wheel built from its faces alone
+    // says so, with the first refusal (the errors were dropped, and the barrel built with no word:
+    // scan audit of 2026-12-02).
+    let mut tried: Vec<ScanWheelSpoke> = Vec::new();
     if let Some(axis) = axis.as_ref().filter(|_| wall.is_none()) {
         let before = s.doc.clone();
         for &angle in &seen {
+            // The spoke's angle as Section to Sketch takes it with this axis (`angle`), so the
+            // section can be made again by hand.
+            let turn = solidcraft_scan::wheel::spoke_turn(axis, angle);
             match section_revolved(s, &found.scan, axis, angle, &operation) {
                 Ok(made) => {
-                    sectioned = Some(made);
+                    tried.push(ScanWheelSpoke { angle: turn, refused: None, within: None });
+                    sectioned = Some((made, turn));
                     break;
                 }
-                Err(_) => {
+                Err(e) => {
+                    tried.push(ScanWheelSpoke { angle: turn, refused: Some(e.to_string()), within: None });
                     s.doc = before.clone();
                     s.refresh();
                 }
             }
         }
     }
-    if let Some((sketch, feature, drawn)) = sectioned {
-        let (count, openings) = openings_cut(s, opening, axis, spokes, &solid);
+    if let Some(((sketch, feature, drawn), angle)) = sectioned {
+        let cut = openings_judged(s, &found.scan, opening, axis, spokes, &solid);
+        let (count, openings) = (cut.count, cut.said.clone());
+        let fallbacks = cut.fallbacks();
+        let wheel = Some(cut.wheel("section", Some(angle), tried));
         return reply(ScanBuildResult {
             body: found.scan.clone(),
             sketch: Some(sketch),
@@ -2131,8 +2152,12 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             skin: None,
             allowance: None,
             changed: None,
-            note: Some("a wheel: its profile is the scan's own section through a spoke (the hub and spokes have no face Find All reads)".into()),
+            note: Some(format!(
+                "a wheel: its profile is the scan's own section through a spoke, the one at {angle:.1}° round the axis as scan.section_sketch takes `angle` (the hub and spokes have no face Find All reads)"
+            )),
             fit: None,
+            wheel,
+            fallbacks,
             param_warnings: Vec::new(),
         });
     }
@@ -2177,7 +2202,33 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             (feature, skin)
         }
     };
-    let (count, openings) = openings_cut(s, opening, axis, spokes, &solid);
+    let cut = openings_judged(s, &found.scan, opening, axis, spokes, &solid);
+    let (count, openings) = (cut.count, cut.said.clone());
+    let mut fallbacks = cut.fallbacks();
+    // A wheel whose spokes were seen as windows only, built from the faces after all: the hub and
+    // spokes are in no face, so the profile is the barrel's, and the reply says which spoke's
+    // section was refused first and why.
+    let (note, wheel) = if seen.is_empty() {
+        (None, None)
+    } else {
+        fallbacks.insert(0, "barrel_only_profile".to_owned());
+        let why = match (wall, tried.first()) {
+            (Some(_), _) => "`wall` builds one side of a skin from the faces, so no spoke's section was tried".to_owned(),
+            (None, Some(first)) => format!(
+                "no section through a spoke could be turned into it (the first of {}, at {:.1}° round the axis: {})",
+                tried.len(),
+                first.angle,
+                first.refused.as_deref().unwrap_or("refused")
+            ),
+            (None, None) => "the reading gives no axis to section it through".to_owned(),
+        };
+        (
+            Some(format!(
+                "a wheel, built from the faces Find All reads alone: its hub and spokes are in none of them, so they are missing from the body; {why}. Section it by hand (scan.section_sketch with `axis` and `angle`) and revolve that"
+            )),
+            Some(cut.wheel("barrel_only", None, tried)),
+        )
+    };
     reply(ScanBuildResult {
         body: found.scan.clone(),
         sketch: Some(sketch),
@@ -2193,10 +2244,113 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
         skin,
         allowance: None,
         changed: None,
-        note: None,
+        note,
         fit: None,
+        wheel,
+        fallbacks,
         param_warnings: Vec::new(),
     })
+}
+
+/// What became of a wheel's openings ([`openings_judged`]).
+struct OpeningsJudged {
+    /// How many were cut and kept.
+    count: Option<usize>,
+    /// What the reply's `openings` says.
+    said: Option<String>,
+    /// `kept`, `taken_back`, `not_cut` or `none`.
+    state: &'static str,
+    /// The share of the scan within its tolerance of the body before the cut and with it.
+    within: Option<(f64, f64)>,
+}
+
+impl OpeningsJudged {
+    fn fallbacks(&self) -> Vec<String> {
+        if self.state == "taken_back" { vec!["openings_taken_back".to_owned()] } else { Vec::new() }
+    }
+
+    fn wheel(&self, profile: &str, spoke_angle: Option<f64>, spokes: Vec<ScanWheelSpoke>) -> ScanWheelBuilt {
+        ScanWheelBuilt {
+            profile: profile.to_owned(),
+            spoke_angle,
+            spokes,
+            openings: self.state.to_owned(),
+            within_before: self.within.map(|w| w.0),
+            within_after: self.within.map(|w| w.1),
+        }
+    }
+}
+
+/// A fall in the share of the scan within its tolerance smaller than this is no fall: the two
+/// measurements read the same places, and a mesh of the body made again moves a share by less.
+const WITHIN_STEP: f64 = 0.002;
+
+/// Whether a wheel's openings, cut, leave the body no farther from the scan than it was: the
+/// share of the scan within its tolerance has not fallen, and the step is not worse as every
+/// Reconstruct step is judged (the share explained less the share the scan does not have).
+fn openings_hold(before: &ScanFitSample, after: &ScanFitSample) -> bool {
+    after.within >= before.within - WITHIN_STEP && super::step_fit::verdict(Some(before), after) != "worse"
+}
+
+/// [`openings_cut`], judged as a step of its own: the body is measured against the scan before
+/// the openings are cut and after, and a cut that leaves it farther from the scan is taken out
+/// again and said (a car rim, 2026-12-01: 64.9 % of the scan within 0.2 mm without the windows,
+/// 62.8 % with them cut through all its height, and they were kept: a first build's verdict is
+/// always "first"). A cut the kernel refuses part-way leaves nothing behind either.
+fn openings_judged(
+    s: &mut Session,
+    scan: &str,
+    opening: Option<std::result::Result<solidcraft_scan::wheel::Opening, usize>>,
+    axis: Option<solidcraft_scan::reconstruct::Axis>,
+    spokes: Option<usize>,
+    solid: &str,
+) -> OpeningsJudged {
+    let asked = opening.is_some();
+    let to_cut = matches!(opening, Some(Ok(_))) && axis.is_some();
+    let before = if to_cut { super::step_fit::sample(s, scan, solid) } else { None };
+    let kept = s.doc.clone();
+    let back = move |s: &mut Session| {
+        s.doc = kept;
+        s.refresh();
+    };
+    judged(s, scan, solid, asked, before, back, |s| openings_cut(s, opening, axis, spokes, solid))
+}
+
+/// The judging of [`openings_judged`], with the cut given: `before` is the body measured before
+/// it, `back` puts the design back as it was then.
+fn judged(
+    s: &mut Session,
+    scan: &str,
+    solid: &str,
+    asked: bool,
+    before: Option<ScanFitSample>,
+    back: impl FnOnce(&mut Session),
+    cut: impl FnOnce(&mut Session) -> (Option<usize>, Option<String>),
+) -> OpeningsJudged {
+    let (count, said) = cut(s);
+    let Some(n) = count else {
+        // Not cut: nothing of a try is left in the design (the opening's sketch was, when the
+        // kernel refused the cut after it).
+        if said.is_some() {
+            back(s);
+        }
+        return OpeningsJudged { count: None, said, state: if asked { "not_cut" } else { "none" }, within: None };
+    };
+    let (Some(before), Some(after)) = (before, super::step_fit::sample(s, scan, solid)) else {
+        return OpeningsJudged { count, said, state: "kept", within: None };
+    };
+    let within = Some((before.within, after.within));
+    if openings_hold(&before, &after) {
+        return OpeningsJudged { count, said, state: "kept", within };
+    }
+    back(s);
+    let tolerance = super::tolerance::of(s, scan);
+    let said = format!(
+        "{n} openings between the spokes were cut and taken out again: with them {:.1} % of the scan lies within {tolerance} mm of the body, without them {:.1} % (their outline or depth does not match the scan's); cut them by hand from a section (scan.section_sketch)",
+        100.0 * after.within,
+        100.0 * before.within
+    );
+    OpeningsJudged { count: None, said: Some(said), state: "taken_back", within }
 }
 
 /// A wheel's openings between its spokes cut from `solid` and patterned round `axis`: how many,
@@ -2393,6 +2547,8 @@ pub(super) fn shell_it(s: &mut Session, p: &Value) -> Result<Value> {
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }
@@ -2602,6 +2758,8 @@ pub(super) fn hole_it(s: &mut Session, p: &Value) -> Result<Value> {
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }
@@ -2715,6 +2873,8 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }
@@ -2756,6 +2916,8 @@ pub(super) fn pattern_it(s: &mut Session, p: &Value) -> Result<Value> {
             changed: None,
             note: None,
             fit: None,
+            wheel: None,
+            fallbacks: Vec::new(),
             param_warnings: Vec::new(),
         });
     }
@@ -2794,6 +2956,8 @@ pub(super) fn pattern_it(s: &mut Session, p: &Value) -> Result<Value> {
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }

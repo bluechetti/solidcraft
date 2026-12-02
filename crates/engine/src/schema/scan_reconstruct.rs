@@ -997,8 +997,56 @@ pub struct ScanBuildResult {
     /// measured).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<ScanStepFit>,
+    /// Revolve It on a wheel whose spokes were seen as the windows between them: which profile
+    /// was built, each spoke's section tried, and what became of the windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheel: Option<ScanWheelBuilt>,
+    /// What the step fell back to, by name, each also said in `note` or `openings`; empty when it
+    /// built what it set out to. `barrel_only_profile`: a wheel's profile is Find All's faces
+    /// alone, its hub and spokes missing. `openings_taken_back`: a wheel's windows were cut and
+    /// taken out again, the scan fitting worse with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+}
+
+/// What Revolve It built of a wheel ([`ScanBuildResult::wheel`]).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanWheelBuilt {
+    /// `section`: the scan's own section through a spoke, the hub and spokes in it;
+    /// `barrel_only`: Find All's faces alone (no spoke's section closed, or `wall` was given).
+    pub profile: String,
+    /// The spoke whose section is the profile: its angle round the axis, in degrees, as
+    /// `scan.section_sketch` takes `angle` with the wheel's axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoke_angle: Option<f64>,
+    /// Each spoke's section tried, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spokes: Vec<ScanWheelSpoke>,
+    /// The windows between the spokes: `kept` (cut and patterned), `taken_back` (cut, then taken
+    /// out because the scan fitted worse with them), `not_cut` (`openings` says why) or `none`.
+    pub openings: String,
+    /// The share of the scan within its tolerance of the body before the windows were cut and
+    /// with them cut (absent when none was cut or the body could not be measured).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_before: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_after: Option<f64>,
+}
+
+/// One spoke's section tried for a wheel's profile.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanWheelSpoke {
+    /// Its angle round the axis, in degrees, as `scan.section_sketch` takes `angle`.
+    pub angle: f64,
+    /// Why its section could not be turned into the wheel (absent when it was).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// The share of the scan within its tolerance of what the section turned into (absent when
+    /// it was refused or not measured).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<f64>,
 }
 
 #[cfg(test)]

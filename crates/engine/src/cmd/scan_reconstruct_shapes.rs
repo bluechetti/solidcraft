@@ -64,6 +64,8 @@ fn built(view: &View, sketch: Option<u64>, feature: Value, solid: String, how: &
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }

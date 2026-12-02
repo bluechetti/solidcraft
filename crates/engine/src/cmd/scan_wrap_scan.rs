@@ -10,7 +10,7 @@ use solidcraft_scan::wrap_scan::{self, Settings};
 
 use super::{CommandSpec, mesh};
 use crate::params::bad;
-use crate::schema::scan_wrap_scan::{ScanWrapScanGoal, ScanWrapScanParams, ScanWrapScanResult};
+use crate::schema::scan_wrap_scan::{ScanWrapScanChecks, ScanWrapScanGoal, ScanWrapScanParams, ScanWrapScanResult};
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
 
@@ -21,7 +21,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("scan.wrap_scan", "Wrap
     .icon("scan_free_form")
     .contract(&WRAP_CONTRACT)
     .output(output_schema_for::<ScanWrapScanResult>)
-    .params("body?: the scan (default: what is selected on a scan, else the only one); tolerance?: length (default the scan's, see scan.tolerance: how far the patches may lie from the scan; the verdict reads the scan's whatever is given); max_patches?: 300–60000 (default 12000; a scan that needs more is wrapped with this many, short of the tolerance); planes?: bool (default true: where Find All reads a plane over half a percent of the scan, fitting as well as the scan's noise lets a plane, one plane face in place of the patches there, bounded by the sides of the patches round it); close_tunnels?: bool (default true: the scan's small tunnels and bridges, a scanner's through thin walls, closed on the copy wrapped); tunnel_size?: length (default 12 median edges: the widest patch a tunnel is closed in): the whole scan reduced as far as the tolerance allows (checked both ways, detail kept where it misses), three patches laid on each triangle left (four on two laid as one quad), each side and each patch fitted to the scan by least squares (so noise averages out), sewn into one body: a solid when the scan is closed, else a surface; refused when that body cannot be drawn (faces too thin for the tessellator, as across a CAD export's long rounded edges: Reconstruct is for those); kept as a surface body `Wrap1`, … (one undo step); position only across the patches' sides (G0) → body, surface, solid, patches, coarse_triangles, plane_faces, tunnels_closed, tunnel_parts, rounds, goal {share, reached} (the wrap's own aim, one way: that share of the scan within the tolerance of the patches; whether the model is done is the verdict's), capped, within, p99, max (the scan's points to the patches), tolerance, scan_tolerance, patches_wanted?, warning?, verdict, feature")];
+    .params("body?: the scan (default: what is selected on a scan, else the only one); tolerance?: length (default the scan's, see scan.tolerance: how far the patches may lie from the scan; the verdict reads the scan's whatever is given); max_patches?: 300–60000 (default 12000; a scan that needs more is wrapped with this many, short of the tolerance); planes?: bool (default true: where Find All reads a plane over half a percent of the scan, fitting as well as the scan's noise lets a plane, one plane face in place of the patches there, bounded by the sides of the patches round it); close_tunnels?: bool (default true: the scan's small tunnels and bridges, a scanner's through thin walls, closed on the copy wrapped); tunnel_size?: length (default 12 median edges: the widest patch a tunnel is closed in): the whole scan reduced as far as the tolerance allows (checked both ways, detail kept where it misses), three patches laid on each triangle left (four on two laid as one quad), each side and each patch fitted to the scan by least squares (so noise averages out), sewn into one body: a solid when the scan is closed, else a surface; refused when that body cannot be drawn (faces too thin for the tessellator, as across a CAD export's long rounded edges: Reconstruct is for those); kept as a surface body `Wrap1`, … (one undo step); position only across the patches' sides (G0) → body, surface, solid, patches, coarse_triangles, plane_faces, tunnels_closed, tunnel_parts, rounds, goal {share, reached} (the wrap's own aim, one way: that share of the scan within the tolerance of the patches; whether the model is done is the verdict's), capped, within, p99, max (the scan's points to the patches), tolerance, scan_tolerance, patches_wanted?, warning?, verdict, feature, checks {validity: pass|fail|unknown (the kernel's full check of the body kept), validity_detail?, self_intersection: unknown (nothing checks whether patches pass through each other)}")];
 
 /// A plane, in place of the patches on it, needs this share of the scan's area (Find All's
 /// smaller planes are a few patches' worth: no face worth having).
@@ -166,6 +166,10 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
             format!("the wrap could not be drawn ({e}); a CAD export is built better by Reconstruct, a scan by a larger tolerance or fewer patches"),
         ));
     }
+    // The kernel's full check of the body kept, said in the reply: a wrap was kept on its patches
+    // sewing and drawing alone, and nothing said whether it is a valid body. Whether patches pass
+    // through each other is not checked by anything, and is said as unknown.
+    let checks = checks_of(&sewn);
     let step = solidcraft_kernel::step_export(&[&sewn], "SolidCraft").map_err(|e| bad(cmd, format!("the sewn patches could not be kept: {e}")))?;
     let taken: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
     let name = (1..).map(|i| format!("Wrap{i}")).find(|n| !taken.contains(n)).unwrap_or_else(|| "Wrap".into());
@@ -200,6 +204,12 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         notes.push(format!("built to {tolerance} mm, looser than the scan's {scan_tolerance} mm, which the verdict reads it at"));
     }
     notes.extend(planes_note);
+    if checks.validity == "fail" {
+        notes.push(format!(
+            "the body does not pass the kernel's validity check ({}): later features on it may be refused",
+            checks.validity_detail.as_deref().unwrap_or("no reason given")
+        ));
+    }
     // A large wrap's parts are checked on in the background, as an imported file's are (about
     // 0.8 ms a patch: 46 s for 58,770), and a save while that runs keeps no model, so the design
     // reads the wrap again on every open (38 s for that one, 1.6 s with the model kept).
@@ -260,6 +270,21 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         warning,
         verdict,
         feature,
+        checks,
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+/// The kernel's full validity check of a wrap's sewn body, as the reply gives it. Faces passing
+/// through each other are checked by nothing yet: `unknown`.
+fn checks_of(sewn: &solidcraft_kernel::Body) -> ScanWrapScanChecks {
+    use solidcraft_kernel::SmlibCheck;
+    let validity = solidcraft_kernel::validity(sewn);
+    let (state, detail) = match (&validity.record, &validity.smlib) {
+        (Err(e), _) => ("fail", Some(e.clone())),
+        (Ok(()), Some(SmlibCheck::Invalid(e))) => ("fail", Some(e.clone())),
+        (Ok(()), Some(SmlibCheck::NotSupported(e))) => ("unknown", Some(format!("the kernel's own check could not take the body: {e}"))),
+        (Ok(()), Some(SmlibCheck::Valid) | None) => ("pass", None),
+    };
+    ScanWrapScanChecks { validity: state.to_owned(), validity_detail: detail, self_intersection: "unknown".to_owned() }
 }

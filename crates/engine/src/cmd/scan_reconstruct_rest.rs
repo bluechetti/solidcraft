@@ -34,9 +34,15 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     let mut stop = "rounds".to_string();
     for _ in 0..rounds {
         let selected = run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 2}}));
-        let Ok(selected) = selected else {
-            stop = "nothing left the scan shows that the body does not explain".into();
-            break;
+        // A scan that cannot be read against the body (the body will not mesh, the scan is gone)
+        // is a failure, said as one: it read as "nothing left the scan shows that the body does
+        // not explain", a success (scan audit of 2026-12-02).
+        let selected = match selected {
+            Ok(selected) => selected,
+            Err(e) => {
+                stop = format!("the scan could not be read against the body: {e}");
+                break;
+            }
         };
         let pieces = selected.get("pieces").and_then(Value::as_array).cloned().unwrap_or_default();
         if pieces.is_empty() || selected.get("triangles").and_then(Value::as_u64).unwrap_or(0) == 0 {

@@ -230,7 +230,8 @@ fn fit_patches(s: &mut Session, p: &Value) -> Result<Value> {
             .min_by(|a, b| a.point.dist(inside).total_cmp(&b.point.dist(inside)))
             .map_or(inside, |f| f.point);
         let within = (2.0 * found.max).max(solidcraft_scan::fit::tolerance(scan.extent()));
-        super::trimmed_to_region(s, &on, &region, &surface, keep, within, "Fit Patches Outline", cmd)?
+        let done = super::trimmed_to_region(s, &on, &region, &surface, keep, within, "Fit Patches Outline", cmd)?;
+        (done.reply, done.warning)
     } else {
         (None, None)
     };

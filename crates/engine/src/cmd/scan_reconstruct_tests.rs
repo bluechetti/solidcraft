@@ -3046,3 +3046,111 @@ fn the_corpus_blocks_steps_and_what_each_leaves_past_the_scan() {
     let pieces = run(&mut s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": 0}}));
     println!("pieces the rounds see: limit {}, {}", pieces["limit"], pieces["pieces"]);
 }
+
+/// The spoked wheel of [`a_spoked_wheel_is_revolved_from_its_section_through_a_spoke`].
+fn spoked_wheel() -> Session {
+    let mut part = Session::default();
+    run(&mut part, "solid.cylinder", json!({"radius": 100, "height": 60, "body_name": "Wheel"}));
+    run(&mut part, "solid.cylinder", json!({"radius": 94, "height": 60, "operation": "cut", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 95, "height": 8, "base": [0, 0, 26], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 25, "height": 24, "base": [0, 0, 18], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 10, "height": 60, "operation": "cut", "targets": ["Wheel"]}));
+    run(
+        &mut part,
+        "solid.box",
+        json!({"corner": [45, -12, 20], "length": 30, "width": 24, "height": 20, "operation": "cut", "targets": ["Wheel"], "name": "Window"}),
+    );
+    run(&mut part, "solid.pattern.circular", json!({"features": ["Window"], "axis": "Z", "count": 5}));
+    part
+}
+
+/// Revolve It on a wheel says what it built: the spoke whose section is the profile, by its
+/// angle; that the windows were cut and kept, with the share of the scan within tolerance before
+/// and after them; and no fallback. With `wall` the section is not tried and the profile is the
+/// faces' alone: the note says the hub and spokes are missing, `fallbacks` names it and `wheel`
+/// says `barrel_only` (the scan audit of 2026-12-02: a rim built as its barrel with no word).
+#[test]
+fn revolve_it_names_the_spoke_it_sectioned_and_says_when_it_builds_the_barrel_alone() {
+    let part = spoked_wheel();
+    let (mut s, scan) = scanned(&part, "Wheel", 2, "spoked-wheel-said");
+    run(&mut s, "scan.find_all", json!({}));
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    assert_eq!(read["spokes"]["count"].as_u64(), Some(5), "{read}");
+    let mark = s.checkpoint();
+    let made = run(&mut s, "scan.revolve_it", json!({}));
+    let wheel = &made["wheel"];
+    assert_eq!(wheel["profile"], "section", "{made}");
+    let angle = wheel["spoke_angle"].as_f64().expect("the spoke's angle");
+    // The windows are at 0°, 72°, ... from the world's X: a spoke lies halfway between two, 36°
+    // from each, whichever way the axis points.
+    assert!(((angle - 36.0).rem_euclid(72.0)).min(72.0 - (angle - 36.0).rem_euclid(72.0)) < 3.0, "a spoke's angle, not a window's: {angle}");
+    assert!(made["note"].as_str().is_some_and(|n| n.contains(&format!("{angle:.1}°"))), "the note names it: {made}");
+    assert!(wheel["spokes"].as_array().is_some_and(|a| !a.is_empty() && a.iter().any(|k| k["refused"].is_null())), "{made}");
+    assert_eq!(wheel["openings"], "kept", "{made}");
+    let (before, after) = (wheel["within_before"].as_f64().unwrap(), wheel["within_after"].as_f64().unwrap());
+    assert!(after >= before - 0.002, "the windows kept do not lower the fit: {before} then {after}");
+    assert!(made.get("fallbacks").is_none(), "no fallback: {made}");
+    s.restore_checkpoint(mark).unwrap();
+    // One side of a skin asked for: the faces' profile, no section.
+    let made = run(&mut s, "scan.revolve_it", json!({"wall": 2}));
+    assert_eq!(made["wheel"]["profile"], "barrel_only", "{made}");
+    assert!(made["fallbacks"].as_array().is_some_and(|f| f.iter().any(|k| k == "barrel_only_profile")), "{made}");
+    assert!(made["note"].as_str().is_some_and(|n| n.contains("hub and spokes") && n.contains("missing")), "{made}");
+    assert!(made["wheel"].get("spoke_angle").is_none(), "{made}");
+    let _ = scan;
+}
+
+/// A wheel's window cut is judged as a step: one that leaves the body farther from the scan is
+/// taken out again, with nothing of it left in the design, and the reply says so with both
+/// shares. Here the "windows" cut are a slab through the whole wheel, which no scan has.
+#[test]
+fn a_window_cut_that_worsens_the_fit_is_taken_back_and_said() {
+    let part = spoked_wheel();
+    let (mut s, scan) = scanned(&part, "Wheel", 2, "spoked-wheel-judged");
+    let solid = format!("{scan} Reconstructed");
+    run(&mut s, "solid.cylinder", json!({"radius": 100, "height": 60, "body_name": solid}));
+    run(&mut s, "solid.cylinder", json!({"radius": 94, "height": 60, "operation": "cut", "targets": [solid]}));
+    run(&mut s, "solid.cylinder", json!({"radius": 95, "height": 8, "base": [0, 0, 26], "operation": "join", "targets": [solid]}));
+    let features = s.doc.features.len();
+    let volume_before = volume(&s, &solid);
+    let before = super::super::step_fit::sample(&s, &scan, &solid);
+    let kept = s.doc.clone();
+    let back = move |s: &mut Session| {
+        s.doc = kept;
+        s.refresh();
+    };
+    let judged = super::judged(&mut s, &scan, &solid, true, before, back, |s| {
+        run(s, "solid.box", json!({"corner": [-120, -40, -5], "length": 240, "width": 80, "height": 70, "operation": "cut", "targets": [solid]}));
+        (Some(5), Some("5 openings between the spokes cut through it and patterned round the axis".into()))
+    });
+    assert_eq!(judged.state, "taken_back");
+    assert_eq!(judged.count, None);
+    let (was, with) = judged.within.expect("both shares");
+    assert!(with < was - 0.05, "the slab cut away a good part of what the scan has: {was} then {with}");
+    assert!(
+        judged.said.as_deref().is_some_and(|w| w.contains("taken out again") && w.contains(&format!("{:.1} %", 100.0 * was))),
+        "{:?}",
+        judged.said
+    );
+    assert_eq!(judged.fallbacks(), vec!["openings_taken_back".to_owned()]);
+    assert_eq!(s.doc.features.len(), features, "nothing of the cut left");
+    assert!((volume(&s, &solid) - volume_before).abs() < 1e-6 * volume_before, "the body as it was");
+    // A cut that helps is kept.
+    let before = super::super::step_fit::sample(&s, &scan, &solid);
+    let kept = s.doc.clone();
+    let back = move |s: &mut Session| {
+        s.doc = kept;
+        s.refresh();
+    };
+    let judged = super::judged(&mut s, &scan, &solid, true, before, back, |s| {
+        run(
+            s,
+            "solid.box",
+            json!({"corner": [45, -12, 20], "length": 30, "width": 24, "height": 20, "operation": "cut", "targets": [solid], "name": "Window"}),
+        );
+        run(s, "solid.pattern.circular", json!({"features": ["Window"], "axis": "Z", "count": 5}));
+        (Some(5), Some("5 openings".into()))
+    });
+    assert_eq!((judged.state, judged.count), ("kept", Some(5)));
+    assert!(judged.fallbacks().is_empty());
+}
