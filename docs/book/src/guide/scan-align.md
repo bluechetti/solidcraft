@@ -36,8 +36,10 @@ Or click the face to stand on:
 
 **Align** opens a short list of the ways to lay a scan, each with what it is for:
 
-- **Quick Align**: square to its own faces, longest along X and thinnest along Z, centred over
-  the origin and resting on the grid. One click for a part that arrived at an angle.
+- **Quick Align**: its largest flat face down on the grid, longest along X, centred over the
+  origin. A scan with no flat face is laid square to its own box, thinnest along Z. One click
+  for a part that arrived at an angle. For the faces a part is mounted or measured from, use
+  **Align to Datum Planes** instead: three faces, the primary first.
 - **Align to Scan**: one scan onto another (below).
 - **Align All Scans**: several passes of one part at once, the error shared out.
 - **Align by Points**: three or more points clicked on the scan and their partners on another

@@ -176,6 +176,7 @@ pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
         scale: Arc::new(Vec::new()),
         colours: crate::scan_deviation::colours(),
         own: Some(own),
+        unmeasured: 0,
     })
 }
 

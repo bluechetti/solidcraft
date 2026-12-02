@@ -934,6 +934,9 @@ fn finish_decode(
     crate::scan_tolerance::check_all(&d.scan_tolerances)?;
     crate::scan_plan::check_all(&d.scan_plans)?;
     crate::scan_flat_pattern::check_all(&d.scan_flat_patterns)?;
+    if d.scan_placed.len() > crate::document::MAX_FEATURES || d.scan_placed.values().any(|v| v.len() > crate::document::MAX_FEATURES) {
+        return Err(DocError::Invalid("document too large".into()));
+    }
     for f in &d.features {
         if let crate::FeatureKind::ScanSurface { recipe: Some(r), .. } = &f.kind {
             r.check()?;

@@ -11,11 +11,12 @@ use crate::SolveApp;
 use crate::dialogs::{Kind, form_row};
 use crate::ui_kit;
 
-/// The Survey dialog's values: the tool asked for from a next step, and whether the scan should be
-/// read again (it changed since).
+/// The Survey dialog's values: the tool asked for from a next step, a unit the scan's file was
+/// saved in, and whether the scan should be read again (it changed since).
 #[derive(Clone, Debug, Default)]
 pub struct Survey {
     open: Option<String>,
+    units: Option<(Value, &'static str)>,
     again: bool,
 }
 
@@ -93,9 +94,21 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Survey) -> bool {
     }
     for step in &steps {
         let Some(id) = step["command"].as_str() else { continue };
-        let label = solidcraft_ui_text::tr_label(crate::command_label(id));
-        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, label, ui_kit::Button::Normal)).clicked() {
-            k.open = Some(id.to_owned());
+        if id == "mesh.units" {
+            // Mesh Units has no dialog: the step is the unit itself, metres or inches as the note
+            // after Insert Mesh offers, run on the scan the survey read.
+            ui_kit::row(ui, "", |ui| {
+                for (label, unit) in [("ui.mesh_units_meters", "m"), ("ui.mesh_units_inches", "in")] {
+                    if ui_kit::button(ui, tr(label), ui_kit::Button::Normal).clicked() {
+                        k.units = Some((step["params"]["body"].clone(), unit));
+                    }
+                }
+            });
+        } else {
+            let label = solidcraft_ui_text::tr_label(crate::command_label(id));
+            if ui_kit::row(ui, "", |ui| ui_kit::button(ui, label, ui_kit::Button::Normal)).clicked() {
+                k.open = Some(id.to_owned());
+            }
         }
         if let Some(why) = step["why"].as_str() {
             ui_kit::text(ui, &named(why), ui_kit::Text::Hint("scan_survey_why"));
@@ -124,14 +137,23 @@ fn named(why: &str) -> String {
     out
 }
 
-/// Each frame: open the tool a next step asked for (the survey closes), or read the scan again.
+/// Each frame: open the tool a next step asked for (the survey closes), scale the scan from the
+/// unit its file was saved in (the survey stays and reads it again), or read the scan again.
 pub(crate) fn tick(app: &mut SolveApp) {
     let Some(d) = app.dialog.as_mut() else { return };
     let Kind::ScanSurvey(k) = &mut d.kind else { return };
-    let (open, again) = (k.open.take(), std::mem::take(&mut k.again));
+    let (open, units, again) = (k.open.take(), k.units.take(), std::mem::take(&mut k.again));
     if let Some(id) = open {
         crate::dialogs::cancel(app);
         app.start(&id);
+    } else if let Some((body, unit)) = units {
+        match app.run("mesh.units", json!({"body": body, "units": unit})) {
+            Ok(_) => {
+                app.fit_view();
+                read_first(app);
+            }
+            Err(why) => app.set_status(why, true),
+        }
     } else if again {
         read_first(app);
     }
@@ -143,7 +165,12 @@ mod tests {
 
     /// A box 40 × 20 × 10 mm away from the origin, inserted as a scan.
     fn scan(h: &mut crate::scenario::Harness) {
-        let (n, size, at) = (8u32, [40.0, 20.0, 10.0], [100.0, 0.0, 0.0]);
+        scan_at(h, 1.0);
+    }
+
+    /// The box at `scale` (0.001: written in metres, read as millimetres).
+    fn scan_at(h: &mut crate::scenario::Harness, scale: f64) {
+        let (n, size, at) = (8u32, [40.0 * scale, 20.0 * scale, 10.0 * scale], [100.0 * scale, 0.0, 0.0]);
         let mut stl = String::from("solid s\n");
         for (axis, high) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
             let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
@@ -172,7 +199,7 @@ mod tests {
         }
         let path = h.dir.join("box.stl");
         std::fs::write(&path, stl + "endsolid s\n").unwrap();
-        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path, "units": "mm"})).unwrap();
     }
 
     /// The button reads the scan and the dialog opens on what it found; a next step's button
@@ -193,6 +220,27 @@ mod tests {
         tick(&mut h.app);
         assert!(!matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSurvey(_))), "the survey closed");
         assert_eq!(h.app.session.doc.features.len(), features, "nothing was built");
+    }
+
+    /// A scan a few millimetres across: the survey's Mesh Units step scales it from metres, in
+    /// one undo step, and the survey reads it again at its size (the step had no params before,
+    /// so Mesh Units was refused).
+    #[test]
+    fn the_units_step_scales_a_tiny_scan() {
+        let mut h = crate::scenario::Harness::new();
+        scan_at(&mut h, 0.001);
+        h.app.start("scan.survey");
+        let r = kept(&h.app).expect("read");
+        let step = r["next"].as_array().unwrap().iter().find(|s| s["command"] == "mesh.units").cloned().expect("a units step");
+        if let Some(Kind::ScanSurvey(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.units = Some((step["params"]["body"].clone(), "m"));
+        }
+        tick(&mut h.app);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSurvey(_))), "the survey stays open");
+        let r = kept(&h.app).expect("read again");
+        let long = r["own_size"][0].as_f64().unwrap();
+        assert!((long - 40.0).abs() < 1.0, "40 mm long now, not 0.04: {r}");
+        assert!(r["next"].as_array().unwrap().iter().all(|s| s["command"] != "mesh.units"), "no units step now: {r}");
     }
 
     /// The reasons say tools by their names, not their ids; text with no id stays as it is.

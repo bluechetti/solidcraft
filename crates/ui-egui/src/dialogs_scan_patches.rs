@@ -40,6 +40,8 @@ pub struct FitPatches {
     pub tolerance: f64,
     /// The scan's tolerance as changed here, kept by OK.
     keep_tolerance: Option<(String, f64)>,
+    /// Keep for this scan ticked: OK keeps a changed tolerance for every tool (else it is this tool's).
+    keep_for_scan: bool,
     /// The fit being worked out beside the window (a large scan), for the values it was begun for.
     pending: Option<Arc<scan_job::Job<String, Computed>>>,
     shown: Option<Box<Shown>>,
@@ -58,6 +60,7 @@ impl Default for FitPatches {
             colours: true,
             tolerance: 0.0,
             keep_tolerance: None,
+            keep_for_scan: false,
             pending: None,
             shown: None,
         }
@@ -211,7 +214,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitPatches, inputs: &[Sel
     if k.shown.as_ref().is_some_and(|s| s.under.is_some()) {
         crate::dialogs_scan_surface::colours_row(ui, &mut k.colours);
         let scan = k.shown.as_ref().and_then(|s| s.under.as_ref()).map(|u| u.scan.clone());
-        k.keep_tolerance = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance).keep;
+        k.keep_tolerance = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance, &mut k.keep_for_scan).keep;
     }
     colour(app, k);
     if k.pending.is_some() {
@@ -395,8 +398,9 @@ pub(crate) mod tests {
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
-        assert_eq!(h.app.session.doc.scan_tolerances.get(&scan).copied(), Some(expected), "OK keeps it for the scan");
-        assert_eq!(solidcraft_engine::cmd::scan::tolerance::of(&h.app.session, &scan), expected, "so the commands read it too");
+        // Untouched, the tolerance from the noise is this tool's: OK keeps nothing for the scan
+        // (scan audit, rank 28: it was kept unasked).
+        assert!(!h.app.session.doc.scan_tolerances.contains_key(&scan), "nothing kept unasked");
     }
 
     /// On a large scan the patches are fitted beside the window and arrive as they would have here.
@@ -503,9 +507,15 @@ pub(crate) mod tests {
         let key = crate::scenario::rect_of("analysis:legend").expect("the corner key");
         let t = solidcraft_theme::Tokens::get();
         assert!(key.width() < 0.75 * t.form_card_width && key.height() < 5.0 * t.control_height, "{key:?}");
-        // A tolerance set here is the scan's: kept by OK, so the next tool opens with it.
+        // A tolerance set here is this tool's; with Keep for this scan ticked, OK keeps it for the
+        // scan, so the next tool opens with it.
         if let Some(Kind::ScanFitPatches(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
             k.tolerance = 0.5;
+        }
+        h.frames(1);
+        assert!(h.app.session.doc.scan_tolerances.is_empty(), "nothing kept before OK");
+        if let Some(Kind::ScanFitPatches(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.keep_for_scan = true;
         }
         h.frames(2);
         let Some(Kind::ScanFitPatches(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the Fit Patches dialog") };

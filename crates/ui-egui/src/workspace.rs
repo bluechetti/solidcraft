@@ -1027,6 +1027,8 @@ pub const SECTIONS: &[Section] = &[
             // A stamp, a boss or a sticker off the scan, the hole it leaves closed.
             "scan.remove_and_fill",
             "scan.repair",
+            // A ragged open edge: loose triangles and noisy rows off, the rim evened out.
+            "scan.tidy_rim",
             "scan.reduce",
             "scan.denoise",
             "scan.remesh",

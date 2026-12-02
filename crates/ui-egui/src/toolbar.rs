@@ -3327,6 +3327,11 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
                     app.last_escape = None;
                     continue;
                 }
+                // A click tool (Length on Scan, Radius from Scan, Pin Deviation, …) ends first.
+                if crate::sketch_tools::end_click_modes(app, None) {
+                    app.last_escape = None;
+                    continue;
+                }
                 if crate::render_workspace::assign::cancel(app) {
                     app.last_escape = None;
                     continue;

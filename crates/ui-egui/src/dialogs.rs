@@ -848,6 +848,10 @@ pub struct Dialog {
     pub(crate) pick_refused: Option<&'static str>,
     /// A right-click in the viewport asked for OK ([`right_click`]); taken on the next frame.
     pub(crate) confirm: bool,
+    /// Another tool clicked while this dialog holds work not yet kept ([`unsaved_work`]): the tool,
+    /// and the answer to "discard it?" once given (true: discard and open the tool; false: back).
+    pub(crate) waiting_tool: Option<String>,
+    pub(crate) waiting_answer: Option<bool>,
     /// Folded to its header (the shared disclosure chevron).
     pub collapsed: bool,
     reset_scroll: bool,
@@ -988,6 +992,7 @@ fn adopt_dialog(app: &mut SolveApp, mut prepared: solidcraft_engine::ComputedCom
     let made = crate::hole_place::holes_made(&replies);
     for (id, reply) in replies {
         let stop = (id == "joint.drive").then(|| crate::dialogs_assembly::drive_stop(&reply)).flatten();
+        let stop = stop.or_else(|| (id == "scan.to_cad").then(|| crate::dialogs_scan_run::to_cad_note(&reply)).flatten());
         app.command_completed(&id, Ok(reply))?;
         if let Some(why) = stop {
             app.set_status(why, false);
@@ -1244,6 +1249,8 @@ impl Dialog {
             awaiting_pick: false,
             pick_refused: None,
             confirm: false,
+            waiting_tool: None,
+            waiting_answer: None,
             collapsed: false,
             reset_scroll: true,
             preview_enabled: true,
@@ -5087,7 +5094,57 @@ fn command_disabled(app: &SolveApp, d: &Dialog, error: &str) -> bool {
     spec.disabled_refusal(&app.session).is_some_and(|refusal| refusal == error)
 }
 
+/// Whether the open dialog holds work OK has not kept, which another tool would throw away: Edit
+/// Surface's drags, Curve on Scan's points, Align by Points' pairs (scan audit, rank 27).
+pub(crate) fn unsaved_work(d: &Dialog) -> bool {
+    match &d.kind {
+        Kind::ScanEditSurface(k) => crate::dialogs_scan_surface::edited(k),
+        Kind::ScanCurve(k) => !k.picks.is_empty(),
+        Kind::ScanAlignPairs(_) => d.inputs.iter().any(|i| !i.items.is_empty()),
+        _ => false,
+    }
+}
+
+/// Whether the dialog is a Scan tool's.
+pub(crate) fn is_scan(d: &Dialog) -> bool {
+    dense::command(&d.kind).is_some_and(|c| c.starts_with("scan."))
+}
+
+/// Each frame: "discard it?" answered. Discard closes the dialog and opens the tool clicked; Back
+/// leaves the dialog as it was.
+pub(crate) fn discard_tick(app: &mut SolveApp) {
+    let Some(d) = app.dialog.as_mut() else { return };
+    let Some(discard) = d.waiting_answer.take() else { return };
+    let tool = d.waiting_tool.take();
+    if discard && let Some(tool) = tool {
+        cancel(app);
+        app.start(&tool);
+    }
+}
+
+/// The question a dialog with work not yet kept asks when another tool is clicked.
+fn discard_rows(d: &mut Dialog, ui: &mut egui::Ui) {
+    let Some(tool) = d.waiting_tool.clone() else { return };
+    let name = solidcraft_ui_text::tr_label(crate::command_label(&tool));
+    let asked = solidcraft_ui_text::format("ui.dialog_discard_work", &[("tool", name)]);
+    crate::ui_kit::text(ui, &asked, crate::ui_kit::Text::Report("dialog_discard_work", true));
+    crate::ui_kit::row(ui, "", |ui| {
+        let discard = crate::ui_kit::button(ui, solidcraft_ui_text::tr("ui.dialog_discard_work_discard"), crate::ui_kit::Button::Normal);
+        crate::scenario::publish_rect("dialog:discard_work", discard.rect);
+        if discard.clicked() {
+            d.waiting_answer = Some(true);
+        }
+        let back = crate::ui_kit::button(ui, solidcraft_ui_text::tr("ui.dialog_discard_work_back"), crate::ui_kit::Button::Normal);
+        crate::scenario::publish_rect("dialog:discard_work_back", back.rect);
+        if back.clicked() {
+            d.waiting_answer = Some(false);
+        }
+        back
+    });
+}
+
 pub(crate) fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: &mut egui::Ui) {
+    discard_rows(d, ui);
     if matches!(d.kind, Kind::SketchModify(_))
         && d.previews()
         && let Err(error) = apply_commands(app, d)

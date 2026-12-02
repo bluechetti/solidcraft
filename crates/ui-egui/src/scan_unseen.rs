@@ -56,7 +56,13 @@ fn read(app: &SolveApp, body: &str) -> (Option<Shown>, String) {
     let Some(mesh) = solidcraft_engine::cmd::scan::shown_mesh(s, body) else {
         return (None, solidcraft_ui_text::format("ui.scan_unseen_none", &[("scan", body)]));
     };
-    let found = solidcraft_engine::cmd::scan::unseen::unseen_of(s, body).ok().and_then(|(_, u)| u).filter(|u| u.area > 0.0);
+    let read = solidcraft_engine::cmd::scan::unseen::unseen_of(s, body).ok();
+    // Reshaped since its clean steps (scaled, say): what the scanner saw cannot be told, which is
+    // not the same as none of it unseen (scan audit, rank 23).
+    if matches!(read, Some((solidcraft_engine::cmd::scan::unseen::Source::Changed, _))) {
+        return (None, solidcraft_ui_text::format("ui.scan_unseen_unknown", &[("scan", body)]));
+    }
+    let found = read.and_then(|(_, u)| u).filter(|u| u.area > 0.0);
     let Some(found) = found else { return (None, solidcraft_ui_text::format("ui.scan_unseen_none", &[("scan", body)])) };
     let c = solidcraft_theme::Tokens::get().warning;
     let rgb = [c.r(), c.g(), c.b()];
@@ -142,5 +148,13 @@ mod tests {
         assert!(!cloud.triangles.is_empty());
         h.app.start("scan.unseen");
         assert!(!shown(&h.app) && gpu_cloud(&h.app).is_none(), "pressed again, the paint goes");
+        // Scaled after the fill: what the scanner saw cannot be told. That is said, not "nothing
+        // of it is unseen" (scan audit, rank 23).
+        let scan = h.app.session.model.state().bodies.iter().find(|b| b.body.is_mesh()).unwrap().name.clone();
+        h.app.run("solid.scale", json!({"bodies": [scan], "factor": 1.5, "origin": [6, 6, 0]})).unwrap();
+        h.app.start("scan.unseen");
+        assert!(!shown(&h.app), "nothing painted");
+        let said = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+        assert!(said.contains("Cannot tell"), "{said}");
     }
 }

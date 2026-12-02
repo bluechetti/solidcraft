@@ -1,0 +1,74 @@
+{
+  "en": {
+    "ui.scan_reduce_done": "{before} triangles now {after}; farthest from the scan {farthest} (tolerance {within}).",
+    "ui.scan_reduce_done_over": "{before} triangles now {after}; farthest from the scan {farthest}, over the tolerance {within}: {share} % of the scan is within it.",
+    "ui.scan_reduce_to": "Reduce",
+    "ui.scan_reduce_to_share": "To a share",
+    "ui.scan_reduce_to_tolerance": "To a tolerance",
+    "ui.scan_reduce_within": "Stay within",
+    "ui.scan_reduce_within_hint": "Keeps as few triangles as it can while the surface stays this close to the scan. Slower than a share on a large scan."
+  },
+  "ar": {
+    "ui.scan_reduce_done": "{before} مثلث أصبحت {after}؛ أبعد مسافة عن المسح {farthest} (التفاوت {within}).",
+    "ui.scan_reduce_done_over": "{before} مثلث أصبحت {after}؛ أبعد مسافة عن المسح {farthest}، فوق التفاوت {within}: {share} % من المسح ضمنه.",
+    "ui.scan_reduce_to": "التقليل",
+    "ui.scan_reduce_to_share": "حتى نسبة",
+    "ui.scan_reduce_to_tolerance": "حتى تفاوت",
+    "ui.scan_reduce_within": "البقاء ضمن",
+    "ui.scan_reduce_within_hint": "يُبقي أقل عدد ممكن من المثلثات مع بقاء السطح بهذا القرب من المسح. أبطأ من النسبة في المسح الكبير."
+  },
+  "de": {
+    "ui.scan_reduce_done": "{before} Dreiecke, jetzt {after}; größter Abstand vom Scan {farthest} (Toleranz {within}).",
+    "ui.scan_reduce_done_over": "{before} Dreiecke, jetzt {after}; größter Abstand vom Scan {farthest}, über der Toleranz {within}: {share} % des Scans liegen innerhalb.",
+    "ui.scan_reduce_to": "Reduzieren",
+    "ui.scan_reduce_to_share": "Auf einen Anteil",
+    "ui.scan_reduce_to_tolerance": "Auf eine Toleranz",
+    "ui.scan_reduce_within": "Bleiben innerhalb",
+    "ui.scan_reduce_within_hint": "Behält so wenige Dreiecke wie möglich, solange die Oberfläche so nah am Scan bleibt. Bei einem großen Scan langsamer als ein Anteil."
+  },
+  "he": {
+    "ui.scan_reduce_done": "{before} משולשים, כעת {after}; המרחק הגדול ביותר מהסריקה {farthest} (סבולת {within}).",
+    "ui.scan_reduce_done_over": "{before} משולשים, כעת {after}; המרחק הגדול ביותר מהסריקה {farthest}, מעל הסבולת {within}: {share} % מהסריקה בתוכה.",
+    "ui.scan_reduce_to": "הפחתה",
+    "ui.scan_reduce_to_share": "עד חלק יחסי",
+    "ui.scan_reduce_to_tolerance": "עד סבולת",
+    "ui.scan_reduce_within": "להישאר בתוך",
+    "ui.scan_reduce_within_hint": "משאיר כמה שפחות משולשים כל עוד המשטח נשאר קרוב כך לסריקה. איטי יותר מחלק יחסי בסריקה גדולה."
+  },
+  "ja": {
+    "ui.scan_reduce_done": "三角形 {before} が {after} に。スキャンからの最大距離 {farthest}(公差 {within})。",
+    "ui.scan_reduce_done_over": "三角形 {before} が {after} に。スキャンからの最大距離 {farthest} は公差 {within} を超えています。スキャンの {share} % が公差内です。",
+    "ui.scan_reduce_to": "削減",
+    "ui.scan_reduce_to_share": "割合まで",
+    "ui.scan_reduce_to_tolerance": "公差まで",
+    "ui.scan_reduce_within": "この範囲内に保つ",
+    "ui.scan_reduce_within_hint": "表面がスキャンからこの距離以内にある限り、三角形をできるだけ減らします。大きなスキャンでは割合より時間がかかります。"
+  },
+  "ko": {
+    "ui.scan_reduce_done": "삼각형 {before}개가 {after}개로; 스캔에서 가장 먼 거리 {farthest} (공차 {within}).",
+    "ui.scan_reduce_done_over": "삼각형 {before}개가 {after}개로; 스캔에서 가장 먼 거리 {farthest}, 공차 {within} 초과: 스캔의 {share} %가 공차 안에 있습니다.",
+    "ui.scan_reduce_to": "줄이기",
+    "ui.scan_reduce_to_share": "비율까지",
+    "ui.scan_reduce_to_tolerance": "공차까지",
+    "ui.scan_reduce_within": "이 범위 안에 유지",
+    "ui.scan_reduce_within_hint": "표면이 스캔에서 이 거리 안에 있는 한 삼각형을 최대한 줄입니다. 큰 스캔에서는 비율보다 느립니다."
+  },
+  "vi": {
+    "ui.scan_reduce_done": "{before} tam giác nay còn {after}; xa bản quét nhất {farthest} (dung sai {within}).",
+    "ui.scan_reduce_done_over": "{before} tam giác nay còn {after}; xa bản quét nhất {farthest}, vượt dung sai {within}: {share} % bản quét nằm trong dung sai.",
+    "ui.scan_reduce_to": "Giảm",
+    "ui.scan_reduce_to_share": "Theo tỷ lệ",
+    "ui.scan_reduce_to_tolerance": "Theo dung sai",
+    "ui.scan_reduce_within": "Giữ trong khoảng",
+    "ui.scan_reduce_within_hint": "Giữ ít tam giác nhất có thể trong khi bề mặt vẫn gần bản quét chừng này. Chậm hơn tỷ lệ với bản quét lớn."
+  },
+  "zh": {
+    "ui.scan_reduce_done": "{before} 个三角形现为 {after} 个;距扫描最远 {farthest}(公差 {within})。",
+    "ui.scan_reduce_done_over": "{before} 个三角形现为 {after} 个;距扫描最远 {farthest},超出公差 {within}:扫描的 {share} % 在公差内。",
+    "ui.scan_reduce_to": "减少",
+    "ui.scan_reduce_to_share": "按比例",
+    "ui.scan_reduce_to_tolerance": "按公差",
+    "ui.scan_reduce_within": "保持在",
+    "ui.scan_reduce_within_hint": "在表面与扫描保持这一距离以内的前提下,尽量少保留三角形。对大型扫描比按比例慢。"
+  }
+}

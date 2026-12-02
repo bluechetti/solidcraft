@@ -113,9 +113,10 @@ fn align_to_scan_says_which_scans_it_needs() {
     assert!(shares.contains("`ignored`"), "{shares}");
 }
 
-/// The block with its boss made a shell whose wall is a parameter: what is left is the band
-/// between its surface and the surface the wall farther in, about its area times the wall; the
-/// wall thickened, the band thickens with it; a shell of an area is refused.
+/// The block with its boss made a shell whose wall is a parameter: a body of its own beside the
+/// scan, which is left as it is (scan audit, rank 36: the shell replaced the scan). What it holds
+/// is the band between the scan's surface and the surface the wall farther in, about its area
+/// times the wall; the wall thickened, the band thickens with it; a shell of an area is refused.
 #[test]
 fn a_scan_is_made_a_shell_whose_wall_follows_a_parameter() {
     let (positions, triangles) = part_mesh();
@@ -130,9 +131,12 @@ fn a_scan_is_made_a_shell_whose_wall_follows_a_parameter() {
         })
         .sum();
     run(&mut s, "parameters.add", json!({"name": "wall", "expression": "1 mm"}));
-    run(&mut s, "scan.remesh", json!({"cell": "0.5 mm", "shell": "wall"}));
+    let reply = run(&mut s, "scan.remesh", json!({"cell": "0.5 mm", "shell": "wall"}));
+    let shell = reply["made"].as_str().unwrap().to_owned();
+    assert_eq!(shell, format!("{scan} Shell"), "{reply}");
+    assert_eq!(mesh_of(&s, &scan).1.len(), before_triangles.len(), "the scan is left as it is");
     let band = |s: &Session| {
-        let (p, t) = mesh_of(s, &scan);
+        let (p, t) = mesh_of(s, &shell);
         volume(&p, &t).abs()
     };
     let thin = band(&s);
@@ -140,7 +144,7 @@ fn a_scan_is_made_a_shell_whose_wall_follows_a_parameter() {
     run(&mut s, "parameters.change", json!({"name": "wall", "expression": "2 mm"}));
     let thick = band(&s);
     assert!(thick > 1.6 * thin && thick < 2.1 * thin, "a 2 mm wall: {thick} against {thin}");
-    let refused = s.execute("scan.remesh", &json!({"shell": "1 mm", "point": [15, 10, 10], "radius": 6})).unwrap_err().to_string();
+    let refused = s.execute("scan.remesh", &json!({"body": scan, "shell": "1 mm", "point": [15, 10, 10], "radius": 6})).unwrap_err().to_string();
     assert!(refused.contains("not an area"), "{refused}");
 }
 
@@ -195,7 +199,11 @@ fn a_scan_is_offset_by_a_parameter() {
     let reply = run(&mut s, "scan.remesh", json!({"cell": "0.75 mm", "offset": "gap"}));
     assert!((reply["offset"].as_f64().unwrap() - 1.5).abs() < 1e-9, "{reply}");
     assert!(reply["new_rms"].as_f64().unwrap() < 0.05 && reply["new_max"].as_f64().unwrap() < 0.3, "1.5 mm off the scan: {reply}");
-    let (grown, grown_triangles) = mesh_of(&s, &scan);
+    // A body of its own; the scan is left as it is (scan audit, rank 36).
+    let made = reply["made"].as_str().unwrap().to_owned();
+    assert_eq!(made, format!("{scan} Offset"), "{reply}");
+    assert_eq!(mesh_of(&s, &scan).1.len(), before_triangles.len(), "the scan is left as it is");
+    let (grown, grown_triangles) = mesh_of(&s, &made);
     let v = volume(&grown, &grown_triangles);
     assert!(v > v0 + area * 1.5 && v < v0 + area * 1.5 * 1.15, "grown: {v} from {v0}, area {area}");
     let step = s.doc.features.iter().rev().find_map(|f| match &f.kind {
@@ -204,10 +212,10 @@ fn a_scan_is_offset_by_a_parameter() {
     });
     assert!(matches!(&step, Some(solidcraft_doc::scan_clean::CleanStep::Remesh { offset: Some(e), .. }) if e.as_str() == "gap"), "{step:?}");
     run(&mut s, "parameters.change", json!({"name": "gap", "expression": "-1.5 mm"}));
-    let (shrunk, shrunk_triangles) = mesh_of(&s, &scan);
+    let (shrunk, shrunk_triangles) = mesh_of(&s, &made);
     let v = volume(&shrunk, &shrunk_triangles);
     assert!(v < v0 - area * 1.5 * 0.9 && v > v0 - area * 1.5 * 1.1, "shrunk: {v} from {v0}, area {area}");
-    let refused = s.execute("scan.remesh", &json!({"offset": "1 mm", "point": [15, 10, 10], "radius": 6})).unwrap_err().to_string();
+    let refused = s.execute("scan.remesh", &json!({"body": scan, "offset": "1 mm", "point": [15, 10, 10], "radius": 6})).unwrap_err().to_string();
     assert!(refused.contains("not an area"), "{refused}");
 }
 

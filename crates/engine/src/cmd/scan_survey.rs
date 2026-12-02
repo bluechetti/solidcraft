@@ -334,9 +334,15 @@ fn next_steps(plan: &Plan) -> Vec<ScanSurveyStep> {
     let contains_origin = [spans(look.low.x, look.high.x), spans(look.low.y, look.high.y), spans(look.low.z, look.high.z)];
     if contains_origin.iter().any(|c| !c) && !plan.sheet_like {
         let (command, why) = if look.flat_share > 0.2 {
-            ("scan.stand_on_base", "the scan lies away from the origin: stand it on its broadest flat face so sketches and planes line up with it")
+            (
+                "scan.stand_on_base",
+                "the scan lies away from the origin: stand it on its broadest flat face so sketches and planes line up with it; when the faces the part is mounted or measured from are known, scan.align_datum {planes: [{point}, {point}, {point}]} (primary first) sets the origin by them instead",
+            )
         } else {
-            ("scan.quick_align", "the scan lies away from the origin: lay it along its own directions with its middle at the origin")
+            (
+                "scan.quick_align",
+                "the scan lies away from the origin: lay it on its largest flat face, or with none along its own directions, its middle over the origin; when the faces the part is mounted or measured from are known, scan.align_datum {planes: [{point}, {point}, {point}]} (primary first) sets the origin by them instead",
+            )
         };
         step(command, why.into(), json!({"body": body}));
     }

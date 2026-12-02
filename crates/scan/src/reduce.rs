@@ -90,6 +90,58 @@ pub fn reduce_held(scan: &Scan, settings: Settings, budget: &[f64], original: &T
     reduce_held_kept(scan, settings, budget, original).map(|(reduced, _)| reduced)
 }
 
+/// A scan reduced to a tolerance, and how far it was measured to lie from the scan as it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toleranced {
+    pub reduced: Reduced,
+    /// The farthest any point of the scan as it was lies from the reduced surface, in mm.
+    pub farthest: f64,
+    /// The share of those points within the tolerance, 0 to 1 (1 unless `farthest` is over it).
+    pub share_within: f64,
+}
+
+/// The guard's first budget as a share of the tolerance, and how many reductions may be tried.
+const TOLERANCE_START: f64 = 0.8;
+const TOLERANCE_TRIES: usize = 4;
+
+/// Reduce Mesh's tolerance: the scan reduced with the surface staying within `within` (mm) of the
+/// scan as it was, both ways, and a vertex of a triangle outside `area` left where it is (as
+/// [`reduce_within`] takes an area). The guard of [`reduce_held`] holds the reduced surface to the
+/// scan at the points it tries; the scan's own points can still stand a little farther off a face
+/// between them (0.058 for 0.05 on a sphere), so the guard starts at [`TOLERANCE_START`] of the
+/// tolerance, every point of the scan is then measured against the result, and a result over the
+/// tolerance is made again under a budget that much tighter. `farthest` is what was measured, so
+/// it is said as it is even if the last try is still over. `settings.target` 0: as far as the
+/// tolerance lets it go.
+pub fn reduce_within_tolerance(scan: &Scan, settings: Settings, within: f64, area: Option<&[bool]>) -> Option<Toleranced> {
+    if scan.triangle_count() == 0 || !(within.is_finite() && within > 0.0) {
+        return None;
+    }
+    let tree = TriangleTree::of(scan.positions, scan.triangles);
+    let settings = Settings { target: settings.target.max(1), ..settings };
+    let points: Vec<Vec3> = scan.points().collect();
+    let mut hold = TOLERANCE_START * within;
+    let mut last = None;
+    for _ in 0..TOLERANCE_TRIES {
+        let budget = vec![hold; scan.positions.len()];
+        let mut r = Reducer::new(scan, settings, area, Some((&budget, &tree)));
+        if r.tris.is_empty() {
+            return None;
+        }
+        let reduced = r.run();
+        let mesh = solidcraft_geom::Mesh { positions: reduced.positions.clone(), triangles: reduced.triangles.clone(), ..Default::default() };
+        let measured = crate::deviation::measure(&points, &mesh, within, f64::INFINITY);
+        let farthest = measured.max_above.abs().max(measured.max_below.abs());
+        let done = farthest <= within || reduced.collapses == 0;
+        last = Some(Toleranced { reduced, farthest, share_within: measured.within });
+        if done {
+            break;
+        }
+        hold *= (0.9 * within / farthest).clamp(0.25, 0.9);
+    }
+    last
+}
+
 /// [`reduce_held`], and the reduction kept so that it can be taken further under looser budgets
 /// ([`Kept::loosened`]) without reducing the scan again.
 pub fn reduce_held_kept<'a>(scan: &Scan, settings: Settings, budget: &[f64], original: &'a TriangleTree) -> Option<(Reduced, Kept<'a>)> {
@@ -1011,6 +1063,64 @@ mod tests {
         );
         assert!(loose.largest_error <= 0.1 && tight.largest_error <= 0.02);
         assert!(reduce(&scan, Settings { target: 0, max_error: 0.0, keep_rim: true }).is_none(), "no limit");
+    }
+
+    /// A sphere R 40 in 20,000 triangles, reduced as far as 0.05 mm allows: it loses most of its
+    /// triangles, and measured both ways against the sphere as it was (corners and middles)
+    /// nothing is farther than 0.05. Within an area (its upper half), every point below stays.
+    #[test]
+    fn a_reduction_to_a_tolerance_stays_within_it_and_within_its_area() {
+        let (rings, spokes, radius) = (100u32, 100u32, 40.0f64);
+        let mut positions = vec![Vec3::new(0.0, 0.0, radius)];
+        for i in 1..rings {
+            let down = std::f64::consts::PI * f64::from(i) / f64::from(rings);
+            for j in 0..spokes {
+                let round = std::f64::consts::TAU * f64::from(j) / f64::from(spokes);
+                positions.push(Vec3::new(radius * down.sin() * round.cos(), radius * down.sin() * round.sin(), radius * down.cos()));
+            }
+        }
+        positions.push(Vec3::new(0.0, 0.0, -radius));
+        let last = positions.len() as u32 - 1;
+        let at = |i: u32, j: u32| 1 + (i - 1) * spokes + j % spokes;
+        let mut triangles = Vec::new();
+        for j in 0..spokes {
+            triangles.push([0, at(1, j), at(1, j + 1)]);
+            for i in 1..rings - 1 {
+                triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+            triangles.push([last, at(rings - 1, j + 1), at(rings - 1, j)]);
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let free = Settings { target: 0, max_error: 0.0, keep_rim: true };
+        let whole = reduce_within_tolerance(&scan, free, 0.05, None).unwrap();
+        assert!(whole.farthest <= 0.05 && whole.farthest > 0.02 && whole.share_within == 1.0, "{} {}", whole.farthest, whole.share_within);
+        let done = whole.reduced;
+        assert!(done.triangles.len() < triangles.len() / 4, "{} of {}", done.triangles.len(), triangles.len());
+        let sampled = |positions: &[Vec3], triangles: &[[u32; 3]]| -> Vec<Vec3> {
+            let middles = triangles.iter().map(|t| (positions[t[0] as usize] + positions[t[1] as usize] + positions[t[2] as usize]) / 3.0);
+            positions.iter().copied().chain(middles).collect()
+        };
+        let farthest = |points: &[Vec3], positions: &[Vec3], triangles: &[[u32; 3]]| {
+            let mesh = solidcraft_geom::Mesh { positions: positions.to_vec(), triangles: triangles.to_vec(), ..Default::default() };
+            let d = crate::deviation::measure(points, &mesh, 0.05, 10.0);
+            assert_eq!(d.unmatched, 0);
+            d.max_above.abs().max(d.max_below.abs())
+        };
+        let was_to_now = farthest(&sampled(&positions, &triangles), &done.positions, &done.triangles);
+        let now_to_was = farthest(&sampled(&done.positions, &done.triangles), &positions, &triangles);
+        assert!(was_to_now <= 0.05 && now_to_was <= 0.05, "{was_to_now} {now_to_was}");
+        assert!(whole.farthest <= was_to_now + 1e-6, "the corners alone, so no more than with the middles: {}", whole.farthest);
+        // A tighter tolerance keeps more.
+        let tight = reduce_within_tolerance(&scan, free, 0.005, None).unwrap().reduced;
+        assert!(tight.triangles.len() > done.triangles.len(), "{} against {}", tight.triangles.len(), done.triangles.len());
+        // The upper half only: every point at or below the middle is still there.
+        let upper: Vec<bool> = triangles.iter().map(|t| t.iter().all(|&v| positions[v as usize].z > 0.0)).collect();
+        let half = reduce_within_tolerance(&scan, free, 0.05, Some(&upper)).unwrap().reduced;
+        assert!(half.triangles.len() < triangles.len() && half.triangles.len() > done.triangles.len());
+        let kept = |p: &Vec3| half.positions.iter().any(|q| q.dist(*p) < 1e-12);
+        assert!(positions.iter().filter(|p| p.z <= 0.0).all(kept), "the lower half is as it was");
+        assert!(reduce_within_tolerance(&scan, free, 0.0, None).is_none() && reduce_within_tolerance(&scan, free, f64::NAN, None).is_none());
     }
 
     /// A held reduction taken further under budgets four times as loose, without reducing the scan

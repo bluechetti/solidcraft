@@ -193,6 +193,21 @@ pub(crate) fn world_move(s: &Session, feature: u64) -> Option<Mat> {
     Some(mat_mul(&mat_mul(&frame, &in_frame), &mat_inverse(&frame)?))
 }
 
+/// The Moves `moves` deleted or suppressed (`back`), or their suppression lifted: what each placed
+/// of the scan's (its sketches and constructions, which come before it and so were rewritten)
+/// put back or placed again with it. Without this they stayed where the Move put them while the
+/// scan went back (scan audit, rank 32). Moves that placed nothing are passed over.
+pub(crate) fn follow_moves(s: &mut Session, moves: &[u64], back: bool) {
+    for id in moves {
+        let Some(placed) = s.doc.scan_placed.get(id).cloned() else { continue };
+        let Some(world) = world_move(s, *id) else { continue };
+        let by = if back { mat_inverse(&world) } else { Some(world) };
+        if let Some(by) = by {
+            place(s, &placed, &by);
+        }
+    }
+}
+
 /// Places the features `placed` again by the world move `world`: a sketch's plane and its own 3D
 /// curves, a construction's plane or points. One edit of the design, in the command's undo step.
 pub(crate) fn place(s: &mut Session, placed: &[u64], world: &Mat) {

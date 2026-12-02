@@ -43,7 +43,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("grid")
         .contract(&REMESH_CONTRACT)
         .output(output_schema_for::<ScanRemeshResult>)
-        .params("body?: the scan (default: the selected or only one); with?: [other passes, laid on it] fused in; cell?: length (default the scan's typical edge: the new mesh's edge); sharp?: bool (default false: each vertex where the planes of its cell meet, so sharp edges and corners stay sharp); offset?: length or expression (default 0: the surface made that far off the scan, positive the way its faces point, negative into it, following the design's parameters: a liner, a socket, a nest's clearance; the whole scan only); shell?: length or expression (a hollow part that thick: the surface at the offset and, inside it, one that much farther in, facing into the hollow, joined along the scan's open rims, closed and printable: a socket, a liner, a cover; the whole scan only); area: point?: [x,y,z] with grow?: true|degrees or radius?: mm, saved?: kept selection, selected?: true, or area?: {triangles, runs} (default the whole scan; within an area its triangles are made again as even triangles of about cell on the scan, the rest and the area's edge kept, sharp keeping its sharp edges; not with `with`): the scan made again as one even surface from the signed distances of the scans in a narrow band of a grid (overlaps averaged), kept as a Scan Clean step in the timeline (its settings only; in_place?: bool writes the scan back instead), one undo step → body, with, before, triangles, vertices, cell, sharp, new_rms, new_max, scan_rms, scan_p95, uncovered, feature"),
+        .params("body?: the scan (default: the selected or only one); with?: [other passes, laid on it] fused in; cell?: length (default the scan's typical edge: the new mesh's edge); sharp?: bool (default false: each vertex where the planes of its cell meet, so sharp edges and corners stay sharp); offset?: length or expression (default 0: the surface made that far off the scan, positive the way its faces point, negative into it, following the design's parameters: a liner, a socket, a nest's clearance; the whole scan only; made as a body of its own, `<scan> Offset`, the scan left as it is); shell?: length or expression (a hollow part that thick: the surface at the offset and, inside it, one that much farther in, facing into the hollow, joined along the scan's open rims, closed and printable: a socket, a liner, a cover; the whole scan only; a body of its own, `<scan> Shell`, the scan left as it is); area: point?: [x,y,z] with grow?: true|degrees or radius?: mm, saved?: kept selection, selected?: true, or area?: {triangles, runs} (default the whole scan; within an area its triangles are made again as even triangles of about cell on the scan, the rest and the area's edge kept, sharp keeping its sharp edges; not with `with`): the scan made again as one even surface from the signed distances of the scans in a narrow band of a grid (overlaps averaged), kept as a Scan Clean step in the timeline (its settings only; in_place?: bool writes the scan back instead), one undo step → body, made? (the offset's or shell's body), with, before, triangles, vertices, cell, sharp, new_rms, new_max, scan_rms, scan_p95, uncovered, feature"),
     CommandSpec::new("scan.register", "Align to Scan", crate::checked!("scan.register", register_scan))
     .at("SCAN", "ALIGN")
     .icon("align")
@@ -165,7 +165,19 @@ pub(super) fn remesh_scan(s: &mut Session, p: &Value) -> Result<Value> {
     if area.is_some() && offset.is_some() {
         return Err(bad(cmd, "`offset` makes the whole scan again that far off it, not an area: give one or the other"));
     }
-    let step = CleanStep::Remesh { cell, sharp, offset, shell, with: with.iter().cloned().map(Into::into).collect(), area };
+    // An offset or a shell is a part of its own beside the scan, not the scan cleaned: it was made
+    // in the scan's place (scan audit, rank 36).
+    let into = match (&offset, &shell) {
+        (None, None) => None,
+        _ if bool_(p, "in_place") == Some(true) => {
+            return Err(bad(cmd, "an offset or a shell is a body of its own: `in_place` does not apply"));
+        }
+        (_, Some(_)) => Some(free_body_name(s, &format!("{body} Shell"))),
+        (Some(_), None) => Some(free_body_name(s, &format!("{body} Offset"))),
+    };
+    let made = into.clone();
+    let step =
+        CleanStep::Remesh { cell, sharp, offset, shell, with: with.iter().cloned().map(Into::into).collect(), area, into: into.map(Into::into) };
     let done = super::clean::apply(s, p, &body, step, cmd)?;
     let (vertices, triangles) = (done.vertices, done.triangles);
     let feature = done.feature.ok_or_else(|| bad(cmd, "the step was not added"))?;
@@ -187,8 +199,15 @@ pub(super) fn remesh_scan(s: &mut Session, p: &Value) -> Result<Value> {
         scan_p95,
         uncovered,
         feature,
+        made,
         param_warnings: Vec::new(),
     })
+}
+
+/// `wanted`, or with a number after it when a body has that name.
+fn free_body_name(s: &Session, wanted: &str) -> String {
+    let state = s.model.state();
+    (1..).map(|i| if i == 1 { wanted.to_owned() } else { format!("{wanted} {i}") }).find(|n| state.body(n).is_none()).unwrap_or_default()
 }
 
 /// The scan Denoise would smooth (`body`, else the selected or only one): its name and its mesh

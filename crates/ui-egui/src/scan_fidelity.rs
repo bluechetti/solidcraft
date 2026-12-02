@@ -154,12 +154,14 @@ pub(crate) fn effective(app: &SolveApp, scan: Option<&str>, local: f64) -> f64 {
 }
 
 /// The Tolerance row of a tool: the scan's tolerance, or the tool's own `local` when it was changed
-/// here (0 until then). The change is kept by OK for the scan.
+/// here (0 until then). A changed one is this tool's; OK keeps it for the scan (every tool, Scan
+/// Deviation and Scan Verdict read it) only with Keep for this scan ticked, which the row offers
+/// once the value differs from the kept one. It was kept unasked, even untouched when the row
+/// started from the noise (scan audit, rank 28).
 ///
 /// A scan with no tolerance kept starts from three times its noise (the preference
-/// `scan_tolerance_from_noise`); the row says so on hover, and OK keeps it for the scan so the
-/// commands read it too.
-pub(crate) fn row(app: &SolveApp, ui: &mut egui::Ui, scan: Option<&str>, local: &mut f64) -> Tolerance {
+/// `scan_tolerance_from_noise`); the row says so on hover.
+pub(crate) fn row(app: &SolveApp, ui: &mut egui::Ui, scan: Option<&str>, local: &mut f64, keep_for_scan: &mut bool) -> Tolerance {
     use ui_kit::BackingTooltipExt;
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     let from_noise = noise_tolerance(app, scan);
@@ -182,8 +184,15 @@ pub(crate) fn row(app: &SolveApp, ui: &mut egui::Ui, scan: Option<&str>, local: 
         value = start;
     }
     *local = if (value - start).abs() > 1e-12 { value } else { 0.0 };
-    let changed = (value - kept(app, scan)).abs() > 1e-12;
-    Tolerance { mm: value, keep: scan.filter(|_| changed).map(|s| (s.to_owned(), value)) }
+    let changed = scan.is_some() && (value - kept(app, scan)).abs() > 1e-12;
+    if changed {
+        form_row(ui, "", |ui| {
+            ui_kit::checkbox(ui, solidcraft_ui_text::tr("ui.scan_tolerance_keep"), keep_for_scan)
+                .backing_on_hover_text(solidcraft_ui_text::tr("ui.scan_tolerance_keep_tip"))
+        });
+    }
+    let keep = changed && *keep_for_scan;
+    Tolerance { mm: value, keep: scan.filter(|_| keep).map(|s| (s.to_owned(), value)) }
 }
 
 /// What OK also runs to keep a changed tolerance for the scan.

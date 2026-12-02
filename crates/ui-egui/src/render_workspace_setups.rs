@@ -512,6 +512,7 @@ pub(super) fn same_model_source(app: &SolveApp, document: &std::sync::Weak<solid
         scan_tolerances,
         scan_plans,
         scan_flat_patterns,
+        scan_placed,
         param_comments,
         materials,
         print_faces,

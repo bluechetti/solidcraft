@@ -2058,6 +2058,12 @@ pub struct ScanReduceParams {
     /// reached.
     #[serde(default)]
     pub max_error: Option<LengthExpr>,
+    /// A tolerance: the reduced surface stays this near the scan as it was, measured as a
+    /// distance both ways (the reply's `farthest` is what was measured). `ratio` or `triangles`
+    /// is then the fewest it may go down to; with neither it goes as far as the tolerance lets
+    /// it. Slower than a share alone: every collapse is checked against the scan.
+    #[serde(default)]
+    pub within: Option<LengthExpr>,
     /// Keep the scan's open edges where they are. Default: true.
     #[serde(default)]
     pub keep_rim: Option<bool>,
@@ -2095,6 +2101,14 @@ pub struct ScanReduceResult {
     pub stopped: String,
     /// The largest error of any collapse made, root mean square, in mm.
     pub largest_error: f64,
+    /// With `within`: the tolerance in mm, the farthest a point of the scan as it was lies from
+    /// the reduced surface (mm), and the share of its points within the tolerance (0 to 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farthest: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_within: Option<f64>,
     /// The Scan Clean step that keeps the settings (with `in_place`, the Insert Mesh feature the
     /// scan was written back into). None when there was nothing to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2178,6 +2192,64 @@ pub struct ScanRepairParams {
     /// and close the holes left with smooth patches. Default: true.
     #[serde(default)]
     pub crossings: Option<bool>,
+}
+
+/// Tidy a scan's open edges: triangles hanging on by a side or a corner taken off, rows of
+/// triangles taken off the rim (a scanner reads worst where a pass ends), and the rim evened out
+/// within a distance. A Scan Clean step in the timeline keeps the settings; one undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanTidyRimParams {
+    /// The mesh body. Default: the selected mesh body, else the design's only one.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Write the cleaned scan back into its Insert Mesh feature, as before, instead of adding a
+    /// step to the timeline that keeps the settings. Default: false.
+    #[serde(default)]
+    pub in_place: Option<bool>,
+    /// Take off triangles with two or three open sides (up to three times over, as one gone can
+    /// leave another; a corner of the scan that is one triangle goes too). Default: true.
+    #[serde(default)]
+    pub ears: Option<bool>,
+    /// How many rows of triangles to take off the rim, 0 to 20. Default: 0.
+    #[serde(default)]
+    pub rows: Option<u32>,
+    /// Even the rim out: each rim point slides along the surface towards the line its neighbours
+    /// make, ending no farther than this from the scan as it was. Default: not evened.
+    #[serde(default)]
+    pub even: Option<LengthExpr>,
+    /// The edges of holes too (rows and evening out), not only each piece's outer rim: a drilled
+    /// hole's edge is what the hole tools read. Default: false.
+    #[serde(default)]
+    pub holes: Option<bool>,
+}
+
+/// What `scan.tidy_rim` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanTidyRimResult {
+    /// The scan.
+    pub body: String,
+    /// Triangles taken off as hanging on the edge, and with the rows.
+    pub ears: usize,
+    pub trimmed: usize,
+    /// Rim points moved evening it out, and the farthest any now lies from the scan as it was (mm).
+    pub moved: usize,
+    pub farthest: f64,
+    /// The triangles the scan has now.
+    pub triangles: usize,
+    /// The Scan Clean step that keeps the settings (with `in_place`, the Insert Mesh feature the
+    /// scan was written back into). None when there was nothing to do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<u64>,
+    /// `false` when the scan needed nothing of this step: it is as it was, no step was added, and
+    /// `note` says why. Left out when the step was done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
 }
 
 /// What `scan.repair` returns.

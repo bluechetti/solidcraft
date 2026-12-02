@@ -199,6 +199,14 @@ fn quick_align_rest_and_centre_place_the_scan() {
     run(&mut s, "scan.quick_align", json!({"square_to": "flat_face"}));
     let (lo, hi) = bounds(&s, &body);
     assert!(((hi - lo).z - 10.0).abs() < STL && lo.z.abs() < STL, "face down on the grid: {:?}", hi - lo);
+    // Unasked it takes that face too (the scan crate's test has a part whose box disagrees), and
+    // `box` is still there to ask for.
+    for how in [json!({}), json!({"square_to": "box"})] {
+        run(&mut s, "solid.move", json!({"bodies": [body], "axis": [1, 0, 0], "angle": "90 deg"}));
+        run(&mut s, "scan.quick_align", how.clone());
+        let (lo, hi) = bounds(&s, &body);
+        assert!(((hi - lo) - Vec3::new(80.0, 50.0, 10.0)).len() < STL && lo.z.abs() < STL, "{how}: {:?}", hi - lo);
+    }
     for bad in [json!("sideways"), json!([1, 2]), json!(5)] {
         let refused = s.execute("scan.quick_align", &json!({"square_to": bad})).unwrap_err().to_string();
         assert!(refused.contains("square_to"), "{refused}");
@@ -1567,6 +1575,68 @@ fn reduce_keeps_a_fine_box_its_shape() {
     assert!(nothing["note"].as_str().is_some_and(|n| n.contains("already")) && nothing.get("feature").is_none(), "{nothing}");
     let refused = s.execute("scan.reduce", &json!({"ratio": 0.5, "triangles": 10})).unwrap_err().to_string();
     assert!(refused.contains("not both"), "{refused}");
+}
+
+/// Reduce to a tolerance: a dome goes as far as 0.05 mm lets it and says what was measured, never
+/// more than was asked; a tighter tolerance keeps more; a share with it is the fewest to go down
+/// to; a flat-sided box loses nearly everything at no distance; and the step is kept with its
+/// tolerance, made again the same after an undo and redo.
+#[test]
+fn reduce_to_a_tolerance_stays_within_it_and_says_what_it_measured() {
+    let dome = dome_triangles(60);
+    let (mut s, body) = session_with_triangles("reduce-within", &dome);
+    let count = |s: &Session| s.model.state().body(&body).and_then(|b| b.body.triangle_mesh()).map_or(0, |(_, t)| t.len());
+    let before = count(&s);
+    let reply = run(&mut s, "scan.reduce", json!({"within": "0.05 mm"}));
+    let (within, farthest, share) = (reply["within"].as_f64().unwrap(), reply["farthest"].as_f64().unwrap(), reply["share_within"].as_f64().unwrap());
+    assert!(within == 0.05 && farthest > 0.0 && farthest <= 0.05 && share == 1.0, "{reply}");
+    let loose = count(&s);
+    assert!(loose < before / 2 && reply["triangles"].as_u64() == Some(loose as u64), "{loose} of {before}: {reply}");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(count(&s), before, "one undo step");
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(count(&s), loose, "the step makes the same scan again");
+    run(&mut s, "edit.undo", json!({}));
+    let tight = run(&mut s, "scan.reduce", json!({"within": 0.005}));
+    assert!(tight["farthest"].as_f64().unwrap() <= 0.005 && count(&s) > loose, "{tight}");
+    run(&mut s, "edit.undo", json!({}));
+    // With a share too, the share is where it stops if the tolerance would let it go on.
+    let floor = run(&mut s, "scan.reduce", json!({"within": 0.05, "ratio": 0.9}));
+    assert!(floor["stopped"] == "target" && count(&s) > loose && floor["farthest"].as_f64().unwrap() <= 0.05, "{floor}");
+    for bad in [json!({"within": 0}), json!({"within": -1}), json!({"within": "nonsense"})] {
+        assert!(s.execute("scan.reduce", &bad).is_err(), "{bad}");
+    }
+
+    let (mut flat, _) = session_with_triangles("reduce-within-flat", &fine_box(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0), 12));
+    let reply = run(&mut flat, "scan.reduce", json!({"within": 0.01}));
+    assert!(reply["triangles"].as_u64().unwrap() <= 200 && reply["farthest"].as_f64().unwrap() <= 0.01, "{reply}");
+}
+
+/// Tidy Rim on a dome with a triangle hanging off its edge: the triangle goes as an ear (with
+/// the two corners of the sheet that are one triangle each); two rows come off the rim; the rim
+/// is evened out within the distance given; one undo step each; a closed box has no rim to tidy.
+#[test]
+fn tidy_rim_takes_ears_and_rows_off_and_evens_the_rim_out() {
+    let mut dome = dome_triangles(20);
+    dome.push([Vec3::new(60.0, 30.0, 4.4), Vec3::new(63.0, 31.5, 4.0), Vec3::new(60.0, 33.0, 4.4)]);
+    let (mut s, body) = session_with_triangles("tidy-rim", &dome);
+    let count = |s: &Session| s.model.state().body(&body).and_then(|b| b.body.triangle_mesh()).map_or(0, |(_, t)| t.len());
+    assert_eq!(count(&s), 801);
+    let reply = run(&mut s, "scan.tidy_rim", json!({}));
+    assert_eq!((reply["ears"].as_u64(), reply["trimmed"].as_u64(), reply["moved"].as_u64()), (Some(3), Some(0), Some(0)), "{reply}");
+    assert!(count(&s) == 798 && reply["triangles"] == 798 && reply["feature"].is_u64(), "{reply}");
+    let rows = run(&mut s, "scan.tidy_rim", json!({"ears": false, "rows": 2}));
+    assert!(rows["trimmed"].as_u64().unwrap() > 250 && rows["ears"] == 0 && count(&s) < 550, "{rows}");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(count(&s), 798, "one undo step");
+    let even = run(&mut s, "scan.tidy_rim", json!({"ears": false, "even": "0.05 mm"}));
+    assert!(even["moved"].as_u64().unwrap() > 0 && even["farthest"].as_f64().unwrap() <= 0.05 && count(&s) == 798, "{even}");
+    for bad in [json!({"ears": false}), json!({"rows": 21}), json!({"rows": -1}), json!({"even": -1})] {
+        assert!(s.execute("scan.tidy_rim", &bad).is_err(), "{bad}");
+    }
+    let (mut closed, _) = session_with_triangles("tidy-rim-closed", &fine_box(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0), 4));
+    let nothing = run(&mut closed, "scan.tidy_rim", json!({"rows": 1, "even": 0.1}));
+    assert!(nothing["changed"] == false && nothing["note"].as_str().is_some_and(|n| n.contains("needs no tidying")), "{nothing}");
 }
 
 /// A box with a copied triangle: Repair takes the copy off, one undo step; then the box needs none.
@@ -3698,6 +3768,32 @@ fn planes_and_curves_made_from_a_scan_move_with_it() {
     assert!((plane_at(&s) - plane0).len() < 1e-12 && (first(&s) - scan0).len() < 1e-12, "one undo puts all back");
 }
 
+/// The plane fitted to a scan goes back with the scan when the scan's Move is suppressed or
+/// deleted, and is placed again when the suppression is lifted: it stayed where the Move had put
+/// it while the scan went back (scan audit, rank 32).
+#[test]
+fn what_a_scans_move_placed_goes_back_when_the_move_does() {
+    let (mut s, scan) = session_with_a_plate_and_boss("placed-goes-back");
+    let fitted = run(&mut s, "scan.fit_plane", json!({"point": [8, 8, 8]}));
+    let plane_feature = fitted["feature"]["feature"].as_u64().unwrap();
+    let plane_at = |s: &Session| match s.model.state().construct.iter().find(|c| c.feature == plane_feature).map(|c| c.geom.clone()) {
+        Some(solidcraft_doc::construct::ConstructGeom::Plane(p)) => p.origin,
+        other => panic!("{other:?}"),
+    };
+    let plane0 = plane_at(&s);
+    let moved = run(&mut s, "solid.move", json!({"bodies": [scan], "translate": [10, -4, 25], "axis": [0, 0, 1], "angle": "30 deg"}));
+    let feature = moved["feature"].as_u64().unwrap();
+    let plane1 = plane_at(&s);
+    assert!((plane1 - plane0).len() > 1.0, "the plane went with the scan");
+    run(&mut s, "timeline.suppress", json!({"feature": feature, "suppressed": true}));
+    assert!((plane_at(&s) - plane0).len() < 1e-9, "suppressed: the plane back with the scan");
+    run(&mut s, "timeline.suppress", json!({"feature": feature, "suppressed": false}));
+    assert!((plane_at(&s) - plane1).len() < 1e-9, "lifted: the plane placed again");
+    run(&mut s, "timeline.delete", json!({"feature": feature}));
+    assert!((plane_at(&s) - plane0).len() < 1e-9, "deleted: the plane back with the scan");
+    assert!(s.doc.scan_placed.is_empty(), "nothing left to follow");
+}
+
 /// An ASCII STL of a flat floor 100 mm square on z = 0 with balls of the radii given sunk half into
 /// it: a scan with reference markers on it (and, for a larger radius, a ball that is not one).
 fn floor_with_balls_stl(balls: &[(Vec3, f64)]) -> String {
@@ -4708,6 +4804,22 @@ fn points_of_a_cloud_are_selected_and_the_fits_take_them() {
 #[test]
 #[ignore = "a timing, run by hand"]
 fn edit_surface_command_times() {
+    let each = edit_surface_command_ms();
+    println!("scan.edit_surface, a dome of 180,000 triangles: ms a call: median {:.1}, range {:.1}–{:.1}", each[2], each[0], each[4]);
+}
+
+/// `scan.edit_surface` on the dense dome stays within its budget: under 100 ms a call (median of
+/// five), about 2.6 times the 38.4 ms it took on the MacBook Air in the dev profile on 2026-12-02
+/// (it was 190 ms before the scan under the surface was found side by side).
+#[test]
+fn edit_surface_command_stays_within_its_budget() {
+    let each = edit_surface_command_ms();
+    assert!(each[2] < 100.0, "scan.edit_surface took {:.1} ms a call (median; range {:.1}–{:.1}), over its 100 ms budget", each[2], each[0], each[4]);
+}
+
+/// Five `scan.edit_surface` calls moving one point of a surface fitted to a dome of 180,000
+/// triangles: the ms each took, sorted.
+fn edit_surface_command_ms() -> Vec<f64> {
     let (mut s, _) = session_with_triangles("edit-surface-times", &dome_triangles(300));
     run(&mut s, "scan.fit_surface", json!({"point": [30, 30, 8], "radius": 28, "controls": 8}));
     let mut each = Vec::new();
@@ -4719,5 +4831,5 @@ fn edit_surface_command_times() {
         each.push(t.elapsed().as_secs_f64() * 1000.0);
     }
     each.sort_by(f64::total_cmp);
-    println!("scan.edit_surface, a dome of 180,000 triangles: ms a call: median {:.1}, range {:.1}–{:.1}", each[2], each[0], each[4]);
+    each
 }

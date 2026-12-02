@@ -536,8 +536,10 @@ mod tests {
         assert_eq!(half, 0.0, "no envelope yet");
         let tip = plane.origin + plane.normal * (crate::plane_handle::ARROW * plane.half);
         let to = tip + plane.normal * 3.0;
+        let cam = h.app.cam;
         h.step(&json!({"drag": [{"world": [tip.x, tip.y, tip.z]}, {"world": [to.x, to.y, to.z]}], "steps": 8})).unwrap();
         h.frames(3);
+        assert_eq!(h.app.cam, cam, "dragging the arrow never moves the view");
         let Some(Kind::ScanSplit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
         assert!((k.envelope - 6.0).abs() < 2.0, "about 3 mm each side: {}", k.envelope);
         assert_eq!(k.shift, 0.0, "the cut itself stays");
@@ -564,8 +566,10 @@ mod tests {
         let (plane, _) = handle_plane(&h.app).expect("the cutter plane's handle");
         let tip = plane.origin + plane.normal * (crate::plane_handle::ARROW * plane.half);
         let to = tip + plane.normal * 5.0;
+        let cam = h.app.cam;
         h.step(&json!({"drag": [{"world": [tip.x, tip.y, tip.z]}, {"world": [to.x, to.y, to.z]}], "steps": 8})).unwrap();
         h.frames(3);
+        assert_eq!(h.app.cam, cam, "dragging the arrow never moves the view");
         let Some(Kind::ScanSplit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
         let shift = k.shift;
         assert!((shift - 5.0).abs() < 1.0, "moved up about 5 mm: {shift}");

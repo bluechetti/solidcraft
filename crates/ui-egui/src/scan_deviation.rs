@@ -291,6 +291,21 @@ pub(crate) fn colours() -> Colours {
     a.deviation.map(|c| c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
+/// The colour of the scan too far from the model to measure, the theme's.
+pub(crate) fn unmeasured_colour() -> [u8; 3] {
+    solidcraft_theme::Tokens::get().analysis.deviation_unmeasured.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// Of all the scan's points: the share within the tolerance, and the share too far from the
+/// model to measure (where the model is missing what the scan has). The map's own `within` is of
+/// the measured points only, so a feature missing from the model would not lower it.
+pub(crate) fn shares(map: &DeviationMap) -> (f64, f64) {
+    let all = map.values.len().max(1) as f64;
+    let within = map.values.iter().filter(|v| v.is_finite() && f64::from(v.abs()) <= map.tolerance).count() as f64;
+    let unmeasured = map.values.iter().filter(|v| !v.is_finite()).count() as f64;
+    (within / all, unmeasured / all)
+}
+
 /// A point's colour at `s` on the scale (-1 to 1, 0 within the tolerance): out of the tolerance it
 /// starts well along to its side's lighter colour, so it never reads as within, and reaches the
 /// far colour at the end of the scale.
@@ -335,7 +350,8 @@ pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
         *p = Some((map.clone(), colours, key, scale.clone()));
         (key, scale)
     });
-    Some(crate::scan_paint::Painting { scan: map.scan.clone(), key, scale, colours, own: None })
+    let unmeasured = solidcraft_viewport_gpu::view::paint_colour(unmeasured_colour());
+    Some(crate::scan_paint::Painting { scan: map.scan.clone(), key, scale, colours, own: None, unmeasured })
 }
 
 /// The map as a cloud for the GPU viewport, or nothing when none is shown or it is painted on the
@@ -389,6 +405,8 @@ fn records(app: &SolveApp, map: &DeviationMap, colours: Colours) -> Option<Paint
         for tri in triangles {
             let measured: Vec<f32> = tri.iter().filter_map(|i| map.values.get(*i as usize).copied()).filter(|v| map.scale(*v).is_some()).collect();
             if measured.is_empty() {
+                // Too far from the model to measure: drawn in its own colour, never left plain.
+                lifts.paint(&mut out, positions, *tri, 0.0, unmeasured_colour());
                 continue;
             }
             let v = measured.iter().sum::<f32>() / measured.len() as f32;
@@ -399,8 +417,8 @@ fn records(app: &SolveApp, map: &DeviationMap, colours: Colours) -> Option<Paint
     }
     let mut out = Vec::with_capacity(positions.len() * crate::scan_dots::DOT_SIZE);
     for (p, &v) in positions.iter().zip(&map.values) {
-        let Some(s) = map.scale(v) else { continue };
-        let dot = Dot { at: [p.x as f32, p.y as f32, p.z as f32], value: v, rgb: colour(colours, s) };
+        let rgb = map.scale(v).map_or_else(unmeasured_colour, |s| colour(colours, s));
+        let dot = Dot { at: [p.x as f32, p.y as f32, p.z as f32], value: if v.is_finite() { v } else { 0.0 }, rgb };
         cloud_dot(&mut out, &dot);
     }
     Some(Painted { dots: Arc::new(out), triangles: crate::scan_dots::none() })
@@ -427,6 +445,13 @@ pub(crate) fn toggle_pinning(app: &mut SolveApp) -> bool {
     }
     PINNING.with(|p| p.set(shown(app)));
     false
+}
+
+/// Ends Pin Deviation (the map and its pins stay). Whether it was on.
+pub(crate) fn end_pinning(app: &mut SolveApp) -> bool {
+    let was = pinning(app);
+    PINNING.with(|p| p.set(false));
+    was
 }
 
 /// Whether a click on the scan labels it now: Pin Deviation on, with the map shown.
@@ -544,18 +569,33 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
 pub(crate) fn legend(app: &SolveApp) -> Option<(String, Vec<(egui::Color32, String, bool)>)> {
     let map = current(app)?;
     let tol = crate::prefs::show_mm(app, map.tolerance, 1);
+    // Of the whole scan: a part too far from the model to measure counts as out.
+    let (within, unmeasured) = shares(&map);
     let summary = solidcraft_ui_text::format(
         "ui.scan_deviation_summary",
-        &[("rms", &crate::prefs::show_mm(app, map.rms, 1)), ("within", &format!("{:.0} %", 100.0 * map.within)), ("tolerance", &tol)],
+        &[("rms", &crate::prefs::show_mm(app, map.rms, 1)), ("within", &format!("{:.0} %", 100.0 * within)), ("tolerance", &tol)],
     );
     // Passing takes both ways (the model on the scan too): a map that fails though enough of the
     // scan is within says why in the command's own words.
     let verdict = match &map.why_not {
-        Some(why) if map.within >= solidcraft_engine::cmd::scan::PASS_SHARE => why.clone(),
-        _ => crate::scan_fidelity::verdict(map.within),
+        Some(why) if within >= solidcraft_engine::cmd::scan::PASS_SHARE => why.clone(),
+        _ => crate::scan_fidelity::verdict(within),
     };
-    let summary = format!("{summary} · {verdict}");
-    Some((summary, crate::scan_fidelity::key_rows(app, map.tolerance, map.limit)))
+    // Which scan against which model (scan audit, rank 20).
+    let compared = solidcraft_ui_text::format("ui.scan_compared", &[("scan", &map.scan), ("model", &map.body)]);
+    let summary = format!("{compared} · {summary} · {verdict}");
+    let mut rows = crate::scan_fidelity::key_rows(app, map.tolerance, map.limit);
+    if unmeasured > 0.0 {
+        let far = crate::prefs::show_mm(app, 4.0 * map.limit, 1);
+        let share = format!("{:.1} %", 100.0 * unmeasured);
+        let [r, g, b] = unmeasured_colour();
+        rows.push((
+            crate::theme::model_color([r, g, b]),
+            solidcraft_ui_text::format("ui.scan_deviation_unmeasured", &[("far", &far), ("share", &share)]),
+            false,
+        ));
+    }
+    Some((summary, rows))
 }
 
 #[cfg(test)]
@@ -566,6 +606,46 @@ mod tests {
     /// A scan of a 10 mm cube measured against a solid 10 mm cube: every point is on it, the map is
     /// painted on the scan's triangles, the key reads in millimetres, and the button takes it away
     /// again.
+    /// A scan of a 10 × 10 × 40 mm bar against a 10 mm cube, the model short of three quarters of
+    /// it: the far end is too far to measure. It is drawn in its own colour (it was left as plain
+    /// scan, so a missing feature looked clean), keyed with its share, and counted as out in the
+    /// share within (scan audit, rank 19).
+    #[test]
+    fn a_part_too_far_to_measure_is_painted_keyed_and_counted_out() {
+        let mut h = crate::scenario::Harness::new();
+        let mut stl = String::from("solid c\n");
+        let corner = |i: usize| [if i & 1 == 0 { 0 } else { 10 }, if i & 2 == 0 { 0 } else { 10 }, if i & 4 == 0 { 0 } else { 40 }];
+        for f in [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]]
+        {
+            stl += "facet normal 0 0 0\nouter loop\n";
+            for i in f {
+                let [x, y, z] = corner(i);
+                stl += &format!("vertex {x} {y} {z}\n");
+            }
+            stl += "endloop\nendfacet\n";
+        }
+        let path = h.dir.join("bar.stl");
+        std::fs::write(&path, stl + "endsolid c\n").unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("solid.box", json!({"body_name": "Model", "operation": "new", "length": 10, "width": 10, "height": 10})).unwrap();
+        h.app.run("scan.deviation", json!({"body": "Model"})).unwrap();
+        let map = current(&h.app).unwrap();
+        let (within, unmeasured) = shares(&map);
+        assert!((unmeasured - 0.5).abs() < 1e-9, "the four far corners of eight: {unmeasured}");
+        assert!(within < map.within, "counted out of the whole scan, not of the measured part: {within} against {}", map.within);
+        let (summary, rows) = legend(&h.app).unwrap();
+        assert!(summary.contains(&format!("{:.0} %", 100.0 * within)), "{summary}");
+        assert_eq!(rows.len(), 6, "the scale's five rows and one too far to measure: {rows:?}");
+        assert!(rows[5].1.contains("50.0 %"), "{:?}", rows[5]);
+        let unmeasured_rgb = unmeasured_colour();
+        assert!(colours().iter().all(|c| *c != unmeasured_rgb), "apart from every colour of the scale");
+        let painting = painting(&h.app).unwrap();
+        assert_eq!(painting.unmeasured, solidcraft_viewport_gpu::view::paint_colour(unmeasured_rgb), "painted, not left plain");
+        // Drawn over the scan (no GPU here): every triangle, the far end's too.
+        let cloud = gpu_cloud(&h.app).unwrap();
+        assert_eq!(cloud.triangles.len(), 12 * crate::scan_dots::DOT_SIZE, "each of the bar's twelve triangles drawn");
+    }
+
     #[test]
     fn the_map_is_drawn_keyed_and_taken_away_by_its_button() {
         let mut h = crate::scenario::Harness::new();

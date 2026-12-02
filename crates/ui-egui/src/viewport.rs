@@ -10945,6 +10945,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::dialogs_scan_template::tick(app);
     // Survey Scan: a next step's button opens that tool.
     crate::dialogs_scan_survey::tick(app);
+    crate::dialogs::discard_tick(app);
     crate::dialogs_scan_verdict::tick(app);
     // Align: a way chosen opens its tool.
     crate::dialogs_scan_align_passes::tick(app);
@@ -10969,6 +10970,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
         }
     }
+    crate::sketch_tools::end_scan_click_modes_outside(app);
     // Add Check: a click on the model adds a check of the face under it.
     if crate::inspection_plan::adding(app)
         && resp.clicked()

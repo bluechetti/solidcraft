@@ -54,4 +54,21 @@ mod tests {
         let long = BTreeMap::from([("x".repeat(MAX_NAME + 1), 0.1)]);
         assert!(check_all(&long).is_err());
     }
+    /// Renaming a scan carries its tolerance, plan and kept selections (scan audit, rank 29: the
+    /// renamed scan fell back to 0.1 mm, lost its plan, and its kept selections were refused).
+    #[test]
+    fn a_renamed_scan_keeps_its_tolerance_plan_and_selections() {
+        let mut doc = crate::Document::default();
+        doc.scan_tolerances.insert("Scan".into(), 0.25);
+        doc.scan_plans.insert("Scan".into(), crate::scan_plan::ScanPlan::default());
+        let kept = crate::scan_selection::ScanSelection { name: "Worn".into(), body: "Scan".into(), triangles: 4, runs: vec![[0, 2]] };
+        doc.scan_selections.push(kept.clone());
+        doc.scan_selections.push(crate::scan_selection::ScanSelection { body: "Other".into(), ..kept });
+        doc.rename_body_keys("Scan", "Bracket");
+        assert_eq!(doc.scan_tolerances.get("Bracket"), Some(&0.25));
+        assert!(!doc.scan_tolerances.contains_key("Scan"));
+        assert!(doc.scan_plans.contains_key("Bracket") && !doc.scan_plans.contains_key("Scan"));
+        let bodies: Vec<&str> = doc.scan_selections.iter().map(|k| k.body.as_str()).collect();
+        assert_eq!(bodies, ["Bracket", "Other"], "only the renamed scan's selection follows it");
+    }
 }

@@ -394,7 +394,7 @@ pub(crate) fn icon_of(k: &FeatureKind) -> &'static str {
             CleanStep::RemoveFloating { .. } => "delete",
             CleanStep::FillHoles { .. } => "surface_patch",
             CleanStep::Reduce { .. } => "scale",
-            CleanStep::Repair { .. } => "mesh_body",
+            CleanStep::Repair { .. } | CleanStep::TidyRim { .. } => "mesh_body",
             CleanStep::Denoise { .. } => "c_smooth",
             CleanStep::Remesh { .. } => "grid",
             CleanStep::RemoveMarkers { .. } | CleanStep::RemoveAndFill { .. } => "delete",

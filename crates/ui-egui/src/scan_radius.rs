@@ -83,6 +83,13 @@ pub(crate) fn toggle(_app: &mut SolveApp) -> bool {
     false
 }
 
+/// Ends asking for taps. Whether it was asking.
+pub(crate) fn end(_app: &mut SolveApp) -> bool {
+    let was = state().is_some();
+    set(None);
+    was
+}
+
 /// Whether a click on the scan reads a round now (the button shows pressed).
 pub(crate) fn picking(_app: &SolveApp) -> bool {
     state().is_some()
@@ -142,14 +149,30 @@ pub(crate) fn repaint_after() -> Option<std::time::Duration> {
     })
 }
 
+/// The key a read beside the window is made for: the screen point the pointer rested at.
+fn key_of(at: egui::Pos2) -> [u64; 2] {
+    [u64::from(at.x.to_bits()), u64::from(at.y.to_bits())]
+}
+
 fn hover_read(app: &SolveApp, proj: &crate::viewport::Proj, pointer: Option<egui::Pos2>) -> Option<()> {
     let now = std::time::Instant::now();
     let read = HOVER.with(|h| {
         let mut h = h.borrow_mut();
+        // Moved on from where the round was read (or off the view): what was read there, or is
+        // still being read, is for a place the pointer has left.
+        if h.read_at.is_some_and(|r| pointer.is_none_or(|p| solidcraft_ui_kit::pointer::moved(r, p, DRIFT))) {
+            (h.read_at, h.round, h.pending) = (None, None, None);
+        }
         if let Some(job) = h.pending.clone() {
             match job.poll() {
                 crate::scan_job::Poll::Working => {}
-                crate::scan_job::Poll::Done(round) => (h.round, h.pending) = (round, None),
+                // Only the read for where the pointer rests now is shown.
+                crate::scan_job::Poll::Done(round) => {
+                    h.pending = None;
+                    if h.read_at.map(key_of) == Some(job.key) {
+                        h.round = round;
+                    }
+                }
                 crate::scan_job::Poll::Lost => h.pending = None,
             }
         }
@@ -161,16 +184,13 @@ fn hover_read(app: &SolveApp, proj: &crate::viewport::Proj, pointer: Option<egui
         if h.at.is_none_or(|(at, _)| solidcraft_ui_kit::pointer::moved(at, p, DRIFT)) {
             h.at = Some((p, now));
         }
-        if h.read_at.is_some_and(|r| solidcraft_ui_kit::pointer::moved(r, p, DRIFT)) {
-            (h.read_at, h.round) = (None, None);
-        }
         let rested = h.at.is_some_and(|(_, since)| now.duration_since(since) >= REST);
         (rested && h.read_at.is_none() && h.pending.is_none()).then_some(p)
     })?;
     let (scan, q) = crate::scan_snap::scan_under(app, proj, read)?;
     let at = [q.x, q.y, q.z];
     let params = json!({"scan": scan, "at": at});
-    let key = [read.x.to_bits() as u64, read.y.to_bits() as u64];
+    let key = key_of(read);
     let job = crate::scan_job::beside_window(app)
         .then(|| {
             let (scan, params) = (scan.clone(), params.clone());
@@ -344,6 +364,31 @@ mod tests {
         assert!(readout(&h.app).is_none(), "nothing once it ends");
     }
 
+    /// One click tool at a time, and nothing leaves one on unseen: Length on Scan ends Radius from
+    /// Scan (one click fired both), Esc ends it, another tool ends it, and leaving the Scan
+    /// workspace ends it (scan audit, rank 26).
+    #[test]
+    fn one_click_tool_at_a_time_and_each_way_out_ends_it() {
+        let mut h = crate::scenario::Harness::new();
+        crate::scan_workspace::enter(&mut h.app, true).unwrap();
+        h.app.start("scan.radius");
+        h.app.start("scan.measure_line");
+        assert!(!picking(&h.app) && crate::scan_line::picking(&h.app), "Length on Scan ended Radius");
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        h.frame_with(vec![esc]);
+        assert!(!crate::scan_line::picking(&h.app), "Esc ended it");
+        h.app.start("scan.radius");
+        h.app.start("inspect.check_add");
+        assert!(!picking(&h.app) && crate::inspection_plan::adding(&h.app), "another tool ended it");
+        h.app.start("inspect.check_add");
+        h.app.start("scan.radius");
+        h.frames(1);
+        assert!(picking(&h.app), "still on in the Scan workspace");
+        crate::scan_workspace::enter(&mut h.app, false).unwrap();
+        h.frames(1);
+        assert!(!picking(&h.app), "leaving the Scan workspace ended it");
+    }
+
     /// With the pointer resting on a round of the scan, the round a tap there would read is read
     /// and shown before any tap (scan audit X1: nothing showed the tool was on, or what a tap
     /// would read); moved off the scan, it goes.
@@ -383,6 +428,62 @@ mod tests {
         h.frames(2);
         assert!(HOVER.with(|v| v.borrow().round.is_none()), "moved off, it goes");
         set(None);
+    }
+
+    /// On a large scan the round is read beside the window: a pointer that moves on while it is
+    /// read lets that read go, and the round of the place it left is never shown at the new one
+    /// (scan audit #8: the worker's round was taken whatever its key).
+    #[test]
+    fn a_round_read_beside_the_window_is_shown_only_where_the_pointer_rests() {
+        let mut h = crate::scenario::Harness::new();
+        let dir = std::env::temp_dir().join(format!("solidcraft-scan-radius-moved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stl = dir.join("rounded.stl");
+        h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Rounded"})).unwrap();
+        h.app.run("solid.fillet", json!({"edges": [[30, 0, 20]], "radius": 5, "body": "Rounded"})).unwrap();
+        h.app.run("file.export_stl", json!({"path": stl, "bodies": ["Rounded"], "quality": "finest"})).unwrap();
+        h.app.run("edit.undo", json!({})).unwrap();
+        h.app.run("edit.undo", json!({})).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": stl})).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        h.step(&json!({"view_anim": "iso"})).unwrap();
+        h.app.start("scan.radius");
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        let c = 5.0 * std::f64::consts::FRAC_PI_4.cos();
+        h.step(&json!({"move": {"world": [30.0, 5.0 - c, 15.0 + c]}})).unwrap();
+        let mut first = None;
+        for _ in 0..200 {
+            h.frames(1);
+            first = HOVER.with(|v| v.borrow().pending.as_ref().map(|j| j.flags()));
+            if first.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let first = first.expect("the round under the resting pointer is read beside the window");
+        // On to the flat top while the round is still being read.
+        h.step(&json!({"move": {"world": [30.0, 30.0, 20.0]}})).unwrap();
+        h.frames(1);
+        assert!(first.superseded(), "the read for the place left is let go");
+        gate.open();
+        let mut shown = Vec::new();
+        for _ in 0..100 {
+            h.frames(1);
+            shown.push(HOVER.with(|v| v.borrow().round.as_ref().map(|r| r.radius)));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        crate::scan_job::force(false);
+        set(None);
+        for _ in 0..2000 {
+            if first.finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(first.finished(), "the read for the place left ends");
+        assert!(!first.delivered(), "the read for the place left handed nothing back");
+        assert!(shown.iter().all(|r| r.is_none_or(|r| (r - 5.0).abs() > 0.5)), "the round left behind is not shown on the flat top: {shown:?}");
     }
 
     /// OK on the offer fillets the model's edge along the round (OK answers without `closed`).

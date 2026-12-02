@@ -25,6 +25,11 @@ pub(crate) fn toggle_adding(_app: &mut SolveApp) -> bool {
     false
 }
 
+/// Ends Add Check. Whether it was on.
+pub(crate) fn end_adding(_app: &mut SolveApp) -> bool {
+    ADDING.with(|a| a.borrow_mut().take().is_some())
+}
+
 /// Whether a click on the model adds a check now.
 pub(crate) fn adding(_app: &SolveApp) -> bool {
     ADDING.with(|a| a.borrow().is_some())

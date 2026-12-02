@@ -1,0 +1,42 @@
+{
+  "en": {
+    "ui.agent_chat_verdict_more": "and {count} more",
+    "ui.scan_compared": "{scan} against {model}",
+    "ui.scan_deviation_unmeasured": "Too far to measure (over {far}) · {share}"
+  },
+  "de": {
+    "ui.agent_chat_verdict_more": "und {count} weitere",
+    "ui.scan_compared": "{scan} gegen {model}",
+    "ui.scan_deviation_unmeasured": "Zu weit zum Messen (über {far}) · {share}"
+  },
+  "ja": {
+    "ui.agent_chat_verdict_more": "他 {count} 件",
+    "ui.scan_compared": "{scan} と {model}",
+    "ui.scan_deviation_unmeasured": "遠すぎて測定不可（{far} 超）· {share}"
+  },
+  "ko": {
+    "ui.agent_chat_verdict_more": "외 {count}개",
+    "ui.scan_compared": "{scan} 대 {model}",
+    "ui.scan_deviation_unmeasured": "너무 멀어 측정 불가({far} 초과) · {share}"
+  },
+  "zh": {
+    "ui.agent_chat_verdict_more": "另有 {count} 项",
+    "ui.scan_compared": "{scan} 对比 {model}",
+    "ui.scan_deviation_unmeasured": "太远无法测量（超过 {far}）· {share}"
+  },
+  "ar": {
+    "ui.agent_chat_verdict_more": "و{count} أخرى",
+    "ui.scan_compared": "{scan} مقابل {model}",
+    "ui.scan_deviation_unmeasured": "أبعد من أن يُقاس (أكثر من {far}) · {share}"
+  },
+  "he": {
+    "ui.agent_chat_verdict_more": "ועוד {count}",
+    "ui.scan_compared": "{scan} מול {model}",
+    "ui.scan_deviation_unmeasured": "רחוק מכדי למדוד (מעל {far}) · {share}"
+  },
+  "vi": {
+    "ui.agent_chat_verdict_more": "và {count} mục nữa",
+    "ui.scan_compared": "{scan} so với {model}",
+    "ui.scan_deviation_unmeasured": "Quá xa để đo (trên {far}) · {share}"
+  }
+}

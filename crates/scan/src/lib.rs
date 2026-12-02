@@ -105,6 +105,7 @@ pub mod relate;
 pub mod remesh;
 pub mod remesh_area;
 pub mod repair;
+pub mod rim;
 pub mod section;
 pub mod segment;
 pub mod selection;

@@ -79,6 +79,8 @@ pub struct FlatTemplate {
     export_asked: bool,
     /// The scan's tolerance as changed here, kept by OK.
     keep_tolerance: Option<(String, f64)>,
+    /// Keep for this scan ticked: OK keeps a changed tolerance for every tool (else it is this tool's).
+    keep_for_scan: bool,
     /// The template being worked out beside the window (a large scan), for the values it was begun for.
     pending: Option<Arc<scan_job::Job<String, Computed>>>,
     shown: Option<Box<Shown>>,
@@ -112,6 +114,7 @@ impl Default for FlatTemplate {
             focus: None,
             export_asked: false,
             keep_tolerance: None,
+            keep_for_scan: false,
             pending: None,
             shown: None,
         }
@@ -647,7 +650,7 @@ pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
         *p = Some((under.vertices.clone(), tolerance.to_bits(), colours, key, scale.clone()));
         (key, scale)
     });
-    Some(crate::scan_paint::Painting { scan: under.scan.clone(), key, scale, colours, own: None })
+    Some(crate::scan_paint::Painting { scan: under.scan.clone(), key, scale, colours, own: None, unmeasured: 0 })
 }
 
 /// The colouring of the scan over the template, as a cloud for the GPU viewport: in wireframe
@@ -802,7 +805,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FlatTemplate, inputs: &[S
     if k.shown.as_ref().is_some_and(|s| s.under.is_some()) {
         crate::dialogs_scan_surface::colours_row(ui, &mut k.colours);
         let scan = k.shown.as_ref().and_then(|s| s.under.as_ref()).map(|u| u.scan.clone());
-        k.keep_tolerance = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.scan_tolerance).keep;
+        k.keep_tolerance = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.scan_tolerance, &mut k.keep_for_scan).keep;
     }
     colour(app, k);
     let panel = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).and_then(|m| m.panel.clone());

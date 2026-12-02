@@ -2332,15 +2332,29 @@ impl SolveApp {
             }
             r => r,
         };
+        hole_table::forget_stale(self);
         if let Ok(v) = &r {
             sheet_views::command_opened(self, id, v);
             brush_3d::forget_picks(self);
-            // A scan tool that found nothing to do says so: it is no failure, and nothing changed.
-            if id.starts_with("scan.")
-                && v.get("changed") == Some(&Value::Bool(false))
-                && let Some(note) = v.get("note").and_then(Value::as_str)
+            // A Hole Table that numbered nothing says why (on a scan: there are no exact holes).
+            if id == "inspect.hole_table"
+                && let Some(said) = hole_table::said(self, v)
             {
-                self.set_status(friendly_error(id, note), false);
+                self.set_status(said, false);
+            }
+            // What a scan tool says besides its result, changed or not: a note (also when it found
+            // nothing to do, which is no failure), a warning, and Wrap's and Furring's own words
+            // on what they gave up.
+            if id.starts_with("scan.")
+                && let Some(said) = scan_reply_said(id, v)
+            {
+                self.set_status(said, false);
+            }
+            // A scan reduced to a tolerance: how far the scan was measured to lie from the result.
+            if id == "scan.reduce"
+                && let Some(note) = dialogs_scan_clean::reduced_note(self, v)
+            {
+                self.set_status(note, false);
             }
             // A sketch id can be reused after undo or deletion. Its predecessor's view
             // must never become the starting camera of the newly created sketch.
@@ -3663,6 +3677,18 @@ impl SolveApp {
         if interactive && let Some(pending) = &mut self.pending_feature_edit {
             pending.then_start(id);
             return;
+        }
+        // A dialog holding work OK has not kept asks before another tool throws it away, and a
+        // Scan tool's OK still computing is left to finish (scan audit, rank 27: both went unasked).
+        if interactive && let Some(d) = self.dialog.as_mut() {
+            if self.applying.is_none() && dialogs::unsaved_work(d) {
+                d.waiting_tool = Some(id.to_owned());
+                return;
+            }
+            if self.applying.is_some() && dialogs::is_scan(d) {
+                self.set_status(solidcraft_ui_text::tr("ui.dialog_still_working").to_owned(), false);
+                return;
+            }
         }
         // Cancel before finishing a sketch or waiting for its history marker.
         if interactive && (self.editing_state.is_some() || self.applying.is_some()) {
@@ -5381,6 +5407,10 @@ impl SolveApp {
         if parts_library::takes_esc(ctx) {
             self.esc_handled = true;
         }
+        // Esc during a plane handle's drag ends the drag, not the dialog.
+        if plane_handle::takes_esc(ctx) {
+            self.esc_handled = true;
+        }
         prefs::apply(self, ctx);
         control_switch::tick(self, ctx.input(|i| i.time), Some(ctx));
         self.apply_look(ctx);
@@ -5679,6 +5709,7 @@ impl SolveApp {
         issue_report::CadInput::block(self, ui, &mut report_input);
         semantic_content::begin(self, ui.ctx());
         scan_deviation::follow(self, ui.ctx());
+        hole_table::forget_stale(self);
         #[cfg(not(target_arch = "wasm32"))]
         plugin_tint::begin(self, ui.ctx());
         self.cad_ui(ui, &mut report_input);
@@ -6256,6 +6287,39 @@ pub fn friendly_error(id: &str, e: &str) -> String {
     let msg = i18n::tr_engine_error(&msg);
     let msg = solidcraft_ui_text::tr_label(&msg);
     if msg.starts_with(label) { msg.to_string() } else { format!("{label}: {msg}") }
+}
+
+/// What a scan command's reply says besides its result, for the status line: its `note` and its
+/// `warning`, whether or not the body changed (a note was shown only when nothing changed, so a
+/// warning on a made body went unsaid), and what Wrap Scan and Furring Strips gave up: the most
+/// patches holding the wrap back, the scan's tunnels closed before it was wrapped, and the batten
+/// lines left out for want of brackets. `None`: it said nothing.
+fn scan_reply_said(id: &str, v: &Value) -> Option<String> {
+    let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+    let count = |k: &str| v.get(k).and_then(Value::as_u64).filter(|n| *n > 0);
+    let mut said: Vec<String> = Vec::new();
+    for t in [text("note"), text("warning")].into_iter().flatten() {
+        if !said.iter().any(|s| s == t) {
+            said.push(t.to_owned());
+        }
+    }
+    if id == "scan.wrap_scan" {
+        if v.get("capped").and_then(Value::as_bool) == Some(true) {
+            said.push(match count("patches_wanted") {
+                Some(n) => solidcraft_ui_text::format("ui.scan_wrap_capped_wanted", &[("wanted", &n.to_string())]),
+                None => solidcraft_ui_text::tr("ui.scan_wrap_capped").to_owned(),
+            });
+        }
+        if let Some(n) = count("tunnels_closed") {
+            said.push(solidcraft_ui_text::format("ui.scan_wrap_tunnels_closed", &[("count", &n.to_string())]));
+        }
+    }
+    if id == "scan.furring"
+        && let Some(n) = count("unsupported")
+    {
+        said.push(solidcraft_ui_text::format("ui.scan_furring_unsupported", &[("count", &n.to_string())]));
+    }
+    (!said.is_empty()).then(|| friendly_error(id, &said.join("; ")))
 }
 
 pub fn now_ms() -> f64 {

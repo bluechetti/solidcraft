@@ -5979,6 +5979,11 @@ pub struct Document {
     /// Each Flat Pattern sketch and the flattening that made it, for Roll onto Scan.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scan_flat_patterns: Vec<crate::scan_flat_pattern::FlatPatternKeep>,
+    /// For each Move of a scan (by feature id), the sketches and constructions made from the scan
+    /// that it placed again with it (their own geometry rewritten, as they come before it):
+    /// deleting or suppressing the Move puts them back, lifting the suppression places them again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub scan_placed: std::collections::BTreeMap<u64, Vec<u64>>,
     /// Comments of feature-input parameters (by name).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub param_comments: std::collections::BTreeMap<String, String>,
@@ -6426,6 +6431,7 @@ impl Document {
             scan_tolerances: Default::default(),
             scan_plans: Default::default(),
             scan_flat_patterns: Vec::new(),
+            scan_placed: Default::default(),
             param_comments: Default::default(),
             browser_groups: Vec::new(),
             timeline_groups: Vec::new(),
@@ -6496,6 +6502,17 @@ impl Document {
         }
         if let Some(c) = self.body_components.remove(old) {
             self.body_components.insert(new.to_string(), c);
+        }
+        // A scan's tolerance, plan and kept selections go with it: a renamed scan fell back to the
+        // default tolerance and lost its plan (scan audit, rank 29).
+        if let Some(t) = self.scan_tolerances.remove(old) {
+            self.scan_tolerances.insert(new.to_string(), t);
+        }
+        if let Some(plan) = self.scan_plans.remove(old) {
+            self.scan_plans.insert(new.to_string(), plan);
+        }
+        for k in self.scan_selections.iter_mut().filter(|k| k.body == old) {
+            k.body = new.to_string();
         }
         let rename = |e: &mut BrowserEntry| {
             if e.is_item(old) {

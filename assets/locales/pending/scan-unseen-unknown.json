@@ -1,0 +1,5 @@
+{
+  "en": {
+    "ui.scan_unseen_unknown": "Cannot tell what of {scan} the scanner saw: it was reshaped after its clean steps (scaled, say). Filled surface may be counted as scanned"
+  }
+}

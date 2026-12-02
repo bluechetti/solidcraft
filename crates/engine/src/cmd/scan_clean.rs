@@ -430,12 +430,24 @@ pub(super) fn reduce(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => length(s, p, "max_error", 1.0, cmd)?,
         None => 0.0,
     };
+    let within = match crate::params::expr(p, "within") {
+        Some(_) => {
+            let w = length(s, p, "within", 1.0, cmd)?;
+            if !(w > 0.0) {
+                return Err(bad(cmd, "`within` must be a length above 0"));
+            }
+            Some(w)
+        }
+        None => None,
+    };
     let keep_rim = crate::params::bool_(p, "keep_rim").unwrap_or(true);
     let name = mesh_name(s, p, cmd)?;
     let area = super::flatten::step_area(s, p, &name, cmd)?;
-    let done = apply(s, p, &name, CleanStep::Reduce { ratio, triangles, max_error, keep_rim, area }, cmd)?;
+    let done = apply(s, p, &name, CleanStep::Reduce { within, ratio, triangles, max_error, keep_rim, area }, cmd)?;
     let count = done.triangles;
-    let Report::Reduce { before, collapses, stopped, largest_error } = done.report else { return Err(bad(cmd, "the step did something else")) };
+    let Report::Reduce { before, collapses, stopped, largest_error, measured } = done.report else {
+        return Err(bad(cmd, "the step did something else"));
+    };
     let reply = ScanReduceResult {
         body: name,
         before,
@@ -443,6 +455,50 @@ pub(super) fn reduce(s: &mut Session, p: &Value) -> Result<Value> {
         collapses,
         stopped: stopped.into(),
         largest_error,
+        within,
+        farthest: measured.map(|(farthest, _)| farthest),
+        share_within: measured.map(|(_, share)| share),
+        feature: done.feature,
+        changed: done.changed(),
+        note: done.nothing,
+        param_warnings: Vec::new(),
+    };
+    serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+pub(super) fn tidy_rim(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "scan.tidy_rim";
+    let ears = crate::params::bool_(p, "ears").unwrap_or(true);
+    let holes = crate::params::bool_(p, "holes").unwrap_or(false);
+    let rows = match p.get("rows").filter(|v| !v.is_null()) {
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= solidcraft_scan::rim::MOST_ROWS)
+            .ok_or_else(|| bad(cmd, "`rows` must be a whole number from 0 to 20"))?,
+        None => 0,
+    };
+    let even = match crate::params::expr(p, "even") {
+        Some(_) => length(s, p, "even", 1.0, cmd)?,
+        None => 0.0,
+    };
+    if !(even >= 0.0) {
+        return Err(bad(cmd, "`even` must be a length of 0 or more"));
+    }
+    if !ears && rows == 0 && even == 0.0 {
+        return Err(bad(cmd, "nothing to do: give `ears: true`, `rows` or `even`"));
+    }
+    let name = mesh_name(s, p, cmd)?;
+    let done = apply(s, p, &name, CleanStep::TidyRim { ears, rows, even, holes }, cmd)?;
+    let count = done.triangles;
+    let Report::TidyRim { ears, trimmed, moved, farthest } = done.report else { return Err(bad(cmd, "the step did something else")) };
+    let reply = crate::schema::scan::ScanTidyRimResult {
+        body: name,
+        ears,
+        trimmed,
+        moved,
+        farthest,
+        triangles: count,
         feature: done.feature,
         changed: done.changed(),
         note: done.nothing,

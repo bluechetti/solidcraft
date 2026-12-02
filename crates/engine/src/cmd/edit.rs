@@ -693,6 +693,15 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     super::joints::delete_joints(s.doc_mut(), &joints);
+    // A scan's Move going: the sketches and constructions it placed go back with the scan.
+    let moves: Vec<u64> =
+        ids.iter().copied().filter(|id| s.doc.scan_placed.contains_key(id) && s.doc.feature(*id).is_some_and(|f| !f.suppressed)).collect();
+    super::scan::made_from::follow_moves(s, &moves, true);
+    for id in &ids {
+        if s.doc.scan_placed.contains_key(id) {
+            s.doc_mut().scan_placed.remove(id);
+        }
+    }
     let mut gone = Vec::new();
     for id in ids {
         if s.doc.feature(id).is_some() {
@@ -1332,6 +1341,10 @@ fn suppress(s: &mut Session, p: &Value) -> Result<Value> {
         s.pin_body_names();
     }
     let keep = if want { counted_names_from(s, &ids) } else { Vec::new() };
+    // A scan's Move suppressed: what it placed goes back with the scan; lifted, it is placed again.
+    let moves: Vec<u64> =
+        ids.iter().copied().filter(|id| s.doc.scan_placed.contains_key(id) && s.doc.feature(*id).is_some_and(|f| f.suppressed != want)).collect();
+    super::scan::made_from::follow_moves(s, &moves, want);
     // One command, so one undo step however many features it changes.
     let doc = s.doc_mut();
     for (id, made, left_out) in &keep {
@@ -3666,6 +3679,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
                 | "scan.fill_holes"
                 | "scan.reduce"
                 | "scan.repair"
+                | "scan.tidy_rim"
                 | "scan.denoise"
                 | "scan.remesh"
                 | "frame.end_cap"

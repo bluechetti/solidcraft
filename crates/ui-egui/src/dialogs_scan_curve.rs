@@ -414,6 +414,36 @@ mod tests {
     /// A stroke dragged along the top of a tube is followed on the scan and boiled down to a few
     /// points on it; a straight stroke is its two ends, a bent one keeps its bend. A drag begun
     /// off the scan draws nothing.
+    /// Points clicked and not kept yet: another tool asks first (scan audit, rank 27: they were
+    /// thrown away unasked). Back keeps the points; Discard closes the dialog and opens the tool.
+    #[test]
+    fn another_tool_asks_before_the_points_are_thrown_away() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("tube.stl");
+        std::fs::write(&path, tube_stl(64)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.start("scan.curve_on_scan");
+        let curve = |h: &crate::scenario::Harness| matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanCurve(_)));
+        assert!(curve(&h));
+        h.app.start("scan.fit_plane");
+        assert!(!curve(&h), "nothing clicked yet: the tool simply opens");
+        h.app.start("scan.curve_on_scan");
+        if let Some(Kind::ScanCurve(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.picks.push(Vec3::new(1.0, 0.0, 0.0));
+        }
+        h.app.start("scan.fit_plane");
+        assert!(curve(&h), "the points are not thrown away unasked");
+        h.frames(1);
+        assert!(crate::scenario::rect_of("dialog:discard_work").is_some(), "the question is asked");
+        h.app.dialog.as_mut().unwrap().waiting_answer = Some(false);
+        h.frames(1);
+        assert!(curve(&h) && h.app.dialog.as_ref().is_some_and(|d| d.waiting_tool.is_none()), "Back keeps them");
+        h.app.start("scan.fit_plane");
+        h.app.dialog.as_mut().unwrap().waiting_answer = Some(true);
+        h.frames(1);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanFit(_))), "Discard opens the tool");
+    }
+
     #[test]
     fn a_stroke_dragged_on_the_scan_adds_its_points() {
         let mut h = crate::scenario::Harness::new();
