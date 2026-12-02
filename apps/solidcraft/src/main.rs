@@ -56,8 +56,6 @@ mod space_mouse;
 mod startup;
 #[cfg(unix)]
 mod system_quit;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-mod vr;
 mod watchdog;
 #[cfg(any(target_os = "windows", test))]
 mod window_fit;
@@ -153,14 +151,6 @@ struct App {
     /// Preferences › Layout's `windows_smooth_window_drag`, as winit was given it.
     #[cfg(target_os = "windows")]
     window_move: native_frame::WindowMove,
-    /// VR (docs/vr.md): the design in the room, worked with the controllers, when this
-    /// run was asked for it (`vr::wanted`). `None`: nothing of it runs.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    vr: Option<vr::Vr>,
-    /// The window drew its UI since the headset's last frame (`vr`): the design view to show is
-    /// that UI's. Hidden, the window draws none, and the headset keeps the last one.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    vr_ui_ran: bool,
     /// After a lost device: the first frame stores it, since the setup's frames save nothing.
     clear_stored_background: bool,
     /// A pass since the settings were last written had input that can change one (`write_settings`).
@@ -294,14 +284,6 @@ impl eframe::App for App {
     /// A frame's logic. The first frames show the starting page while the setup runs behind it, a
     /// step a frame (#1210); then the app's own.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // The headset's frame, also while the window is hidden and draws no UI (eframe then still
-        // runs the logic): the headset must get its frames, or the VR software says the app hangs.
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        if let Some(vr) = &mut self.vr
-            && let Some(rs) = _frame.wgpu_render_state()
-        {
-            vr.frame(&mut self.solve, ctx, rs, std::mem::take(&mut self.vr_ui_ran));
-        }
         // The system asked the app to stop (shutdown, SIGTERM): close as a forced quit does,
         // keeping unsaved changes for recovery, since nobody is there to answer "save changes?".
         // Before the starting page returns, so a signal during the setup closes the app too.
@@ -560,11 +542,6 @@ impl eframe::App for App {
         content_ui(&mut self.solve, ui);
         solidcraft_ui_egui::view_windows::show(&mut self.solve, ui.ctx(), frame.wgpu_render_state());
         self.solve.retain_view_pictures(frame.wgpu_render_state());
-        // The headset draws from the window's logic, with the design view this UI drew.
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        {
-            self.vr_ui_ran = true;
-        }
         // After the frame's UI, so a setting changed in it (Preferences' OK) is written now.
         let now = std::time::Instant::now();
         let (input, later) = ui.input(|i| (i.events.iter().any(changes_settings), i.events.iter().any(settles_settings_later)));
@@ -591,11 +568,6 @@ impl eframe::App for App {
     }
     /// The app is closing: work still running beside the window ends first, then the session.
     fn on_exit(&mut self) {
-        // The headset's session ends while the device it was opened on is whole.
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        if let Some(vr) = &mut self.vr {
-            vr.shut_down();
-        }
         // The quit is under way: a crash from here on (a driver tearing down) starts nothing again.
         watchdog::leaving();
         // Closed from the start page before the 3D view was ready: as a close from the starting
@@ -1197,14 +1169,6 @@ fn services(cc: &eframe::CreationContext<'_>, folder: &DialogFolder) -> Services
         )
         .map(|program| (program, graphics_restart_args(std::env::args().skip(1)))),
         graphics_path: graphics_path().map(|p| p.to_string_lossy().to_string()),
-        // Windows and Linux have the VR view; a run that tries it fills in what happened.
-        vr_status: cfg!(any(target_os = "windows", target_os = "linux")).then(String::new),
-        vr_connected: false,
-        vr_disconnect: false,
-        vr_passthrough: None,
-        vr_pointing: Vec::new(),
-        vr_script: Vec::new(),
-        vr_scene: serde_json::Value::Null,
         browser_safari: false,
         window_system: window_system_now(),
         // Linux: the desktop's dark or light setting, which the window is not told on every
@@ -1506,9 +1470,6 @@ fn restore_graphics_preferences(app: &mut SolveApp, saved: Option<&serde_json::V
         .unwrap_or("auto")
         .to_string();
     app.preferences.graphics_adapter = saved.and_then(|v| v.get("adapter").and_then(serde_json::Value::as_str)).unwrap_or_default().to_string();
-    // Off unless graphics.json says yes: a file from before the setting, or a value that is not
-    // a yes or no, starts as ever.
-    app.preferences.vr_headset = saved.and_then(|v| v.get("vr").and_then(serde_json::Value::as_bool)).unwrap_or(false);
     // graphics.json chooses the window before app.ron is loaded. Reflect that saved choice,
     // not the current session's window system (which an environment override may change).
     app.preferences.window_system = saved
@@ -1671,8 +1632,6 @@ fn main() -> eframe::Result {
     let mut max_file_size = None;
     // `--new-instance`: open this launch as its own app even when SolidCraft already runs.
     let mut new_instance = false;
-    // `--vr`: start in VR for this run (docs/vr.md).
-    let mut vr_flag = false;
     // `--read-only`: the files named open read-only (Save asks for a new file), here or in the
     // window they are handed to.
     let mut read_only = false;
@@ -1691,7 +1650,6 @@ fn main() -> eframe::Result {
             "--control" => control_port = args.next().and_then(|p| p.parse().ok()),
             "--sample" => sample = true,
             "--new-instance" => new_instance = true,
-            "--vr" => vr_flag = true,
             "--read-only" => read_only = true,
             "--theme-file" => theme_file = args.next(),
             "--max-file-size" => max_file_size = Some(args.next()),
@@ -1717,7 +1675,7 @@ fn main() -> eframe::Result {
             }
             "--help" | "-h" => {
                 println!(
-                    "usage: solidcraft [--control PORT] [--sample] [--theme-file THEME.json] [--crash-log] [--safe-mode] [--new-instance] [--read-only] [--vr] [--max-file-size SIZE] [--view model|sketch|sheet|render|animation] [--open-url solidcraft://workshop/...] [design.sc | part.step]"
+                    "usage: solidcraft [--control PORT] [--sample] [--theme-file THEME.json] [--crash-log] [--safe-mode] [--new-instance] [--read-only] [--max-file-size SIZE] [--view model|sketch|sheet|render|animation] [--open-url solidcraft://workshop/...] [design.sc | part.step]"
                 );
                 return Ok(());
             }
@@ -1916,8 +1874,7 @@ fn main() -> eframe::Result {
         log::warn!("graphics: safe graphics record not saved: {reason}");
     }
     let probe_confirm = probe.confirm.clone();
-    #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(unused_mut))]
-    let mut wgpu_options = wgpu_options(cpu_renderer, backend_launch.backend.as_deref());
+    let wgpu_options = wgpu_options(cpu_renderer, backend_launch.backend.as_deref());
     // A start after a crash: the design files to reopen (those that stopped a start while being
     // reopened left out, #5064), and what to say: what happened and whether anything was lost,
     // from the crashed runs' records and the last one's journal, read before it becomes a report below.
@@ -1967,12 +1924,6 @@ fn main() -> eframe::Result {
     native_crash_macos::install();
     #[cfg(all(unix, not(target_os = "macos")))]
     native_signal_unix::install();
-    // The VR view, when asked for: the window then opens on the device the VR runtime makes.
-    // After the crash capture is in place: this loads the VR runtime's own libraries.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    let vr = vr_start(vr_flag, cpu_renderer || safe || previous_failed, &mut wgpu_options);
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    let _ = vr_flag;
     #[cfg(target_os = "macos")]
     watchdog::start_helper(solidcraft_engine::crash::native_paths().map(|(native, _)| native), restart.as_ref());
     // Windows with only OpenGL to start: the system title bar instead of ours (#2063).
@@ -2367,15 +2318,8 @@ fn main() -> eframe::Result {
                 if restore.is_none() {
                     solidcraft_ui_egui::crash_ui::announce(app, &crashed);
                 }
-                // VR that didn't start says why here too: this notice takes the status line,
-                // and the reason VR gave there on the first frame would be gone (#18712).
-                #[cfg(any(target_os = "windows", target_os = "linux"))]
-                let vr_note = a.vr.as_ref().and_then(vr::Vr::start_failure);
-                #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-                let vr_note: Option<String> = None;
-                let said: Vec<&str> = notes.iter().map(String::as_str).chain(vr_note.as_deref()).collect();
-                if !said.is_empty() {
-                    app.set_status(said.join(" "), true);
+                if !notes.is_empty() {
+                    app.set_status(notes.join(" "), true);
                 }
                 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
                 {
@@ -2426,10 +2370,6 @@ fn main() -> eframe::Result {
             ctx: cc.egui_ctx.clone(),
             #[cfg(target_os = "windows")]
             window_move,
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            vr,
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            vr_ui_ran: false,
             #[cfg(target_os = "windows")]
             wheel_gestures: solidcraft_ui_egui::WebWheelGestures::every_point_swipes(),
         })
@@ -2445,35 +2385,6 @@ fn main() -> eframe::Result {
         Err(e) if !created.load(std::sync::atomic::Ordering::SeqCst) => no_window(e, cpu_renderer, settings.as_deref(), backend_attempt.as_ref()),
         r => r,
     }
-}
-
-/// VR for this run (docs/vr.md). Not asked for (`vr::wanted`), it only says whether OpenXR is
-/// installed, found from files and settings, so a run that did not ask touches no VR software. Asked for, the session is opened and `options`
-/// changed so the window opens on its device; a start that cannot (`software`: safe mode, the
-/// software renderer or a start recovering from a failed one; no VR software; no headset) leaves
-/// `options` alone, and VR only says why.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-fn vr_start(flag: bool, software: bool, options: &mut eframe::egui_wgpu::WgpuConfiguration) -> Option<vr::Vr> {
-    if !vr::wanted(flag, std::env::var(vr::VR_ENV).ok().as_deref(), graphics().as_ref()) {
-        // Files and settings only: a run without VR starts no VR software.
-        return Some(vr::Vr::off(solidcraft_xr::installed()));
-    }
-    if software {
-        solidcraft_engine::note!("SolidCraft VR: not started (safe mode, software renderer or a recovery start)");
-        return Some(vr::Vr::failed(vr::Reason::Software));
-    }
-    solidcraft_engine::crash::phase("VR session");
-    Some(match vr::open(options) {
-        Ok(vr) => {
-            solidcraft_engine::note!("SolidCraft VR: session open; the window draws on the headset's Vulkan device");
-            vr
-        }
-        Err(error) => {
-            log::warn!("VR: not started: {error}");
-            solidcraft_engine::note!("SolidCraft VR: not started: {error}");
-            vr::Vr::failed(vr::Reason::of(&error))
-        }
-    })
 }
 
 /// What the 3D view's setup step needs from the window's graphics device.
@@ -2499,20 +2410,9 @@ fn view_step(a: &mut App, ctx: &egui::Context, gpu: &GpuSetup) -> bool {
     use solidcraft_ui_egui::starting::{Poll, Worker};
     let gpu_meshing = !a.solve.cpu_meshing;
     let (scene_samples, depth_bits) = (gpu.scene_samples, gpu.depth_bits);
-    // With VR, pictures drawn off the window's thread (thumbnails, previews) are drawn by the CPU
-    // from the start: the VR runtime uses the device's queue during a frame, and Vulkan lets one
-    // thread at a time use a queue.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    let cpu_pictures = a.vr.as_ref().is_some_and(vr::Vr::has_session);
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    let cpu_pictures = false;
     let build = move |rs: &eframe::egui_wgpu::RenderState| {
         let built = SolveApp::build_wgpu_split(rs, depth_bits, STENCIL_BITS, scene_samples, gpu_meshing);
-        if cpu_pictures {
-            solidcraft_ui_egui::gpu::install_cpu_picture_renderer();
-        } else {
-            solidcraft_ui_egui::gpu::install_picture_renderer(rs);
-        }
+        solidcraft_ui_egui::gpu::install_picture_renderer(rs);
         built
     };
     let Some(job) = &a.gpu_job else {

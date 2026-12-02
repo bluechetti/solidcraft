@@ -133,23 +133,23 @@ impl ParamsDialog {
 
 /// One row as the engine lists it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Row {
-    pub(crate) name: String,
-    pub(crate) expression: String,
-    pub(crate) unit: String,
-    pub(crate) value: Option<f64>,
-    pub(crate) error: Option<String>,
+struct Row {
+    name: String,
+    expression: String,
+    unit: String,
+    value: Option<f64>,
+    error: Option<String>,
     comment: String,
-    pub(crate) source: String,
-    pub(crate) group: String,
+    source: String,
+    group: String,
     /// The component the row's sketch or feature belongs to; 0 = the top level.
     component: u64,
-    pub(crate) favorite: bool,
+    favorite: bool,
     measures: String,
     readers: Vec<String>,
     reader_features: usize,
     /// A text parameter's text.
-    pub(crate) text: Option<String>,
+    text: Option<String>,
     /// Read-only evaluated parameter (e.g. driven sketch dimension, #14426).
     read_only: bool,
 }
@@ -169,7 +169,7 @@ impl Row {
     }
 }
 
-pub(crate) fn rows(app: &mut SolveApp) -> Vec<Row> {
+fn rows(app: &mut SolveApp) -> Vec<Row> {
     let list = app.session.execute("parameters.list", &json!({})).unwrap_or_default();
     // Sketch dimension parameters: the sketch that owns each.
     let mut owner: std::collections::BTreeMap<String, String> = Default::default();

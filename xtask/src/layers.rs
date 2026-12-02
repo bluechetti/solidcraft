@@ -72,10 +72,6 @@ pub const TABLE: &[(&str, Class)] = &[
     ("engine", Class::Layer(4)),
     ("ui-egui", Class::Layer(5)),
     ("gpu", Class::Layer(5)),
-    // the VR view: an OpenXR session on the window's Vulkan device, and its view maths (no workspace dependencies)
-    ("xr", Class::Layer(5)),
-    // the VR viewer: the model in the room, the controllers' grab and marks (the xr crate's maths only)
-    ("vr", Class::Layer(5)),
     ("mcp", Class::Layer(5)),
     ("testkit", Class::Testkit),
     // App-agnostic plugin contracts and the component runtime (RFC 0002 §6b).
@@ -122,8 +118,6 @@ pub const TABLE: &[(&str, Class)] = &[
     // apps and tooling
     ("solidcraft", Class::Exempt),
     ("cli", Class::Exempt),
-    // the iPad and iPhone app: the desktop UI on UIKit through eframe, with its own touch, keyboard and file glue
-    ("ios", Class::Exempt),
     ("quicklook", Class::Exempt),
     ("web", Class::Exempt),
     // the UI kit's component gallery (docs.solidcraft.io/kit/), desktop and browser
@@ -137,8 +131,7 @@ pub const TABLE: &[(&str, Class)] = &[
 /// Explicit orderings *within* a layer (earlier may be used by later).
 /// The viewport draws display plans the GPU crate evaluates and draws with its pipelines; the MCP
 /// server's tests draw screenshots with them. The kernel reads and writes STEP through `step`.
-/// Sketch and sheet development reach solidcore's services through the kernel, its adapter. The
-/// VR viewer places the model with the xr crate's room maths.
+/// Sketch and sheet development reach solidcore's services through the kernel, its adapter.
 pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
     &["kernel-services", "geom"],
     &["gpu", "ui-egui"],
@@ -148,7 +141,6 @@ pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
     &["kernel", "sketch"],
     &["kernel", "develop"],
     &["kernel", "scan"],
-    &["xr", "vr"],
 ];
 
 fn intra_layer_allowed(from: &str, to: &str) -> bool {
