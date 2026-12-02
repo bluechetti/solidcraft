@@ -151,6 +151,65 @@ a stack every 110 s; the release CLI of 34fedd8c79; limit 780 s).
   look); whether the door mirror's refusal is new (its earlier run never got that far); the
   `point` variants, not run.
 
+### Read in the code, 2026-12-01 (afternoon): Select Polygon, Wrap's rounds and its refusal, Flatten
+Causes found by reading, none run yet; each names the test that would confirm it.
+
+**Select Polygon's scattered patches (rank 16a): the depth test, confirmed in the code.**
+- `Topology::seen_inside` (crates/scan/src/selection.rs:566) fills a depth picture of at most
+  1,024 cells across the polygon's box: each cell keeps the nearest depth of any triangle over its
+  middle. A triangle is taken when its own middle is no deeper than its cell's nearest depth plus
+  `2 × edge + 2 × cell` (line 629).
+- On a face that leans away from the view, the depth across one cell runs on by the cell's size
+  times the slope. Where a cell is larger than the scan's triangles (a polygon drawn large on a
+  fine scan), a face leaning more than about 63° has most of each cell's triangles deeper than
+  that allowance: only the nearest strip of every cell is taken. That is the scattered patches on
+  the bunny's ear, whose sides lean away.
+- The other way, the far side of anything thinner than `2 × edge + 2 × cell` passes the test and
+  is taken with the near side (an ear, a fin, a sheet).
+- The polygon itself is already a screen polygon (dialogs_scan_select.rs:547 lays the screen
+  corners on a plane through the view's target); SCAN-UX-16.md's "corners are 3D hit points" is
+  out of date. Only middles count (line 574).
+- **Fix:** judge a triangle against the surface seen at its own place, not against its cell's
+  nearest depth. Each cell keeps which triangle is nearest at its middle; a triangle is seen when
+  it owns a cell, or when its middle lies no deeper than the plane of its cell's owner taken at
+  that middle, plus the scan's roughness (`2 × edge`). The slope cancels. And a triangle facing
+  away from the view is never seen (unless `through`), which drops the far side of thin parts.
+  "Any part inside" (a triangle with a corner inside the polygon) is SCAN-UX-16.md's rule, a
+  separate small change at line 574.
+- **Check:** a scan-crate test: a fine plate leaning 75° from the view under a large polygon, all
+  of its triangles inside taken (it fails today); a thin fin seen face on, its far side not taken.
+
+**Wrap under its cap still reduces the scan once a round, up to seven (rank 14, what is left).**
+- Each round halves the budgets round the scan points the patches miss (`tighten`,
+  wrap_scan.rs:324, `TIGHTEN` = 0.5) and `reduce_once` starts from the scan again. A reduction
+  kept (`reduce::Kept`, fa8b670ea2) can only go on to looser budgets, and a round's are tighter.
+- **Fix:** reduce the scan once to the tightest budgets any round can reach (`START × tol ×
+  TIGHTEN^(ROUNDS − 1)`, a thirty-second of the first round's) and keep that; each round then
+  goes on from it to its own budgets, every one looser than the kept ones. `Kept::loosened`
+  takes one factor for all points: it needs a sister that takes a budget a point, each at least
+  the kept one. The first reduction costs about what one costs now (the guard asks about every
+  collapse tried either way); the rounds cost the further collapses only.
+- **Check:** `wrap_reduction_times` on the uncapped ball: the reducing of a wrap of several
+  rounds near one reduction's time, the patches and the share within as now.
+
+**Wrap refuses a capped scan with a thin wall at once (the door mirror).**
+- When a round's coarse mesh has a side of more than two faces, an uncapped wrap halves the
+  budgets round that place and tries again; a capped one stops (`if capped || round == ROUNDS {
+  break }`, wrap_scan.rs, in the rounds' loop) and answers `WrapError::Sides`. The cap's scaled
+  budgets are what joined the wall's two sides, and nothing holds them down there.
+- **Fix to try:** round a joined side, hold the budgets to the unscaled ones (the cap's scale
+  not applied to the points near it) and reduce again, as the uncapped rounds do; refuse only
+  when the sides still join at the tolerance itself. Whether the door mirror's wall is thinner
+  than its tolerance is being measured.
+
+**Flatten's "dashed oval on the floor" (rank 16c): it is all the command makes.**
+- `scan.flatten` (crates/engine/src/cmd/scan_flatten.rs:230) unrolls the region onto the world's
+  XY plane beside the scan and sketches only the pattern's outline there, in `Flat Pattern`
+  (line 254). Nothing is filled and the view is not framed on it.
+- `flattened` (line 218) is public and gives the flat triangles, so the dialog can draw the flat
+  piece filled as its preview and frame the view on scan and pattern together with no new
+  command: SCAN-UX-16.md's proposal as it stands, UI work only.
+
 ## Real parts, as people use them: audit of 2026-11-29, known failures
 
 Six real scans were each given the job a person would bring, worked over MCP with only the bundled
