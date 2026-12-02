@@ -3510,18 +3510,46 @@ mod tests {
     }
 
     /// How long a frame of an Edit Surface drag takes on a dense scan (scan audit, rank 13: Free
-    /// Form very slow). Not a check: a timing to compare builds on one machine, run in release:
-    /// `cargo test --release -p solidcraft-ui-egui --lib edit_surface_drag_frame_times -- --ignored --nocapture`.
+    /// Form very slow), with the handle dragged freely and onto the scan. Not a check: a timing to
+    /// compare builds on one machine, in the dev profile (already optimised, SCAN-TESTING.md):
+    /// `cargo test -p solidcraft-ui-egui --lib edit_surface_drag_frame_times -- --ignored --nocapture`.
     #[test]
-    #[ignore = "a timing, run by hand in release"]
+    #[ignore = "a timing, run by hand"]
     fn edit_surface_drag_frame_times() {
+        for onto in [false, true] {
+            let mut each = drag_frame_times(onto);
+            each.sort_by(f64::total_cmp);
+            println!(
+                "edit surface drag{}, a dome of 180,000 triangles: ms a frame, per drag of 30 moves: median {:.1}, range {:.1}–{:.1}",
+                if onto { " onto the scan" } else { "" },
+                each[2],
+                each[0],
+                each[4]
+            );
+        }
+    }
+
+    /// A frame of an Edit Surface drag on the dense dome stays within its budget: under 50 ms
+    /// (median of five drags), about 2.8 times the 17.6 ms it took on the MacBook Air in the dev
+    /// profile on 2026-12-02 (99 ms before the drag's fixes). Dragged onto the scan it took 56.7
+    /// ms, over this budget: that one stays a timing only.
+    #[test]
+    fn an_edit_surface_drag_stays_within_its_budget() {
+        let mut each = drag_frame_times(false);
+        each.sort_by(f64::total_cmp);
+        assert!(each[2] < 50.0, "a drag frame took {:.1} ms (median; range {:.1}–{:.1}), over its 50 ms budget", each[2], each[0], each[4]);
+    }
+
+    /// Five drags of 30 moves of one handle on a dome of 180,000 triangles, `onto` the scan or
+    /// not: the ms a move took in each.
+    fn drag_frame_times(onto: bool) -> Vec<f64> {
         let mut h = crate::scenario::Harness::new();
         let path = h.dir.join("dome.stl");
         std::fs::write(&path, dome_stl(300)).unwrap();
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
         h.app.run("scan.fit_surface", json!({"point": [30, 30, 8], "radius": 28, "controls": 8})).unwrap();
         h.step(&json!({"view_anim": "front"})).unwrap();
-        h.app.preferences.edit_surface_drags_onto_scan = false;
+        h.app.preferences.edit_surface_drags_onto_scan = onto;
         h.app.start("scan.edit_surface");
         h.frames(3);
         control_net(&mut h);
@@ -3538,11 +3566,7 @@ mod tests {
             each.push(t.elapsed().as_secs_f64() * 1000.0 / f64::from(steps));
             h.frames(2);
         }
-        each.sort_by(f64::total_cmp);
-        println!(
-            "edit surface drag, a dome of 180,000 triangles: ms a frame, per drag of 30 moves: median {:.1}, range {:.1}–{:.1}",
-            each[2], each[0], each[4]
-        );
+        each
     }
 
     /// A handle of a fitted surface dragged up through the viewport's own input moves its point and

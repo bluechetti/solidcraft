@@ -4803,6 +4803,22 @@ fn points_of_a_cloud_are_selected_and_the_fits_take_them() {
 #[test]
 #[ignore = "a timing, run by hand"]
 fn edit_surface_command_times() {
+    let each = edit_surface_command_ms();
+    println!("scan.edit_surface, a dome of 180,000 triangles: ms a call: median {:.1}, range {:.1}–{:.1}", each[2], each[0], each[4]);
+}
+
+/// `scan.edit_surface` on the dense dome stays within its budget: under 100 ms a call (median of
+/// five), about 2.6 times the 38.4 ms it took on the MacBook Air in the dev profile on 2026-12-02
+/// (it was 190 ms before the scan under the surface was found side by side).
+#[test]
+fn edit_surface_command_stays_within_its_budget() {
+    let each = edit_surface_command_ms();
+    assert!(each[2] < 100.0, "scan.edit_surface took {:.1} ms a call (median; range {:.1}–{:.1}), over its 100 ms budget", each[2], each[0], each[4]);
+}
+
+/// Five `scan.edit_surface` calls moving one point of a surface fitted to a dome of 180,000
+/// triangles: the ms each took, sorted.
+fn edit_surface_command_ms() -> Vec<f64> {
     let (mut s, _) = session_with_triangles("edit-surface-times", &dome_triangles(300));
     run(&mut s, "scan.fit_surface", json!({"point": [30, 30, 8], "radius": 28, "controls": 8}));
     let mut each = Vec::new();
@@ -4814,5 +4830,5 @@ fn edit_surface_command_times() {
         each.push(t.elapsed().as_secs_f64() * 1000.0);
     }
     each.sort_by(f64::total_cmp);
-    println!("scan.edit_surface, a dome of 180,000 triangles: ms a call: median {:.1}, range {:.1}–{:.1}", each[2], each[0], each[4]);
+    each
 }

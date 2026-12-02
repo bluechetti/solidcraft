@@ -100,6 +100,35 @@ sites moved out of the UI: plane handle maths in `solidcraft_scan::plane_handle`
 - Engine scan tests: the 14 slowest marked heavy in `.config/nextest.toml` (a local run of
   `cmd::scan::` was 14.5 min, 65 % of it in 15 tests); see SCAN-TESTING.md.
 
+**Status 2026-12-02 (Air, branch `air-fixes` off air-frame-stats f779093a6d; not pushed):** the
+audit's fixes for the Air's rows (report: `~/Projects/scan-audit-air/AIR-FIXES-REPORT.md`).
+- **Previews** (d14c138537): a superseded preview worker is let go (never begins, or hands
+  nothing back); one worker per dialog works at a time; edits within 150 ms settle first; the last
+  result stays drawn. **Test:** `cargo test -p solidcraft-ui-egui --lib two_quick_edits_leave_one_worker_and_show_the_last`
+- **#9** (same commit): Fit's preview sends its tolerance in mm as OK does; preview == OK for the
+  five shapes × held values, in an inch design. Radius from Scan shows a read only where the
+  pointer rests. **Test:** `cargo test -p solidcraft-ui-egui --lib the_preview_of_each_held_value_is_what_ok_keeps`
+- **#7** (0bae1cca70): Hole Table on a scan says why it numbers nothing; undo no longer revives
+  stale tags. **Test:** `cargo test -p solidcraft-ui-egui --lib hole_table::tests::`
+- **#10** (02c0f05c7b): Esc mid-drag puts the plane back, dialog stays open; Slice Surface's
+  slice beside the window on a large design; arrow tests check the camera stays still.
+  **Test:** `cargo test -p solidcraft-ui-egui --lib dialogs_scan_slice::`
+- **#30, half** (4d1969a83b): scan notes and warnings said even when the body changed; Wrap's
+  capped/tunnels and Furring's left-out battens said. Wrap and Furring still run on the window
+  thread. **Test:** `cargo test -p solidcraft-ui-egui --lib a_scan_replys_note_and_warning_are_said_when_the_body_changed`
+- **#13** baseline, one run each on this build, dev profile, MacBook Air. "Before" is taken from
+  the numbers already written here and in the tests (not re-measured; no old tree was built):
+
+  | Measure (180,000-triangle dome) | Before (recorded) | After, 2026-12-02 |
+  |---|---|---|
+  | Drag frame, free | 99 ms (housing, by hand); 16.5 ms after the fix | **17.6 ms** median (16.1–45.0) |
+  | Drag frame, onto the scan | never timed | **56.7 ms** median (54.8–85.0) |
+  | `scan.edit_surface` | 190 ms (by hand) | **38.4 ms** median (37.9–39.7) |
+
+  Budget tests, no longer ignored: `an_edit_surface_drag_stays_within_its_budget` (free drag
+  < 50 ms) and `edit_surface_command_stays_within_its_budget` (< 100 ms). The onto-the-scan drag
+  is over 50 ms, so it stays a timing only. No GPU or in-app frame number yet.
+
 Already done (see FINDINGS.md for the finding): Wrap stiffness (the tour's fault: `e3e851f354`),
 the Align and Flat Template shots, the macOS bench lock, Scan to CAD Cancel, the units notice
 (Air's `d16b428`, on `air-frame-stats`).
