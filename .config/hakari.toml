@@ -25,3 +25,11 @@ platforms = [
 
 # Write out exact versions rather than a semver range. (Defaults to false.)
 # exact-versions = true
+
+# solidcore is reached only through the kernel adapter (`cargo xtask layers`): the workspace-hack
+# pins no feature of its crates (the engine's `profile` turns theirs on in some builds).
+[final-excludes]
+third-party = [
+    { name = "solidcore", path = "solidcore/crates/solidcore" },
+    { name = "solidcore-ops", path = "solidcore/crates/solidcore-ops" },
+]

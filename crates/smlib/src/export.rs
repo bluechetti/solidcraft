@@ -119,8 +119,7 @@ impl Brep {
         self.to_native_ordered_report().map(|(brep, order, _)| (brep, order))
     }
 
-    /// [`Brep::to_native_ordered`], with the mapping's [`Report`]: what the mapping kept as SMLib
-    /// wrote it and repaired, and how many faces it turned over ([`Report::reversed_faces`]).
+    /// [`Brep::to_native_ordered`], with what the mapping kept as SMLib wrote it and repaired.
     pub fn to_native_ordered_report(&self) -> std::result::Result<(b::Brep, Order, Report), ExportError> {
         let arrays = self.arrays().map_err(ExportError::Smlib)?;
         let r = native_ordered(&arrays).and_then(|(mut brep, report, order)| {
@@ -176,6 +175,18 @@ impl Brep {
             face.surface = b::Surface::Blend { definition: Box::new(definition) };
             face.nurbs = Some(net);
         }
+        // A screw-swept wall: its definition as its label, its net as its form.
+        let sweeps = crate::core::definition::sweeps(self.core()).map_err(ExportError::Smlib)?;
+        for (i, definition) in sweeps.into_iter().enumerate() {
+            let Some(definition) = definition else { continue };
+            let at = if order.faces.is_empty() { i } else { *order.faces.get(i).ok_or_else(|| invalid("a face the order does not place"))? };
+            let face = record.faces.get_mut(at).ok_or_else(|| invalid("a face the record does not have"))?;
+            if face.nurbs.is_some() || !matches!(face.surface, b::Surface::Spline { .. } | b::Surface::RationalSpline { .. }) {
+                continue;
+            }
+            let net = std::mem::replace(&mut face.surface, b::Surface::Sweep { definition: Box::new(definition) });
+            face.nurbs = Some(net);
+        }
         Ok(())
     }
 }
@@ -187,10 +198,6 @@ pub struct Report {
     pub nurbs_edges: usize,
     /// Faces whose loops were reversed (SMLib's natural normal against the record's).
     pub reversed_faces: usize,
-    /// Faces whose outer loop's turn could not be certified (a loop of no area, or one past the
-    /// certificate's work), so a sampled polygon decided their side: a caller that keeps the record
-    /// checks it ([`Report::reversed_faces`] likewise).
-    pub unsure_turns: usize,
     /// SMLib edges split because sheet faces use them more than twice: each counts once, however
     /// many copies the further uses were given (an edge of four uses is one, with two copies).
     pub split_edges: usize,
@@ -1029,11 +1036,7 @@ fn native_ordered(arrays: &Arrays) -> Res<(b::Brep, Report, Order)> {
         faces.push(Face { nurbs, surface, domain, agrees: true, loops: out, records, given });
     }
     for face in &mut faces {
-        let (turn, certified) = outer_area(face, &edges, largest)?;
-        if !certified {
-            report.unsure_turns += 1;
-        }
-        if turn < 0.0 {
+        if outer_is_clockwise(face, &edges, largest)? {
             face.agrees = false;
             for l in &mut face.loops {
                 if let Loop::Edges(uses) = l {
@@ -1899,35 +1902,34 @@ fn pcurves<'a>(
     Ok(curves)
 }
 
-/// Which way a face's outer loop turns in the record's parameters, from its pcurves, as a
-/// signed number (positive: counter-clockwise, the record's convention; 0 where it has no edge
-/// loop), and whether that is certified. The turn is the loop's certified one
-/// ([`solidcore_ops::pcurve::loop_turn`], ±1), the loop lifted across the surface's seam where it
-/// crosses one with no edge there (each direction's width: 2π where the record's surface is
-/// periodic, its range's where finite); a polygon through 33 points of each pcurve only where
-/// that is undecided, and then not certified. The polygon alone turned a thin face over: the
-/// chords of a 4 mm half circle cut off 0.041 mm², as much as the whole crescent a hole left
-/// beside a bore 0.004 mm off it, so the face was written facing into the material and the next
-/// operation on the body was refused.
-fn outer_area(face: &Face, edges: &[Edge], tolerance: f64) -> Res<(f64, bool)> {
-    let Some(Loop::Edges(outer)) = face.loops.first() else { return Ok((0.0, true)) };
+/// The outer loop's pcurves in the same parameters as the native record.
+fn outer_pcurves(face: &Face, outer: &[(u32, bool)], edges: &[Edge], tolerance: f64) -> Res<Vec<b::Curve2>> {
     let geometry = |e: u32| {
         let edge = edges.get(e as usize)?;
         Some(EdgeGeometry { curve: edge.nurbs.as_ref().unwrap_or(&edge.curve), interval: edge.interval, tolerance })
     };
     let given = face.given.first().map(std::slice::from_ref).unwrap_or(&[]);
-    let curves = pcurves(face.nurbs.as_ref().unwrap_or(&face.surface), face.domain, &[Loop::Edges(outer.clone())], given, geometry, tolerance)?;
-    let uses: Vec<(&b::Curve2, bool)> =
-        curves.first().map(Vec::as_slice).unwrap_or(&[]).iter().zip(outer).map(|(pc, &(_, forward))| (pc, forward)).collect();
-    let params = face.nurbs.as_ref().unwrap_or(&face.surface);
-    let widths = closed_widths(params, tolerance);
-    if uses.len() == outer.len()
-        && let Some(counter_clockwise) = solidcore_ops::pcurve::loop_turn(&uses, params, widths, tolerance)
-    {
-        return Ok((if counter_clockwise { 1.0 } else { -1.0 }, true));
-    }
+    let curves = pcurves(face.nurbs.as_ref().unwrap_or(&face.surface), face.domain, &[Loop::Edges(outer.to_vec())], given, geometry, tolerance)?;
+    curves.into_iter().next().ok_or_else(|| invalid("outer loop pcurves"))
+}
+
+/// The native record uses counter-clockwise outer loops. Reverse a face only when
+/// the curve integral certifies clockwise winding: coarse sampling can give the
+/// opposite sign for a narrow loop whose curves have different parameterizations.
+fn outer_is_clockwise(face: &Face, edges: &[Edge], tolerance: f64) -> Res<bool> {
+    let Some(Loop::Edges(outer)) = face.loops.first() else { return Ok(false) };
+    let curves = outer_pcurves(face, outer, edges, tolerance)?;
+    let uses: Vec<_> = curves.iter().zip(outer).map(|(curve, &(_, forward))| (curve, forward)).collect();
+    Ok(solidcore_ops::pcurve::loop_is_clockwise(&uses).map_err(|e| invalid(format!("pcurve orientation: {e}")))? == Some(true))
+}
+
+/// The sampled area used by the edge-lookup parity test.
+#[cfg(test)]
+fn outer_area(face: &Face, edges: &[Edge], tolerance: f64) -> Res<f64> {
+    let Some(Loop::Edges(outer)) = face.loops.first() else { return Ok(0.0) };
+    let curves = outer_pcurves(face, outer, edges, tolerance)?;
     let mut pts: Vec<[f64; 2]> = Vec::new();
-    for (pc, &(e, forward)) in curves.first().map(Vec::as_slice).unwrap_or(&[]).iter().zip(outer) {
+    for (pc, &(e, forward)) in curves.iter().zip(outer) {
         let edge = edges.get(e as usize).ok_or_else(|| invalid("edge"))?;
         let [a, z] = edge.interval;
         let mut run: Vec<[f64; 2]> = (0..=32).filter_map(|i| point2(pc, a + (z - a) * f64::from(i) / 32.0)).collect();
@@ -1937,49 +1939,7 @@ fn outer_area(face: &Face, edges: &[Edge], tolerance: f64) -> Res<(f64, bool)> {
         pts.extend(run);
     }
     let n = pts.len();
-    Ok((0.5 * (0..n).filter_map(|k| Some((pts.get(k)?, pts.get((k + 1) % n)?))).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f64>(), false))
-}
-
-/// Each direction's parameter width where `surface` closes on itself along it, the seam a loop
-/// may cross with no edge: 2π where it is periodic; a spline's knot range where its first and
-/// last rows of control points coincide (within `tolerance`), so the two ends of the range are
-/// one curve on the surface. `None` along a direction that does not close: a sphere's latitude
-/// or a cone's height ends at a pole or an edge, not at its other end.
-fn closed_widths(surface: &b::Surface, tolerance: f64) -> [Option<f64>; 2] {
-    let natural = solidcore_ops::label::surface_natural(surface);
-    // the control net as points, rows along u (i) then v (j)
-    let net: Option<Vec<Vec<[f64; 3]>>> = match surface {
-        b::Surface::Spline { points, .. } => Some(points.clone()),
-        b::Surface::RationalSpline { homogeneous, .. } => Some(
-            homogeneous
-                .iter()
-                .map(|row| row.iter().map(|h| if h[3] != 0.0 { [h[0] / h[3], h[1] / h[3], h[2] / h[3]] } else { [f64::NAN; 3] }).collect())
-                .collect(),
-        ),
-        _ => None,
-    };
-    let near = |p: &[f64; 3], q: &[f64; 3]| (0..3).map(|c| (p[c] - q[c]).powi(2)).sum::<f64>().sqrt() <= tolerance;
-    let closed = |d: usize| -> bool {
-        let Some(net) = &net else { return false };
-        match d {
-            0 => match (net.first(), net.last()) {
-                (Some(a), Some(z)) if net.len() > 1 && a.len() == z.len() => a.iter().zip(z).all(|(p, q)| near(p, q)),
-                _ => false,
-            },
-            _ => {
-                !net.is_empty()
-                    && net.iter().all(|row| match (row.first(), row.last()) {
-                        (Some(p), Some(q)) if row.len() > 1 => near(p, q),
-                        _ => false,
-                    })
-            }
-        }
-    };
-    [0, 1].map(|d| match natural.get(d) {
-        Some(b::Natural::Periodic) => Some(TAU),
-        Some(b::Natural::Range(a, z)) if closed(d) => Some(z - a).filter(|w| w.is_finite() && *w > 0.0),
-        _ => None,
-    })
+    Ok(0.5 * (0..n).filter_map(|k| Some((pts.get(k)?, pts.get((k + 1) % n)?))).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f64>())
 }
 
 /// An edge curve's point at `t` within its domain: a line's, or a spline's (de Boor on the
@@ -2028,6 +1988,7 @@ fn point3(c: &b::Curve, t: f64) -> Option<[f64; 3]> {
 }
 
 /// A pcurve's point at `t` (de Boor on the homogeneous coefficients).
+#[cfg(test)]
 fn point2(c: &b::Curve2, t: f64) -> Option<[f64; 2]> {
     // the homogeneous control point `i`, read in place (see [`point3`])
     let (knots, n, at): (&[f64], usize, &dyn Fn(usize) -> Option<[f64; 3]>) = match c {
