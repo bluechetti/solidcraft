@@ -277,7 +277,15 @@ fn sample_of(scan: &Scan) -> Vec<Vec3> {
 
 /// `frame` turned about its axis `k` to where the box round `sample` (about `centre`) across the
 /// other two is smallest: whole degrees first, then a fiftieth of one.
-fn turned_to_least_box(sample: &[Vec3], centre: Vec3, mut frame: [Vec3; 3], k: usize) -> Option<[Vec3; 3]> {
+fn turned_to_least_box(sample: &[Vec3], centre: Vec3, frame: [Vec3; 3], k: usize) -> Option<[Vec3; 3]> {
+    turned_to_least_box_to(sample, centre, frame, k, false)
+}
+
+/// As [`turned_to_least_box`]; `exactly` goes on twice more, each a hundredth of the step before
+/// (to 2e-6 of a degree), for a frame that starts anywhere about the axis: a fiftieth of a degree
+/// across an 80 mm part is 0.007 mm on its box, where a start from the part's own spread, as
+/// Quick Align by the box has, is already on a cuboid's faces.
+fn turned_to_least_box_to(sample: &[Vec3], centre: Vec3, mut frame: [Vec3; 3], k: usize, exactly: bool) -> Option<[Vec3; 3]> {
     let (a, b) = ((k + 1) % 3, (k + 2) % 3);
     let points: Vec<(f64, f64)> = sample.iter().map(|p| *p - centre).map(|d| (d.dot(frame[a]), d.dot(frame[b]))).collect();
     let area = |angle: f64| {
@@ -296,7 +304,14 @@ fn turned_to_least_box(sample: &[Vec3], centre: Vec3, mut frame: [Vec3; 3], k: u
     };
     let degree = std::f64::consts::PI / 180.0;
     let coarse = best(-45.0 * degree, 45.0 * degree, degree);
-    let fine = best(coarse - degree, coarse + degree, degree / 50.0);
+    let mut fine = best(coarse - degree, coarse + degree, degree / 50.0);
+    if exactly {
+        let mut step = degree / 50.0;
+        for _ in 0..2 {
+            fine = best(fine - step, fine + step, step / 100.0);
+            step /= 100.0;
+        }
+    }
     if fine.abs() < 1e-12 {
         return Some(frame);
     }
@@ -330,13 +345,27 @@ pub fn square_to_face(scan: &Scan, normal: Vec3) -> Option<Rigid> {
     let centre = surface_centre(scan)?;
     let x = z.any_perp().normalized()?;
     let sample = sample_of(scan);
-    let frame = turned_to_least_box(&sample, centre, [x, z.cross(x).normalized()?, z], 2)?;
+    let frame = turned_to_least_box_to(&sample, centre, [x, z.cross(x).normalized()?, z], 2, true)?;
     let extent = |axis: Vec3| {
         let (lo, hi) = sample.iter().map(|p| (*p - centre).dot(axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
         hi - lo
     };
     let x = if extent(frame[0]) >= extent(frame[1]) { frame[0] } else { frame[1] };
     laid(scan, if x.x < 0.0 { -x } else { x }, z)
+}
+
+/// The least share of a scan's area its largest flat face must be for Quick Align to lay the scan
+/// on it unasked (what `base::flat_faces` asks of a face too): a smaller one is a detail of the
+/// part, not the face it is made from.
+const DATUM_FACE_SHARE: f64 = 0.03;
+
+/// Quick Align as it runs unasked: square to the scan's largest flat face ([`square_to_face`]),
+/// wherever that lies, when the scan has one of [`DATUM_FACE_SHARE`] of its area or more; else
+/// by its spread and box ([`quick_align`]). A part is drawn from the face it is machined or
+/// mounted on, and its box follows whatever stands on that face (a boss, a rib, an impeller).
+pub fn quick_align_to_face(scan: &Scan) -> Option<Rigid> {
+    let face = crate::base::planes_anywhere(scan, scan.extent()).into_iter().next().filter(|face| face.share >= DATUM_FACE_SHARE);
+    face.and_then(|face| square_to_face(scan, face.normal)).or_else(|| quick_align(scan))
 }
 
 #[cfg(test)]
@@ -458,6 +487,26 @@ mod tests {
         assert!(off(&squared) < 0.1, "the plate {}° off", off(&squared));
         let lowest = moved.iter().map(|p| squared.apply(*p).z).fold(f64::INFINITY, f64::min);
         assert!(lowest.abs() < 1e-6, "resting on the grid: {lowest}");
+        // Unasked, Quick Align takes that face too; a part with no flat face is laid as its box
+        // lays it, not on a facet.
+        let unasked = quick_align_to_face(&scan).unwrap();
+        assert!(off(&unasked) < 0.1, "unasked, the plate {}° off", off(&unasked));
+        // A slab alone, turned anywhere: its box comes out its own sizes, not a fiftieth of a
+        // degree's worth wider (80.007 × 50.011 before the turn about Z was taken further).
+        let (slab, slab_triangles) = cuboid(Vec3::ZERO, Vec3::new(80.0, 50.0, 10.0));
+        let slab = turned(&slab, axis, 1.2, shift);
+        let lay = quick_align_to_face(&Scan::new(&slab, &slab_triangles)).unwrap();
+        let first = lay.apply(slab[0]);
+        let (lo, hi) = slab.iter().map(|p| lay.apply(*p)).fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        assert!(((hi - lo) - Vec3::new(80.0, 50.0, 10.0)).len() < 1e-5, "the slab's box: {:?}", hi - lo);
+        // An egg (a ball's box has no longest way to lay along X), turned anywhere.
+        let egg: Vec<[f64; 2]> = (0..=32).map(|i| f64::from(i) * std::f64::consts::PI / 32.0).map(|a| [-45.0 * a.cos(), 30.0 * a.sin()]).collect();
+        let (egg, ball_triangles) = crate::test_meshes::revolved(&egg, 48, false);
+        let egg = turned(&egg, axis, angle, shift);
+        let ball = Scan::new(&egg, &ball_triangles);
+        assert!(crate::base::planes_anywhere(&ball, ball.extent()).iter().all(|f| f.share < DATUM_FACE_SHARE), "an egg has no datum face");
+        let (by_face, by_box) = (quick_align_to_face(&ball).unwrap(), quick_align(&ball).unwrap());
+        assert!(by_face.rotation == by_box.rotation && by_face.translation == by_box.translation, "an egg is laid by its box");
     }
 
     /// A block whose sides are near alike (60 x 40 x 36) turned anywhere: its spread alone left it

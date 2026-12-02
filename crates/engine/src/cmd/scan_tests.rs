@@ -196,6 +196,14 @@ fn quick_align_rest_and_centre_place_the_scan() {
     run(&mut s, "scan.quick_align", json!({"square_to": "flat_face"}));
     let (lo, hi) = bounds(&s, &body);
     assert!(((hi - lo).z - 10.0).abs() < STL && lo.z.abs() < STL, "face down on the grid: {:?}", hi - lo);
+    // Unasked it takes that face too (the scan crate's test has a part whose box disagrees), and
+    // `box` is still there to ask for.
+    for how in [json!({}), json!({"square_to": "box"})] {
+        run(&mut s, "solid.move", json!({"bodies": [body], "axis": [1, 0, 0], "angle": "90 deg"}));
+        run(&mut s, "scan.quick_align", how.clone());
+        let (lo, hi) = bounds(&s, &body);
+        assert!(((hi - lo) - Vec3::new(80.0, 50.0, 10.0)).len() < STL && lo.z.abs() < STL, "{how}: {:?}", hi - lo);
+    }
     for bad in [json!("sideways"), json!([1, 2]), json!(5)] {
         let refused = s.execute("scan.quick_align", &json!({"square_to": bad})).unwrap_err().to_string();
         assert!(refused.contains("square_to"), "{refused}");

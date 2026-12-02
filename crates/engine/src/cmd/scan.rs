@@ -143,7 +143,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("axis")
         .contract(&QUICK_ALIGN_CONTRACT)
         .output(output_schema_for::<ScanPlaceResult>)
-        .params("body?: mesh body (default: the selected mesh body, else the design's only one); square_to?: box (default: laid along its own directions, longest along X and thinnest along Z, the middle of its surface at the origin; a scan too round to have a longest direction is refused) | flat_face (its largest flat face, wherever it lies (behind bosses standing past it, a casting's gasket face), face down on the grid, the rest turned to its smallest box, longest along X; refused when it has none) | [x,y,z] (the flat face grown at that point on the scan, face down, as flat_face lays it; a curved wall is refused) → body, moved, feature (the Move)"),
+        .params("body?: mesh body (default: the selected mesh body, else the design's only one); square_to?: default: as flat_face when its largest flat face is 3 % of its area or more, else as box (a part is drawn from the face it is machined or mounted on; for faces you know, scan.align_datum) | box (laid along its own directions, longest along X and thinnest along Z, the middle of its box over the origin; a scan too round to have a longest direction is refused; the default before 2026-12) | flat_face (its largest flat face, wherever it lies (behind bosses standing past it, a casting's gasket face), face down on the grid, the rest turned to its smallest box, longest along X; refused when it has none) | [x,y,z] (the flat face grown at that point on the scan, face down, as flat_face lays it; a curved wall is refused) → body, moved, feature (the Move)"),
     CommandSpec::new("scan.symmetry", "Find Symmetry", crate::checked!("scan.symmetry", find_symmetry))
         .at("SCAN", "ALIGN")
         .icon("mirror")
@@ -1142,7 +1142,8 @@ fn center(s: &mut Session, p: &Value) -> Result<Value> {
 fn quick_align(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.quick_align";
     let face = match p.get("square_to").filter(|v| !v.is_null()) {
-        None => None,
+        // Unasked: square to its largest flat face when that is a real share of it, else by its box.
+        None => return place_by(s, p, cmd, place::quick_align_to_face, "the scan is too round to have a longest direction to lay along X"),
         Some(Value::String(kind)) if kind == "box" => None,
         Some(Value::String(kind)) if kind == "flat_face" => Some(None),
         Some(v) => Some(Some(
