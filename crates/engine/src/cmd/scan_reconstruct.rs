@@ -3175,24 +3175,31 @@ pub(super) fn fillet_it(s: &mut Session, p: &Value) -> Result<Value> {
         return nothing(solid, rounds.len(), note);
     }
     // Each chain's radius, the middle of those measured along it; chains within 3 % (and 0.02 mm)
-    // of each other are one radius, their mean to a hundredth of a millimetre, one Fillet.
-    let mut each: Vec<(f64, [f64; 3])> = chains
+    // of each other are one radius, their mean to a hundredth of a millimetre, one Fillet. A chain
+    // is picked edge by edge, as read on the sharp body, and filleted without following tangents:
+    // once one radius is built, a chain followed from the next would run on through that round's
+    // ends and round edges the scan shows sharp (two radii a corner, 0.79 mm too much).
+    let mut each: Vec<(f64, Vec<[f64; 3]>)> = chains
         .iter()
-        .filter_map(|(_, edge, radii)| {
+        .filter_map(|(chain, edge, radii)| {
             let mut r = radii.clone();
             r.sort_by(f64::total_cmp);
-            r.get(r.len() / 2).map(|m| (*m, *edge))
+            let mut picks: Vec<[f64; 3]> = chain.iter().filter_map(|i| surface.edges.get(*i).and_then(|line| halfway_along(line))).map(at).collect();
+            if picks.is_empty() {
+                picks.push(*edge);
+            }
+            r.get(r.len() / 2).map(|m| (*m, picks))
         })
         .collect();
     each.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut groups: Vec<Vec<(f64, [f64; 3])>> = Vec::new();
+    let mut groups: Vec<Vec<(f64, Vec<[f64; 3]>)>> = Vec::new();
     for (r, edge) in each {
         match groups.last_mut() {
             Some(g) if g.first().is_some_and(|(first, _)| r - first <= (0.03 * first).max(0.02)) => g.push((r, edge)),
             _ => groups.push(vec![(r, edge)]),
         }
     }
-    let by_radius: Vec<(f64, Vec<[f64; 3]>)> = groups
+    let by_radius: Vec<(f64, Vec<Vec<[f64; 3]>>)> = groups
         .into_iter()
         .map(|g| {
             let mean = g.iter().map(|(r, _)| r).sum::<f64>() / g.len().max(1) as f64;
@@ -3208,7 +3215,7 @@ pub(super) fn fillet_it(s: &mut Session, p: &Value) -> Result<Value> {
     let fillet = |s: &mut Session, radius: f64, edges: &[[f64; 3]]| -> Result<Value> {
         let before = s.doc.clone();
         let made = run_fillet
-            .run_nested(s, &json!({"edges": edges, "radius": format!("{radius} mm"), "body": solid, "tangent_chain": true, "fit": "reduce"}));
+            .run_nested(s, &json!({"edges": edges, "radius": format!("{radius} mm"), "body": solid, "tangent_chain": false, "fit": "reduce"}));
         if made.is_err() {
             s.doc = before;
             s.refresh();
@@ -3216,15 +3223,16 @@ pub(super) fn fillet_it(s: &mut Session, p: &Value) -> Result<Value> {
         made
     };
     let (mut fillets, mut features, mut refused, mut first_refusal) = (Vec::new(), Vec::new(), 0, None);
-    for (radius, edges) in by_radius {
+    for (radius, chains) in by_radius {
         // All the chains of one radius as one Fillet; if the kernel refuses that, each alone.
+        let edges: Vec<[f64; 3]> = chains.concat();
         let tries: Vec<Vec<[f64; 3]>> = match fillet(s, radius, &edges) {
             Ok(made) => {
-                fillets.push(ScanFilleted { radius, edges: edges.len(), suggested: suggested(radius) });
+                fillets.push(ScanFilleted { radius, edges: chains.len(), suggested: suggested(radius) });
                 features.push(made);
                 continue;
             }
-            Err(_) if edges.len() > 1 => edges.iter().map(|e| vec![*e]).collect(),
+            Err(_) if chains.len() > 1 => chains,
             Err(e) => {
                 refused += 1;
                 first_refusal.get_or_insert(e.to_string());
