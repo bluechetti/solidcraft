@@ -2271,8 +2271,15 @@ impl SolveApp {
             }
             r => r,
         };
+        hole_table::forget_stale(self);
         if let Ok(v) = &r {
             sheet_views::command_opened(self, id, v);
+            // A Hole Table that numbered nothing says why (on a scan: there are no exact holes).
+            if id == "inspect.hole_table"
+                && let Some(said) = hole_table::said(self, v)
+            {
+                self.set_status(said, false);
+            }
             // A scan tool that found nothing to do says so: it is no failure, and nothing changed.
             if id.starts_with("scan.")
                 && v.get("changed") == Some(&Value::Bool(false))
@@ -5438,6 +5445,7 @@ impl SolveApp {
         issue_report::CadInput::block(self, ui, &mut report_input);
         semantic_content::begin(self, ui.ctx());
         scan_deviation::follow(self, ui.ctx());
+        hole_table::forget_stale(self);
         #[cfg(not(target_arch = "wasm32"))]
         plugin_tint::begin(self, ui.ctx());
         self.cad_ui(ui, &mut report_input);

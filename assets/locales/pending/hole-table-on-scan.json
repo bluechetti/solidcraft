@@ -1,0 +1,7 @@
+{
+  "en": {
+    "ui.hole_table_none": "Hole Table: no round holes in the shown solids",
+    "ui.hole_table_none_on_scan": "Hole Table: no exact holes here. Reconstruct first, or use Bolt Pattern on a scan",
+    "ui.hole_table_skipped": "Hole Table: not read: {bodies} (a scan has no exact holes)"
+  }
+}
