@@ -20,6 +20,52 @@ pub struct Opening {
     pub back: f64,
     /// How many openings alike the scan has.
     pub alike: usize,
+    /// How far along the axis (from its point, low and high) the opening's own wall runs: the
+    /// scan at its outline, away from the outline's ends nearest and farthest from the axis,
+    /// where a hub or a barrel taller than the opening stands. `None` when the scan has too
+    /// little there to say.
+    pub depth: Option<(f64, f64)>,
+}
+
+/// The fewest scan points at an opening's outline its depth is read from.
+const DEPTH_LEAST: usize = 40;
+
+/// How far along `axis` the wall of the opening `outline` runs ([`Opening::depth`]): the scan's
+/// points within `reach` of the outline seen along the axis, in the middle half of the outline's
+/// distances from the axis, the lowest and highest hundredth of them left out.
+fn opening_depth(scan: &Scan, axis: &Axis, x: Vec3, y: Vec3, outline: &[Vec2], reach: f64) -> Option<(f64, f64)> {
+    let (near, far) = outline.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), p| (lo.min(p.len()), hi.max(p.len())));
+    if !(far > near) || outline.len() < 3 {
+        return None;
+    }
+    let (inner, outer) = (near + 0.25 * (far - near), far - 0.25 * (far - near));
+    let n = outline.len();
+    let to_outline = |q: Vec2| {
+        (0..n)
+            .map(|k| {
+                let (a, b) = (outline[k], outline[(k + 1) % n]);
+                let ab = b - a;
+                let t = if ab.len2() > 0.0 { ((q - a).dot(ab) / ab.len2()).clamp(0.0, 1.0) } else { 0.0 };
+                (a + ab * t).dist(q)
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut heights: Vec<f64> = scan
+        .positions
+        .iter()
+        .filter_map(|&p| {
+            let v = p - axis.point;
+            let q = Vec2::new(v.dot(x), v.dot(y));
+            let r = q.len();
+            (r >= inner && r <= outer && to_outline(q) <= reach).then(|| v.dot(axis.direction))
+        })
+        .collect();
+    if heights.len() < DEPTH_LEAST {
+        return None;
+    }
+    heights.sort_by(f64::total_cmp);
+    let skip = heights.len() / 100;
+    Some((*heights.get(skip)?, *heights.get(heights.len() - 1 - skip)?))
 }
 
 /// Cells across the wheel's diameter the scan is looked through on.
@@ -163,7 +209,8 @@ pub fn opening(scan: &Scan, axis: &Axis, count: usize) -> Option<Opening> {
         return None;
     }
     let outline = trace(largest, seen.n, seen.cell, seen.reach)?;
-    Some(Opening { outline, x: seen.x, y: seen.y, front: seen.front, back: seen.back, alike })
+    let depth = opening_depth(scan, axis, seen.x, seen.y, &outline, 1.5 * seen.cell);
+    Some(Opening { outline, x: seen.x, y: seen.y, front: seen.front, back: seen.back, alike, depth })
 }
 
 /// A wheel's spokes as the scan seen along its axis shows them: `count` windows alike between

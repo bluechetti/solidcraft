@@ -254,6 +254,13 @@ Scripts and output: `~/Projects/scan-audit/runs/rim-spokes-2026-12-01/` on the P
    a solid with it; a sculpted face); a loft of spoke sections (each slice must be one closed
    loop, and these spokes run into the disc: does not apply); a wrap of one sector (Wrap takes
    the whole scan; a dumb surface, and Scan to CAD's whole wrap gives 98.6 % already).
+- **Built 2026-12-01, steps 1 and 3 in part:** the section is taken only as one closed outline
+  with nothing left beside it, each spoke tried in turn; the windows are cut through the depth of
+  their own wall (the scan at the outline's middle half, `wheel::Opening::depth`). The rim by
+  `cargo xtask scan-jobs`: 0.6186 → **0.6189**, rms 0.846 → 0.834 mm. So the depth as read does
+  not give the 2.1 points: most likely the scan at the outline runs down the sloped pockets and
+  the depth read is nearly the wheel's. To look at next: the depth it read, and cutting the
+  window only where the scan is seen through.
 - **Check:** `rim-revolve` in tests/scan-jobs.toml near its 0.7 after steps 1 to 3; the barrel
   skins 87 % or more with the windows cut.
 - **Not known:** what step 2 gains; whether the kernel builds drafted pocket cuts on this body;
