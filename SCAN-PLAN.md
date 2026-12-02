@@ -129,6 +129,47 @@ audit's fixes for the Air's rows (report: `~/Projects/scan-audit-air/AIR-FIXES-R
   < 50 ms) and `edit_surface_command_stays_within_its_budget` (< 100 ms). The onto-the-scan drag
   is over 50 ms, so it stays a timing only. No GPU or in-app frame number yet.
 
+**Status 2026-12-02 (Pro, branch `pro-fixes`)** off scan-gaps af4c16479d; seven commits of work
+and a clippy fix (6764c115a8), not pushed or merged. `cargo xtask fast` on it: exit 1, six stages
+red; only clippy was this branch's (two lines in the probes, fixed after the run). Tests 31,500
+of 31,544: of the 44 that fail, 16 are listed and none of the rest traced to this branch (the
+report lists them). Report: `~/Projects/scan-audit/PRO-FIXES-REPORT.md`; numbers and the probes that
+took them: `~/Projects/scan-audit/PRO-MEASUREMENTS.md`.
+- **Measured first** (d4f107558b, four `#[ignore]`d probes, `SOLIDCRAFT_SCANS=<corpus>`): the
+  stack's 252.3 against 248.5 is gone since the axis was held to the scan, but eight of the rim's
+  33 slabs stood 0.45 to 11.8 mm past the scan locally; the block's 2 mm is Extrude It 4 filling a
+  step in the scan, read at the default 0.1 mm; on the helmet the kernel refused no trim in 45
+  clicks: every refusal was the fork's own "outline crosses itself once thinned".
+  **Test:** `cargo test -p solidcraft-engine --lib the_rims_stack_slab_by_slab_against_the_scan -- --ignored --nocapture`
+- **No silent fallbacks** (58b27f9ede): Revolve It replies `wheel` (the spoke sectioned, each
+  section refused and why, the windows judged as a step) and `fallbacks`, and says when it built
+  the barrel alone; Fit Surface names the outline it trimmed along and each one refused; Wrap Scan
+  replies `checks` (the kernel's validity check; self-intersection `unknown`).
+  **Test:** `cargo test -p solidcraft-engine --lib revolve_it_names_the_spoke_it_sectioned_and_says_when_it_builds_the_barrel_alone`
+- **#6** (d49d896826): `scan.cut_back_it` cuts the body back to a flat face of the scan it stands
+  over; Reconstruct the Rest runs it last on a piece inside the body. The corpus block's 2 mm is
+  gone. Open: a slab under five tolerances is still no piece.
+  **Test:** `cargo test -p solidcraft-engine --lib reconstruct_rest_cuts_a_slab_the_scan_does_not_have_back_to_its_face`
+- **`chain.rs`** (dd3055efda): an arc must bend 1.5 tolerances, be sampled closely enough to show
+  it, and stay under 50 chords of radius. `an_stl_section_is_fitted…` passes and left
+  `tests/KNOWN_FAILING_TESTS` with two more; the 48-gon's 6.9933 and the moved component still fail.
+  **Test:** `cargo test -p solidcraft-scan --lib chain::`
+- **Stack It** (09ad7595c7): a slab is held to the scan's own loops in its lowest and highest
+  slices; past them it is not tapered, or built a step a slice. Rim `rim-whole`: 52.5 → 56.2 %,
+  slabs past the scan 8 → 4 (slab 13 still 7.1 mm). `now` in `tests/scan-jobs.toml` not re-recorded.
+  **Test:** `cargo test -p solidcraft-scan --lib stack::`
+- **#5** (1081ad75d2): every spoke's section is turned and measured, the best kept. Rim
+  `rim-revolve`: 61.9 → 62.9 % (target 0.70 still short: spokes and lips).
+  **Test:** `cargo test -p solidcraft-engine --lib revolve_it_keeps_the_spoke_whose_section_the_scan_lies_closest_to`
+- **#11** (45b5527e52): the trim's outline is thinned closer where thinning makes it cross; helmet
+  first-try trims 19 → 24 of 45. The other 19 need another outline, not the kernel's probe.
+- **For the Air:** `crates/ui-egui/src/scan_workspace.rs` got one line (`scan.cut_back_it` in a
+  test's list of built commands); the new command has a label in 8 locales
+  (`assets/locales/pending/scan-cut-back-it.json`, unreviewed) and no button.
+- **Not mine, failing at the branch point too and in no list:** `schemas_and_the_key_check_agree`
+  (Reduce's `within`), `a_noisy_scans_chamfers_that_read_alike…`, and two heavy Scan to CAD tests
+  (`…reports_no_losses…`, `…rebuilds_the_known_designs_where_the_part_is`: fillet 0.79 mm off).
+
 Already done (see FINDINGS.md for the finding): Wrap stiffness (the tour's fault: `e3e851f354`),
 the Align and Flat Template shots, the macOS bench lock, Scan to CAD Cancel, the units notice
 (Air's `d16b428`, on `air-frame-stats`).

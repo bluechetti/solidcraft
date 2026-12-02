@@ -359,6 +359,21 @@ impl Topology {
         face_of(&self.scan(), t).2
     }
 
+    /// Triangle `t`'s unit normal as its own corners give it (zero for one with no area).
+    pub fn normal(&self, t: usize) -> Vec3 {
+        face_of(&self.scan(), t).1
+    }
+
+    /// Triangle `t`'s corners as welded (one number for one place), where each is, and the
+    /// triangle across each of its sides (side `k` runs from corner `k` to the next), `None`
+    /// where the scan ends. `None` for a triangle out of range.
+    pub fn sides(&self, t: usize) -> Option<([u32; 3], [Vec3; 3], [Option<usize>; 3])> {
+        let ids = *self.corners().get(t)?;
+        let places = self.scan().corners(t)?;
+        let across = self.across.get(t)?.map(|n| (n != NONE).then_some(n as usize));
+        Some((ids, places, across))
+    }
+
     /// Triangle `t`'s normal smoothed over the triangles round its corners (its own where they
     /// cancel out), as it was kept before it was worked out when asked for.
     fn smooth(&self, t: usize) -> Option<Vec3> {

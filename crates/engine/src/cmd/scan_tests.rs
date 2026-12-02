@@ -1159,6 +1159,10 @@ fn fit_surface_chooses_its_detail_and_trims_to_the_area() {
     run(&mut s, "edit.undo", json!({}));
     let cut = run(&mut s, "scan.fit_surface", json!({"point": [12, 12, 8], "radius": 8, "tolerance": "0.1 mm", "trim": true}));
     assert!(cut.get("trimmed").is_some(), "{cut}");
+    // Trimmed along the area's outline as read, the first try: named, nothing refused, no warning.
+    assert_eq!(cut["trim_outline"], json!({"attempt": 1, "looser": 1.0, "inlets_filled": 0.0}), "{cut}");
+    assert!(cut.get("trim_refusals").is_none() && cut.get("warning").is_none(), "{cut}");
+    assert!(whole.get("trim_outline").is_none(), "not trimmed, no outline: {whole}");
     let trimmed = area_of(&s, cut["surface"].as_str().unwrap());
     // The coarse plate's triangles round the point, in the rectangle that spans them: well under it
     // (180 of 336 mm²), but not a sliver.
@@ -4374,6 +4378,11 @@ fn wrap_scan_makes_a_closed_scan_one_solid_within_its_tolerance() {
     assert_eq!(r["verdict"]["model"], json!(surface), "{r}");
     assert!(["met", "not_done"].contains(&r["verdict"]["verdict"].as_str().unwrap_or_default()), "{r}");
     assert!(r.get("patches_wanted").is_none(), "an uncapped wrap wants no more patches: {r}");
+    // The body kept passed the kernel's full validity check, and the reply says so; whether its
+    // patches pass through each other nothing checks, and the reply says that too.
+    assert_eq!(r["checks"]["validity"], "pass", "{r}");
+    assert!(r["checks"].get("validity_detail").is_none(), "{r}");
+    assert_eq!(r["checks"]["self_intersection"], "unknown", "{r}");
 }
 
 /// Wrap Scan fits to the scan's tolerance when given none (0.3 mm set for this scan), and the
@@ -4832,4 +4841,147 @@ fn edit_surface_command_ms() -> Vec<f64> {
     }
     each.sort_by(f64::total_cmp);
     each
+}
+
+/// Fit Surface with Trim on the Smithsonian's Adrian helmet (the scan audit's rank 11), at 45
+/// clicks over its dome: 22 points with a radius of 60 and of 80 mm, and its top with 40 mm. For
+/// each click what the trim did: the outline it trimmed along, each outline the kernel refused
+/// before that with the kernel's own words, the warning, or why the fit itself was refused. A
+/// measurement: prints, asserts nothing. Needs the scan corpus in `SOLIDCRAFT_SCANS`.
+#[test]
+#[ignore = "a measurement on the corpus helmet: needs SOLIDCRAFT_SCANS, some minutes"]
+fn the_helmets_fit_surface_trims_click_by_click() {
+    let Some(path) = std::env::var_os("SOLIDCRAFT_SCANS")
+        .map(|dir| std::path::PathBuf::from(dir).join("smithsonian/french_adrian_helmet/2017-111-9_FrenchAdrianHelmet-RENDER.obj"))
+        .filter(|p| p.exists())
+    else {
+        return eprintln!("no helmet under SOLIDCRAFT_SCANS: not run");
+    };
+    let mut s = Session::default();
+    let inserted = run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy(), "units": "m", "origin": true}));
+    let body = inserted["name"].as_str().unwrap().to_owned();
+    run(&mut s, "solid.move", json!({"bodies": [body], "axis": [1, 0, 0], "angle": "90 deg"}));
+    run(&mut s, "scan.rest_on_grid", json!({"body": body}));
+    let mesh = super::shown_mesh(&s, &body).unwrap();
+    let (mut low, mut high) =
+        (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for p in &mesh.positions {
+        low = Vec3::new(low.x.min(p.x), low.y.min(p.y), low.z.min(p.z));
+        high = Vec3::new(high.x.max(p.x), high.y.max(p.y), high.z.max(p.z));
+    }
+    // The dome's middle: over the box's middle, a third of the way up.
+    let centre = Vec3::new(0.5 * (low.x + high.x), 0.5 * (low.y + high.y), low.z + 0.35 * (high.z - low.z));
+    println!("helmet box {low:?} to {high:?}; clicks out from {centre:?}; {} triangles", mesh.triangles.len());
+    // The scan's outermost point within 4 mm of the ray from the middle along a direction.
+    let on_the_dome = |direction: Vec3| -> Option<Vec3> {
+        mesh.positions
+            .iter()
+            .filter_map(|p| {
+                let v = *p - centre;
+                let along = v.dot(direction);
+                ((v - direction * along).len() <= 4.0 && along > 0.0).then_some((along, *p))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, p)| p)
+    };
+    let mut clicks: Vec<(String, Vec3, f64)> = Vec::new();
+    let top = on_the_dome(Vec3::Z);
+    for (ring, up) in [(1, 65.0f64), (2, 45.0), (3, 25.0)] {
+        for k in 0..7 {
+            let turn = (360.0 / 7.0 * f64::from(k) + 17.0 * f64::from(ring)).to_radians();
+            let direction = Vec3::new(up.to_radians().cos() * turn.cos(), up.to_radians().cos() * turn.sin(), up.to_radians().sin());
+            if let Some(at) = on_the_dome(direction) {
+                for radius in [60.0, 80.0] {
+                    clicks.push((format!("{up:.0}° up, {:.0}° round", turn.to_degrees()), at, radius));
+                }
+            }
+        }
+    }
+    if let Some(at) = top {
+        for radius in [40.0, 60.0, 80.0] {
+            clicks.push(("top".to_owned(), at, radius));
+        }
+    }
+    let (mut first, mut later, mut untrimmed, mut refused) = (0, 0, 0, 0);
+    let mut whys: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut winners: std::collections::BTreeMap<u64, usize> = std::collections::BTreeMap::new();
+    for (k, (name, at, radius)) in clicks.iter().enumerate() {
+        let mark = s.checkpoint();
+        let started = std::time::Instant::now();
+        let done = s.execute("scan.fit_surface", &json!({"body": body, "point": [at.x, at.y, at.z], "radius": format!("{radius} mm"), "trim": true}));
+        let seconds = started.elapsed().as_secs_f64();
+        match &done {
+            Ok(r) => {
+                let attempt = r["trim_outline"]["attempt"].as_u64();
+                match attempt {
+                    Some(1) => first += 1,
+                    Some(_) => later += 1,
+                    None => untrimmed += 1,
+                }
+                if let Some(n) = attempt {
+                    *winners.entry(n).or_default() += 1;
+                }
+                let area = r["surface"].as_str().map(|n| area_of(&s, n));
+                println!(
+                    "click {} ({name}, [{:.1}, {:.1}, {:.1}], r {radius}): rms {:.3} max {:.3}, {} points; outline {}; sheet {:.0} mm² (a disc of r {radius}: {:.0}); {seconds:.1} s",
+                    k + 1,
+                    at.x,
+                    at.y,
+                    at.z,
+                    r["rms"].as_f64().unwrap_or(f64::NAN),
+                    r["max"].as_f64().unwrap_or(f64::NAN),
+                    r["points"],
+                    r["trim_outline"],
+                    area.unwrap_or(f64::NAN),
+                    std::f64::consts::PI * radius * radius
+                );
+                for refusal in r["trim_refusals"].as_array().into_iter().flatten() {
+                    let why = refusal["why"].as_str().unwrap_or("").to_owned();
+                    println!("     refused try {} (looser {}, inlets {}): {why}", refusal["attempt"], refusal["looser"], refusal["inlets_filled"]);
+                    *whys.entry(why).or_default() += 1;
+                }
+                if let Some(w) = r["warning"].as_str() {
+                    println!("     warning: {w}");
+                }
+            }
+            Err(e) => {
+                refused += 1;
+                println!("click {} ({name}, [{:.1}, {:.1}, {:.1}], r {radius}): the fit was refused: {e}; {seconds:.1} s", k + 1, at.x, at.y, at.z);
+            }
+        }
+        s.restore_checkpoint(mark).unwrap();
+    }
+    println!(
+        "{} clicks: {first} trimmed along the outline as read, {later} along a later try (by try: {winners:?}), {untrimmed} kept untrimmed, {refused} fits refused",
+        clicks.len()
+    );
+    println!("refusals of single tries, by the words given:");
+    for (why, n) in whys {
+        println!("  {n} × {why}");
+    }
+}
+
+/// Asked to trim along an outline no try can draw (thinned within 20 mm, an area 8 mm round has
+/// no outline left, and closing its inlets gives none either), Fit Surface keeps the sheet
+/// untrimmed and says so: the warning gives why the outline as read was refused and why the last
+/// was, `trim_refusals` lists the six tries in order with each one's reason in its own words,
+/// there is no `trim_outline`, and no refused outline's sketch is left in the design (only the
+/// last try's reason was kept, and which try trimmed a sheet was never said: scan audit of
+/// 2026-12-02).
+#[test]
+fn fit_surface_kept_untrimmed_says_why_each_outline_was_refused() {
+    let (mut s, _) = session_with_a_plate_and_boss("fit-surface-untrimmed");
+    let kept = run(&mut s, "scan.fit_surface", json!({"point": [12, 12, 8], "radius": 8, "tolerance": "10 mm", "trim": true}));
+    assert!(kept.get("trimmed").is_none() && kept.get("trim_outline").is_none(), "{kept}");
+    let refusals = kept["trim_refusals"].as_array().expect("the tries refused");
+    assert_eq!(refusals.iter().map(|r| r["attempt"].as_u64().unwrap()).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5, 6], "{kept}");
+    assert_eq!((refusals[0]["looser"].as_f64(), refusals[0]["inlets_filled"].as_f64()), (Some(1.0), Some(0.0)), "{kept}");
+    assert_eq!((refusals[5]["looser"].as_f64(), refusals[5]["inlets_filled"].as_f64()), (Some(64.0), Some(0.15)), "{kept}");
+    let (first, last) = (refusals[0]["why"].as_str().unwrap(), refusals[5]["why"].as_str().unwrap());
+    assert!(first.contains("no outline") && !first.contains("invalid parameters"), "the reason in its own words: {first}");
+    let warning = kept["warning"].as_str().unwrap();
+    assert!(warning.starts_with("kept untrimmed") && warning.contains(first), "the first refusal: {warning}");
+    assert!(first != last && warning.contains(last), "and the last, where it differs: {warning}");
+    assert!(!s.doc.features.iter().any(|f| f.name.contains("Outline")), "no refused outline's sketch is left");
+    assert!(s.model.state().body(kept["surface"].as_str().unwrap()).is_some(), "the sheet is kept");
 }

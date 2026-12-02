@@ -34,9 +34,15 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     let mut stop = "rounds".to_string();
     for _ in 0..rounds {
         let selected = run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 2}}));
-        let Ok(selected) = selected else {
-            stop = "nothing left the scan shows that the body does not explain".into();
-            break;
+        // A scan that cannot be read against the body (the body will not mesh, the scan is gone)
+        // is a failure, said as one: it read as "nothing left the scan shows that the body does
+        // not explain", a success (scan audit of 2026-12-02).
+        let selected = match selected {
+            Ok(selected) => selected,
+            Err(e) => {
+                stop = format!("the scan could not be read against the body: {e}");
+                break;
+            }
         };
         let pieces = selected.get("pieces").and_then(Value::as_array).cloned().unwrap_or_default();
         if pieces.is_empty() || selected.get("triangles").and_then(Value::as_u64).unwrap_or(0) == 0 {
@@ -77,33 +83,17 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
         let mut round = ScanRestRound { piece: skip, area, proposed: Vec::new(), kept: Vec::new(), note, taken_back: Vec::new() };
         for step in proposals {
             let Some(command) = step.get("command").and_then(Value::as_str).map(str::to_owned) else { continue };
-            round.proposed.push(command.clone());
-            // A cut takes material away, and where the scan lies out past the body nothing taken
-            // away comes nearer it: a block's pocket cut too deep read as a hole and was cut
-            // again, the same fit, and taken back without a word (2026-11-29's Rebuild clip).
-            if side == Some("missing") && CUTS.contains(&command.as_str()) {
-                round.taken_back.push(ScanRestTakenBack {
-                    command,
-                    why: "not tried: a cut takes material away, and here the scan lies out past the body".into(),
-                });
-                continue;
-            }
-            let mark = s.checkpoint();
-            let done = run(s, &command, step.get("params").cloned().unwrap_or(json!({})));
-            let verdict = done.as_ref().ok().and_then(|r| r.get("fit").and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned));
-            match verdict.as_deref() {
-                Some("first" | "better") => round.kept.push(command),
-                // Refused, or no closer: taken back, and said why.
-                _ => {
-                    s.restore_checkpoint(mark)?;
-                    let why = match (&done, verdict) {
-                        (Err(e), _) => format!("refused: {e}"),
-                        (Ok(_), Some(v)) => format!("no closer to the scan (the fit is {v})"),
-                        (Ok(_), None) => "built nothing to fit".into(),
-                    };
-                    round.taken_back.push(ScanRestTakenBack { command, why });
-                }
-            }
+            tried(s, &mut round, command, step.get("params").cloned().unwrap_or(json!({})), side)?;
+        }
+        // Scan inside the body that nothing was built from: a flat face of the scan with the body
+        // standing over it (a body 2 mm taller than its scan, a step in the part the body fills)
+        // has no walls to read a prism or a plug from, and the rounds left it there (scan audit,
+        // rank 6). The body is cut back to that face, over the piece as it is, not grown.
+        if round.kept.is_empty()
+            && inside
+            && run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 0}})).is_ok()
+        {
+            tried(s, &mut round, "scan.cut_back_it".to_owned(), json!({"body": scan}), side)?;
         }
         kept_all += round.kept.len();
         let added = !round.kept.is_empty();
@@ -126,6 +116,38 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     reply(ScanRestResult { body: scan, solid, changed: kept_all > 0, note, rounds: done, kept: kept_all, stop, verdict, param_warnings: Vec::new() })
 }
 
+/// One step of a round, run and judged: kept when its fit is the first or better, else taken
+/// back and said why.
+fn tried(s: &mut Session, round: &mut ScanRestRound, command: String, params: Value, side: Option<&str>) -> Result<()> {
+    round.proposed.push(command.clone());
+    // A cut takes material away, and where the scan lies out past the body nothing taken
+    // away comes nearer it: a block's pocket cut too deep read as a hole and was cut
+    // again, the same fit, and taken back without a word (2026-11-29's Rebuild clip).
+    if side == Some("missing") && CUTS.contains(&command.as_str()) {
+        round
+            .taken_back
+            .push(ScanRestTakenBack { command, why: "not tried: a cut takes material away, and here the scan lies out past the body".into() });
+        return Ok(());
+    }
+    let mark = s.checkpoint();
+    let done = run(s, &command, params);
+    let verdict = done.as_ref().ok().and_then(|r| r.get("fit").and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned));
+    match verdict.as_deref() {
+        Some("first" | "better") => round.kept.push(command),
+        // Refused, or no closer: taken back, and said why.
+        _ => {
+            s.restore_checkpoint(mark)?;
+            let why = match (&done, verdict) {
+                (Err(e), _) => format!("refused: {e}"),
+                (Ok(_), Some(v)) => format!("no closer to the scan (the fit is {v})"),
+                (Ok(_), None) => "built nothing to fit".into(),
+            };
+            round.taken_back.push(ScanRestTakenBack { command, why });
+        }
+    }
+    Ok(())
+}
+
 /// What a run that kept nothing says: how many pieces were read, and why the first was not built
 /// (each step's reason, else why nothing could be proposed), then why it stopped.
 fn nothing_kept(rounds: &[ScanRestRound], stop: &str) -> String {
@@ -144,6 +166,7 @@ fn step_name(command: &str) -> &str {
     match command {
         "scan.extrude_it" => "Extrude It",
         "scan.cut_it" => "Cut It",
+        "scan.cut_back_it" => "Cut Back It",
         "scan.hole_it" => "Hole It",
         "scan.revolve_it" => "Revolve It",
         "scan.pattern_it" => "Pattern It",
@@ -153,7 +176,7 @@ fn step_name(command: &str) -> &str {
 }
 
 /// The steps that only take material away.
-const CUTS: [&str; 2] = ["scan.cut_it", "scan.hole_it"];
+const CUTS: [&str; 3] = ["scan.cut_it", "scan.hole_it", "scan.cut_back_it"];
 
 /// A step that built nothing to fit: run (kept) or refused (`why`).
 fn record(command: &str, kept: bool, why: Option<String>) -> ScanToCadStep {

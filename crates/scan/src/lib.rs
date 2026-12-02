@@ -64,6 +64,7 @@ pub mod chain;
 pub mod coil;
 pub mod constrain;
 pub mod curve;
+pub mod cut_back;
 pub mod defeature;
 pub mod denoise;
 pub mod deviation;

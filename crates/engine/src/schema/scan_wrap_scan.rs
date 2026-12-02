@@ -82,6 +82,24 @@ pub struct ScanWrapScanResult {
     pub verdict: serde_json::Value,
     /// The Scan Surface feature that keeps the patches.
     pub feature: serde_json::Value,
+    /// What was checked of the body built, each `pass`, `fail` or `unknown` (not checked).
+    pub checks: ScanWrapScanChecks,
+}
+
+/// The checks run on a wrap's body ([`ScanWrapScanResult::checks`]).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanWrapScanChecks {
+    /// The kernel's full validity check of the sewn body: its record's structure, its geometry
+    /// against its topology within tolerance, and the kernel's own check of every face and edge.
+    /// `unknown` when the kernel cannot take the body to check it.
+    pub validity: String,
+    /// Why, when `validity` is not `pass`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub validity_detail: Option<String>,
+    /// Whether patches pass through each other away from their shared sides. Always `unknown`:
+    /// the kernel has no test of one face crossing another, so a wrap that folds through itself
+    /// is not caught here (Surface Check on the body reads folds patch by patch).
+    pub self_intersection: String,
 }
 
 /// The wrap's own aim ([`ScanWrapScanResult::goal`]).

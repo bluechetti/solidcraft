@@ -2756,3 +2756,553 @@ fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
     assert_eq!(s.doc.features.len(), features, "one undo step");
     assert!(s.execute("scan.to_cad", &json!({"second_try": "yes"})).is_err_and(|e| e.to_string().contains("`second_try`")));
 }
+
+// Measurements on real scans. Each prints and asserts nothing, is `#[ignore]`d, and needs the
+// scans folder of `cargo xtask scan-jobs` in `SOLIDCRAFT_SCANS`:
+// `SOLIDCRAFT_SCANS=DIR cargo test -p solidcraft-engine --lib <name> -- --ignored --nocapture`.
+
+/// A scan of the corpus, by the first of `paths` found under `SOLIDCRAFT_SCANS`.
+fn corpus_scan(paths: &[&str]) -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("SOLIDCRAFT_SCANS")?);
+    paths.iter().map(|p| dir.join(p)).find(|p| p.exists())
+}
+
+/// A wheel's scan inserted, laid down and read by Find All at 0.2 mm, as the rim's jobs do.
+fn rim_read(limit: Option<u32>) -> Option<(Session, String)> {
+    let path = corpus_scan(&["car-rim.stl", "artec-open/car-rim.stl"])?;
+    let mut s = Session::default();
+    run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
+    run(&mut s, "scan.quick_align", json!({}));
+    run(&mut s, "scan.tolerance", json!({"tolerance": 0.2}));
+    let mut find = json!({"tolerance": 0.2});
+    if let Some(limit) = limit {
+        find["limit"] = json!(limit);
+    }
+    run(&mut s, "scan.find_all", find);
+    let scan = s.model.state().bodies.iter().find(|b| b.body.is_mesh()).map(|b| b.name.clone())?;
+    Some((s, scan))
+}
+
+/// A point's height along an axis, its distance from it and its angle about it (degrees, 0 to 360).
+fn about(axis: &solidcraft_scan::reconstruct::Axis, x: Vec3, y: Vec3, p: Vec3) -> (f64, f64, f64) {
+    let q = p - axis.point;
+    let h = q.dot(axis.direction);
+    let radial = q - axis.direction * h;
+    (h, radial.len(), radial.dot(y).atan2(radial.dot(x)).to_degrees().rem_euclid(360.0))
+}
+
+/// Stack It on the rim (job `rim-whole`), then its join and speck steps taken out again so each
+/// slab's bodies stand alone: each body's heights along the axis and how far it stands past the
+/// scan, measured against the scan's largest radius in the same half millimetre of height and 10°
+/// of turn (the scan audit's lip, 2026-12-02: which slab is past the scan, all round or one side).
+#[test]
+#[ignore = "a measurement on the corpus rim: needs SOLIDCRAFT_SCANS, about 3 minutes"]
+fn the_rims_stack_slab_by_slab_against_the_scan() {
+    let Some((mut s, scan)) = rim_read(Some(5)) else { return eprintln!("no rim under SOLIDCRAFT_SCANS: not run") };
+    let started = std::time::Instant::now();
+    let done = run(&mut s, "scan.stack_it", json!({}));
+    println!("stack_it {:.0} s; fit {}", started.elapsed().as_secs_f64(), done["fit"]);
+    println!("note: {}", done["note"].as_str().unwrap_or(""));
+    let solid = format!("{scan} Reconstructed");
+    let axis = {
+        let view = super::view(&mut s, &json!({"body": scan}), "probe", false).unwrap();
+        let reading = view.reading();
+        reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis).expect("the rim reads an axis")
+    };
+    use solidcraft_geom::prelude::*;
+    let x = axis.direction.any_perp().normalized().unwrap();
+    let y = axis.direction.cross(x);
+    println!("axis through {:?} along {:?}", axis.point, axis.direction);
+    // The scan's largest radius in each cell of (half a millimetre of height, 10° of turn).
+    const H: f64 = 0.5;
+    const TURN: f64 = 10.0;
+    let mesh = super::super::shown_mesh(&s, &scan).unwrap();
+    let mut cells: HashMap<(i64, i64), f64> = HashMap::new();
+    let (mut h_low, mut h_high, mut r_most) = (f64::INFINITY, f64::NEG_INFINITY, 0.0f64);
+    let (mut low, mut high) =
+        (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for p in &mesh.positions {
+        let (h, r, t) = about(&axis, x, y, *p);
+        let cell = cells.entry(((h / H).floor() as i64, (t / TURN).floor() as i64)).or_insert(0.0);
+        *cell = cell.max(r);
+        (h_low, h_high, r_most) = (h_low.min(h), h_high.max(h), r_most.max(r));
+        low = Vec3::new(low.x.min(p.x), low.y.min(p.y), low.z.min(p.z));
+        high = Vec3::new(high.x.max(p.x), high.y.max(p.y), high.z.max(p.z));
+    }
+    println!("scan: heights {h_low:.2} to {h_high:.2}, largest radius {r_most:.2}; box {low:?} to {high:?}");
+    // A body's points against those cells: its heights, largest radius, and the worst it stands past.
+    let measure = |s: &Session, name: &str| -> Option<String> {
+        let state = s.model.state();
+        let body = &state.body(name)?.body;
+        let m = body.mesh(&solidcraft_kernel::MeshTolerance { chord: 0.02, angle: Some(4f64.to_radians()) }).ok()?;
+        let (mut lo, mut hi, mut most) = (f64::INFINITY, f64::NEG_INFINITY, 0.0f64);
+        let (mut blow, mut bhigh) =
+            (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
+        let (mut worst, mut worst_at, mut bare) = (f64::NEG_INFINITY, (0.0, 0.0), 0usize);
+        let mut past = [0usize; 4];
+        for p in &m.positions {
+            let (h, r, t) = about(&axis, x, y, *p);
+            (lo, hi, most) = (lo.min(h), hi.max(h), most.max(r));
+            blow = Vec3::new(blow.x.min(p.x), blow.y.min(p.y), blow.z.min(p.z));
+            bhigh = Vec3::new(bhigh.x.max(p.x), bhigh.y.max(p.y), bhigh.z.max(p.z));
+            let (i, j) = ((h / H).floor() as i64, (t / TURN).floor() as i64);
+            let near = (-2..=2).filter_map(|di| cells.get(&(i + di, j))).fold(f64::NEG_INFINITY, |a, b| a.max(*b));
+            if !near.is_finite() {
+                bare += 1;
+                continue;
+            }
+            if r - near > worst {
+                (worst, worst_at) = (r - near, (h, t));
+            }
+            if r - near > 0.4 {
+                past[(t / 90.0) as usize % 4] += 1;
+            }
+        }
+        Some(format!(
+            "{name}: heights {lo:.2} to {hi:.2} (past the scan's ends by {:.2} below, {:.2} above), largest radius {most:.2} ({:+.2} to the scan's), worst past the scan {worst:+.2} mm at height {:.2}, {:.0}°; points over 0.4 mm past, by quarter turn {past:?}; {bare} of {} points where the scan has none; box {blow:?} to {bhigh:?}",
+            (h_low - lo).max(0.0),
+            (hi - h_high).max(0.0),
+            most - r_most,
+            worst_at.0,
+            worst_at.1,
+            m.positions.len()
+        ))
+    };
+    println!("joined: {}", measure(&s, &solid).unwrap_or_default());
+    // The join and the specks taken out again: the slabs' bodies as they were built.
+    let last: Vec<(u64, String)> = s.doc.features.iter().map(|f| (f.id, f.name.clone())).collect();
+    for (id, name) in last.iter().rev() {
+        if name.starts_with("Stack It Join") || name.starts_with("Stack It Specks") {
+            run(&mut s, "timeline.delete", json!({"feature": id}));
+        }
+    }
+    let mut bodies: Vec<String> = s.model.state().bodies.iter().filter(|b| !b.body.is_mesh()).map(|b| b.name.clone()).collect();
+    bodies.sort_by_key(|b| b.rsplit(' ').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0));
+    for name in bodies {
+        println!("slab body {}", measure(&s, &name).unwrap_or_else(|| format!("{name}: cannot be meshed")));
+    }
+}
+
+/// Revolve It on the rim (job `rim-revolve`): the scan's distance from the body by region (hub,
+/// spokes, barrel; faces and walls; the barrel by height), the table of 2026-12-01's zone script
+/// taken again on this build, with the reply's own note, windows and fit.
+#[test]
+#[ignore = "a measurement on the corpus rim: needs SOLIDCRAFT_SCANS, about 8 minutes"]
+fn the_rims_revolve_by_region_against_the_scan() {
+    let Some((mut s, scan)) = rim_read(None) else { return eprintln!("no rim under SOLIDCRAFT_SCANS: not run") };
+    run(&mut s, "scan.reconstruct", json!({}));
+    let started = std::time::Instant::now();
+    let done = run(&mut s, "scan.revolve_it", json!({}));
+    println!("revolve_it {:.0} s; fit {}", started.elapsed().as_secs_f64(), done["fit"]);
+    println!("note: {}; count {}; openings: {}; skin: {}", done["note"], done["count"], done["openings"], done["skin"]);
+    let solid = format!("{scan} Reconstructed");
+    let axis = {
+        let view = super::view(&mut s, &json!({"body": scan}), "probe", false).unwrap();
+        let reading = view.reading();
+        reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis).expect("the rim reads an axis")
+    };
+    use solidcraft_geom::prelude::*;
+    let x = axis.direction.any_perp().normalized().unwrap();
+    let y = axis.direction.cross(x);
+    let mesh = super::super::shown_mesh(&s, &scan).unwrap();
+    // Every third triangle's middle, weighed by its area, with how far its normal lies along the axis.
+    let mut points = Vec::new();
+    let mut facts: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+    for t in mesh.triangles.iter().step_by(3) {
+        let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+        let cross = (b - a).cross(c - a);
+        let twice = cross.len();
+        if !(twice > 0.0 && twice.is_finite()) {
+            continue;
+        }
+        let middle = (a + b + c) / 3.0;
+        let (h, r, turn) = about(&axis, x, y, middle);
+        points.push(middle);
+        facts.push((twice / 2.0, h, r, turn, (cross / twice).dot(axis.direction).abs()));
+    }
+    let surface = {
+        let state = s.model.state();
+        state.body(&solid).unwrap().body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.05)).unwrap()
+    };
+    let d = solidcraft_scan::deviation::measure(&points, &surface, 0.2, 1.0e6);
+    let total: f64 = facts.iter().map(|f| f.0).sum();
+    let row = |name: &str, keep: &dyn Fn(f64, f64, f64, f64) -> bool| {
+        let mut area = 0.0;
+        let mut bands = [0.0f64; 5];
+        for (v, (a, h, r, turn, along)) in d.values.iter().zip(&facts) {
+            if !keep(*h, *r, *turn, *along) {
+                continue;
+            }
+            area += a;
+            let off = f64::from(v.abs());
+            let band = if !off.is_finite() || off > 3.0 {
+                4
+            } else if off > 1.0 {
+                3
+            } else if off > 0.5 {
+                2
+            } else if off > 0.2 {
+                1
+            } else {
+                0
+            };
+            bands[band] += a;
+        }
+        if area > 0.0 {
+            println!(
+                "  {name:<36} {:5.1} % of scan | within 0.2: {:5.1} % | 0.2-0.5 {:5.1} | 0.5-1 {:5.1} | 1-3 {:5.1} | >3 {:5.1} | out share of all {:5.1}",
+                100.0 * area / total,
+                100.0 * bands[0] / area,
+                100.0 * bands[1] / area,
+                100.0 * bands[2] / area,
+                100.0 * bands[3] / area,
+                100.0 * bands[4] / area,
+                100.0 * (area - bands[0]) / total
+            );
+        }
+    };
+    row("all", &|_, _, _, _| true);
+    row("hub r<110", &|_, r, _, _| r < 110.0);
+    row("spokes 110-195", &|_, r, _, _| (110.0..195.0).contains(&r));
+    row("barrel r>=195", &|_, r, _, _| r >= 195.0);
+    row("spokes: faces (normal along axis)", &|_, r, _, n| (110.0..195.0).contains(&r) && n >= 0.7);
+    row("spokes: flanks / window walls", &|_, r, _, n| (110.0..195.0).contains(&r) && n < 0.7);
+    row("hub: faces along axis", &|_, r, _, n| r < 110.0 && n >= 0.7);
+    row("hub: walls", &|_, r, _, n| r < 110.0 && n < 0.7);
+    row("barrel: skins (normal radial)", &|_, r, _, n| r >= 195.0 && n < 0.5);
+    row("barrel: lips/flanges", &|_, r, _, n| r >= 195.0 && n >= 0.5);
+    let (lowest, highest) = facts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), f| (l.min(f.1), h.max(f.1)));
+    println!("barrel by height along the axis:");
+    let mut from = (lowest / 20.0).floor() * 20.0;
+    while from < highest {
+        row(&format!("  h {from:5.0}..{:5.0}", from + 20.0), &|h, r, _, _| r >= 195.0 && h >= from && h < from + 20.0);
+        from += 20.0;
+    }
+    println!("spokes by angle (12° of each 72°):");
+    for k in 0..6 {
+        let (a, b) = (12.0 * f64::from(k), 12.0 * f64::from(k + 1));
+        row(&format!("  turn mod 72 in {a:2.0}..{b:2.0}"), &|_, r, turn, _| (110.0..195.0).contains(&r) && (a..b).contains(&turn.rem_euclid(72.0)));
+    }
+}
+
+/// The corpus block (`families/scanlike/block.ply`) rebuilt by Reconstruct's own proposals in
+/// order: the tolerance it is read at, each step's fit and the body's box and volume after it, and
+/// where the verdict then finds material the scan does not have: which step builds the 2 mm the
+/// scan audit found past the scan, and what Reconstruct the Rest makes of it.
+#[test]
+#[ignore = "a measurement on the corpus block: needs SOLIDCRAFT_SCANS"]
+fn the_corpus_blocks_steps_and_what_each_leaves_past_the_scan() {
+    let Some(path) = corpus_scan(&["families/scanlike/block.ply"]) else { return eprintln!("no block under SOLIDCRAFT_SCANS: not run") };
+    let mut s = Session::default();
+    let inserted = run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
+    let scan = inserted["name"].as_str().unwrap().to_owned();
+    let solid = format!("{scan} Reconstructed");
+    let tolerance = super::super::tolerance::of(&s, &scan);
+    println!(
+        "size {}; tolerance kept for the scan: {:?}; read at {tolerance} mm; pieces found past {} mm",
+        inserted["size"],
+        s.doc.scan_tolerances.get(&scan),
+        super::super::step_fit::limit(tolerance)
+    );
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    println!("find all: tolerance {:?}, noise {:?}, in_shapes {}", read["tolerance"], read["noise"], read["in_shapes"]);
+    let extra = |s: &mut Session| -> Vec<String> {
+        let verdict = match s.execute("scan.verdict", &json!({"body": scan, "model": solid})) {
+            Ok(v) => v,
+            Err(e) => return vec![format!("no verdict: {e}")],
+        };
+        verdict["places"]
+            .as_array()
+            .map(|places| {
+                places
+                    .iter()
+                    .filter(|p| p["kind"] == "extra")
+                    .map(|p| format!("{:.0} mm² {:.2} mm deep at {}", p["area"].as_f64().unwrap_or(0.0), p["depth"].as_f64().unwrap_or(0.0), p["at"]))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for proposal in read["proposals"].as_array().cloned().unwrap_or_default() {
+        let (command, params) = (proposal["command"].as_str().unwrap_or("").to_owned(), proposal["params"].clone());
+        match s.execute(&command, &params) {
+            Ok(done) => {
+                let state = s.model.state();
+                let measured = state.body(&solid).and_then(|b| solidcraft_kernel::measure(&b.body).ok());
+                println!(
+                    "{command} {params}: depth {}, verdict {}, after {}; volume {:?}",
+                    done["depth"],
+                    done["fit"]["verdict"],
+                    done["fit"]["after"],
+                    measured.as_ref().map(|m| m.volume)
+                );
+            }
+            Err(e) => println!("{command} {params}: refused: {e}"),
+        }
+        println!("   material the scan does not have: {:?}", extra(&mut s));
+    }
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({"body": scan}));
+    println!("reconstruct_rest: kept {}, stop {}, note {}, rounds {}", rest["kept"], rest["stop"], rest["note"], rest["rounds"]);
+    println!("   material the scan does not have: {:?}", extra(&mut s));
+    let pieces = run(&mut s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": 0}}));
+    println!("pieces the rounds see: limit {}, {}", pieces["limit"], pieces["pieces"]);
+}
+
+/// The spoked wheel of [`a_spoked_wheel_is_revolved_from_its_section_through_a_spoke`].
+fn spoked_wheel() -> Session {
+    let mut part = Session::default();
+    run(&mut part, "solid.cylinder", json!({"radius": 100, "height": 60, "body_name": "Wheel"}));
+    run(&mut part, "solid.cylinder", json!({"radius": 94, "height": 60, "operation": "cut", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 95, "height": 8, "base": [0, 0, 26], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 25, "height": 24, "base": [0, 0, 18], "operation": "join", "targets": ["Wheel"]}));
+    run(&mut part, "solid.cylinder", json!({"radius": 10, "height": 60, "operation": "cut", "targets": ["Wheel"]}));
+    run(
+        &mut part,
+        "solid.box",
+        json!({"corner": [45, -12, 20], "length": 30, "width": 24, "height": 20, "operation": "cut", "targets": ["Wheel"], "name": "Window"}),
+    );
+    run(&mut part, "solid.pattern.circular", json!({"features": ["Window"], "axis": "Z", "count": 5}));
+    part
+}
+
+/// Revolve It on a wheel says what it built: the spoke whose section is the profile, by its
+/// angle; that the windows were cut and kept, with the share of the scan within tolerance before
+/// and after them; and no fallback. With `wall` the section is not tried and the profile is the
+/// faces' alone: the note says the hub and spokes are missing, `fallbacks` names it and `wheel`
+/// says `barrel_only` (the scan audit of 2026-12-02: a rim built as its barrel with no word).
+#[test]
+fn revolve_it_names_the_spoke_it_sectioned_and_says_when_it_builds_the_barrel_alone() {
+    let part = spoked_wheel();
+    let (mut s, scan) = scanned(&part, "Wheel", 2, "spoked-wheel-said");
+    run(&mut s, "scan.find_all", json!({}));
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    assert_eq!(read["spokes"]["count"].as_u64(), Some(5), "{read}");
+    let mark = s.checkpoint();
+    let made = run(&mut s, "scan.revolve_it", json!({}));
+    let wheel = &made["wheel"];
+    assert_eq!(wheel["profile"], "section", "{made}");
+    let angle = wheel["spoke_angle"].as_f64().expect("the spoke's angle");
+    // The windows are at 0°, 72°, ... from the world's X: a spoke lies halfway between two, 36°
+    // from each, whichever way the axis points.
+    assert!(((angle - 36.0).rem_euclid(72.0)).min(72.0 - (angle - 36.0).rem_euclid(72.0)) < 3.0, "a spoke's angle, not a window's: {angle}");
+    assert!(made["note"].as_str().is_some_and(|n| n.contains(&format!("{angle:.1}°"))), "the note names it: {made}");
+    assert!(wheel["spokes"].as_array().is_some_and(|a| !a.is_empty() && a.iter().any(|k| k["refused"].is_null())), "{made}");
+    assert_eq!(wheel["openings"], "kept", "{made}");
+    let (before, after) = (wheel["within_before"].as_f64().unwrap(), wheel["within_after"].as_f64().unwrap());
+    assert!(after >= before - 0.002, "the windows kept do not lower the fit: {before} then {after}");
+    assert!(made.get("fallbacks").is_none(), "no fallback: {made}");
+    s.restore_checkpoint(mark).unwrap();
+    // One side of a skin asked for: the faces' profile, no section.
+    let made = run(&mut s, "scan.revolve_it", json!({"wall": 2}));
+    assert_eq!(made["wheel"]["profile"], "barrel_only", "{made}");
+    assert!(made["fallbacks"].as_array().is_some_and(|f| f.iter().any(|k| k == "barrel_only_profile")), "{made}");
+    assert!(made["note"].as_str().is_some_and(|n| n.contains("hub and spokes") && n.contains("missing")), "{made}");
+    assert!(made["wheel"].get("spoke_angle").is_none(), "{made}");
+    let _ = scan;
+}
+
+/// A wheel's window cut is judged as a step: one that leaves the body farther from the scan is
+/// taken out again, with nothing of it left in the design, and the reply says so with both
+/// shares. Here the "windows" cut are a slab through the whole wheel, which no scan has.
+#[test]
+fn a_window_cut_that_worsens_the_fit_is_taken_back_and_said() {
+    let part = spoked_wheel();
+    let (mut s, scan) = scanned(&part, "Wheel", 2, "spoked-wheel-judged");
+    let solid = format!("{scan} Reconstructed");
+    run(&mut s, "solid.cylinder", json!({"radius": 100, "height": 60, "body_name": solid}));
+    run(&mut s, "solid.cylinder", json!({"radius": 94, "height": 60, "operation": "cut", "targets": [solid]}));
+    run(&mut s, "solid.cylinder", json!({"radius": 95, "height": 8, "base": [0, 0, 26], "operation": "join", "targets": [solid]}));
+    let features = s.doc.features.len();
+    let volume_before = volume(&s, &solid);
+    let before = super::super::step_fit::sample(&s, &scan, &solid);
+    let kept = s.doc.clone();
+    let back = move |s: &mut Session| {
+        s.doc = kept;
+        s.refresh();
+    };
+    let judged = super::judged(&mut s, &scan, &solid, true, before, back, |s| {
+        run(s, "solid.box", json!({"corner": [-120, -40, -5], "length": 240, "width": 80, "height": 70, "operation": "cut", "targets": [solid]}));
+        (Some(5), Some("5 openings between the spokes cut through it and patterned round the axis".into()))
+    });
+    assert_eq!(judged.state, "taken_back");
+    assert_eq!(judged.count, None);
+    let (was, with) = judged.within.expect("both shares");
+    assert!(with < was - 0.05, "the slab cut away a good part of what the scan has: {was} then {with}");
+    assert!(
+        judged.said.as_deref().is_some_and(|w| w.contains("taken out again") && w.contains(&format!("{:.1} %", 100.0 * was))),
+        "{:?}",
+        judged.said
+    );
+    assert_eq!(judged.fallbacks(), vec!["openings_taken_back".to_owned()]);
+    assert_eq!(s.doc.features.len(), features, "nothing of the cut left");
+    assert!((volume(&s, &solid) - volume_before).abs() < 1e-6 * volume_before, "the body as it was");
+    // A cut that helps is kept.
+    let before = super::super::step_fit::sample(&s, &scan, &solid);
+    let kept = s.doc.clone();
+    let back = move |s: &mut Session| {
+        s.doc = kept;
+        s.refresh();
+    };
+    let judged = super::judged(&mut s, &scan, &solid, true, before, back, |s| {
+        run(
+            s,
+            "solid.box",
+            json!({"corner": [45, -12, 20], "length": 30, "width": 24, "height": 20, "operation": "cut", "targets": [solid], "name": "Window"}),
+        );
+        run(s, "solid.pattern.circular", json!({"features": ["Window"], "axis": "Z", "count": 5}));
+        (Some(5), Some("5 openings".into()))
+    });
+    assert_eq!((judged.state, judged.count), ("kept", Some(5)));
+    assert!(judged.fallbacks().is_empty());
+}
+
+/// The scan audit's slab (rank 6, 2026-12-02): a block 60 × 40 × 20 scanned with noise 0.02, and
+/// its body built 22 tall, 2 mm of slab the scan does not have. The scan's top face lies inside
+/// the body, one plane with no wall to read a prism or a plug from, so the rest rounds read it,
+/// built nothing and left the 2 mm. Now the body is cut back to that face: the block's own
+/// 48,000 mm³ within 0.2 %, its top 20 mm up, and a second run finds nothing left to do.
+#[test]
+fn reconstruct_rest_cuts_a_slab_the_scan_does_not_have_back_to_its_face() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "slab-cut-back");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 22, "body_name": built}));
+    assert!((volume(&s, &built) - 52_800.0).abs() < 1.0);
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({}));
+    assert!(rest["kept"].as_u64().unwrap_or(0) >= 1 && rest["changed"] == true, "the slab is cut back: {rest}");
+    let cut_back = |round: &Value| round["kept"].as_array().is_some_and(|kept| kept.iter().any(|c| c == "scan.cut_back_it"));
+    assert!(rest["rounds"].as_array().is_some_and(|rounds| rounds.iter().any(cut_back)), "by Cut Back It: {rest}");
+    assert!(rest.get("note").is_none(), "something was kept, so no note that nothing was: {rest}");
+    let v = volume(&s, &built);
+    assert!((v - 48_000.0).abs() < 2e-3 * 48_000.0, "{v} mm³ against the part's 48,000: {rest}");
+    let at = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, 30.0), Vec3::new(0.0, 0.0, -1.0), 25.0).expect("the probe meets the block");
+    assert!((at.z - 20.0).abs() < 0.05, "the top is 20 mm up, not {}", at.z);
+    let again = run(&mut s, "scan.reconstruct_rest", json!({}));
+    assert_eq!(again["kept"], 0, "a second run changes nothing: {again}");
+    assert!((volume(&s, &built) - v).abs() < 1e-6 * v, "{again}");
+}
+
+/// The same slab on a block with a boss the body has right: a boss 10 × 10 standing 6 mm on the
+/// top, in the scan and in the body, and the body's block 2 mm too tall round it. The cut back to
+/// the top face is held at the boss's foot: the slab goes, the boss stays (the part's 48,600 mm³
+/// within 0.2 %, the boss's top 26 mm up and the face beside it 20).
+#[test]
+fn cut_back_it_leaves_a_boss_that_stands_on_the_face() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [25, 15, 20], "length": 10, "width": 10, "height": 6, "operation": "join", "targets": ["Part"]}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "slab-and-boss");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 22, "body_name": built}));
+    run(&mut s, "solid.box", json!({"corner": [25, 15, 20], "length": 10, "width": 10, "height": 6, "operation": "join", "targets": [built]}));
+    let pieces = run(&mut s, "scan.select", json!({"body": scan, "unexplained": {"body": built, "piece": 0}}));
+    assert_eq!(pieces["pieces"][0]["side"], "extra", "{pieces}");
+    let cut = run(&mut s, "scan.cut_back_it", json!({"body": scan}));
+    assert_eq!(cut["fit"]["verdict"], "better", "{cut}");
+    assert!((cut["depth"].as_f64().unwrap() - 2.0).abs() < 0.25, "about the 2 mm of slab: {cut}");
+    let v = volume(&s, &built);
+    assert!((v - 48_600.0).abs() < 2e-3 * 48_600.0, "{v} mm³ against the part's 48,600: {cut}");
+    let down = Vec3::new(0.0, 0.0, -1.0);
+    let boss = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, 40.0), down, 25.0).expect("the probe meets the boss");
+    let face = super::entry_on_body(&s, &built, Vec3::new(10.0, 10.0, 40.0), down, 25.0).expect("the probe meets the top");
+    assert!((boss.z - 26.0).abs() < 0.05 && (face.z - 20.0).abs() < 0.05, "boss {} and face {}", boss.z, face.z);
+    // With nothing selected it says what to select; with the body as it should be, nothing is extra.
+    run(&mut s, "scan.select", json!({"body": scan, "none": true}));
+    let refused = run_err(&mut s, "scan.cut_back_it", json!({"body": scan}));
+    assert!(refused.contains("unexplained"), "{refused}");
+}
+
+/// A slab thinner than the rounds can see is left, and this holds that it is: at a tolerance of
+/// 0.2 mm a piece is what lies more than 1 mm (five tolerances) from the body, so a body 0.6 mm
+/// too tall has no piece, the rounds end with "the body explains the scan", and the 0.6 mm stays
+/// though the verdict counts it out at 0.2 mm. Open in the scan audit (rank 6, its second cause):
+/// when the rounds find pieces at the tolerance the verdict judges at, this test changes.
+#[test]
+fn a_slab_under_five_tolerances_is_not_seen_by_the_rest_rounds() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "slab-thin");
+    run(&mut s, "scan.tolerance", json!({"tolerance": 0.2}));
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20.6, "body_name": built}));
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({}));
+    assert_eq!(rest["kept"], 0, "{rest}");
+    assert_eq!(rest["stop"], "the body explains the scan", "{rest}");
+    assert!((volume(&s, &built) - 60.0 * 40.0 * 20.6).abs() < 1.0);
+}
+
+/// What Stack It holds a slab's outline against the scan's slices by is the outline's exact box:
+/// a circle's, and for a chain each piece's ends and each far side of an arc's circle the arc
+/// passes (a slot's round ends reach 2 mm past the ends of its sides; the same arc turned the
+/// other way round reaches the other side).
+#[test]
+fn an_outlines_box_takes_in_the_far_side_of_each_arc_it_passes() {
+    use solidcore_record::Vec2;
+    use solidcraft_scan::chain::{Outline, Piece};
+    let boxed = |outline: &Outline| super::shapes::outline_box(outline).expect("a box");
+    let near = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y) < 1e-12;
+    let (low, high) = boxed(&Outline::Circle { center: Vec2::new(3.0, -2.0), radius: 5.0 });
+    assert!(near(low, Vec2::new(-2.0, -7.0)) && near(high, Vec2::new(8.0, 3.0)), "{low:?} {high:?}");
+    let slot = Outline::Chain(vec![
+        Piece::Line { from: Vec2::new(0.0, -2.0), to: Vec2::new(10.0, -2.0) },
+        Piece::Arc { center: Vec2::new(10.0, 0.0), radius: 2.0, from: Vec2::new(10.0, -2.0), to: Vec2::new(10.0, 2.0), ccw: true },
+        Piece::Line { from: Vec2::new(10.0, 2.0), to: Vec2::new(0.0, 2.0) },
+        Piece::Arc { center: Vec2::new(0.0, 0.0), radius: 2.0, from: Vec2::new(0.0, 2.0), to: Vec2::new(0.0, -2.0), ccw: true },
+    ]);
+    let (low, high) = boxed(&slot);
+    assert!(near(low, Vec2::new(-2.0, -2.0)) && near(high, Vec2::new(12.0, 2.0)), "{low:?} {high:?}");
+    let back = Outline::Chain(vec![Piece::Arc {
+        center: Vec2::new(10.0, 0.0),
+        radius: 2.0,
+        from: Vec2::new(10.0, -2.0),
+        to: Vec2::new(10.0, 2.0),
+        ccw: false,
+    }]);
+    let (low, high) = boxed(&back);
+    assert!(near(low, Vec2::new(8.0, -2.0)) && near(high, Vec2::new(10.0, 2.0)), "{low:?} {high:?}");
+    assert!(super::shapes::outline_box(&Outline::Chain(Vec::new())).is_none());
+}
+
+/// A wheel whose spokes are not alike: four of the five carry a casting pad across the web (each
+/// its own height and distance out), one none. A section through a padded spoke turns the pad
+/// into a ring all the way round, which the scan does not have. The first spoke whose section
+/// closed was taken whatever it held; here that is a padded one. Revolve It now turns every
+/// spoke's section, measures each against the scan and keeps the one the scan lies closest to:
+/// each spoke tried is in the reply with the share of the scan it held, the one kept is the one
+/// that held most (not the first), and the body kept is that spoke's. (The pads also move the
+/// axis read off this small wheel, so the body is not held to the padless wheel's volume here.)
+#[test]
+fn revolve_it_keeps_the_spoke_whose_section_the_scan_lies_closest_to() {
+    let mut part = spoked_wheel();
+    for (turn, out, height) in [(36.0f64, 52.0, 4.0), (108.0, 54.0, 5.0), (252.0, 56.0, 6.0), (324.0, 53.0, 7.0)] {
+        // A pad 12 along the spoke and 40 across it, set on the web and turned to its spoke.
+        run(&mut part, "solid.box", json!({"corner": [out, -20, 34], "length": 12, "width": 40, "height": height, "body_name": "Pad"}));
+        run(&mut part, "solid.move", json!({"bodies": ["Pad"], "axis": [0, 0, 1], "angle": format!("{turn} deg")}));
+        run(&mut part, "solid.combine", json!({"operation": "join", "target": "Wheel", "tools": ["Pad"]}));
+    }
+    let (mut s, scan) = scanned(&part, "Wheel", 2, "spoked-wheel-best");
+    run(&mut s, "scan.find_all", json!({}));
+    let read = run(&mut s, "scan.reconstruct", json!({}));
+    assert_eq!(read["spokes"]["count"].as_u64(), Some(5), "{read}");
+    let made = run(&mut s, "scan.revolve_it", json!({}));
+    let wheel = &made["wheel"];
+    assert_eq!(wheel["profile"], "section", "{made}");
+    let spokes = wheel["spokes"].as_array().expect("each spoke tried");
+    assert_eq!(spokes.len(), 5, "{made}");
+    let held: Vec<(f64, f64)> = spokes.iter().filter_map(|k| Some((k["angle"].as_f64()?, k["within"].as_f64()?))).collect();
+    assert!(held.len() >= 2, "more than one section closed and was measured: {made}");
+    let best = held.iter().copied().fold((0.0, f64::NEG_INFINITY), |best, k| if k.1 > best.1 { k } else { best });
+    let angle = wheel["spoke_angle"].as_f64().expect("the spoke kept");
+    assert!((angle - best.0).abs() < 1e-9, "the spoke kept is the one that held most: {made}");
+    assert!(held[0].1 < best.1 - 0.005, "which is not the first one tried: {held:?}");
+    assert!(held.iter().filter(|k| k.1 < best.1 - 0.005).count() >= 3, "the padded spokes' sections hold clearly less: {held:?}");
+    assert!(made["note"].as_str().is_some_and(|n| n.contains("the one of 5 the scan lies closest to")), "{made}");
+    // The body kept is that spoke's: measured before its windows it held what the reply says of it.
+    let before = wheel["within_before"].as_f64().expect("measured before the windows");
+    assert!((before - best.1).abs() < 1e-9, "{made}");
+    assert_eq!(made["count"].as_u64(), Some(5), "five windows cut: {made}");
+    let _ = scan;
+}

@@ -64,6 +64,8 @@ fn built(view: &View, sketch: Option<u64>, feature: Value, solid: String, how: &
         changed: None,
         note: None,
         fit: None,
+        wheel: None,
+        fallbacks: Vec::new(),
         param_warnings: Vec::new(),
     })
 }
@@ -176,6 +178,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
         planes.sort_by(|a, b| b.0.total_cmp(&a.0));
         planes.into_iter().take(STACK_PLANES).map(|(_, n)| n).collect()
     };
+    let turned = axis.is_some();
     let stack = super::super::with_shown(s, &scan, |pos, tri| {
         let scanned = view.scan(pos, tri);
         let middle = scanned.bounds().map_or(Vec3::ZERO, |(lo, hi)| (lo + hi) / 2.0);
@@ -195,6 +198,9 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     let (mut feature, mut sketch, mut made, mut lines, mut arcs, mut depth) = (Value::Null, None, 0usize, 0usize, 0usize, 0.0);
     let (mut empty, mut straight, mut leaned): (Vec<usize>, Vec<usize>, usize) = (Vec::new(), Vec::new(), 0);
     let mut skipped: Vec<String> = Vec::new();
+    // Slabs that would stand past what the scan has at one of their ends: tapered (with how far),
+    // and as one straight slab (with their slices and how far), built a step for each slice.
+    let (mut past, mut stepped): (Vec<(usize, f64)>, Vec<(usize, usize, f64)>) = (Vec::new(), Vec::new());
     // Each slab after the first is built as bodies of its own, all joined to the body at the end
     // in one step: joined slab by slab, each join measured the whole growing body again, 311 of a
     // wheel's 405 s (2026-11-29).
@@ -233,47 +239,79 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
                 // Its outline would not extrude from the cut near its foot: built straight from its
                 // middle below, as a slab that does not lean is (a wheel's slab 13, 2026-11-29).
                 LeanSlab::Refused => straight.push(k + 1),
+                // Tapered, it would stand past the scan's own slice at one of its ends: built
+                // from its slices below, as a slab that does not lean is.
+                LeanSlab::Past(by) => past.push((k + 1, by)),
             }
         }
-        // The middle slice's outline, sketched where the slab starts (the planes share their axes).
-        let runs =
-            super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::section::section(&view.scan(pos, tri), &stack.plane_at(slab.middle)))
-                .unwrap_or_default();
-        let rings: Vec<Vec<Vec2>> = runs.iter().filter(|r| r.closed).map(|r| r.points.clone()).collect();
-        let outlines = super::super::section::fitted(&runs, tolerance);
-        if outlines.is_empty() {
-            continue;
-        }
-        let id = open_sketch(s, &stack.plane_at(slab.low), &format!("Stack Slab {}", k + 1))?;
-        let mut added = super::super::section::Added::default();
-        if let Err(e) = super::super::super::sketch_store::update(s, id, |_, _, sk| super::super::section::draw(sk, &outlines, &mut added)) {
-            let _ = run(s, "sketch.cancel", json!({}));
-            return Err(e);
-        }
-        // Dimensioned as a profile drawn by hand is; left as drawn when it cannot be.
-        if super::super::section::finish_dimensioned(s, true, None).is_err() && super::super::super::sketch_store::active(s).is_some() {
-            run(s, "sketch.finish", json!({}))?;
-        }
-        let height = slab.high - slab.low;
-        let material = material_in_section(s, id, &rings, LEAST_PROFILE_TOLERANCES * tolerance * LEAST_PROFILE_TOLERANCES * tolerance);
-        if material.is_empty() {
-            empty.push(k + 1);
-            continue;
-        }
-        let extrude = json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stack It {}", k + 1), "profiles": material});
-        feature = run(s, "solid.extrude", merged(extrude, operation))
-            .map_err(|e| super::super::refusal::refused(cmd, &format!("the kernel could not extrude slab {} of the stack", k + 1), &e.to_string()))?;
-        if made > 0 {
-            pieces.extend(created(&feature).into_iter().filter(|b| *b != solid).map(|b| (b, Some(k))));
+        // The middle slice's outline, sketched where the slab starts (the planes share their axes),
+        // when one straight slab of it stands within what the scan has at the slab's two ends. Else
+        // a step for each of its slices, each its own slice's outline: a wheel's flange running
+        // into its barrel over 12 mm, which the kernel would not taper, stood 11.8 mm past the scan
+        // at its top built straight from its middle (2026-12-02).
+        let cut = |s: &Session, at: f64| {
+            super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::section::section(&view.scan(pos, tri), &stack.plane_at(at)))
+                .unwrap_or_default()
+        };
+        let middle = cut(s, slab.middle);
+        let standing = super::super::section::fitted(&middle, tolerance)
+            .iter()
+            .filter_map(|(outline, _)| outline_box(outline))
+            .fold(None, union_box)
+            .map_or(0.0, |boxed| slab.straight_past(boxed));
+        let spans: Vec<(f64, f64, Vec<solidcraft_scan::section::Run>)> = if standing > WITHIN_SLICES * tolerance && slab.slices.len() > 1 {
+            stepped.push((k + 1, slab.slices.len(), standing));
+            slab.steps().into_iter().map(|(low, high, at)| (low, high, cut(s, at))).collect()
         } else {
-            let _ = target;
-            first_slab = k;
+            vec![(slab.low, slab.high, middle)]
+        };
+        let (several, mut any) = (spans.len() > 1, false);
+        let _ = (&operation, &target);
+        for (n, (low, high, runs)) in spans.into_iter().enumerate() {
+            let label = if several { format!("{}.{}", k + 1, n + 1) } else { format!("{}", k + 1) };
+            let operation =
+                if made == 0 { first_operation.clone() } else { json!({"operation": "new", "body_name": format!("{solid} Stack {label}")}) };
+            let rings: Vec<Vec<Vec2>> = runs.iter().filter(|r| r.closed).map(|r| r.points.clone()).collect();
+            let outlines = super::super::section::fitted(&runs, tolerance);
+            if outlines.is_empty() {
+                continue;
+            }
+            let id = open_sketch(s, &stack.plane_at(low), &format!("Stack Slab {label}"))?;
+            let mut added = super::super::section::Added::default();
+            if let Err(e) = super::super::super::sketch_store::update(s, id, |_, _, sk| super::super::section::draw(sk, &outlines, &mut added)) {
+                let _ = run(s, "sketch.cancel", json!({}));
+                return Err(e);
+            }
+            // Dimensioned as a profile drawn by hand is; left as drawn when it cannot be.
+            if super::super::section::finish_dimensioned(s, true, None).is_err() && super::super::super::sketch_store::active(s).is_some() {
+                run(s, "sketch.finish", json!({}))?;
+            }
+            let height = high - low;
+            let material = material_in_section(s, id, &rings, LEAST_PROFILE_TOLERANCES * tolerance * LEAST_PROFILE_TOLERANCES * tolerance);
+            if material.is_empty() {
+                continue;
+            }
+            let extrude =
+                json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stack It {label}"), "profiles": material});
+            feature = run(s, "solid.extrude", merged(extrude, operation)).map_err(|e| {
+                super::super::refusal::refused(cmd, &format!("the kernel could not extrude slab {label} of the stack"), &e.to_string())
+            })?;
+            if made > 0 {
+                pieces.extend(created(&feature).into_iter().filter(|b| *b != solid).map(|b| (b, Some(k))));
+            } else {
+                first_slab = k;
+            }
+            sketch = Some(id);
+            made += 1;
+            any = true;
+            lines += added.lines;
+            arcs += added.arcs + added.circles;
+            depth += height;
         }
-        sketch = Some(id);
-        made += 1;
-        lines += added.lines;
-        arcs += added.arcs + added.circles;
-        depth += height;
+        // No material in any section of it: said, as a slab with no material in its one section was.
+        if !any {
+            empty.push(k + 1);
+        }
     }
     if made == 0 {
         return Err(bad(cmd, "no slab of the stack has an outline to sketch"));
@@ -314,6 +352,33 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     if !skipped.is_empty() {
         note.push_str(&format!(". The kernel would extrude none of these, tapered or straight, left out: slab {}", skipped.join(", slab ")));
     }
+    let mut fallbacks: Vec<&str> = Vec::new();
+    if !past.is_empty() {
+        note.push_str(&format!(
+            ". Slab(s) {:?}, tapered by the draft read, would stand past the scan's own slice at one end (by up to {:.1} mm): not tapered",
+            past.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+            past.iter().map(|(_, by)| *by).fold(0.0, f64::max)
+        ));
+    }
+    if !stepped.is_empty() {
+        note.push_str(&format!(
+            ". Slab(s) {} would stand past the scan's own slice at one end as one straight slab (by up to {:.1} mm): built a step for each slice",
+            stepped.iter().map(|(k, slices, _)| format!("{k} ({slices} steps)")).collect::<Vec<_>>().join(", "),
+            stepped.iter().map(|(_, _, by)| *by).fold(0.0, f64::max)
+        ));
+        fallbacks.push("slabs_in_steps");
+    }
+    // A turned part's end that no one slab holds is a lip turning over: said, and handed to the
+    // revolve, which turns a lip from the scan's own section where slabs hold it only in steps.
+    let mut lips: Vec<usize> =
+        [1, stack.slabs.len()].into_iter().filter(|end| past.iter().any(|(k, _)| k == end) || stepped.iter().any(|(k, _, _)| k == end)).collect();
+    lips.dedup();
+    if turned && !lips.is_empty() {
+        note.push_str(&format!(
+            ". Slab(s) {lips:?}, at the part's end, turn over like a lip, which slabs hold only in steps: Revolve It (scan.revolve_it) turns a lip from the scan's own section"
+        ));
+        fallbacks.push("lip_in_steps");
+    }
     if !empty.is_empty() {
         note.push_str(&format!(". No material in the section of slab(s) {:?}: not built", empty));
     }
@@ -324,7 +389,56 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
         note.push_str(&format!(". Apart from the body and kept: {}", apart.join(", ")));
     }
     reply["note"] = json!(note);
+    if !fallbacks.is_empty() {
+        reply["fallbacks"] = json!(fallbacks);
+    }
     Ok(reply)
+}
+
+/// What Stack It builds for a slab may stand this many tolerances past the box of the scan's own
+/// slice at either end of the slab; past that a tapered slab is not tapered, and a straight one is
+/// built a step for each slice.
+const WITHIN_SLICES: f64 = 2.0;
+
+/// The box of a fitted outline in its sketch's plane, exactly: a circle's, and of a chain each
+/// piece's ends and each point where an arc passes the far side of its circle along an axis.
+pub(super) fn outline_box(outline: &solidcraft_scan::chain::Outline) -> Option<(Vec2, Vec2)> {
+    use solidcraft_scan::chain::{Outline, Piece};
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let mut points: Vec<Vec2> = Vec::new();
+    match outline {
+        Outline::Circle { center, radius } => {
+            points.push(*center - Vec2::new(*radius, *radius));
+            points.push(*center + Vec2::new(*radius, *radius));
+        }
+        Outline::Chain(pieces) => {
+            for piece in pieces {
+                points.push(piece.from());
+                points.push(piece.to());
+                if let Piece::Arc { center, radius, from, to, ccw } = *piece {
+                    let (a, b) = ((from - center).angle(), (to - center).angle());
+                    let (way, all) = if ccw { (1.0, (b - a).rem_euclid(TAU)) } else { (-1.0, (a - b).rem_euclid(TAU)) };
+                    for (k, side) in [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, -1.0)].into_iter().enumerate() {
+                        if (way * (FRAC_PI_2 * k as f64 - a)).rem_euclid(TAU) <= all {
+                            points.push(center + side * radius);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let first = *points.first()?;
+    Some(
+        points.iter().fold((first, first), |(low, high), p| (Vec2::new(low.x.min(p.x), low.y.min(p.y)), Vec2::new(high.x.max(p.x), high.y.max(p.y)))),
+    )
+}
+
+/// The box holding `a` (when there is one) and `b`.
+fn union_box(a: Option<(Vec2, Vec2)>, b: (Vec2, Vec2)) -> Option<(Vec2, Vec2)> {
+    Some(match a {
+        Some(a) => (Vec2::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y)), Vec2::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y))),
+        None => b,
+    })
 }
 
 /// What a leaning slab built: its last sketch and feature, and the lines and arcs drawn.
@@ -348,6 +462,9 @@ enum LeanSlab {
     Empty,
     /// Its first part would extrude neither tapered nor straight; nothing of it was kept.
     Refused,
+    /// Tapered as read, its outlines would stand this far (mm) past the box of the scan's own
+    /// slice at the slab's low end or high end; nothing of it was built.
+    Past(f64),
 }
 
 /// Slab `k` of `stack`, whose loops lean, built from its cut a tenth of a slice above its low end
@@ -396,6 +513,34 @@ fn lean_slab(
     if !loops.iter().any(|l| l.0 == 0) {
         return Ok(LeanSlab::Empty);
     }
+    // Within what the scan has at the slab's two ends, or not built this way: the outlines' box
+    // at the foot against the scan's lowest slice of the slab, and grown by each outline's own
+    // lean over the slab's height against its highest. A lean read wrongly (loops matched across
+    // a wheel's spokes, a transition slice joined to the slab) carried an outline 8 mm out over
+    // 3 mm of height, a slope of 2.7 (a car rim's slab 13, 2026-12-02). The foot is cut half a
+    // slice below the lowest slice, so the steepest lean over half a slice is allowed besides.
+    let rise = slab.high - slab.low;
+    let (mut foot, mut top, mut steepest, mut alone) = (None, None, 0.0f64, 0.0f64);
+    for (inside, taper, outline) in &loops {
+        let Some(boxed) = outline_box(outline).filter(|_| inside % 2 == 0) else { continue };
+        let slope = (*taper as f64 / 100.0).to_radians().tan();
+        let out = Vec2::new(slope * rise, slope * rise);
+        let grown = (boxed.0 - out, boxed.1 + out);
+        foot = union_box(foot, boxed);
+        top = union_box(top, grown);
+        steepest = steepest.max(slope.abs());
+        // And each outline against the scan's own loop it is most like, at both ends: together
+        // they can lie inside the slice's box while one stands well past its own loop.
+        alone = alone.max(slab.loop_past(boxed, false).max(slab.loop_past(grown, true)) - 0.5 * slope.abs() * stack.step);
+    }
+    if let (Some(foot), Some(top)) = (foot, top) {
+        let by = solidcraft_scan::stack::past(foot, slab.low_box).max(solidcraft_scan::stack::past(top, slab.high_box)) - 0.5 * steepest * stack.step;
+        if by.max(alone) > WITHIN_SLICES * tolerance {
+            return Ok(LeanSlab::Past(by.max(alone)));
+        }
+    }
+    // What the slab has made so far, to take out again if it is given up part-way.
+    let had: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
     // Alike loops together, outward in.
     let mut groups: Vec<(usize, i64, Vec<(solidcraft_scan::chain::Outline, bool)>)> = Vec::new();
     for (inside, taper, outline) in loops {
@@ -436,6 +581,24 @@ fn lean_slab(
         // surface") are built straight, as a slab that does not lean is.
         let feature = match feature_or_take_back(s, "solid.extrude", merged(extrude(taper), operation.clone())) {
             Err(_) if taper != 0 => {
+                // Straight, the outlines cut at the slab's foot run its whole height: held to the
+                // scan's own loops at its high end, as the tapered ones were. Past them, the slab
+                // is given up whole (what it made taken out) and built from its slices instead: a
+                // wheel's lip, its taper refused, stood 0.9 mm past the scan at its top built
+                // straight from its foot (2026-12-02).
+                let by = outlines
+                    .iter()
+                    .filter(|_| inside % 2 == 0)
+                    .filter_map(|(outline, _)| outline_box(outline))
+                    .map(|boxed| slab.loop_past(boxed, true))
+                    .fold(0.0, f64::max);
+                if by > WITHIN_SLICES * tolerance {
+                    let made: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(|id| !had.contains(id)).collect();
+                    for id in made.into_iter().rev() {
+                        let _ = run(s, "timeline.delete", json!({"feature": id}));
+                    }
+                    return Ok(LeanSlab::Past(by));
+                }
                 straightened = true;
                 feature_or_take_back(s, "solid.extrude", merged(extrude(0), operation))
             }
@@ -538,7 +701,7 @@ fn created(feature: &Value) -> Vec<String> {
 /// of the whole stack's volume that no chain of touching pieces holds to `solid` (built from slab
 /// `solid.1`) or to a larger piece: a sliver of a lip a slice grazed, with nothing under it. Two
 /// pieces touch when their exact boxes meet and the kernel's union of them is one piece; only
-/// pieces of neighbouring slabs can, so only those are tried (a piece whose slab is not known is
+/// pieces of one slab (its steps) or of neighbouring slabs can, so only those are tried (a piece whose slab is not known is
 /// tried against every other). A union the kernel cannot make counts as touching: material is
 /// kept, never taken away on a doubt. Decided by boxes alone, a wheel's slivers by its lip were all
 /// kept: every slab is a ring, and a ring's box holds the whole disc (2026-11-30: the stack 4 mm
@@ -562,7 +725,7 @@ fn specks(s: &Session, solid: (&str, usize), pieces: &[(String, Option<usize>)])
     let total: f64 = all.iter().map(|p| p.volume.max(0.0)).sum();
     let mut held: Vec<bool> = all.iter().map(|p| p.name == solid.0 || p.volume >= SPECK_SHARE * total).collect();
     let near = |a: &Piece<'_>, b: &Piece<'_>| match (a.slab, b.slab) {
-        (Some(x), Some(y)) => x.abs_diff(y) == 1,
+        (Some(x), Some(y)) => x.abs_diff(y) <= 1,
         _ => true,
     };
     let touch = |a: &Piece<'_>, b: &Piece<'_>| {

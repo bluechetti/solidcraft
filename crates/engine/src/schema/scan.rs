@@ -915,9 +915,40 @@ pub struct ScanFitSurfaceResult {
     /// With `trim`: the Trim that cut it to the area's outline, as `surface.trim` replies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trimmed: Option<Value>,
+    /// With `trim`: the outline it was trimmed along (absent when it is kept untrimmed). Any but
+    /// the first try is not the area's outline as read, and `warning` says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_outline: Option<ScanTrimOutline>,
+    /// With `trim`: each outline the kernel refused before that, in order, with its reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trim_refusals: Vec<ScanTrimRefusal>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+}
+
+/// The outline a fitted surface was trimmed along: which of the tries, and how it was drawn.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ScanTrimOutline {
+    /// Which try took, from 1: the first is the area's outline as read.
+    pub attempt: usize,
+    /// How many times looser than asked the outline was thinned (1: as asked).
+    pub looser: f64,
+    /// Inlets narrower than this share of the outline's size were filled first (0: none): there
+    /// the surface runs over a gap in the area.
+    pub inlets_filled: f64,
+}
+
+/// One outline the kernel would not trim a fitted surface along.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ScanTrimRefusal {
+    /// Which try, from 1, how many times looser than asked it was thinned and the share under
+    /// which its inlets were filled, as [`ScanTrimOutline`] gives them.
+    pub attempt: usize,
+    pub looser: f64,
+    pub inlets_filled: f64,
+    /// Why it was refused: the kernel's own words, or why the outline could not be drawn.
+    pub why: String,
 }
 
 /// One control point of a surface moved: its place in the net and where it goes (one of `to` or
