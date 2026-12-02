@@ -2807,7 +2807,7 @@ fn the_rims_stack_slab_by_slab_against_the_scan() {
     let axis = {
         let view = super::view(&mut s, &json!({"body": scan}), "probe", false).unwrap();
         let reading = view.reading();
-        reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis.clone()).expect("the rim reads an axis")
+        reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis).expect("the rim reads an axis")
     };
     use solidcraft_geom::prelude::*;
     let x = axis.direction.any_perp().normalized().unwrap();
@@ -2899,7 +2899,7 @@ fn the_rims_revolve_by_region_against_the_scan() {
     let axis = {
         let view = super::view(&mut s, &json!({"body": scan}), "probe", false).unwrap();
         let reading = view.reading();
-        reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis.clone()).expect("the rim reads an axis")
+        reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis).expect("the rim reads an axis")
     };
     use solidcraft_geom::prelude::*;
     let x = axis.direction.any_perp().normalized().unwrap();
