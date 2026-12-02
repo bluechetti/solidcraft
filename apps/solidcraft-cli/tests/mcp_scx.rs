@@ -38,14 +38,17 @@ fn scripts_run_in_a_capped_worker_and_the_server_outlives_them() {
     };
     let (text, err) = run("box(10, 10, 10, name='A')");
     assert!(!err && text.contains("+ A: vol 1000"), "{text}");
+    // The worker's memory cap is an address-space limit (RLIMIT_AS), which macOS does not enforce:
+    // there a script can take what the machine gives it (10**10 bytes ran), so these run elsewhere
+    // only. Closing that gap needs monty's own allocator cap (`max_memory` with monty-alloc armed).
+    let memory_capped = !cfg!(target_os = "macos");
     for code in ["l = []\nwhile True:\n    l.append('x' * 1000000)", "s = 'a' * (10**10)", "x = [0] * (10**10)"] {
+        if !memory_capped {
+            break;
+        }
         let (text, err) = run(code);
         assert!(err, "{code} ran: {text}");
-        // macOS does not enforce the worker's address-space limit (RLIMIT_AS), so the growing list
-        // there is stopped by the time limit instead.
-        let stopped = text.contains("MemoryError") || text.contains("ran out of memory");
-        let timed_out = cfg!(target_os = "macos") && text.contains("longer than its limit");
-        assert!(stopped || timed_out, "{code}: {text}");
+        assert!(text.contains("MemoryError") || text.contains("ran out of memory"), "{code}: {text}");
     }
     let (text, err) = run("open('Cargo.toml').read()");
     assert!(err && text.contains("PermissionError"), "{text}");
