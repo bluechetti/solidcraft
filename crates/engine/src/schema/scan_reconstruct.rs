@@ -1017,7 +1017,9 @@ pub struct ScanBuildResult {
     /// What the step fell back to, by name, each also said in `note` or `openings`; empty when it
     /// built what it set out to. `barrel_only_profile`: a wheel's profile is Find All's faces
     /// alone, its hub and spokes missing. `openings_taken_back`: a wheel's windows were cut and
-    /// taken out again, the scan fitting worse with them.
+    /// taken out again, the scan fitting worse with them. `slabs_in_steps`: Stack It built a slab
+    /// a step for each slice, one straight slab standing past the scan's own slices.
+    /// `lip_in_steps`: such a slab is at a turned part's end, a lip Revolve It turns better.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallbacks: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

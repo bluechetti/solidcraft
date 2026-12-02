@@ -27,6 +27,16 @@ pub struct Slab {
     pub first: f64,
     /// Each closed loop of the first slice and how it leans up the slab.
     pub leans: Vec<Lean>,
+    /// The heights of the slices it was read from, low to high.
+    pub slices: Vec<f64>,
+    /// The box of the scan's loops in its lowest slice and in its highest, in the stack's plane
+    /// (along `x` and `y` from its origin): what the scan has at the slab's two ends. What is
+    /// built for the slab should stand past neither ([`Slab::straight_past`]).
+    pub low_box: (Vec2, Vec2),
+    pub high_box: (Vec2, Vec2),
+    /// The box of each of those loops by itself, in the lowest slice and in the highest.
+    pub low_loops: Vec<(Vec2, Vec2)>,
+    pub high_loops: Vec<(Vec2, Vec2)>,
 }
 
 impl Slab {
@@ -35,6 +45,45 @@ impl Slab {
     pub fn leans(&self, tolerance: f64) -> bool {
         self.leans.iter().any(|l| (l.slope * (self.high - self.low)).abs() > tolerance)
     }
+
+    /// How far a straight slab whose outline's box is `built` (in the stack's plane) would
+    /// stand past what the scan has at the slab's lowest slice or at its highest: a straight slab
+    /// is its middle slice's outline all the way, and on a wall that leans steeply that is past
+    /// the scan at one end by half the slab's height times the lean.
+    pub fn straight_past(&self, built: (Vec2, Vec2)) -> f64 {
+        past(built, self.low_box).max(past(built, self.high_box))
+    }
+
+    /// How far one loop built for the slab, boxed `built` where it meets the slab's low end
+    /// (`high` false) or its high end, stands past the scan's own loop there: the loop of that
+    /// slice most like it (the nearest by its box's middle and size). A slab's loops together can
+    /// lie inside the slice's whole box while one of them stands well past its own loop (a
+    /// wheel's spoke tapered out 8 mm inside the barrel's ring).
+    pub fn loop_past(&self, built: (Vec2, Vec2), high: bool) -> f64 {
+        let loops = if high { &self.high_loops } else { &self.low_loops };
+        let middle = |b: &(Vec2, Vec2)| (b.0 + b.1) / 2.0;
+        let unlike = |b: &(Vec2, Vec2)| middle(b).dist(middle(&built)) + 0.5 * (b.0.dist(b.1) - built.0.dist(built.1)).abs();
+        loops.iter().min_by(|a, b| unlike(a).total_cmp(&unlike(b))).map_or(0.0, |has| past(built, *has))
+    }
+
+    /// The slab as a step for each of its slices, for when no one outline holds it: each from
+    /// halfway to the slice below to halfway to the slice above, the first from the slab's low
+    /// end and the last to its high end; (low, high, the slice's height).
+    pub fn steps(&self) -> Vec<(f64, f64, f64)> {
+        let n = self.slices.len();
+        (0..n)
+            .map(|k| {
+                let low = if k == 0 { self.low } else { 0.5 * (self.slices[k - 1] + self.slices[k]) };
+                let high = if k + 1 == n { self.high } else { 0.5 * (self.slices[k] + self.slices[k + 1]) };
+                (low, high, self.slices[k])
+            })
+            .collect()
+    }
+}
+
+/// How far the box `built` stands out past the box `has` on its worst side; 0 when it is inside.
+pub fn past(built: (Vec2, Vec2), has: (Vec2, Vec2)) -> f64 {
+    (has.0.x - built.0.x).max(has.0.y - built.0.y).max(built.1.x - has.1.x).max(built.1.y - has.1.y).max(0.0)
 }
 
 /// One closed loop of a slab's first slice, and how it leans.
@@ -295,6 +344,11 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
                 .enumerate()
                 .map(|(i, r)| Lean { centre: r.centre, area: r.area, slope: lines.get(i).map_or(0.0, |l| l.1) })
                 .collect();
+            let boxed = |s: &Slice| {
+                s.rings.iter().fold((Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY)), |(low, high), r| {
+                    (Vec2::new(low.x.min(r.low.x), low.y.min(r.low.y)), Vec2::new(high.x.max(r.high.x), high.y.max(r.high.y)))
+                })
+            };
             Some(Slab {
                 low: (first.at - 0.5 * step).max(lo),
                 high: (last.at + 0.5 * step).min(hi),
@@ -303,6 +357,11 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
                 loops: mid.loops,
                 first: first.at,
                 leans,
+                slices: g.iter().map(|s| s.at).collect(),
+                low_box: boxed(first),
+                high_box: boxed(last),
+                low_loops: first.rings.iter().map(|r| (r.low, r.high)).collect(),
+                high_loops: last.rings.iter().map(|r| (r.low, r.high)).collect(),
             })
         })
         .collect();
@@ -415,6 +474,63 @@ pub fn describe(stack: &Stack) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A closed cone frustum about Z from `low` to `high`, its radius from `foot` to `top`, 64
+    /// sides, a point of them along X and along Y.
+    fn frustum(low: f64, high: f64, foot: f64, top: f64, positions: &mut Vec<Vec3>, triangles: &mut Vec<[u32; 3]>) {
+        let (base, n) = (positions.len() as u32, 64u32);
+        for (z, r) in [(low, foot), (high, top)] {
+            for k in 0..n {
+                let a = std::f64::consts::TAU * f64::from(k) / f64::from(n);
+                positions.push(Vec3::new(r * a.cos(), r * a.sin(), z));
+            }
+        }
+        positions.push(Vec3::new(0.0, 0.0, low));
+        positions.push(Vec3::new(0.0, 0.0, high));
+        for k in 0..n {
+            let (a, b) = (base + k, base + (k + 1) % n);
+            triangles.push([a, b, a + n]);
+            triangles.push([b, b + n, a + n]);
+            triangles.push([base + 2 * n, b, a]);
+            triangles.push([base + 2 * n + 1, a + n, b + n]);
+        }
+    }
+
+    /// A slab keeps what the scan has at its two ends: a cone from r 20 to r 30 over 20 mm reads
+    /// as one leaning slab whose lowest slice's box is the cone's foot and whose highest its top,
+    /// half a slice in from each end. One straight slab of its middle (r 25) would stand 5 mm
+    /// past the scan at its foot; its steps run end to end, one for each slice.
+    #[test]
+    fn a_slab_keeps_the_scans_box_at_its_two_ends() {
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        frustum(0.0, 20.0, 20.0, 30.0, &mut positions, &mut triangles);
+        let scan = Scan::new(&positions, &triangles);
+        let stack = read(&scan, Vec3::ZERO, Vec3::Z, 0.1).unwrap();
+        assert_eq!(stack.slabs.len(), 1, "{:?}", stack.slabs);
+        let slab = &stack.slabs[0];
+        assert!(slab.leans(0.1));
+        let (first, last) = (slab.slices[0], slab.slices[slab.slices.len() - 1]);
+        assert!((first - 0.5 * stack.step).abs() < 1e-9 && (last - (20.0 - 0.5 * stack.step)).abs() < 1e-9, "{first} {last}");
+        let (foot, top) = (20.0 + 0.5 * first, 20.0 + 0.5 * last);
+        for (boxed, r) in [(slab.low_box, foot), (slab.high_box, top)] {
+            for side in [-boxed.0.x, -boxed.0.y, boxed.1.x, boxed.1.y] {
+                assert!((side - r).abs() < 1e-6, "{side} against {r}");
+            }
+        }
+        let middle = (Vec2::new(-25.0, -25.0), Vec2::new(25.0, 25.0));
+        assert!((slab.straight_past(middle) - (25.0 - foot)).abs() < 1e-6);
+        assert_eq!(slab.straight_past(slab.low_box), 0.0);
+        let steps = slab.steps();
+        assert_eq!(steps.len(), slab.slices.len());
+        assert!((steps[0].0 - slab.low).abs() < 1e-12 && (steps[steps.len() - 1].1 - slab.high).abs() < 1e-12);
+        assert!(steps.windows(2).all(|w| (w[0].1 - w[1].0).abs() < 1e-12 && w[0].2 < w[1].2), "end to end, in order");
+        assert_eq!(past(middle, (Vec2::new(-26.0, -30.0), Vec2::new(24.0, 30.0))), 1.0);
+        // One loop against its own: a loop of r 22 at the foot stands 2 mm less half a slice's
+        // lean past the cone's foot loop, and a small loop off to one side is held to it too.
+        assert_eq!((slab.low_loops.len(), slab.high_loops.len()), (1, 1));
+        assert!((slab.loop_past((Vec2::new(-22.0, -22.0), Vec2::new(22.0, 22.0)), false) - (22.0 - foot)).abs() < 1e-6);
+        assert_eq!(slab.loop_past((Vec2::new(5.0, 5.0), Vec2::new(8.0, 8.0)), true), 0.0);
+    }
 
     /// A closed mesh of a box from `low` to `high`.
     fn block(low: Vec3, high: Vec3, positions: &mut Vec<Vec3>, triangles: &mut Vec<[u32; 3]>) {

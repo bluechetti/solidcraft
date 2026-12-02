@@ -3233,3 +3233,35 @@ fn a_slab_under_five_tolerances_is_not_seen_by_the_rest_rounds() {
     assert_eq!(rest["stop"], "the body explains the scan", "{rest}");
     assert!((volume(&s, &built) - 60.0 * 40.0 * 20.6).abs() < 1.0);
 }
+
+/// What Stack It holds a slab's outline against the scan's slices by is the outline's exact box:
+/// a circle's, and for a chain each piece's ends and each far side of an arc's circle the arc
+/// passes (a slot's round ends reach 2 mm past the ends of its sides; the same arc turned the
+/// other way round reaches the other side).
+#[test]
+fn an_outlines_box_takes_in_the_far_side_of_each_arc_it_passes() {
+    use solidcore_record::Vec2;
+    use solidcraft_scan::chain::{Outline, Piece};
+    let boxed = |outline: &Outline| super::shapes::outline_box(outline).expect("a box");
+    let near = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y) < 1e-12;
+    let (low, high) = boxed(&Outline::Circle { center: Vec2::new(3.0, -2.0), radius: 5.0 });
+    assert!(near(low, Vec2::new(-2.0, -7.0)) && near(high, Vec2::new(8.0, 3.0)), "{low:?} {high:?}");
+    let slot = Outline::Chain(vec![
+        Piece::Line { from: Vec2::new(0.0, -2.0), to: Vec2::new(10.0, -2.0) },
+        Piece::Arc { center: Vec2::new(10.0, 0.0), radius: 2.0, from: Vec2::new(10.0, -2.0), to: Vec2::new(10.0, 2.0), ccw: true },
+        Piece::Line { from: Vec2::new(10.0, 2.0), to: Vec2::new(0.0, 2.0) },
+        Piece::Arc { center: Vec2::new(0.0, 0.0), radius: 2.0, from: Vec2::new(0.0, 2.0), to: Vec2::new(0.0, -2.0), ccw: true },
+    ]);
+    let (low, high) = boxed(&slot);
+    assert!(near(low, Vec2::new(-2.0, -2.0)) && near(high, Vec2::new(12.0, 2.0)), "{low:?} {high:?}");
+    let back = Outline::Chain(vec![Piece::Arc {
+        center: Vec2::new(10.0, 0.0),
+        radius: 2.0,
+        from: Vec2::new(10.0, -2.0),
+        to: Vec2::new(10.0, 2.0),
+        ccw: false,
+    }]);
+    let (low, high) = boxed(&back);
+    assert!(near(low, Vec2::new(8.0, -2.0)) && near(high, Vec2::new(10.0, 2.0)), "{low:?} {high:?}");
+    assert!(super::shapes::outline_box(&Outline::Chain(Vec::new())).is_none());
+}
