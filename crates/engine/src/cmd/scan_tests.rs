@@ -1868,6 +1868,24 @@ fn a_polygon_selects_the_points_of_a_cloud_inside_it() {
     assert!(both.is_err(), "one way to select");
 }
 
+/// A polygon drawn round a plate seen from above selects the top it shows (and what it takes of
+/// the sides, seen edge on), not the bottom behind it, nearer than the plate's triangles are
+/// long; through the scan, all of it.
+#[test]
+fn a_polygon_selects_the_side_of_a_thin_scan_that_is_seen() {
+    let (mut s, body) = session_with_triangles("polygon-seen", &fine_box(Vec3::ZERO, Vec3::new(60.0, 40.0, 2.0), 20));
+    let round = json!([[-5, -5, 20], [65, -5, 20], [65, 45, 20], [-5, 45, 20]]);
+    let pick = |s: &mut Session, through: bool| {
+        run(s, "scan.select", json!({"body": body, "polygon": {"points": round, "direction": [0, 0, -1], "through": through}}))["area"]
+            .as_f64()
+            .unwrap()
+    };
+    let seen = pick(&mut s, false);
+    assert!((2400.0 - 1e-6..2800.0 + 1e-6).contains(&seen), "the top's 2400 mm² and at most the sides' 400, edge on: {seen}");
+    let all = pick(&mut s, true);
+    assert!((all - 5200.0).abs() < 1e-6, "top, bottom and sides: {all}");
+}
+
 /// A cloud's selection grows and shrinks by rings as wide as `step`, or twice the cloud's point
 /// spacing; a scan's refuses `step`, and a ring count out of range is refused.
 #[test]

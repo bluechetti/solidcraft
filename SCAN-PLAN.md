@@ -120,6 +120,21 @@ recorded), and is the **Test:** for each of these, with `--only <job>`:
   Air:** a tick box for it in the Scan to CAD dialog, and `second_try.why` on the verdict card.
 - Still short: `rim-whole` by Stack It (53 % of 90), `bracket-editable` (88 % of 90).
 
+**Status 2026-12-01 evening (Pro):** `air-frame-stats` merged into scan-gaps (to 834be81779).
+- **#16b** Range Radius (`61aee789a4`): the read goes to Quick Measure's corner (a click copies
+  it), the round is drawn as its fitted arc, the words are "Outside round" / "Inside round", the
+  fit, and "No round here". **Test:** `cargo test -p solidcraft-ui-egui --lib scan_radius::`
+- **#16a** Select Polygon, the Pro's half (`crates/scan/src/selection.rs` `seen_inside`): a
+  triangle is judged against the surface seen at its own place (each cell's depth carried along
+  the picture's slope), one facing the other way from what its cell shows is behind it, any
+  corner inside the polygon counts, and lone specks of 8 triangles or fewer inside the polygon
+  are dropped. A plate leaning 75° under a large polygon: 50,200 of 80,000 triangles → all; a
+  0.3 mm fin: 1,800 far-side triangles → 0. The Stanford bunny (`bun_zipper.ply`), a box round
+  the ears and head from two sides: 37 and 12 pieces → 3 and 3, hidden triangles taken (by ray)
+  850 → 286 and 869 → 287. **Left for the Air:** the outline (closed by its first corner or
+  Enter, Backspace, Esc, Shift adds, Ctrl/Cmd toggles) and a UI scenario.
+  **Test:** `cargo test -p solidcraft-scan --lib selection::tests::a_polygon`
+
 ## Ranked
 
 | # | Finding | Who | Size | Done when |
