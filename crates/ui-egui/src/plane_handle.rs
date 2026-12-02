@@ -35,6 +35,36 @@ pub(crate) const ARROW: f64 = 0.45;
 /// How near the arrow (pixels) a press takes it.
 const REACH: f32 = 8.0;
 
+thread_local! {
+    /// The drags under way (their keys in egui's memory), for Esc to end.
+    static LIVE: std::cell::RefCell<Vec<egui::Id>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Esc while a plane is dragged ends the drag where it began (the plane goes back to the shift it
+/// had) and is taken here, at the start of the frame, before the dialog's own Esc could cancel the
+/// dialog. True when it took the Esc.
+pub(crate) fn takes_esc(ctx: &egui::Context) -> bool {
+    let live: Vec<egui::Id> = LIVE.with(|l| std::mem::take(&mut *l.borrow_mut()));
+    let live: Vec<egui::Id> = live.into_iter().filter(|k| ctx.data(|d| d.get_temp::<Drag>(*k)).is_some()).collect();
+    if live.is_empty() || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        LIVE.with(|l| *l.borrow_mut() = live);
+        return false;
+    }
+    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    ctx.data_mut(|d| {
+        for k in &live {
+            d.remove::<Drag>(*k);
+        }
+    });
+    true
+}
+
+/// Whether a plane is being dragged now.
+#[cfg(test)]
+pub(crate) fn dragging() -> bool {
+    LIVE.with(|l| !l.borrow().is_empty())
+}
+
 /// The handle's published name, for tests and the tours: `plane_handle:<id>`.
 pub(crate) fn handle_name(id: &str) -> String {
     format!("plane_handle:{id}")
@@ -85,6 +115,12 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
         && let Some(grabbed) = at(p)
     {
         ui.data_mut(|d| d.insert_temp(key, Drag { start: shift, grabbed, live: shift }));
+        LIVE.with(|l| {
+            let mut l = l.borrow_mut();
+            if !l.contains(&key) {
+                l.push(key);
+            }
+        });
         crate::tool_modifiers::set_manipulator_dragging(true);
         return None;
     }
@@ -99,6 +135,7 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
     let live = reached.unwrap_or(drag.live);
     if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
         ui.data_mut(|d| d.remove::<Drag>(key));
+        LIVE.with(|l| l.borrow_mut().retain(|k| *k != key));
         return (live != drag.start).then_some(live);
     }
     ui.data_mut(|d| d.insert_temp(key, Drag { live, ..drag }));

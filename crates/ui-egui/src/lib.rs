@@ -5158,6 +5158,10 @@ impl SolveApp {
         if parts_library::takes_esc(ctx) {
             self.esc_handled = true;
         }
+        // Esc during a plane handle's drag ends the drag, not the dialog.
+        if plane_handle::takes_esc(ctx) {
+            self.esc_handled = true;
+        }
         prefs::apply(self, ctx);
         control_switch::tick(self, ctx.input(|i| i.time), Some(ctx));
         self.apply_look(ctx);
