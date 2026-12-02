@@ -20,6 +20,8 @@ pub struct NativeGuides {
     pub body: kernel::Body,
     pub edges: Vec<NativeGuide>,
 }
+// Fork: Body carries the scan fork's extra fields, which takes NativeGuides past clippy's size limit.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum SelectionGuides {
     Subdivision(Vec<EdgeCurve>),

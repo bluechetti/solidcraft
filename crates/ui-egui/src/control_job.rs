@@ -481,11 +481,11 @@ fn plugin_label((plugin, entry): &(String, String), step: Option<&str>) -> Strin
     let step = step.map(str::trim).filter(|s| !s.is_empty());
     match step {
         _ if entry.is_empty() || entry == plugin => match step {
-            Some(step) => solidcraft_ui_text::format("operations.plugin_job", &[("plugin", plugin), ("entry", step)]),
+            Some(step) => tr!("operations.plugin_job", plugin = plugin, entry = step),
             None => plugin.clone(),
         },
-        Some(step) => solidcraft_ui_text::format("operations.plugin_job_step", &[("plugin", plugin), ("entry", entry), ("step", step)]),
-        None => solidcraft_ui_text::format("operations.plugin_job", &[("plugin", plugin), ("entry", entry)]),
+        Some(step) => tr!("operations.plugin_job_step", plugin = plugin, entry = entry, step = step),
+        None => tr!("operations.plugin_job", plugin = plugin, entry = entry),
     }
 }
 
@@ -1149,7 +1149,7 @@ impl SolveApp {
                 let _ = tx.send(result);
                 None
             }) else {
-                let _ = req.reply.send(json!({"ok":false,"error":self.tr("ui.plugin_start_failed")}));
+                let _ = req.reply.send(json!({"ok":false,"error":tr!(self, "ui.plugin_start_failed")}));
                 return None;
             };
             req.ticket.computing(true);
@@ -1414,11 +1414,11 @@ impl SolveApp {
                 || grants != &self.preferences.plugin_grants
                 || *limits != crate::plugins::host_limits(&self.preferences)
             {
-                Err(self.tr("ui.plugin_context_changed").to_string())
+                Err(tr!(self, "ui.plugin_context_changed").to_string())
             } else {
                 prepared
                     .try_recv()
-                    .map_err(|_| self.tr("ui.plugin_no_result").to_string())
+                    .map_err(|_| tr!(self, "ui.plugin_no_result").to_string())
                     .and_then(|r| r)
                     .and_then(|prepared| {
                         let before = self.session.doc.clone();
@@ -1442,11 +1442,13 @@ impl SolveApp {
                             } else if error.host_error().is_some() {
                                 error.to_string()
                             } else {
-                                self.tr("ui.plugin_context_changed").to_string()
+                                tr!(self, "ui.plugin_context_changed").to_string()
                             }
                         })
                     })
-                    .and_then(|replies| replies.into_iter().last().map(|(_, reply)| reply).ok_or_else(|| self.tr("ui.plugin_no_result").to_string()))
+                    .and_then(|replies| {
+                        replies.into_iter().last().map(|(_, reply)| reply).ok_or_else(|| tr!(self, "ui.plugin_no_result").to_string())
+                    })
             };
             self.big_operation |= crate::now_ms() - job.started >= crate::recovery_ui::BIG_OPERATION_MS;
             let result = result.and_then(|reply| {
@@ -1608,6 +1610,7 @@ impl SolveApp {
         let has_gpu = self.viewport.gpu.is_some();
         let custom_titlebar = self.custom_titlebar;
         let persist_design_present = self.services.persist_design.is_some();
+        let start_page = self.home.open;
         let mut need_repaint = false;
         let mut need_poll_repaint = false;
         let (saved_events, saved_recent_paths, revoked_plugins) = {
@@ -1625,6 +1628,7 @@ impl SolveApp {
                 persist_design_present,
                 open_documents,
                 active_document_id,
+                start_page,
                 open_paths,
                 inspection_versions: &mut plugins.inspection_versions,
                 saved_events: Vec::new(),
@@ -1718,7 +1722,7 @@ impl SolveApp {
                     if let Ok(reply) = &result {
                         apply_background_plugin_view(&mut slot.session, &mut slot.cam, reply, bg.view_fov);
                         let label = crate::agent_label::name_in(locale, "plugin.run");
-                        slot.session.echo(locale.format("ui.command_done", &[("command", label.as_str())]));
+                        slot.session.echo(tr!(locale, "ui.command_done", command = label.as_str()));
                     } else if let Err(error) = &result {
                         slot.session.echo(crate::friendly_error("plugin.run", error));
                     }
@@ -1793,6 +1797,7 @@ impl SolveApp {
         let has_gpu = self.viewport.gpu.is_some();
         let custom_titlebar = self.custom_titlebar;
         let persist_design_present = self.services.persist_design.is_some();
+        let start_page = self.home.open;
         let quality = crate::prefs::drawn_quality(self);
         let apply_off_thread = self.apply_off_thread;
         #[cfg(test)]
@@ -1813,6 +1818,7 @@ impl SolveApp {
                 persist_design_present,
                 open_documents,
                 active_document_id,
+                start_page,
                 open_paths,
                 inspection_versions: &mut plugins.inspection_versions,
                 saved_events: Vec::new(),
@@ -2043,7 +2049,7 @@ fn answered_on(
     }
     if reply["ok"] == true && export {
         let language = solidcraft_ui_text::Locale::for_language(&preferences.language);
-        session.echo(language.format("ui.command_done", &[("command", job.label.as_str())]));
+        session.echo(tr!(language, "ui.command_done", command = job.label.as_str()));
     }
     let _ = job.req.reply.send(reply);
 }

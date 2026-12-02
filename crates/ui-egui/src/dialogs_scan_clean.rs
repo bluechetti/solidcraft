@@ -543,7 +543,7 @@ fn clean_up_preview(app: &SolveApp, k: &mut CleanUp) -> Option<usize> {
 
 /// What each tool of Clean Up would do (its note), and the scan's triangles before and after.
 fn clean_up_result_rows(app: &SolveApp, ui: &mut egui::Ui, k: &CleanUp, too_large: Option<usize>) {
-    let tr = solidcraft_ui_text::tr;
+    let tr = solidcraft_ui_text::tr_by_id;
     match k.shown.as_ref().map(|(_, r)| r) {
         Some(Err(why)) => {
             ui_kit::text(ui, &crate::dialogs::shown_error(why), ui_kit::Text::Report("scan_clean_up_error", true));

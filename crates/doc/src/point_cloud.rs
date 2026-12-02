@@ -470,6 +470,10 @@ impl PointCloud {
     /// The cloud is whole: as many colours as points, finite coordinates within range, a size
     /// on screen in range and a rigid placement.
     pub fn check(&self) -> Result<()> {
+        self.check_inner(true)
+    }
+
+    fn check_inner(&self, check_complex: bool) -> Result<()> {
         let bad = |what: &str| Err(DocError::Invalid(format!("point cloud `{}`: {what}", self.name)));
         if self.points.len() > MAX_POINTS {
             return bad("too many points");
@@ -501,7 +505,7 @@ impl PointCloud {
         }
         // A design file keeps the points apart from the rest (a blob read in after it), so a cloud
         // read without them yet is checked against them once they are in.
-        if !self.points.is_empty() {
+        if check_complex && !self.points.is_empty() {
             self.complex.check(self.points.len())?;
         }
         if self.filters.len() > MAX_FILTERS
@@ -673,9 +677,17 @@ impl<'de> Deserialize<'de> for Colors {
 
 /// Every cloud of a design is whole ([`PointCloud::check`]) and has its own id.
 pub fn check_all(clouds: &[PointCloud]) -> Result<()> {
+    check_all_inner(clouds, true)
+}
+
+pub(crate) fn check_all_for_read(clouds: &[PointCloud], check_complex: bool) -> Result<()> {
+    check_all_inner(clouds, check_complex)
+}
+
+fn check_all_inner(clouds: &[PointCloud], check_complex: bool) -> Result<()> {
     let mut ids = std::collections::BTreeSet::new();
     for c in clouds {
-        c.check()?;
+        c.check_inner(check_complex)?;
         if !ids.insert(c.id) {
             return Err(DocError::Invalid(format!("two point clouds have the id {}", c.id)));
         }

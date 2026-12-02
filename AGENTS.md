@@ -57,6 +57,7 @@ Dev: `.agents/skills/` (`.claude/skills` symlink; Windows: Developer Mode, `git 
 | `skills/solidcraft-modeling/SKILL.md` | building a part over MCP |
 | `skills/solidcraft-editing/SKILL.md` | changing an existing design |
 | `skills/solidcraft-scan-to-cad/SKILL.md` | a scan into CAD over MCP |
+| `skills/solidcraft-plugins/SKILL.md` | plugins |
 | `skills/solidcraft-reporting/SKILL.md` | a bug report |
 | `skills/solidcraft-checking/SKILL.md` | checking, porting, designs in git |
 | `skills/solidcraft-mechanisms/SKILL.md` | assemblies, joints, motion |

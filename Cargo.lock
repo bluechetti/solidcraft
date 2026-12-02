@@ -118,7 +118,16 @@ version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59317f77929f0e679d39364702289274de2f0f0b22cbf50b2b8cff2169a0b27a"
 dependencies = [
- "gimli",
+ "gimli 0.33.0",
+]
+
+[[package]]
+name = "addr2line"
+version = "0.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
+dependencies = [
+ "gimli 0.34.0",
 ]
 
 [[package]]
@@ -179,6 +188,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75"
 dependencies = [
  "cfg-if",
+ "const-random",
  "getrandom 0.3.4",
  "once_cell",
  "serde",
@@ -253,7 +263,7 @@ version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
 dependencies = [
- "object",
+ "object 0.39.1",
 ]
 
 [[package]]
@@ -551,6 +561,21 @@ name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+
+[[package]]
+name = "backtrace"
+version = "0.3.77"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42f4220217f3288537b83684130f42fad43320b1c3b805f1910d683d52ded24f"
+dependencies = [
+ "addr2line 0.27.1",
+ "cfg-if",
+ "libc",
+ "miniz_oxide 0.9.1",
+ "object 0.40.0",
+ "rustc-demangle",
+ "windows-link",
+]
 
 [[package]]
 name = "base16ct"
@@ -1328,6 +1353,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
+name = "const-random"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d38d4bb3e79c716fd0330d8da84171b0135e59e01076e99f22b75a64c56e952c"
+dependencies = [
+ "const-random-macro",
+]
+
+[[package]]
+name = "const-random-macro"
+version = "0.1.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d66bb491e9fc48cb3fed9d57df886880a751d540d645ebc86b6d9d35b8fa8457"
+dependencies = [
+ "getrandom 0.4.3",
+ "tiny-keccak",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1431,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "craft-plugin"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "image",
  "naga",
@@ -1445,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "craft-plugin-wasm"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "cap-std",
  "craft-plugin",
@@ -1453,6 +1497,15 @@ dependencies = [
  "serde_json",
  "wasmtime",
  "wat",
+]
+
+[[package]]
+name = "craft-script"
+version = "0.53.0"
+dependencies = [
+ "rhai",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1509,7 +1562,7 @@ dependencies = [
  "cranelift-control",
  "cranelift-entity",
  "cranelift-isle",
- "gimli",
+ "gimli 0.33.0",
  "hashbrown 0.17.1",
  "libm",
  "log",
@@ -2842,6 +2895,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "gimli"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3090,7 +3149,7 @@ dependencies = [
  "hash32",
  "rustc_version",
  "serde",
- "spin",
+ "spin 0.9.9",
  "stable_deref_trait",
 ]
 
@@ -3725,7 +3784,7 @@ version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 dependencies = [
- "spin",
+ "spin 0.9.9",
 ]
 
 [[package]]
@@ -4165,6 +4224,15 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "no-std-compat"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b93853da6d84c2e3c7d730d6473e8817692dd89be387eb01b94d7f108ecb5b8c"
+dependencies = [
+ "spin 0.5.2",
 ]
 
 [[package]]
@@ -4663,6 +4731,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
+dependencies = [
+ "flate2",
+ "memchr",
+ "ruzstd",
+]
+
+[[package]]
 name = "ocb3"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4683,6 +4762,9 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+dependencies = [
+ "portable-atomic",
+]
 
 [[package]]
 name = "opaque-debug"
@@ -5779,6 +5861,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "rhai"
+version = "1.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3925b784c0bee6542637e425ed7511a63257bf11b7ecf51ffd845e2d24d9163"
+dependencies = [
+ "ahash",
+ "bitflags 2.13.2",
+ "compact_str",
+ "no-std-compat",
+ "num-traits",
+ "once_cell",
+ "rhai_codegen",
+ "smallvec",
+ "smartstring",
+ "thin-vec",
+ "web-time",
+]
+
+[[package]]
+name = "rhai_codegen"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d9661edb4a4b8145b017582d634c5eb88ff1a5284a5aa701f83a28f0657a826"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6566,6 +6678,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "smartstring"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3fb72c633efbaa2dd666986505016c32c3044395ceaf881518399d2f4127ee29"
+dependencies = [
+ "autocfg",
+ "static_assertions",
+ "version_check",
+]
+
+[[package]]
 name = "smed-client"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6740,7 +6863,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "block2 0.6.2",
  "eframe",
@@ -6767,6 +6890,7 @@ dependencies = [
  "signal-hook",
  "smed-client",
  "solidcraft-3dx-client",
+ "solidcraft-cli",
  "solidcraft-control",
  "solidcraft-engine",
  "solidcraft-gpu",
@@ -6790,11 +6914,11 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-3dx-client"
-version = "0.52.0"
+version = "0.53.0"
 
 [[package]]
 name = "solidcraft-cli"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "image",
  "log",
@@ -6803,6 +6927,7 @@ dependencies = [
  "serde_json",
  "solidcore-record",
  "solidcraft-engine",
+ "solidcraft-exchange",
  "solidcraft-gpu",
  "solidcraft-kernel",
  "solidcraft-mcp",
@@ -6814,11 +6939,11 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-color"
-version = "0.52.0"
+version = "0.53.0"
 
 [[package]]
 name = "solidcraft-control"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "getrandom 0.3.4",
  "serde",
@@ -6827,7 +6952,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-control-egui"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "egui",
  "image",
@@ -6837,7 +6962,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-derive"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6846,7 +6971,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-design-preview"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6855,7 +6980,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-develop"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "solidcore-record",
  "solidcraft-kernel",
@@ -6864,11 +6989,11 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-display-units"
-version = "0.52.0"
+version = "0.53.0"
 
 [[package]]
 name = "solidcraft-doc"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "log",
  "serde",
@@ -6892,7 +7017,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-dynamics"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6903,8 +7028,9 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-engine"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
+ "backtrace",
  "craft-plugin",
  "craft-plugin-wasm",
  "crc32fast",
@@ -6914,6 +7040,7 @@ dependencies = [
  "png",
  "quick-xml",
  "resvg",
+ "rustc-demangle",
  "rustls",
  "schemars",
  "semver",
@@ -6951,8 +7078,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "solidcraft-exchange"
+version = "0.53.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "solidcore-record",
+ "solidcraft-doc",
+ "solidcraft-geom",
+ "solidcraft-io",
+ "solidcraft-kernel",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
 name = "solidcraft-format"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "crc32fast",
  "serde_json",
@@ -6962,7 +7104,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-geom"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6975,7 +7117,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-gpu"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "image",
  "log",
@@ -7001,14 +7143,14 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-icon-svg"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "tiny-skia",
 ]
 
 [[package]]
 name = "solidcraft-io"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -7058,7 +7200,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "cadmpeg-ir",
  "log",
@@ -7067,6 +7209,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "solidcore-cadir",
  "solidcore-ops",
  "solidcore-record",
@@ -7085,7 +7228,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel-api"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "cadmpeg-ir",
  "serde",
@@ -7096,17 +7239,18 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel-services"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "solidcore-ops",
 ]
 
 [[package]]
 name = "solidcraft-look"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "egui",
  "log",
+ "solidcraft-color",
  "solidcraft-theme",
  "solidcraft-ui-kit",
  "tiny-skia",
@@ -7115,7 +7259,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-mcp"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "image",
  "monty",
@@ -7133,14 +7277,14 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-mcp-server"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "solidcraft-panel-layout"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "schemars",
  "serde",
@@ -7150,7 +7294,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-profile"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "serde_json",
  "web-time",
@@ -7158,7 +7302,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-quicklook"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -7175,7 +7319,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-render"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "flate2",
  "image",
@@ -7197,7 +7341,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-scan"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "rayon",
  "solidcore-record",
@@ -7208,7 +7352,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-sketch"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "harfrust",
  "serde",
@@ -7225,7 +7369,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-smlib"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "flate2",
  "log",
@@ -7239,18 +7383,18 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-space-mouse"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "solidcraft-testkit"
-version = "0.52.0"
+version = "0.53.0"
 
 [[package]]
 name = "solidcraft-theme"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "egui",
  "serde",
@@ -7260,10 +7404,11 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-ui-egui"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "arboard",
  "craft-plugin",
+ "craft-plugin-wasm",
  "ed25519-dalek",
  "eframe",
  "egui",
@@ -7288,6 +7433,7 @@ dependencies = [
  "solidcraft-control-egui",
  "solidcraft-engine",
  "solidcraft-gpu",
+ "solidcraft-io",
  "solidcraft-kernel",
  "solidcraft-look",
  "solidcraft-panel-layout",
@@ -7297,6 +7443,7 @@ dependencies = [
  "solidcraft-ui-kit",
  "solidcraft-ui-registry",
  "solidcraft-ui-text",
+ "solidcraft-ui-text-macros",
  "solidcraft-viewport",
  "solidcraft-viewport-egui",
  "solidcraft-viewport-gpu",
@@ -7313,7 +7460,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-ui-kit"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "arboard",
  "egui",
@@ -7340,14 +7487,14 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-ui-registry"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "solidcraft-ui-text"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "flate2",
  "log",
@@ -7357,8 +7504,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "solidcraft-ui-text-macros"
+version = "0.53.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "solidcraft-viewport"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "image",
  "serde",
@@ -7370,7 +7527,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-viewport-egui"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -7381,7 +7538,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-viewport-gpu"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "log",
  "naga",
@@ -7398,7 +7555,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-views"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "schemars",
  "serde",
@@ -7408,7 +7565,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-web"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "eframe",
  "egui",
@@ -7431,7 +7588,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-window-gpu"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -7466,6 +7623,12 @@ dependencies = [
  "strum",
  "strum_macros",
 ]
+
+[[package]]
+name = "spin"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e63cff320ae2c57904679ba7cb63280a3dc4613885beafb148ee7bf9aa9042d"
 
 [[package]]
 name = "spin"
@@ -7736,6 +7899,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiny-keccak"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
+dependencies = [
+ "crunchy",
+]
+
+[[package]]
 name = "tiny-skia"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7984,7 +8156,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit-gallery"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "eframe",
  "egui",
@@ -8389,7 +8561,7 @@ version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71cab574d3d3805d7ee7a791d4172fabab13fdee199101d51abc9c1c0d634018"
 dependencies = [
- "addr2line",
+ "addr2line 0.26.1",
  "async-trait",
  "bitflags 2.13.2",
  "bumpalo",
@@ -8400,7 +8572,7 @@ dependencies = [
  "log",
  "mach2",
  "memfd",
- "object",
+ "object 0.39.1",
  "once_cell",
  "postcard",
  "pulley-interpreter",
@@ -8438,11 +8610,11 @@ dependencies = [
  "cranelift-bforest",
  "cranelift-bitset",
  "cranelift-entity",
- "gimli",
+ "gimli 0.33.0",
  "hashbrown 0.17.1",
  "indexmap",
  "log",
- "object",
+ "object 0.39.1",
  "postcard",
  "rustc-demangle",
  "semver",
@@ -8521,10 +8693,10 @@ dependencies = [
  "cranelift-entity",
  "cranelift-frontend",
  "cranelift-native",
- "gimli",
+ "gimli 0.33.0",
  "itertools 0.14.0",
  "log",
- "object",
+ "object 0.39.1",
  "pulley-interpreter",
  "smallvec",
  "target-lexicon",
@@ -8579,7 +8751,7 @@ checksum = "ccfa4fcf8dacea9f0f6b842acb4b601c81127eecd6610bd2a8ae47c3746cd9c9"
 dependencies = [
  "cranelift-codegen",
  "log",
- "object",
+ "object 0.39.1",
  "wasmtime-environ",
 ]
 
@@ -8601,9 +8773,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "849d03032a216778879ea6f5cc5dae3a963472c6ff7425c3c56475a7e50d3d95"
 dependencies = [
  "cranelift-codegen",
- "gimli",
+ "gimli 0.33.0",
  "log",
- "object",
+ "object 0.39.1",
  "target-lexicon",
  "wasmparser 0.254.2",
  "wasmtime-environ",
@@ -9061,7 +9233,7 @@ checksum = "9d501dbdf26da1b21761ab091f5494327af23d23c7ae671b0c92229118708dda"
 dependencies = [
  "cranelift-assembler-x64",
  "cranelift-codegen",
- "gimli",
+ "gimli 0.33.0",
  "regalloc2",
  "smallvec",
  "target-lexicon",
@@ -9557,7 +9729,7 @@ dependencies = [
  "num-iter",
  "num-rational",
  "num-traits",
- "object",
+ "object 0.39.1",
  "once_cell",
  "percent-encoding",
  "phf_shared 0.11.3",
@@ -9580,7 +9752,7 @@ dependencies = [
  "sha2 0.10.9",
  "simd-adler32",
  "smallvec",
- "spin",
+ "spin 0.9.9",
  "strict-num",
  "strum",
  "subtle",
@@ -9718,9 +9890,10 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "flate2",
+ "object 0.40.0",
  "proc-macro2",
  "quick-xml",
  "serde",
