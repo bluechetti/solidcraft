@@ -144,6 +144,7 @@ mod tests {
             "scan.fill_holes",
             "scan.reduce",
             "scan.repair",
+            "scan.tidy_rim",
             "scan.section_sketch",
             "scan.free_form",
             "scan.edit_net",

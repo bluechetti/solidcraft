@@ -69,6 +69,7 @@ const MARKERS_CONTRACT: TypedContract<ScanMarkersParams> = TypedContract::new();
 const REMOVE_FILL_CONTRACT: TypedContract<ScanRemoveFillParams> = TypedContract::new();
 const REDUCE_CONTRACT: TypedContract<ScanReduceParams> = TypedContract::new();
 const REPAIR_CONTRACT: TypedContract<ScanRepairParams> = TypedContract::new();
+const TIDY_RIM_CONTRACT: TypedContract<crate::schema::scan::ScanTidyRimParams> = TypedContract::new();
 const CLEAN_UP_CONTRACT: TypedContract<crate::schema::scan::ScanCleanUpParams> = TypedContract::new();
 const SECTION_CONTRACT: TypedContract<ScanSectionParams> = TypedContract::new();
 const SECTIONS_ALONG_CONTRACT: TypedContract<ScanSectionsAlongParams> = TypedContract::new();
@@ -86,6 +87,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&REPAIR_CONTRACT)
         .output(output_schema_for::<ScanRepairResult>)
         .params("body?: mesh body (default: the selected or only one); crossings?: bool (default true: faces passing through others they share no edge with taken off with the ring round them, the holes left closed with smooth patches): points a millionth of the scan's size apart joined (a file's two copies of one point, which leave a crack), copies of a triangle taken off, an edge three or more faces meet along left with the two that continue each other best, slivers flipped away (equal points, collapsed triangles and the winding are put right when a scan is built); kept as a Scan Clean step in the timeline (its settings only, made again on the scan before it, editable later; one undo step; in_place?: bool writes the scan back in its Insert Mesh feature instead); a scan that needs none is told so → body, joined, duplicates, non_manifold, slivers, crossings, crossing_faces, refilled, triangles, feature"),
+    CommandSpec::new("scan.tidy_rim", "Tidy Rim", crate::checked!("scan.tidy_rim", clean::tidy_rim))
+        .at("SCAN", "CLEAN")
+        .icon("mesh_body")
+        .contract(&TIDY_RIM_CONTRACT)
+        .output(output_schema_for::<crate::schema::scan::ScanTidyRimResult>)
+        .params("body?: mesh body (default: the selected or only one); ears?: bool (default true: triangles with two or three open sides, hanging on the scan by a side or a corner, taken off, up to three times over; a corner of the scan that is one triangle goes too); rows?: 0…20 rows of triangles taken off the rim (default 0); even?: length (the rim evened out, each rim point sliding along the surface towards the line its neighbours make and ending no farther than this from the scan as it was; default: not evened); holes?: bool (default false: rows and evening out on each piece's outer rim only, as a drilled hole's edge is what the hole tools read): a scan's open edges tidied, kept as a Scan Clean step in the timeline (its settings only, made again on the scan before it, editable later; one undo step; in_place?: bool writes the scan back in its Insert Mesh feature instead) → body, ears, trimmed, moved, farthest, triangles, feature"),
     CommandSpec::new("scan.fill_holes", "Fill Holes", crate::checked!("scan.fill_holes", clean::fill_holes))
         .at("SCAN", "CLEAN")
         .icon("surface_patch")

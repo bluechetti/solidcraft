@@ -34,6 +34,7 @@ use crate::ui_kit::{self, choice_row};
 pub const COMMANDS: &[&str] = &[
     "scan.remesh",
     "scan.repair",
+    "scan.tidy_rim",
     "scan.remove_and_fill",
     "scan.mesh_from_points",
     "scan.combine",
@@ -47,6 +48,9 @@ pub const COMMANDS: &[&str] = &[
     "scan.roll_onto_scan",
     "scan.to_cad",
 ];
+
+/// The most rows the Tidy Rim slider offers (the command takes up to 20).
+const TIDY_MOST_ROWS: u32 = 10;
 
 /// The tools whose OK moves scans: where they go is worked out and shown before OK. The others show
 /// what OK makes or changes, worked out the same way.
@@ -136,6 +140,12 @@ pub struct ScanRun {
     pub offset_expr: Option<String>,
     /// Repair Mesh: faces passing through each other are taken off and the holes closed.
     pub crossings: bool,
+    /// Tidy Rim: loose triangles go; rows taken off the rim (a whole number); the farthest a rim
+    /// point may end from the scan evening it out, in mm (0: not evened); holes' edges too.
+    pub ears: bool,
+    pub rows: f64,
+    pub even: f64,
+    pub holes: bool,
     /// Remove and Fill: each patch carries the surface round it across (else it stays flat).
     pub fair: bool,
     /// Mesh from Points: 0 closes the surface over sparse places, 1 leaves them open.
@@ -178,6 +188,10 @@ impl ScanRun {
             offset: None,
             offset_expr: None,
             crossings: true,
+            ears: true,
+            rows: 0.0,
+            even: 0.0,
+            holes: false,
             fair: true,
             sparse: 1,
             align: true,
@@ -213,6 +227,7 @@ impl ScanRun {
         match self.id {
             "scan.remesh" => "REMESH",
             "scan.repair" => "REPAIR MESH",
+            "scan.tidy_rim" => "TIDY RIM",
             "scan.remove_and_fill" => "REMOVE AND FILL",
             "scan.mesh_from_points" => "MESH FROM POINTS",
             "scan.combine" => "COMBINE SCANS",
@@ -297,7 +312,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     let inputs = match id {
         // Remesh's second input: a click on the scan, for its area.
         "scan.remesh" | "scan.remove_and_fill" => vec![input("Body", false, the_scan()), SelInput::new("Point", crate::selection::FACES, false)],
-        "scan.repair" | "scan.reconstruct_rest" | "scan.to_cad" => vec![input("Body", false, the_scan())],
+        "scan.repair" | "scan.tidy_rim" | "scan.reconstruct_rest" | "scan.to_cad" => vec![input("Body", false, the_scan())],
         // The cloud is the design's only one; there is nothing to choose yet.
         "scan.mesh_from_points" => Vec::new(),
         "scan.combine" | "scan.align_all" => {
@@ -376,6 +391,27 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInp
         }
         "scan.repair" => {
             form_row(ui, tr("ui.scan_run_crossings"), |ui| check(ui, &mut k.crossings));
+        }
+        "scan.tidy_rim" => {
+            form_row(ui, tr("ui.scan_tidy_ears"), |ui| check(ui, &mut k.ears));
+            let format = |v: f64| format!("{v:.0}");
+            form_row(ui, tr("ui.scan_tidy_rows"), |ui| {
+                ui_kit::slider(ui, &mut k.rows, 0.0..=f64::from(TIDY_MOST_ROWS), ui_kit::Slider { format, ..ui_kit::Slider::default() })
+            });
+            k.rows = k.rows.round().clamp(0.0, f64::from(TIDY_MOST_ROWS));
+            let ways = [tr("ui.scan_limit_none"), tr("ui.scan_fit_detail_set")];
+            crate::dialogs_scan_surface::own_or_set(
+                app,
+                ui,
+                "scan_tidy_even",
+                tr("ui.scan_tidy_even"),
+                ways,
+                tr("ui.scan_tidy_even_most"),
+                &mut k.even,
+                0.05,
+            );
+            k.even = k.even.clamp(0.0, 100.0);
+            form_row(ui, tr("ui.scan_tidy_holes"), |ui| check(ui, &mut k.holes));
         }
         "scan.remove_and_fill" => {
             crate::dialogs_scan_clean::area_row(app, ui, "scan_remove_fill_area", &mut k.area, k.kept.as_ref());
@@ -714,6 +750,15 @@ fn result_rows(app: &SolveApp, ui: &mut egui::Ui, id: &str, placed: &Placed) {
             let fixed: usize = ["duplicates", "non_manifold", "slivers", "crossing_faces", "refilled"].iter().filter_map(|k| int(r, k)).sum();
             row(ui, tr("ui.scan_run_fixed"), &fixed.to_string());
         }
+        "scan.tidy_rim" => {
+            let off = int(r, "ears").unwrap_or(0) + int(r, "trimmed").unwrap_or(0);
+            row(ui, tr("ui.scan_tidy_taken_off"), &off.to_string());
+            if int(r, "moved").is_some_and(|m| m > 0)
+                && let Some(v) = r.get("farthest").and_then(Value::as_f64)
+            {
+                row(ui, tr("ui.scan_run_off_scan"), &len(v));
+            }
+        }
         "scan.remove_and_fill" => {
             if let Some(v) = int(r, "filled") {
                 row(ui, tr("ui.scan_run_closed"), &v.to_string());
@@ -808,6 +853,13 @@ pub fn commands(app: &SolveApp, k: &ScanRun, inputs: &[SelInput]) -> Result<Vec<
             p
         }
         "scan.repair" => json!({"body": need(0, "ui.scan_run_pick_scan")?, "crossings": k.crossings}),
+        "scan.tidy_rim" => {
+            let mut p = json!({"body": need(0, "ui.scan_run_pick_scan")?, "ears": k.ears, "rows": k.rows.round() as u32, "holes": k.holes});
+            if k.even > 0.0 {
+                p["even"] = json!(format!("{} mm", k.even));
+            }
+            p
+        }
         "scan.remove_and_fill" => {
             let mut p = crate::dialogs_scan_clean::area_params_at(app, &k.area, k.kept.as_ref(), inputs, 1)?;
             p["body"] = json!(need(0, "ui.scan_run_pick_scan")?);
@@ -893,6 +945,32 @@ mod tests {
         let cmds = super::commands(&h.app, k, &d.inputs).unwrap();
         assert_eq!(cmds[0].0, "scan.repair");
         assert_eq!(cmds[0].1["body"], json!(body), "the scan shown is the one OK works on");
+    }
+
+    /// Tidy Rim opens the same dialog: loose triangles off unless unticked, the rows and the
+    /// evening out sent as chosen, and OK tidies the scan shown.
+    #[test]
+    fn tidy_rim_sends_what_its_dialog_shows() {
+        let mut h = crate::scenario::Harness::new();
+        box_scan(&mut h, "part", 0.0);
+        h.app.start("scan.tidy_rim");
+        h.frames(2);
+        for row in ["Loose triangles", "Rows to take off", "Even out the rim", "Holes too"] {
+            assert!(crate::scenario::rect_of(&format!("dialog:row:{row}")).is_some(), "{row}");
+        }
+        let Some(d) = h.app.dialog.as_mut() else { panic!("Tidy Rim opens a dialog") };
+        let Kind::ScanRun(k) = &mut d.kind else { panic!("the scan tool dialog") };
+        (k.rows, k.even) = (2.0, 0.05);
+        let Some(d) = h.app.dialog.as_ref() else { panic!("open") };
+        let Kind::ScanRun(k) = &d.kind else { panic!("the scan tool dialog") };
+        let cmds = super::commands(&h.app, k, &d.inputs).unwrap();
+        assert_eq!(cmds[0].0, "scan.tidy_rim");
+        let sent = &cmds[0].1;
+        assert_eq!(
+            (sent["ears"].as_bool(), sent["rows"].as_u64(), sent["even"].as_str(), sent["holes"].as_bool()),
+            (Some(true), Some(2), Some("0.05 mm"), Some(false)),
+            "{sent}"
+        );
     }
 
     /// Remesh opens on the whole scan; Round the click sends the click (its second input) and the

@@ -466,6 +466,47 @@ pub(super) fn reduce(s: &mut Session, p: &Value) -> Result<Value> {
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
 }
 
+pub(super) fn tidy_rim(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "scan.tidy_rim";
+    let ears = crate::params::bool_(p, "ears").unwrap_or(true);
+    let holes = crate::params::bool_(p, "holes").unwrap_or(false);
+    let rows = match p.get("rows").filter(|v| !v.is_null()) {
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= solidcraft_scan::rim::MOST_ROWS)
+            .ok_or_else(|| bad(cmd, "`rows` must be a whole number from 0 to 20"))?,
+        None => 0,
+    };
+    let even = match crate::params::expr(p, "even") {
+        Some(_) => length(s, p, "even", 1.0, cmd)?,
+        None => 0.0,
+    };
+    if !(even >= 0.0) {
+        return Err(bad(cmd, "`even` must be a length of 0 or more"));
+    }
+    if !ears && rows == 0 && even == 0.0 {
+        return Err(bad(cmd, "nothing to do: give `ears: true`, `rows` or `even`"));
+    }
+    let name = mesh_name(s, p, cmd)?;
+    let done = apply(s, p, &name, CleanStep::TidyRim { ears, rows, even, holes }, cmd)?;
+    let count = done.triangles;
+    let Report::TidyRim { ears, trimmed, moved, farthest } = done.report else { return Err(bad(cmd, "the step did something else")) };
+    let reply = crate::schema::scan::ScanTidyRimResult {
+        body: name,
+        ears,
+        trimmed,
+        moved,
+        farthest,
+        triangles: count,
+        feature: done.feature,
+        changed: done.changed(),
+        note: done.nothing,
+        param_warnings: Vec::new(),
+    };
+    serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
+}
+
 pub(super) fn repair(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.repair";
     let name = mesh_name(s, p, cmd)?;

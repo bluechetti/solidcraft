@@ -1611,6 +1611,33 @@ fn reduce_to_a_tolerance_stays_within_it_and_says_what_it_measured() {
     assert!(reply["triangles"].as_u64().unwrap() <= 200 && reply["farthest"].as_f64().unwrap() <= 0.01, "{reply}");
 }
 
+/// Tidy Rim on a dome with a triangle hanging off its edge: the triangle goes as an ear (with
+/// the two corners of the sheet that are one triangle each); two rows come off the rim; the rim
+/// is evened out within the distance given; one undo step each; a closed box has no rim to tidy.
+#[test]
+fn tidy_rim_takes_ears_and_rows_off_and_evens_the_rim_out() {
+    let mut dome = dome_triangles(20);
+    dome.push([Vec3::new(60.0, 30.0, 4.4), Vec3::new(63.0, 31.5, 4.0), Vec3::new(60.0, 33.0, 4.4)]);
+    let (mut s, body) = session_with_triangles("tidy-rim", &dome);
+    let count = |s: &Session| s.model.state().body(&body).and_then(|b| b.body.triangle_mesh()).map_or(0, |(_, t)| t.len());
+    assert_eq!(count(&s), 801);
+    let reply = run(&mut s, "scan.tidy_rim", json!({}));
+    assert_eq!((reply["ears"].as_u64(), reply["trimmed"].as_u64(), reply["moved"].as_u64()), (Some(3), Some(0), Some(0)), "{reply}");
+    assert!(count(&s) == 798 && reply["triangles"] == 798 && reply["feature"].is_u64(), "{reply}");
+    let rows = run(&mut s, "scan.tidy_rim", json!({"ears": false, "rows": 2}));
+    assert!(rows["trimmed"].as_u64().unwrap() > 250 && rows["ears"] == 0 && count(&s) < 550, "{rows}");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(count(&s), 798, "one undo step");
+    let even = run(&mut s, "scan.tidy_rim", json!({"ears": false, "even": "0.05 mm"}));
+    assert!(even["moved"].as_u64().unwrap() > 0 && even["farthest"].as_f64().unwrap() <= 0.05 && count(&s) == 798, "{even}");
+    for bad in [json!({"ears": false}), json!({"rows": 21}), json!({"rows": -1}), json!({"even": -1})] {
+        assert!(s.execute("scan.tidy_rim", &bad).is_err(), "{bad}");
+    }
+    let (mut closed, _) = session_with_triangles("tidy-rim-closed", &fine_box(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0), 4));
+    let nothing = run(&mut closed, "scan.tidy_rim", json!({"rows": 1, "even": 0.1}));
+    assert!(nothing["changed"] == false && nothing["note"].as_str().is_some_and(|n| n.contains("needs no tidying")), "{nothing}");
+}
+
 /// A box with a copied triangle: Repair takes the copy off, one undo step; then the box needs none.
 #[test]
 fn repair_takes_a_copied_triangle_off() {

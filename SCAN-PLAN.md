@@ -214,6 +214,19 @@ Not changed: the Scan tab's 82 tools and their near-duplicate names (9 "Align…
 8 surface makers). The usability test (SCAN-USABILITY-TEST.md) comes before any renaming; only the
 ribbon's "Align Scans" for `scan.register` beside the id `scan.align_scans` is worth fixing now.
 
+### Ranks 37–38: mesh clean-up held to a tolerance (Air, 2026-12-01)
+
+Done on the Air: Reduce Mesh to a tolerance (7f1bee63f9: the surface held within a distance of
+the scan, measured both ways, the farthest said) and Tidy Rim (`scan.tidy_rim`: loose triangles
+and rows off the open edges, the rim evened out within a distance).
+
+| # | Finding | Who | Size | Done when |
+|---|---|---|---|---|
+| 37 | **Reducing is one thread**: a held reduction asks the scan's tree at every collapse tried, minutes at 10 M triangles (Wrap's rank-14 timeouts; now Reduce Mesh's tolerance too). Reduce blocks of the scan side by side with their seam points held, then one pass over the seams; skip the tree when the quadric alone is over the budget. Changes which triangles are kept, so Wrap's recorded results may move: `reduce.rs` is the Pro's | Pro | L | A 10 M-triangle tolerance reduce and the pump's Wrap at least 4× faster, within tolerance as measured; Wrap's patch counts and deviations within tolerance of today's |
+| 38 | **Quick Align's 90° turns**: a laid scan that is the wrong way round has no quick fix but Move | Air | S | Turn buttons (±90° about X, Y, Z) in Quick Align's dialog, each one Move; scenario test |
+
+**Test:** `cargo test -p solidcraft-scan --lib -- reduce:: rim::`; `cargo test -p solidcraft-engine --lib -- reduce_to_a_tolerance tidy_rim_takes`
+
 Already in hand outside this list: Stack It's lip on the rim and Find All's stage profile (Pro);
 the viewport frame rate on the Air, supersampling and mesh LOD (Air).
 

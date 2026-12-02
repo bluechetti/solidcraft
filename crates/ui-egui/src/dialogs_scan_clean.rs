@@ -113,6 +113,12 @@ pub fn refill(kind: &mut Kind, step: &CleanStep) {
             k.offset_expr = offset.as_ref().map(|e| e.as_str().to_owned());
             k.kept = area.as_ref().and_then(|a| serde_json::to_value(a).ok());
         }
+        (Kind::ScanRun(k), CleanStep::TidyRim { ears, rows, even, holes }) if k.id == "scan.tidy_rim" => {
+            k.ears = *ears;
+            k.rows = f64::from(*rows);
+            k.even = *even;
+            k.holes = *holes;
+        }
         (Kind::ScanRun(k), CleanStep::RemoveAndFill { area, fair }) if k.id == "scan.remove_and_fill" => {
             k.fair = *fair;
             k.kept = serde_json::to_value(area).ok();
@@ -954,7 +960,17 @@ pub fn reduce_commands(app: &SolveApp, k: &Reduce, inputs: &[crate::selection::S
 
 /// The clean tools that add a Scan Clean step, or write the scan back with `in_place`.
 pub(crate) fn is_clean_step(id: &str) -> bool {
-    matches!(id, "scan.remove_floating" | "scan.fill_holes" | "scan.reduce" | "scan.repair" | "scan.denoise" | "scan.remesh" | "scan.remove_and_fill")
+    matches!(
+        id,
+        "scan.remove_floating"
+            | "scan.fill_holes"
+            | "scan.reduce"
+            | "scan.repair"
+            | "scan.tidy_rim"
+            | "scan.denoise"
+            | "scan.remesh"
+            | "scan.remove_and_fill"
+    )
 }
 
 /// With the preference to clean scans in place (the way before), a clean tool's run from the

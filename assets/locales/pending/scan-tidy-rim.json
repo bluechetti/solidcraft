@@ -1,0 +1,82 @@
+{
+  "en": {
+    "cmd.scan_tidy_rim": "Tidy Rim",
+    "help.scan.tidy_rim": "Cleans up a scan's open edges: takes off loose triangles and noisy rows, and evens the rim out. Use it before filling holes or fitting to an edge.",
+    "ui.scan_tidy_ears": "Loose triangles",
+    "ui.scan_tidy_even": "Even out the rim",
+    "ui.scan_tidy_even_most": "Move at most",
+    "ui.scan_tidy_holes": "Holes too",
+    "ui.scan_tidy_rows": "Rows to take off",
+    "ui.scan_tidy_taken_off": "Triangles taken off"
+  },
+  "ar": {
+    "cmd.scan_tidy_rim": "ترتيب الحافة",
+    "help.scan.tidy_rim": "ينظّف الحواف المفتوحة للمسح: يزيل المثلثات السائبة والصفوف المشوشة ويسوّي الحافة. استخدمه قبل ملء الثقوب أو المطابقة مع حافة.",
+    "ui.scan_tidy_ears": "المثلثات السائبة",
+    "ui.scan_tidy_even": "تسوية الحافة",
+    "ui.scan_tidy_even_most": "أقصى تحريك",
+    "ui.scan_tidy_holes": "الثقوب أيضًا",
+    "ui.scan_tidy_rows": "الصفوف المراد إزالتها",
+    "ui.scan_tidy_taken_off": "المثلثات المُزالة"
+  },
+  "de": {
+    "cmd.scan_tidy_rim": "Rand säubern",
+    "help.scan.tidy_rim": "Säubert die offenen Kanten eines Scans: entfernt lose Dreiecke und verrauschte Reihen und glättet den Rand. Vor dem Füllen von Löchern oder dem Einpassen an einer Kante.",
+    "ui.scan_tidy_ears": "Lose Dreiecke",
+    "ui.scan_tidy_even": "Rand glätten",
+    "ui.scan_tidy_even_most": "Höchstens bewegen",
+    "ui.scan_tidy_holes": "Auch Löcher",
+    "ui.scan_tidy_rows": "Zu entfernende Reihen",
+    "ui.scan_tidy_taken_off": "Entfernte Dreiecke"
+  },
+  "he": {
+    "cmd.scan_tidy_rim": "סידור השפה",
+    "help.scan.tidy_rim": "מנקה את הקצוות הפתוחים של סריקה: מסיר משולשים רופפים ושורות רועשות ומיישר את השפה. לשימוש לפני מילוי חורים או התאמה לקצה.",
+    "ui.scan_tidy_ears": "משולשים רופפים",
+    "ui.scan_tidy_even": "יישור השפה",
+    "ui.scan_tidy_even_most": "הזזה מרבית",
+    "ui.scan_tidy_holes": "גם חורים",
+    "ui.scan_tidy_rows": "שורות להסרה",
+    "ui.scan_tidy_taken_off": "משולשים שהוסרו"
+  },
+  "ja": {
+    "cmd.scan_tidy_rim": "縁を整える",
+    "help.scan.tidy_rim": "スキャンの開いた縁を整えます。浮いた三角形とノイズの多い列を取り除き、縁をならします。穴埋めや縁への当てはめの前に使います。",
+    "ui.scan_tidy_ears": "浮いた三角形",
+    "ui.scan_tidy_even": "縁をならす",
+    "ui.scan_tidy_even_most": "最大移動量",
+    "ui.scan_tidy_holes": "穴の縁も",
+    "ui.scan_tidy_rows": "取り除く列数",
+    "ui.scan_tidy_taken_off": "取り除いた三角形"
+  },
+  "ko": {
+    "cmd.scan_tidy_rim": "가장자리 정리",
+    "help.scan.tidy_rim": "스캔의 열린 가장자리를 정리합니다. 떠 있는 삼각형과 노이즈가 많은 줄을 제거하고 가장자리를 고르게 합니다. 구멍 채우기나 가장자리 맞춤 전에 사용하세요.",
+    "ui.scan_tidy_ears": "떠 있는 삼각형",
+    "ui.scan_tidy_even": "가장자리 고르기",
+    "ui.scan_tidy_even_most": "최대 이동",
+    "ui.scan_tidy_holes": "구멍도",
+    "ui.scan_tidy_rows": "제거할 줄 수",
+    "ui.scan_tidy_taken_off": "제거된 삼각형"
+  },
+  "vi": {
+    "cmd.scan_tidy_rim": "Dọn mép",
+    "help.scan.tidy_rim": "Dọn các mép hở của bản quét: bỏ tam giác rời và các hàng nhiễu, làm đều mép. Dùng trước khi lấp lỗ hoặc khớp theo một mép.",
+    "ui.scan_tidy_ears": "Tam giác rời",
+    "ui.scan_tidy_even": "Làm đều mép",
+    "ui.scan_tidy_even_most": "Dịch chuyển tối đa",
+    "ui.scan_tidy_holes": "Cả các lỗ",
+    "ui.scan_tidy_rows": "Số hàng cần bỏ",
+    "ui.scan_tidy_taken_off": "Tam giác đã bỏ"
+  },
+  "zh": {
+    "cmd.scan_tidy_rim": "整理边缘",
+    "help.scan.tidy_rim": "清理扫描的开放边缘:去除松散三角形和噪声较大的几排,并使边缘平顺。在填补孔洞或按边缘拟合之前使用。",
+    "ui.scan_tidy_ears": "松散三角形",
+    "ui.scan_tidy_even": "平顺边缘",
+    "ui.scan_tidy_even_most": "最大移动",
+    "ui.scan_tidy_holes": "包括孔",
+    "ui.scan_tidy_rows": "要去除的排数",
+    "ui.scan_tidy_taken_off": "已去除的三角形"
+  }
+}

@@ -733,6 +733,7 @@ const REWRITES_SCAN: &[&str] = &[
     "scan.remove_floating",
     "scan.remove_markers",
     "scan.repair",
+    "scan.tidy_rim",
     "solid.scale",
 ];
 

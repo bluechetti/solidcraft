@@ -3339,6 +3339,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
                 | "scan.fill_holes"
                 | "scan.reduce"
                 | "scan.repair"
+                | "scan.tidy_rim"
                 | "scan.denoise"
                 | "scan.remesh"
                 | "frame.end_cap"

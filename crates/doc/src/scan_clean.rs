@@ -1,6 +1,6 @@
 //! Cleaning a scan as a step of the timeline: a Scan Clean feature keeps one clean tool's settings
 //! (Remove Floating Pieces, Fill Holes, Reduce Mesh, Repair Mesh, Denoise, Remesh, Remove Markers,
-//! Remove and Fill), never the
+//! Remove and Fill, Tidy Rim), never the
 //! triangles it makes. The scan itself is kept once, in the Mesh Import that brought it in; each
 //! step reads the scan as the steps before it left it and makes it again, so the cleaned scan is
 //! worked out when the design opens and again from a step that is edited, suppressed or deleted.
@@ -70,6 +70,19 @@ pub enum CleanStep {
     /// Repair Mesh: copied triangles, edges of three or more faces, slivers and, when
     /// `crossings`, faces passing through others.
     Repair { crossings: bool },
+    /// Tidy Rim: triangles hanging on the scan's open edges by a side or a corner taken off
+    /// (`ears`), `rows` rows of triangles taken off the rim, and the rim evened out with no point
+    /// ending farther than `even` (mm; 0: not evened) from the scan as the step met it; the edges
+    /// of holes too with `holes`, else each piece's outer rim only.
+    TidyRim {
+        ears: bool,
+        #[serde(default)]
+        rows: u32,
+        #[serde(default)]
+        even: f64,
+        #[serde(default)]
+        holes: bool,
+    },
     /// Denoise: `strength` passes, or as many as the scan's own noise suggests; within `area`
     /// only when it has one.
     Denoise {
@@ -176,6 +189,7 @@ impl CleanStep {
             CleanStep::FillHoles { .. } => "scan.fill_holes",
             CleanStep::Reduce { .. } => "scan.reduce",
             CleanStep::Repair { .. } => "scan.repair",
+            CleanStep::TidyRim { .. } => "scan.tidy_rim",
             CleanStep::Denoise { .. } => "scan.denoise",
             CleanStep::Remesh { .. } => "scan.remesh",
             CleanStep::RemoveMarkers { .. } => "scan.remove_markers",
@@ -190,6 +204,7 @@ impl CleanStep {
             CleanStep::FillHoles { .. } => "Fill Holes",
             CleanStep::Reduce { .. } => "Reduce Mesh",
             CleanStep::Repair { .. } => "Repair Mesh",
+            CleanStep::TidyRim { .. } => "Tidy Rim",
             CleanStep::Denoise { .. } => "Denoise",
             CleanStep::Remesh { .. } => "Remesh",
             CleanStep::RemoveMarkers { .. } => "Remove Markers",
@@ -204,6 +219,7 @@ impl CleanStep {
             CleanStep::FillHoles { .. } => "FillHoles",
             CleanStep::Reduce { .. } => "ReduceMesh",
             CleanStep::Repair { .. } => "RepairMesh",
+            CleanStep::TidyRim { .. } => "TidyRim",
             CleanStep::Denoise { .. } => "Denoise",
             CleanStep::Remesh { .. } => "Remesh",
             CleanStep::RemoveMarkers { .. } => "RemoveMarkers",
@@ -252,6 +268,13 @@ impl CleanStep {
                 p
             }
             CleanStep::Repair { crossings } => json!({ "crossings": crossings }),
+            CleanStep::TidyRim { ears, rows, even, holes } => {
+                let mut p = json!({ "ears": ears, "rows": rows, "holes": holes });
+                if *even > 0.0 {
+                    p["even"] = json!(even);
+                }
+                p
+            }
             CleanStep::Denoise { strength, area } => {
                 let mut p = strength.map_or_else(|| json!({}), |k| json!({ "strength": k }));
                 if let Some(a) = area {
@@ -347,6 +370,9 @@ impl CleanStep {
             CleanStep::Remesh { area: Some(_), with, .. } if !with.is_empty() => bad("fuses other scans in only over the whole scan, not an area"),
             CleanStep::Remesh { area: Some(_), offset: Some(_), .. } => bad("offsets only the whole scan, not an area"),
             CleanStep::Remesh { area: Some(_), shell: Some(_), .. } => bad("makes only the whole scan a shell, not an area"),
+            CleanStep::TidyRim { rows, .. } if *rows > solidcraft_scan::rim::MOST_ROWS => bad("takes at most 20 rows off"),
+            CleanStep::TidyRim { even, .. } if !(even.is_finite() && *even >= 0.0) => bad("evens the rim out within a length"),
+            CleanStep::TidyRim { ears: false, rows: 0, even, .. } if *even == 0.0 => bad("needs something to do: ears, rows or evening out"),
             CleanStep::Reduce { within: Some(w), .. } if !(w.is_finite() && *w > 0.0) => bad("stays within a length above 0"),
             CleanStep::Reduce { ratio, triangles, max_error, .. } => {
                 if ratio.is_some_and(|r| !(r > 0.0 && r <= 1.0)) {
@@ -411,6 +437,12 @@ pub enum Report {
         /// With a tolerance: the farthest a point of the scan as it was lies from the reduced
         /// surface (mm), and the share of its points within the tolerance.
         measured: Option<(f64, f64)>,
+    },
+    TidyRim {
+        ears: usize,
+        trimmed: usize,
+        moved: usize,
+        farthest: f64,
     },
     Repair {
         joined: usize,
@@ -725,6 +757,19 @@ fn work(step: &CleanStep, scan: &Body, with: &[&Body]) -> Result<Cleaned, Refuse
             };
             made(&done.positions, &done.triangles, report)
         }
+        CleanStep::TidyRim { ears, rows, even, holes } => {
+            let settings = solidcraft_scan::rim::Settings { ears: *ears, rows: *rows, even: *even, holes: *holes };
+            let nothing = |why: &str| Refused::Nothing(why.into(), Report::TidyRim { ears: 0, trimmed: 0, moved: 0, farthest: 0.0 });
+            let done = solidcraft_scan::rim::tidy(&on, settings).ok_or_else(|| Refused::Failed("the scan has no triangles to tidy".into()))?;
+            if !done.changed() {
+                return Err(nothing("the scan's rim needs no tidying: no triangle hangs on it, and nothing else was asked that it has an edge for"));
+            }
+            if done.triangles.is_empty() {
+                return Err(Refused::Failed("that many rows would take the whole scan off: ask for fewer".into()));
+            }
+            let report = Report::TidyRim { ears: done.ears, trimmed: done.trimmed, moved: done.moved, farthest: done.farthest };
+            made(&done.positions, &done.triangles, report)
+        }
         CleanStep::Repair { crossings } => {
             let fixed = repair::repair(&on, *crossings);
             if !fixed.changed() {
@@ -913,6 +958,19 @@ mod tests {
         let resolved = offset.resolved(|_| Ok(-1.5)).unwrap();
         assert!(!resolved.needs_values() && matches!(&resolved, CleanStep::Remesh { offset: Some(e), .. } if literal_length(e) == Some(-1.5)));
         assert!(offset.resolved(|_| Ok(f64::NAN)).is_err());
+        let tidy = CleanStep::TidyRim { ears: true, rows: 2, even: 0.05, holes: false };
+        tidy.check().unwrap();
+        let text = serde_json::to_string(&tidy).unwrap();
+        assert_eq!(text, r#"{"op":"tidy_rim","ears":true,"rows":2,"even":0.05,"holes":false}"#);
+        assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), tidy);
+        assert_eq!(tidy.params(), serde_json::json!({"ears": true, "rows": 2, "even": 0.05, "holes": false}));
+        for bad in [
+            CleanStep::TidyRim { ears: false, rows: 0, even: 0.0, holes: true },
+            CleanStep::TidyRim { ears: true, rows: 21, even: 0.0, holes: false },
+            CleanStep::TidyRim { ears: true, rows: 0, even: -1.0, holes: false },
+        ] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
         // A tolerance is kept only by a step that has one: a step without is saved as it always was.
         let held = CleanStep::Reduce { within: Some(0.05), ratio: None, triangles: None, max_error: 0.0, keep_rim: true, area: None };
         held.check().unwrap();
