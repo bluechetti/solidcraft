@@ -1,7 +1,8 @@
 {
   "ar": {
     "cmd.scan.furring": "شرائح التبطين",
-    "cmd.scan.furring_proposals": "مقترحات شرائح التبطين"
+    "cmd.scan.furring_proposals": "مقترحات شرائح التبطين",
+    "help.scan.furring": "يصنع شرائح التبطين التي تقرؤها «مقترحات شرائح التبطين» من مسح جدار، كلٌّ منها جسم شبكي جاهز للطباعة. استخدمه بعد مراجعة المقترحات، لبناء الشرائح أو تصديرها."
   },
   "de": {
     "cmd.scan.furring": "Traglatten",
@@ -15,7 +16,8 @@
   },
   "he": {
     "cmd.scan.furring": "סרגלי ריפוד",
-    "cmd.scan.furring_proposals": "הצעות לסרגלי ריפוד"
+    "cmd.scan.furring_proposals": "הצעות לסרגלי ריפוד",
+    "help.scan.furring": "יוצר את סרגלי הריפוד ש'הצעות לסרגלי ריפוד' קוראות מסריקת קיר, כל אחד גוף רשת מוכן להדפסה. השתמשו בו אחרי בדיקת ההצעות, כדי לבנות או לייצא את הסרגלים."
   },
   "ja": {
     "cmd.scan.furring": "胴縁",
@@ -28,7 +30,8 @@
   },
   "vi": {
     "cmd.scan.furring": "Thanh nẹp đệm",
-    "cmd.scan.furring_proposals": "Đề xuất thanh nẹp đệm"
+    "cmd.scan.furring_proposals": "Đề xuất thanh nẹp đệm",
+    "help.scan.furring": "Tạo các thanh nẹp đệm mà Đề xuất thanh nẹp đệm đọc từ bản quét tường, mỗi thanh là một thân lưới sẵn sàng để in. Dùng sau khi xem các đề xuất, để dựng hoặc xuất các thanh."
   },
   "zh": {
     "cmd.scan.furring": "垫条",

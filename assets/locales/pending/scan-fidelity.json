@@ -3,7 +3,7 @@
     "cmd.scan_refit": "Refit to Scan",
     "cmd.scan_tolerance": "Scan Tolerance",
     "help.scan.refit": "Fits a Free Form or Fit Patches surface to the scan again, keeping what you moved by hand, so a re-scan does not cost your edits.",
-    "help.scan.tolerance": "Sets how far off a scan's surface still counts as on it. Every tool that colours the scan or checks a result uses it.",
+    "help.scan.tolerance": "Sets how far off a scan's surface still counts as on it. Every tool that colors the scan or checks a result uses it.",
     "prefs.scan_click_snap": "Clicks on a scan snap to its corners, edges and curves",
     "prefs.scan_click_snap_note": "Clicks on a scan snap to a nearby corner, edge, crease or curve point, shown by a marker. Hold the snap-suppress key to click exactly. Off: no snapping, as before.",
     "ui.scan_fidelity": "Off the scan: rms {rms}, mean {mean}, worst {above} above and {below} below; {within} within ±{tolerance}",
@@ -126,5 +126,8 @@
     "ui.scan_snap_edge": "Cạnh",
     "ui.scan_snap_vertex": "Đỉnh",
     "ui.scan_tolerance": "Dung sai bản quét"
+  },
+  "en-GB": {
+    "help.scan.tolerance": "Sets how far off a scan's surface still counts as on it. Every tool that colours the scan or checks a result uses it."
   }
 }

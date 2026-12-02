@@ -4,5 +4,20 @@
   },
   "en": {
     "cmd.scan_section": "Scan Section"
+  },
+  "ar": {
+    "cmd.scan_section": "مقطع المسح"
+  },
+  "he": {
+    "cmd.scan_section": "חתך סריקה"
+  },
+  "ja": {
+    "cmd.scan_section": "スキャン断面"
+  },
+  "vi": {
+    "cmd.scan_section": "Mặt cắt bản quét"
+  },
+  "zh": {
+    "cmd.scan_section": "扫描截面"
   }
 }

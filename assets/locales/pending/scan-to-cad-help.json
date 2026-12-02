@@ -1,0 +1,34 @@
+{
+  "en": {
+    "help.scan.to_cad": "Cleans the scan, rebuilds it as editable features and checks the model against it, in one step. Use it first on a new scan.",
+    "help.scan.verdict": "Says whether the model of the scan is done: the scan and the model each within the tolerance of the other. Use it before calling a model finished."
+  },
+  "ar": {
+    "help.scan.to_cad": "ينظّف المسح ويعيد بناءه كميزات قابلة للتعديل ويفحص النموذج مقابله، في خطوة واحدة. استخدمه أولًا مع مسح جديد.",
+    "help.scan.verdict": "يقول هل اكتمل نموذج المسح: المسح والنموذج كلٌّ منهما ضمن التفاوت من الآخر. استخدمه قبل اعتبار النموذج منتهيًا."
+  },
+  "de": {
+    "help.scan.to_cad": "Bereinigt den Scan, baut ihn als bearbeitbare Features nach und prüft das Modell daran, in einem Schritt. Zuerst bei einem neuen Scan verwenden.",
+    "help.scan.verdict": "Sagt, ob das Modell des Scans fertig ist: Scan und Modell liegen jeweils innerhalb der Toleranz zueinander. Vor dem Abschließen eines Modells verwenden."
+  },
+  "he": {
+    "help.scan.to_cad": "מנקה את הסריקה, בונה אותה מחדש כמאפיינים ניתנים לעריכה ובודק מולה את המודל, בצעד אחד. השתמשו בו ראשון בסריקה חדשה.",
+    "help.scan.verdict": "אומר אם המודל של הסריקה גמור: הסריקה והמודל כל אחד בתוך הטולרנס של השני. השתמשו בו לפני שמכריזים שמודל גמור."
+  },
+  "ja": {
+    "help.scan.to_cad": "スキャンをクリーンアップし、編集可能なフィーチャーとして再構築し、モデルをスキャンと照合するまでを一度に行います。新しいスキャンではまずこれを使います。",
+    "help.scan.verdict": "スキャンのモデルが完成したかを判定します。スキャンとモデルが互いに許容差内にあるかを見ます。モデルを完成とする前に使います。"
+  },
+  "ko": {
+    "help.scan.to_cad": "스캔을 정리하고 편집 가능한 피처로 다시 만든 뒤 모델을 스캔과 비교하는 것까지 한 번에 합니다. 새 스캔에서 먼저 사용하세요.",
+    "help.scan.verdict": "스캔의 모델이 완성되었는지 알려 줍니다. 스캔과 모델이 서로 공차 안에 있는지 봅니다. 모델을 완성으로 보기 전에 사용하세요."
+  },
+  "vi": {
+    "help.scan.to_cad": "Làm sạch bản quét, dựng lại thành các đặc trưng chỉnh sửa được và kiểm tra mô hình với nó, trong một bước. Dùng trước tiên với bản quét mới.",
+    "help.scan.verdict": "Cho biết mô hình của bản quét đã xong chưa: bản quét và mô hình nằm trong dung sai của nhau. Dùng trước khi coi một mô hình là hoàn tất."
+  },
+  "zh": {
+    "help.scan.to_cad": "一步完成清理扫描、将其重建为可编辑特征并以扫描检查模型。新扫描请先用它。",
+    "help.scan.verdict": "判断扫描的模型是否完成：扫描与模型彼此都在公差范围内。在认定模型完成前使用。"
+  }
+}

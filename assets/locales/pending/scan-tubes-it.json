@@ -10,9 +10,28 @@
     "ui.scan_reconstruct_tubes": "Tubes It: {count} tubes"
   },
   "ja": {
-    "help.scan.tubes_it": "再構築が読み取った、空間で曲がる丸い管（マニホールドの管路など）をスイープします。部品が3D経路に沿った管でできているときに使います。"
+    "help.scan.tubes_it": "再構築が読み取った、空間で曲がる丸い管（マニホールドの管路など）をスイープします。部品が3D経路に沿った管でできているときに使います。",
+    "cmd.scan_tubes_it": "チューブ化",
+    "ui.scan_reconstruct_tubes": "チューブ化: チューブ {count} 本"
   },
   "zh": {
-    "help.scan.tubes_it": "扫掠重建识别出的在空间中弯曲的圆管，例如歧管的流道。零件由沿三维路径的管组成时使用。"
+    "help.scan.tubes_it": "扫掠重建识别出的在空间中弯曲的圆管，例如歧管的流道。零件由沿三维路径的管组成时使用。",
+    "cmd.scan_tubes_it": "管道成形",
+    "ui.scan_reconstruct_tubes": "管道成形：{count} 根管道"
+  },
+  "ar": {
+    "cmd.scan_tubes_it": "بناء الأنابيب",
+    "help.scan.tubes_it": "يكنس الأنابيب الدائرية التي تقرؤها «إعادة البناء» منحنية في الفراغ، مثل مجاري مشعب السحب. استخدمه حين تكون القطعة أنابيب على مسارات ثلاثية الأبعاد.",
+    "ui.scan_reconstruct_tubes": "بناء الأنابيب: {count} أنابيب"
+  },
+  "he": {
+    "cmd.scan_tubes_it": "בניית צינורות",
+    "help.scan.tubes_it": "מטאטא את הצינורות העגולים ש'שחזור' קורא כמכופפים במרחב, כמו ערוצי סעפת. השתמשו בו כשהחלק עשוי צינורות לאורך מסלולים תלת־ממדיים.",
+    "ui.scan_reconstruct_tubes": "בניית צינורות: {count} צינורות"
+  },
+  "vi": {
+    "cmd.scan_tubes_it": "Dựng ống",
+    "help.scan.tubes_it": "Quét các ống tròn mà Tái dựng đọc được uốn cong trong không gian, như các nhánh của ống góp. Dùng khi chi tiết là các ống chạy theo đường 3D.",
+    "ui.scan_reconstruct_tubes": "Dựng ống: {count} ống"
   }
 }

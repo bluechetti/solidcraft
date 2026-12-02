@@ -1,8 +1,8 @@
 {
   "en": {
-    "prefs.free_form_plain_scan": "Free Form tools draw the scan without the selection colour",
+    "prefs.free_form_plain_scan": "Free Form tools draw the scan without the selection color",
     "prefs.free_form_plain_scan_note": "While a free-form tool is open, the scan is not painted as selected, so the surface and the scan's colouring stay in sight. Off: painted as selected, as before.",
-    "ui.scan_deviation_colours": "Deviation colours"
+    "ui.scan_deviation_colours": "Deviation colors"
   },
   "de": {
     "prefs.free_form_plain_scan": "Freiform-Werkzeuge zeichnen den Scan ohne Auswahlfarbe",
@@ -38,5 +38,9 @@
     "prefs.free_form_plain_scan": "Công cụ dạng tự do vẽ bản quét không có màu chọn",
     "prefs.free_form_plain_scan_note": "Khi công cụ bề mặt tự do đang mở, bản quét không tô màu chọn, để bề mặt và màu của bản quét vẫn thấy được. Tắt: tô màu chọn như trước.",
     "ui.scan_deviation_colours": "Màu độ lệch"
+  },
+  "en-GB": {
+    "prefs.free_form_plain_scan": "Free Form tools draw the scan without the selection colour",
+    "ui.scan_deviation_colours": "Deviation colours"
   }
 }

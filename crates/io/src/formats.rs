@@ -140,7 +140,7 @@ const MESH_UNITS: OptionSpec = OptionSpec {
     param: "units",
     label: "Units",
     kind: OptionKind::Choice {
-        choices: &[("mm", "Millimetres"), ("cm", "Centimetres"), ("m", "Metres"), ("in", "Inches"), ("ft", "Feet")],
+        choices: &[("mm", "Millimeters"), ("cm", "Centimeters"), ("m", "Meters"), ("in", "Inches"), ("ft", "Feet")],
         default: 0,
     },
 };

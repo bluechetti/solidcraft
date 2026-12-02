@@ -26,7 +26,7 @@
     "help.scan.stand_on_base": "Stands the scan face down on the grid, on the picked face or its steadiest base; press again for the next base. Use it first.",
     "help.scan.rest_on_grid": "Moves the scan up or down until its lowest point is on the grid. Use it after turning a scan, so it sits on the ground plane.",
     "help.scan.center": "Slides the scan sideways until the middle of its box is over the origin, keeping its height. Use it to bring a scan to the middle of the design.",
-    "help.scan.quick_align": "Squares the scan to its own faces, longest along X and thinnest along Z, centred over the origin on the grid. For a part that arrived tilted.",
+    "help.scan.quick_align": "Squares the scan to its own faces, longest along X and thinnest along Z, centered over the origin on the grid. For a part that arrived tilted.",
     "cmd.scan_square_to_symmetry": "Square to Symmetry",
     "ui.ribbon_square_up": "Square Up",
     "help.scan.symmetry": "Finds the scan's mirror plane and keeps it as a construction plane. To choose among several, pick two points along the plane first.",
@@ -34,9 +34,9 @@
     "help.scan.fit_plane": "Fits a plane to the flat face around the point picked on the scan and keeps it as a construction plane. Use it to sketch on a scanned face.",
     "help.scan.fit_cylinder": "Fits a cylinder to the round wall at the picked point and keeps its axis and diameter. Use it for holes, bosses and shafts.",
     "ui.scan_deviation_summary": "{rms} rms · {within} within ± {tolerance}",
-    "help.scan.deviation": "Colours the scan by how far it is from the model: within the tolerance, above or below. Press again to take the colours away.",
+    "help.scan.deviation": "Colors the scan by how far it is from the model: within the tolerance, above or below. Press again to take the colors away.",
     "cmd.scan_fit_sphere": "Fit Sphere",
-    "help.scan.fit_sphere": "Fits a sphere to the ball-shaped area at the picked point and keeps its centre and diameter. Use it for ball ends, domes and seats.",
+    "help.scan.fit_sphere": "Fits a sphere to the ball-shaped area at the picked point and keeps its center and diameter. Use it for ball ends, domes and seats.",
     "ui.scan_base": "Base",
     "ui.scan_base_number": "Base",
     "ui.scan_base_kind": "Stands on",
@@ -1507,6 +1507,9 @@
     "cmd.scan_center": "Centre on Origin",
     "help.scan.center": "Slides the scan sideways until the middle of its box is over the origin, keeping its height. Use it to bring a scan to the middle of the design.",
     "ui.scan_symmetry_colour": "Colour by mismatch",
-    "ui.scan_symmetry_colour_key": "Colours the scan by how far each point's reflection lands from it: green on the scan, red {limit} or more off."
+    "ui.scan_symmetry_colour_key": "Colours the scan by how far each point's reflection lands from it: green on the scan, red {limit} or more off.",
+    "help.scan.quick_align": "Squares the scan to its own faces, longest along X and thinnest along Z, centred over the origin on the grid. For a part that arrived tilted.",
+    "help.scan.deviation": "Colours the scan by how far it is from the model: within the tolerance, above or below. Press again to take the colours away.",
+    "help.scan.fit_sphere": "Fits a sphere to the ball-shaped area at the picked point and keeps its centre and diameter. Use it for ball ends, domes and seats."
   }
 }

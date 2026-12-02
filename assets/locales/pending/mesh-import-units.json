@@ -1,0 +1,46 @@
+{
+  "en": {
+    "ui.mesh_units_centimeters": "Centimeters",
+    "ui.mesh_units_feet": "Feet",
+    "ui.mesh_units_millimeters": "Millimeters"
+  },
+  "en-GB": {
+    "ui.mesh_units_centimeters": "Centimetres",
+    "ui.mesh_units_millimeters": "Millimetres"
+  },
+  "ar": {
+    "ui.mesh_units_centimeters": "سنتيمترات",
+    "ui.mesh_units_feet": "أقدام",
+    "ui.mesh_units_millimeters": "مليمترات"
+  },
+  "de": {
+    "ui.mesh_units_centimeters": "Zentimeter",
+    "ui.mesh_units_feet": "Fuß",
+    "ui.mesh_units_millimeters": "Millimeter"
+  },
+  "he": {
+    "ui.mesh_units_centimeters": "סנטימטרים",
+    "ui.mesh_units_feet": "רגל",
+    "ui.mesh_units_millimeters": "מילימטרים"
+  },
+  "ja": {
+    "ui.mesh_units_centimeters": "センチメートル",
+    "ui.mesh_units_feet": "フィート",
+    "ui.mesh_units_millimeters": "ミリメートル"
+  },
+  "ko": {
+    "ui.mesh_units_centimeters": "센티미터",
+    "ui.mesh_units_feet": "피트",
+    "ui.mesh_units_millimeters": "밀리미터"
+  },
+  "vi": {
+    "ui.mesh_units_centimeters": "Xentimét",
+    "ui.mesh_units_feet": "Feet",
+    "ui.mesh_units_millimeters": "Milimét"
+  },
+  "zh": {
+    "ui.mesh_units_centimeters": "厘米",
+    "ui.mesh_units_feet": "英尺",
+    "ui.mesh_units_millimeters": "毫米"
+  }
+}

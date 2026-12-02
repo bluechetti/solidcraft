@@ -32,6 +32,10 @@ mod orbit_empty_space_pivot;
 mod parameter_enter;
 #[path = "parameter_order.rs"]
 mod parameter_order;
+#[path = "plane_resize.rs"]
+mod plane_resize;
+#[path = "plugin_dialog_layout_render.rs"]
+mod plugin_dialog_layout_render;
 #[path = "plugin_resource_preferences.rs"]
 mod plugin_resource_preferences;
 #[path = "point_alignment.rs"]

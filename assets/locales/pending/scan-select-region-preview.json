@@ -2,5 +2,25 @@
   "en": {
     "ui.scan_select_region_point": "Point at the scan: the region a click would take is lit.",
     "ui.scan_select_region_would_take": "A click here takes {triangles} triangles (lit on the scan)."
+  },
+  "ar": {
+    "ui.scan_select_region_point": "أشِر إلى المسح: تُضاء المنطقة التي ستأخذها النقرة.",
+    "ui.scan_select_region_would_take": "النقر هنا يأخذ {triangles} مثلثًا (مضاءة على المسح)."
+  },
+  "he": {
+    "ui.scan_select_region_point": "הצביעו על הסריקה: האזור שלחיצה תיקח מואר.",
+    "ui.scan_select_region_would_take": "לחיצה כאן לוקחת {triangles} משולשים (מוארים על הסריקה)."
+  },
+  "ja": {
+    "ui.scan_select_region_point": "スキャンを指してください。クリックで選択される領域が強調表示されます。",
+    "ui.scan_select_region_would_take": "ここをクリックすると {triangles} 個の三角形が選択されます（スキャン上で強調表示）。"
+  },
+  "vi": {
+    "ui.scan_select_region_point": "Trỏ vào bản quét: vùng mà một cú nhấp sẽ lấy được làm sáng.",
+    "ui.scan_select_region_would_take": "Nhấp vào đây sẽ lấy {triangles} tam giác (được làm sáng trên bản quét)."
+  },
+  "zh": {
+    "ui.scan_select_region_point": "指向扫描：点击将选取的区域会高亮显示。",
+    "ui.scan_select_region_would_take": "在此点击将选取 {triangles} 个三角形（在扫描上高亮显示）。"
   }
 }

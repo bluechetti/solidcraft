@@ -8,7 +8,7 @@
     "ui.deform_hint": "A bend starts at the body's low end along the axis; a twist turns about the middle of the body. OK keeps it as a Deform feature.",
     "ui.deform_negative": "The other way",
     "ui.deform_pick": "Pick the body to deform",
-    "ui.deform_towards": "Bends towards",
+    "ui.deform_towards": "Bends toward",
     "ui.deform_twist": "Twist",
     "ui.deform_way": "Way"
   },
@@ -102,5 +102,8 @@
     "ui.deform_towards": "弯向",
     "ui.deform_twist": "扭转",
     "ui.deform_way": "方式"
+  },
+  "en-GB": {
+    "ui.deform_towards": "Bends towards"
   }
 }

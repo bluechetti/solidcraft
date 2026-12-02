@@ -3,5 +3,30 @@
     "ui.scan_select_find_all_failed": "Find All found no shapes on this scan to select from.",
     "ui.scan_select_finding_shapes": "Finding the scan's shapes (Find All). The shape you clicked is selected when it's done.",
     "ui.scan_select_no_shapes_yet": "Shape selects from the shapes Find All finds, and it hasn't run on this scan yet. Click the scan to run it, or run it now."
+  },
+  "ar": {
+    "ui.scan_select_find_all_failed": "لم يجد «إيجاد الكل» أي أشكال في هذا المسح للتحديد منها.",
+    "ui.scan_select_finding_shapes": "جارٍ إيجاد أشكال المسح («إيجاد الكل»). يُحدَّد الشكل الذي نقرت عليه عند الانتهاء.",
+    "ui.scan_select_no_shapes_yet": "يحدد «الشكل» من الأشكال التي يجدها «إيجاد الكل»، ولم يُشغَّل على هذا المسح بعد. انقر على المسح لتشغيله، أو شغّله الآن."
+  },
+  "he": {
+    "ui.scan_select_find_all_failed": "'מצא הכול' לא מצא בסריקה הזו צורות לבחור מהן.",
+    "ui.scan_select_finding_shapes": "מאתר את צורות הסריקה ('מצא הכול'). הצורה שלחצתם עליה תיבחר בסיום.",
+    "ui.scan_select_no_shapes_yet": "'צורה' בוחרת מהצורות ש'מצא הכול' מוצא, והוא עוד לא רץ על הסריקה הזו. לחצו על הסריקה כדי להריץ אותו, או הריצו אותו עכשיו."
+  },
+  "ja": {
+    "ui.scan_select_find_all_failed": "「すべて検出」はこのスキャンに選択できる形状を見つけられませんでした。",
+    "ui.scan_select_finding_shapes": "スキャンの形状を検出中です（すべて検出）。完了するとクリックした形状が選択されます。",
+    "ui.scan_select_no_shapes_yet": "形状は「すべて検出」が見つけた形状から選択しますが、このスキャンではまだ実行されていません。スキャンをクリックして実行するか、今すぐ実行してください。"
+  },
+  "vi": {
+    "ui.scan_select_find_all_failed": "Tìm tất cả không tìm thấy hình nào trên bản quét này để chọn.",
+    "ui.scan_select_finding_shapes": "Đang tìm các hình của bản quét (Tìm tất cả). Hình bạn đã nhấp sẽ được chọn khi xong.",
+    "ui.scan_select_no_shapes_yet": "Hình chọn từ các hình mà Tìm tất cả tìm được, và nó chưa chạy trên bản quét này. Nhấp vào bản quét để chạy, hoặc chạy ngay."
+  },
+  "zh": {
+    "ui.scan_select_find_all_failed": "“全部识别”未在此扫描上找到可供选择的形状。",
+    "ui.scan_select_finding_shapes": "正在识别扫描的形状（全部识别）。完成后将选中您点击的形状。",
+    "ui.scan_select_no_shapes_yet": "“形状”从“全部识别”找到的形状中选择，而它尚未在此扫描上运行。点击扫描以运行，或立即运行。"
   }
 }
