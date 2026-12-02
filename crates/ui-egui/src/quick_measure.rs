@@ -5,7 +5,8 @@
 //! area.
 //! Computed off the window thread from a copy of the session ([`Session::measure_items`]) whenever
 //! the selection or the design changes; nothing shows while it computes, or for a selection with
-//! nothing to measure. A click copies the readout.
+//! nothing to measure. A click copies the readout. While Radius from Scan is on, the corner reads
+//! out its round instead ([`crate::scan_radius::readout`]).
 
 use crate::ui_kit::BackingTooltipExt as _;
 use serde_json::{Value, json};
@@ -237,7 +238,7 @@ fn lines(app: &SolveApp, r: &Value) -> Vec<(String, String)> {
 /// panels and cards over the view, the navigation bar): left of one standing along the right edge,
 /// above any other. Returns where it is.
 pub(crate) fn show(app: &mut SolveApp, ui: &egui::Ui, view: egui::Rect, taken: &[egui::Rect]) -> Option<egui::Rect> {
-    let rows = app.quick_measure.lines(app);
+    let rows = crate::scan_radius::readout(app).unwrap_or_else(|| app.quick_measure.lines(app));
     if rows.is_empty() || !view.is_finite() || !view.is_positive() {
         return None;
     }
