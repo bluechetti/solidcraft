@@ -33,7 +33,7 @@ pub(crate) fn card(ui: &mut egui::Ui, handle: &str, reply: &Value, current: bool
     let tolerance = reply.get("tolerance").and_then(Value::as_f64).map_or_else(|| "?".to_owned(), |v| format!("{v} mm"));
     let mut action = None;
     let tone = if met { ui_kit::AssistantTone::Success } else { ui_kit::AssistantTone::Warning };
-    ui_kit::assistant_banner(ui, tone, |ui| {
+    ui_kit::banner(ui, tone, |ui| {
         let title = if met { tr("ui.agent_chat_verdict_met") } else { tr("ui.agent_chat_verdict_not_done") };
         ui.label(RichText::new(title).strong().color(t.text));
         // Which scan against which model: the model is the one solid shown when none is named,
