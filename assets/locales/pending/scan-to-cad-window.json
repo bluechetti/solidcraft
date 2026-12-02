@@ -20,7 +20,7 @@
   },
   "en": {
     "ui.scan_to_cad_clean": "Tidy the scan first",
-    "ui.scan_to_cad_hint": "Builds the model as features, then shows its verdict. On a big scan this takes minutes: the window stays free, and the operation can be cancelled.",
+    "ui.scan_to_cad_hint": "Builds the model as features, then shows its verdict. On a big scan this takes minutes: the window stays free, and the operation can be canceled.",
     "ui.scan_to_cad_title": "SCAN TO CAD",
     "ui.scan_verdict_changed": "The design has changed since the verdict was read.",
     "ui.scan_verdict_nothing_next": "Nothing more to suggest: the model meets the target.",
@@ -76,5 +76,8 @@
     "ui.scan_verdict_nothing_next": "没有更多建议：模型已达到目标。",
     "ui.scan_verdict_reading": "正在读取结论…",
     "ui.scan_verdict_title": "扫描结论"
+  },
+  "en-GB": {
+    "ui.scan_to_cad_hint": "Builds the model as features, then shows its verdict. On a big scan this takes minutes: the window stays free, and the operation can be cancelled."
   }
 }

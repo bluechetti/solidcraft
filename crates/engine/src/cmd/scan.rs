@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::Scan;
 use solidcraft_scan::base::{self, Base};
+/// The arc of a round Radius from Scan read, for the view to draw.
+pub use solidcraft_scan::fillet::round_arc;
 /// The shapes fitted to a scan, for a dialog to read a fit's preview.
 pub use solidcraft_scan::fit as fitting;
 use solidcraft_scan::fit::{self, Fitted, Kind, Shape};

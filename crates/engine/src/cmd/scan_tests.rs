@@ -44,11 +44,12 @@ fn session_with_a_scan(tag: &str) -> (Session, String) {
 }
 
 /// An STL file states no unit. Read with none given, the reply says it was taken as millimetres
-/// and how big that made it; a file that comes out under 3 across is refused until the caller says
-/// which unit, millimetres among them. A part 4 x 2 x 1 inches reads as a plausible 4 x 2 x 1 mm
-/// part, so no size rule can refuse it: the reply's size is what tells.
+/// and how big that made it; a file that comes out under 3 across comes in with a warning saying
+/// what metres and inches would make it, and none once the caller says which unit, millimetres
+/// among them. A part 4 x 2 x 1 inches reads as a plausible 4 x 2 x 1 mm part, so no size rule
+/// can tell it: the reply's size is what tells.
 #[test]
-fn insert_mesh_says_the_unit_it_took_and_refuses_a_tiny_file_until_told() {
+fn insert_mesh_says_the_unit_it_took_and_warns_of_a_tiny_file_until_told() {
     let dir = std::env::temp_dir().join(format!("solidcraft-scan-units-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -75,16 +76,18 @@ fn insert_mesh_says_the_unit_it_took_and_refuses_a_tiny_file_until_told() {
     let read = run(&mut s, "file.insert_mesh", json!({"path": inches, "units": "in"}));
     assert!(read.get("units_assumed").is_none() && read["units"] == "in", "{read}");
     assert!((read["size"][0].as_f64().unwrap() - 100.0).abs() < 1e-3, "{read}");
-    // Metres read as millimetres would be 0.1 across: refused, with what each unit would make it.
-    let before = s.doc.features.len();
-    let err = s.execute("file.insert_mesh", &json!({"path": metres})).unwrap_err().to_string();
-    assert!(err.contains("give `units`") && err.contains("as m it is 100.0 mm") && err.contains("as in 2.5 mm"), "{err}");
-    assert_eq!(s.doc.features.len(), before, "nothing was inserted");
+    // Metres read as millimetres are 0.1 across: let in, with a warning of what each unit would make it.
+    let read = run(&mut s, "file.insert_mesh", json!({"path": metres}));
+    let warned = read["warnings"].to_string();
+    assert!(warned.contains("mesh.units") && warned.contains("as m it is 100.0 mm") && warned.contains("as in 2.5 mm"), "{read}");
+    assert_eq!(read["units_assumed"], "mm", "{read}");
+    assert!((read["size"][0].as_f64().unwrap() - 0.1).abs() < STL, "{read}");
     let read = run(&mut s, "file.insert_mesh", json!({"path": metres, "units": "m"}));
     assert!((read["size"][0].as_f64().unwrap() - 100.0).abs() < 1e-3, "{read}");
     // Told it is millimetres, a tiny part is a tiny part.
     let read = run(&mut s, "file.insert_mesh", json!({"path": metres, "units": "mm"}));
     assert!((read["size"][0].as_f64().unwrap() - 0.1).abs() < STL && read.get("units_assumed").is_none(), "{read}");
+    assert!(!read["warnings"].to_string().contains("mesh.units"), "{read}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1909,6 +1912,24 @@ fn a_polygon_selects_the_points_of_a_cloud_inside_it() {
     assert!(refused.is_err(), "no way to look");
     let both = s.execute("scan.select", &json!({"cloud": 1, "polygon": {"points": square, "direction": [0, 0, -1]}, "all": true}));
     assert!(both.is_err(), "one way to select");
+}
+
+/// A polygon drawn round a plate seen from above selects the top it shows (and what it takes of
+/// the sides, seen edge on), not the bottom behind it, nearer than the plate's triangles are
+/// long; through the scan, all of it.
+#[test]
+fn a_polygon_selects_the_side_of_a_thin_scan_that_is_seen() {
+    let (mut s, body) = session_with_triangles("polygon-seen", &fine_box(Vec3::ZERO, Vec3::new(60.0, 40.0, 2.0), 20));
+    let round = json!([[-5, -5, 20], [65, -5, 20], [65, 45, 20], [-5, 45, 20]]);
+    let pick = |s: &mut Session, through: bool| {
+        run(s, "scan.select", json!({"body": body, "polygon": {"points": round, "direction": [0, 0, -1], "through": through}}))["area"]
+            .as_f64()
+            .unwrap()
+    };
+    let seen = pick(&mut s, false);
+    assert!((2400.0 - 1e-6..2800.0 + 1e-6).contains(&seen), "the top's 2400 mm² and at most the sides' 400, edge on: {seen}");
+    let all = pick(&mut s, true);
+    assert!((all - 5200.0).abs() < 1e-6, "top, bottom and sides: {all}");
 }
 
 /// A cloud's selection grows and shrinks by rings as wide as `step`, or twice the cloud's point

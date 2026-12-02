@@ -1,5 +1,20 @@
 {
   "en": {
     "ui.scan_slice_shift": "Move plane"
+  },
+  "ar": {
+    "ui.scan_slice_shift": "تحريك المستوى"
+  },
+  "he": {
+    "ui.scan_slice_shift": "הזזת מישור"
+  },
+  "ja": {
+    "ui.scan_slice_shift": "平面を移動"
+  },
+  "vi": {
+    "ui.scan_slice_shift": "Di chuyển mặt phẳng"
+  },
+  "zh": {
+    "ui.scan_slice_shift": "移动平面"
   }
 }

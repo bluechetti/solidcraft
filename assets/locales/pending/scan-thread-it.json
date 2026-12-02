@@ -1,7 +1,7 @@
 {
   "en": {
     "cmd.scan_thread_it": "Thread It",
-    "help.scan.thread_it": "Cuts the screw thread Reconstruct reads as a modelled ISO metric thread on the part's shank or bore, at the size, pitch, length and hand the scan shows.",
+    "help.scan.thread_it": "Cuts the screw thread Reconstruct reads as a modeled ISO metric thread on the part's shank or bore, at the size, pitch, length and hand the scan shows.",
     "ui.scan_reconstruct_thread": "Thread It: {size}"
   },
   "de": {
@@ -38,5 +38,8 @@
     "cmd.scan_thread_it": "Tạo ren",
     "help.scan.thread_it": "Cắt ren mà Tái dựng đọc được thành ren hệ mét ISO được mô hình hóa trên trục hoặc trong lỗ của chi tiết, theo cỡ, bước, chiều dài và chiều xoắn như bản quét.",
     "ui.scan_reconstruct_thread": "Ren: {size}"
+  },
+  "en-GB": {
+    "help.scan.thread_it": "Cuts the screw thread Reconstruct reads as a modelled ISO metric thread on the part's shank or bore, at the size, pitch, length and hand the scan shows."
   }
 }

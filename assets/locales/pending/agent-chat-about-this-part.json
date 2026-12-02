@@ -51,7 +51,7 @@
     "ui.agent_chat_part_title": "About this part: {scan}",
     "ui.agent_chat_part_made": "How it was made",
     "ui.agent_chat_part_machined": "Machined or turned",
-    "ui.agent_chat_part_cast": "Moulded or cast",
+    "ui.agent_chat_part_cast": "Molded or cast",
     "ui.agent_chat_part_printed": "Printed or forged",
     "ui.agent_chat_part_sheet": "Sheet",
     "ui.agent_chat_part_worn": "Worn",
@@ -190,5 +190,8 @@
     "ui.agent_chat_part_hold_size": "尺寸",
     "ui.agent_chat_part_hold_needs": "请先输入要保持的尺寸",
     "ui.agent_chat_part_remove_region": "将此区域移出计划"
+  },
+  "en-GB": {
+    "ui.agent_chat_part_cast": "Moulded or cast"
   }
 }

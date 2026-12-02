@@ -215,6 +215,7 @@ mod tests {
             "scan.to_cad",
             "scan.known_size",
             "scan.thread_it",
+            "scan.bolt_pattern",
         ];
         for c in specs.iter().filter(|c| c.id.starts_with("scan.")) {
             if built.contains(&c.id) {

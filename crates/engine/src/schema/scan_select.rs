@@ -18,7 +18,7 @@ pub struct ScanBrush {
     pub radius: LengthExpr,
 }
 
-/// A polygon drawn round what is seen: the triangles whose middles the view sees inside it.
+/// A polygon drawn round what is seen: the triangles the view sees with their middle or a corner inside it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ScanPolygon {

@@ -422,6 +422,25 @@ pub struct Tapped {
     pub triangles: Vec<usize>,
 }
 
+/// The arc of a tapped round, to draw it: round `axis` (unit) through `middle`, its centre
+/// `centre` (level with the middle), across `swept_deg` degrees centred on the middle, a point
+/// about every 4°, an even count of steps so the middle point is `middle`. Empty for a round with
+/// no size or no axis.
+pub fn round_arc(axis: Vec3, centre: Vec3, middle: Vec3, swept_deg: f64) -> Vec<Vec3> {
+    let out = middle - centre;
+    let along = axis * out.dot(axis);
+    let u = out - along;
+    let len = u.len();
+    let Some(axis) = axis.normalized() else { return Vec::new() };
+    if len < 1e-9 {
+        return Vec::new();
+    }
+    let v = axis.cross(u / len) * len;
+    let half = swept_deg.to_radians().clamp(0.0, 2.0 * PI) / 2.0;
+    let n = 2 * (swept_deg.clamp(0.0, 360.0) / 8.0).ceil().max(1.0) as usize;
+    (0..=n).map(|i| -half + 2.0 * half * i as f64 / n as f64).map(|t| centre + along + u * t.cos() + v * t.sin()).collect()
+}
+
 /// Why no round was found where the scan was tapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TapError {

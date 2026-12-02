@@ -4,7 +4,7 @@
     "ui.scan_fit_half_angle": "Half angle",
     "ui.scan_fit_makes_axis": "OK keeps a construction axis along it.",
     "ui.scan_fit_makes_plane": "OK keeps a construction plane on it.",
-    "ui.scan_fit_makes_point": "OK keeps a construction point at its centre.",
+    "ui.scan_fit_makes_point": "OK keeps a construction point at its center.",
     "ui.scan_fit_tube": "Tube radius",
     "ui.scan_holes_by_size": "By size",
     "cmd.scan_clean_up": "Clean Up",
@@ -118,5 +118,8 @@
     "ui.scan_holes_by_size": "Theo kích thước",
     "cmd.scan_align": "Căn chỉnh",
     "help.scan.align_scans": "Đặt bản quét vào đúng chỗ: theo hình dạng của nó, lên bản quét khác hoặc mô hình, hoặc theo các điểm khớp. Chọn cách phù hợp."
+  },
+  "en-GB": {
+    "ui.scan_fit_makes_point": "OK keeps a construction point at its centre."
   }
 }

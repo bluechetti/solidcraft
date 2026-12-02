@@ -6,7 +6,7 @@
     "ui.scan_run_laid": "Passes laid",
     "ui.scan_run_laid_count": "{laid} of {all}",
     "ui.scan_run_worst_after": "Worst fit after",
-    "ui.scan_run_placed_hint": "Coloured: where OK puts it.",
+    "ui.scan_run_placed_hint": "Colored: where OK puts it.",
     "ui.scan_run_stays": "It already lies where it fits: OK leaves it where it is.",
     "ui.scan_run_triangles": "Triangles",
     "ui.scan_run_triangles_change": "{before} → {after}",
@@ -16,7 +16,7 @@
     "ui.scan_run_closed": "Openings closed",
     "ui.scan_run_left_open": "Left open",
     "ui.scan_run_faces": "Faces",
-    "ui.scan_run_result_hint": "Coloured: what OK makes.",
+    "ui.scan_run_result_hint": "Colored: what OK makes.",
     "ui.scan_run_nothing_changes": "OK changes nothing here.",
     "ui.scan_run_too_large": "Too large to preview ({triangles} triangles): OK works it out.",
     "ui.scan_run_joined": "Points joined",
@@ -182,5 +182,9 @@
     "ui.scan_run_too_large": "Quá lớn để xem trước ({triangles} tam giác): OK sẽ tính.",
     "ui.scan_run_joined": "Điểm đã nối",
     "ui.scan_run_working": "Đang tính việc OK sẽ làm…"
+  },
+  "en-GB": {
+    "ui.scan_run_placed_hint": "Coloured: where OK puts it.",
+    "ui.scan_run_result_hint": "Coloured: what OK makes."
   }
 }

@@ -1041,7 +1041,10 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
     .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not lay the blank the thread is cut in", &e.to_string()))?;
     let feature = thread_on(s, on_axis(0.5 * (lo + hi)) + across, on_axis(start) + across)?;
     let turn_by = |s: &mut Session, angle: f64| -> Result<()> {
-        run(s, "solid.move", json!({"bodies": [blank], "axis": at(thread.axis), "angle": angle.to_degrees(), "origin": at(thread.point)}))?;
+        // About the body's own axis, the one the blank was laid on, not the scan's reading of it
+        // (a few microns and microradians off): turned about that, the blank's cylinder left the
+        // shank's by as much, and the join of two all but coincident cylinders was refused.
+        run(s, "solid.move", json!({"bodies": [blank], "axis": at(axis), "angle": angle.to_degrees(), "origin": at(origin)}))?;
         Ok(())
     };
     let join = |s: &mut Session| run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread It Join"}));

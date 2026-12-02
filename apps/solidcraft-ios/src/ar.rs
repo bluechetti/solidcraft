@@ -3217,7 +3217,7 @@ fn ensure_gpu(rs: &egui_wgpu::RenderState) {
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: wgpu::MultisampleState { count: rs.msaa_samples.max(1), ..Default::default() },
+        multisample: wgpu::MultisampleState { count: solidcraft_ui_egui::gpu::window_device(rs).msaa_samples.max(1), ..Default::default() },
         multiview_mask: None,
         cache: None,
     });

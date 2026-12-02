@@ -1,7 +1,7 @@
 {
   "en": {
     "ui.scan_fit_again": "Fit all values again",
-    "ui.scan_fit_typed_kept": "Values you type are kept; the rest is fitted again and the area is coloured by how far the scan lies off the shape."
+    "ui.scan_fit_typed_kept": "Values you type are kept; the rest is fitted again and the area is colored by how far the scan lies off the shape."
   },
   "de": {
     "ui.scan_fit_again": "Alle Werte neu einpassen",
@@ -10,5 +10,24 @@
   "ja": {
     "ui.scan_fit_again": "すべての値を再フィット",
     "ui.scan_fit_typed_kept": "入力した値は保持され、残りを再フィットします。領域はスキャンと形状のずれで色分けされます。"
+  },
+  "ar": {
+    "ui.scan_fit_again": "مطابقة كل القيم من جديد",
+    "ui.scan_fit_typed_kept": "تُحفظ القيم التي تكتبها، ويُطابَق الباقي من جديد، وتُلوَّن المنطقة بحسب بُعد المسح عن الشكل."
+  },
+  "he": {
+    "ui.scan_fit_again": "התאמת כל הערכים מחדש",
+    "ui.scan_fit_typed_kept": "ערכים שתקלידו נשמרים; השאר מותאם מחדש, והאזור נצבע לפי מרחק הסריקה מהצורה."
+  },
+  "vi": {
+    "ui.scan_fit_again": "Khớp lại mọi giá trị",
+    "ui.scan_fit_typed_kept": "Các giá trị bạn nhập được giữ nguyên; phần còn lại được khớp lại và vùng được tô màu theo khoảng cách từ bản quét đến hình."
+  },
+  "zh": {
+    "ui.scan_fit_again": "重新拟合所有数值",
+    "ui.scan_fit_typed_kept": "您输入的数值会被保留；其余重新拟合，并按扫描偏离形状的距离为区域着色。"
+  },
+  "en-GB": {
+    "ui.scan_fit_typed_kept": "Values you type are kept; the rest is fitted again and the area is coloured by how far the scan lies off the shape."
   }
 }

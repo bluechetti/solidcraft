@@ -8,5 +8,25 @@
     "cmd.scan_plan": "Scan Plan",
     "cmd.scan_plan_region": "Plan Region",
     "cmd.scan_verdict": "Scan Verdict"
+  },
+  "ar": {
+    "cmd.scan_plan": "خطة المسح",
+    "cmd.scan_plan_region": "تخطيط منطقة"
+  },
+  "he": {
+    "cmd.scan_plan": "תוכנית סריקה",
+    "cmd.scan_plan_region": "תכנון אזור"
+  },
+  "ja": {
+    "cmd.scan_plan": "スキャン計画",
+    "cmd.scan_plan_region": "領域の計画"
+  },
+  "vi": {
+    "cmd.scan_plan": "Kế hoạch quét",
+    "cmd.scan_plan_region": "Lập kế hoạch vùng"
+  },
+  "zh": {
+    "cmd.scan_plan": "扫描计划",
+    "cmd.scan_plan_region": "规划区域"
   }
 }

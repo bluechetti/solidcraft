@@ -34,6 +34,13 @@ pub const PLACES: usize = 240;
 
 /// An outline of fewer triangle sides than this is a speck, not a hole.
 const SHORTEST_OUTLINE: usize = 6;
+/// The most a depth picture's slope carries the depth seen across one cell, in cells' widths (a
+/// face leaning 85° from the view runs on by about 11 a cell).
+const STEEP: f64 = 12.0;
+/// How far behind the surface seen a triangle facing the other way may lie and still be taken,
+/// in the scan's edge lengths: the far side of a thin part is not seen, a stray triangle wound
+/// the wrong way on the near side is.
+const TURNED_AWAY: f64 = 0.1;
 
 /// How the scan is seen: the way the view looks (unit), and the eye for a perspective view.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -560,9 +567,17 @@ impl Topology {
         }
     }
 
-    /// The triangles inside the polygon `ring` (world places), as the view sees them: their
-    /// middles inside the polygon on the picture, and (unless `through`) not hidden behind other
-    /// triangles of the scan there.
+    /// The triangles inside the polygon `ring` (world places), as the view sees them: those with
+    /// their middle or a corner inside the polygon on the picture and (unless `through`) not
+    /// hidden behind other triangles of the scan there.
+    ///
+    /// Seen is judged against the surface the view shows at the triangle's own place. A depth
+    /// picture over the polygon keeps, at each cell's middle, the nearest triangle and how deep it
+    /// is; the depth at a place inside a cell is the cell's own, carried along the picture's slope
+    /// there. A cell much larger than the scan's triangles on a face leaning away then takes all of
+    /// its triangles, not only its nearest strip (scan audit #16: scattered patches on the
+    /// bunny's ear). A triangle facing the other way from the one seen in its cell is behind it,
+    /// however thin the part.
     pub fn seen_inside(&self, scan: &Scan, ring: &[Vec3], view: &View, through: bool) -> Vec<bool> {
         let mut taken = vec![false; self.corners().len()];
         let Some(picture) = picture_of(view) else { return taken };
@@ -570,10 +585,14 @@ impl Topology {
         let Some(raster) = Raster::of(&polygon) else { return taken };
         let Raster { lo, hi, cell, w, h, ref mask } = raster;
         let at = |q: [f64; 2]| raster.at(q);
-        // The middles inside the polygon, on the picture, and how deep they are.
+        // Where each triangle inside the polygon is judged, on the picture, and how deep it is
+        // there: its middle when that is inside, else its first corner that is.
         let projected: Vec<Option<([f64; 2], f64)>> = par::map(self.corners().len(), |t| {
             let mid = picture(self.middle(t))?;
-            mask[at(mid.0)?].then_some(mid)
+            if at(mid.0).is_some_and(|i| mask[i]) {
+                return Some(mid);
+            }
+            scan.corners(t)?.iter().filter_map(|p| picture(*p)).find(|(q, _)| at(*q).is_some() && inside_polygon(*q, &polygon))
         });
         if through {
             for (t, p) in projected.iter().enumerate() {
@@ -581,13 +600,15 @@ impl Topology {
             }
             return taken;
         }
-        // The nearest depth in each cell: every triangle's cells (those whose middles it covers,
-        // and the one its middle is in), so nothing behind the scan's near side shows.
+        // In each cell: the nearest depth of any middle in it (for a cell whose own middle is off
+        // the scan), and the triangle nearest over the cell's middle with its depth there.
+        let mut near = vec![f64::INFINITY; w * h];
         let mut depth = vec![f64::INFINITY; w * h];
+        let mut owner = vec![NONE; w * h];
         for t in 0..self.corners().len() {
             let Some((mid, dm)) = picture(self.middle(t)) else { continue };
             if let Some(i) = at(mid) {
-                depth[i] = depth[i].min(dm);
+                near[i] = near[i].min(dm);
             }
             let Some(tri) = scan.corners(t) else { continue };
             let pts: Vec<([f64; 2], f64)> = tri.iter().filter_map(|p| picture(*p)).collect();
@@ -615,20 +636,81 @@ impl Topology {
                     if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
                         let z = w0 * z0 + w1 * z1 + w2 * z2;
                         let i = cy * w + cx;
-                        depth[i] = depth[i].min(z);
+                        if z < depth[i] {
+                            depth[i] = z;
+                            owner[i] = t as u32;
+                        }
                     }
                 }
             }
         }
-        // Seen: no deeper than the nearest in its cell, give or take the scan's own roughness
-        // and the slope across a cell.
-        for (t, p) in projected.iter().enumerate() {
-            let Some((mid, dm)) = *p else { continue };
-            let Some(i) = at(mid) else { continue };
-            let across_cell = if view.eye.is_some() { cell * dm } else { cell };
-            taken[t] = dm <= depth[i] + 2.0 * self.edge + 2.0 * across_cell;
+        // Whether a triangle faces the view (its normal against the line of sight to it).
+        let faces_view = |t: usize| {
+            let (mid, normal, _) = face_of(scan, t);
+            let sight = view.eye.map_or(view.direction, |eye| mid - eye);
+            normal.dot(sight) < 0.0
+        };
+        // The picture's slope across a cell, each way: of the steps to the cells either side the
+        // gentler when they agree, none when they disagree (a silhouette, where the next cell is
+        // another part of the scan), the only one at the scan's rim.
+        let slope = |i: usize, step: usize, low: bool, high: bool| {
+            let to = |ok: bool, j: usize, sign: f64| (ok && depth[j].is_finite()).then(|| sign * (depth[j] - depth[i]));
+            match (to(low, i.wrapping_sub(step), -1.0), to(high, i + step, 1.0)) {
+                (Some(a), Some(b)) if a * b > 0.0 => {
+                    if a.abs() < b.abs() {
+                        a
+                    } else {
+                        b
+                    }
+                }
+                (Some(_), Some(_)) | (None, None) => 0.0,
+                (Some(a), None) | (None, Some(a)) => a,
+            }
+        };
+        // How deep the scan is seen at `q`, read from cell `j`: its depth, carried along the
+        // slope there to `q`, never nearer than the cell's own.
+        let shown_from = |j: usize, q: [f64; 2], across_cell: f64| {
+            let (cx, cy) = (j % w, j / w);
+            let (fx, fy) = ((q[0] - lo[0]) / cell - (cx as f64 + 0.5), (q[1] - lo[1]) / cell - (cy as f64 + 0.5));
+            let along = fx * slope(j, 1, cx > 0, cx + 1 < w) + fy * slope(j, w, cy > 0, cy + 1 < h);
+            depth[j] + along.max(0.0).min(STEEP * across_cell)
+        };
+        let seen: Vec<bool> = par::map(projected.len(), |t| {
+            let Some((q, z)) = projected[t] else { return false };
+            let Some(i) = at(q) else { return false };
+            let across_cell = if view.eye.is_some() { cell * z } else { cell };
+            if owner[i] as usize == t {
+                return true;
+            }
+            if owner[i] == NONE {
+                // The cell's middle is off the scan (its rim, a hole): no deeper than the nearest
+                // in the cell, give or take the scan's roughness and the slope across a cell, or
+                // than the scan seen in a cell beside it, carried here.
+                if z <= near[i] + 2.0 * self.edge + 2.0 * across_cell {
+                    return true;
+                }
+                let (cx, cy) = (i % w, i / w);
+                return (cy.saturating_sub(1)..=(cy + 1).min(h - 1))
+                    .flat_map(|y| (cx.saturating_sub(1)..=(cx + 1).min(w - 1)).map(move |x| y * w + x))
+                    .filter(|&j| owner[j] != NONE)
+                    .any(|j| z <= shown_from(j, q, across_cell) + 2.0 * self.edge);
+            }
+            let rough = if faces_view(t) == faces_view(owner[i] as usize) { 2.0 * self.edge } else { TURNED_AWAY * self.edge };
+            z <= shown_from(i, q, across_cell) + rough
+        });
+        // A few triangles taken alone in the middle of the scan (the far side of a horizon, a
+        // sliver between two cells) are not a choice anyone made: only loose specks of the scan
+        // and pieces at the polygon's own side stay that small.
+        let mut seen = seen;
+        for piece in self.pieces(&seen) {
+            let beside_one_left = || piece.iter().any(|&t| self.neighbours(t).any(|n| !seen[n] && projected[n].is_some()));
+            if piece.len() <= SPECK && beside_one_left() {
+                for t in piece {
+                    seen[t] = false;
+                }
+            }
         }
-        taken
+        seen
     }
 
     /// The selected triangles in pieces: each piece the selected triangles reached from one
@@ -2113,13 +2195,90 @@ mod tests {
         assert_eq!((0..topology.triangle_count()).filter(|&t| seen[t] && topology.middle(t).z > 10.0 - 1e-9).count(), top, "all the top is seen");
         let through = topology.seen_inside(&scan, &round, &down, true);
         assert_eq!(count(&through), topology.triangle_count(), "through the scan, all of it");
-        let half = [Vec3::new(-5.0, -5.0, 20.0), Vec3::new(15.0, -5.0, 20.0), Vec3::new(15.0, 25.0, 20.0), Vec3::new(-5.0, 25.0, 20.0)];
+        // A polygon whose side crosses a row of triangles takes those it touches: any corner inside.
+        let half = [Vec3::new(-5.0, -5.0, 20.0), Vec3::new(15.5, -5.0, 20.0), Vec3::new(15.5, 25.0, 20.0), Vec3::new(-5.0, 25.0, 20.0)];
         let left = topology.seen_inside(&scan, &half, &down, false);
-        assert!((0..topology.triangle_count()).all(|t| !left[t] || topology.middle(t).x < 15.0 + 1e-9), "only the left half");
+        let reaches_in = |t: usize| scan.corners(t).is_some_and(|c| c.iter().any(|p| p.x < 15.5));
+        assert!((0..topology.triangle_count()).all(|t| !left[t] || reaches_in(t)), "only the left half");
+        let on_top = |t: usize| topology.middle(t).z > 10.0 - 1e-9;
+        assert!((0..topology.triangle_count()).all(|t| left[t] || !(on_top(t) && reaches_in(t))), "and every triangle the side crosses");
         // From an eye above, the same.
         let eye = View { direction: -Vec3::Z, eye: Some(Vec3::new(15.0, 10.0, 200.0)) };
         let seen = topology.seen_inside(&scan, &round, &eye, false);
         assert_eq!((0..topology.triangle_count()).filter(|&t| seen[t] && topology.middle(t).z < 1e-9).count(), 0, "in perspective too");
+    }
+
+    /// A fine plate leaning 75° away from the view, under a polygon so large that one cell of its
+    /// depth picture covers many triangles: every triangle of the plate is taken, not only the
+    /// nearest strip of each cell (scan audit #16, the scattered patches on the bunny's ear).
+    #[test]
+    fn a_polygon_takes_all_of_a_face_leaning_away() {
+        let (n, step) = (200_u32, 0.1);
+        let (sin, cos) = 75.0_f64.to_radians().sin_cos();
+        let mut positions = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let along = f64::from(j) * step;
+                positions.push(Vec3::new(f64::from(i) * step, along * cos, along * sin));
+            }
+        }
+        let mut triangles = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                let a = j * (n + 1) + i;
+                triangles.push([a, a + 1, a + n + 2]);
+                triangles.push([a, a + n + 2, a + n + 1]);
+            }
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let topology = Topology::new(&scan);
+        let round = [Vec3::new(-500.0, -500.0, 50.0), Vec3::new(500.0, -500.0, 50.0), Vec3::new(500.0, 500.0, 50.0), Vec3::new(-500.0, 500.0, 50.0)];
+        for view in [View { direction: -Vec3::Z, eye: None }, View { direction: -Vec3::Z, eye: Some(Vec3::new(10.0, 2.0, 2000.0)) }] {
+            let seen = topology.seen_inside(&scan, &round, &view, false);
+            assert_eq!(count(&seen), topology.triangle_count(), "all of the plate, {view:?}");
+        }
+    }
+
+    /// A fin thinner than its triangles are long, seen face on: the side towards the view is
+    /// taken, the far side is not (it faces away, behind what is seen).
+    #[test]
+    fn a_polygon_leaves_the_far_side_of_a_thin_fin() {
+        let (positions, triangles) = fine_cuboid(Vec3::ZERO, Vec3::new(30.0, 20.0, 0.3), 30);
+        let scan = Scan::new(&positions, &triangles);
+        let topology = Topology::new(&scan);
+        let round = [Vec3::new(-5.0, -5.0, 20.0), Vec3::new(35.0, -5.0, 20.0), Vec3::new(35.0, 25.0, 20.0), Vec3::new(-5.0, 25.0, 20.0)];
+        let near = |t: usize| topology.middle(t).z > 0.3 - 1e-9;
+        let far = |t: usize| topology.middle(t).z < 1e-9;
+        for view in [View { direction: -Vec3::Z, eye: None }, View { direction: -Vec3::Z, eye: Some(Vec3::new(15.0, 10.0, 200.0)) }] {
+            let seen = topology.seen_inside(&scan, &round, &view, false);
+            assert_eq!((0..topology.triangle_count()).filter(|&t| seen[t] && far(t)).count(), 0, "the far side is hidden, {view:?}");
+            assert!((0..topology.triangle_count()).all(|t| seen[t] || !near(t)), "all the near side is seen, {view:?}");
+        }
+    }
+
+    /// A ball seen from the side through a polygon round all of it: the half towards the view,
+    /// in one piece, with no specks past its horizon and none of the far half.
+    #[test]
+    fn a_polygon_over_a_ball_takes_the_near_half_in_one_piece() {
+        let (positions, triangles) = ball();
+        let scan = Scan::new(&positions, &triangles);
+        let topology = Topology::new(&scan);
+        let round = [Vec3::new(50.0, -30.0, -30.0), Vec3::new(50.0, 30.0, -30.0), Vec3::new(50.0, 30.0, 30.0), Vec3::new(50.0, -30.0, 30.0)];
+        for view in [View { direction: -Vec3::X, eye: None }, View { direction: -Vec3::X, eye: Some(Vec3::new(400.0, 0.0, 0.0)) }] {
+            let seen = topology.seen_inside(&scan, &round, &view, false);
+            assert_eq!(topology.pieces(&seen).len(), 1, "one piece, {view:?}");
+            let near = (0..topology.triangle_count()).filter(|&t| topology.middle(t).x > 4.0).count();
+            assert_eq!(
+                (0..topology.triangle_count()).filter(|&t| seen[t] && topology.middle(t).x > 4.0).count(),
+                near,
+                "all the near half, {view:?}"
+            );
+            assert_eq!(
+                (0..topology.triangle_count()).filter(|&t| seen[t] && topology.middle(t).x < -4.0).count(),
+                0,
+                "none of the far half, {view:?}"
+            );
+        }
     }
 
     /// A ragged round selection on a ball (its triangles within 40° of an axis leaning 30° from

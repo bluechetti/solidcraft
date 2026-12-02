@@ -1,9 +1,11 @@
-//! Radius from Scan (`scan.radius`) in the view: the button asks for taps on rounds of the scan;
-//! each tap's round is labelled with its radius, whether it is an outside or an inside round and
-//! the angle it turns, and when an edge of the model runs along it a confirmation offers to fillet
-//! that edge at the radius. Pressing the button again ends it. With the pointer resting on the
-//! scan, the round a tap there would read is labelled faintly first (scan audit X1: nothing showed
-//! the tool was on, or what a tap would read).
+//! Radius from Scan (`scan.radius`) in the view: the button asks for taps on rounds of the scan.
+//! The round read is drawn on the scan as the arc that was fitted, and its radius, side, angle and
+//! fit are read out in Quick Measure's corner, as any measurement is (a click there copies them).
+//! With the pointer resting on the scan, the round a tap there would read is drawn faintly and read
+//! out first, or "No round here" (scan audit X1 and #16: nothing showed what a tap would read, and
+//! a floating tag in jargon vanished as the pointer moved). When an edge of the model runs along a
+//! tapped round, a confirmation offers to fillet that edge at the radius. Pressing the button
+//! again ends it.
 
 use std::cell::RefCell;
 
@@ -20,7 +22,14 @@ struct Round {
     radius: f64,
     convex: bool,
     swept: f64,
+    /// The round's axis, the point on it level with the middle, and the middle, on the round.
+    axis: Vec3,
+    centre: Vec3,
     middle: Vec3,
+    /// How far the scan lies off the round, root mean square.
+    rms: f64,
+    /// Round a circular edge (a pipe's bend): the radius of the circle the round runs round.
+    along_circle: Option<f64>,
     /// The model the edge along the round is on, when one is.
     edge_on: Option<String>,
     /// Whether the fillet was offered and answered.
@@ -102,14 +111,19 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
 
 /// The round `scan.radius` read at `at` on `scan`, from its reply.
 fn round_of(scan: String, at: [f64; 3], reply: &serde_json::Value) -> Option<Round> {
-    let middle = reply["middle"].as_array().and_then(|m| Some(Vec3::new(m.first()?.as_f64()?, m.get(1)?.as_f64()?, m.get(2)?.as_f64()?)))?;
+    let point = |key: &str| reply[key].as_array().and_then(|m| Some(Vec3::new(m.first()?.as_f64()?, m.get(1)?.as_f64()?, m.get(2)?.as_f64()?)));
+    let middle = point("middle")?;
     Some(Round {
         scan,
         at,
         radius: reply["radius"].as_f64()?,
         convex: reply["convex"].as_bool().unwrap_or(true),
         swept: reply["swept"].as_f64().unwrap_or(0.0),
+        axis: point("axis").unwrap_or(Vec3::ZERO),
+        centre: point("centre").unwrap_or(middle),
         middle,
+        rms: reply["rms"].as_f64().unwrap_or(0.0),
+        along_circle: reply["along_circle"].as_f64(),
         edge_on: reply["edge"]["body"].as_str().map(str::to_owned),
         answered: false,
     })
@@ -187,36 +201,75 @@ fn hover_read(app: &SolveApp, proj: &crate::viewport::Proj, pointer: Option<egui
     Some(())
 }
 
-/// A round's tag: its radius, outside or inside, and the angle it turns.
-fn label(app: &SolveApp, r: &Round) -> String {
-    let kind = solidcraft_ui_text::tr(if r.convex { "ui.scan_radius_outside" } else { "ui.scan_radius_inside" });
-    solidcraft_ui_text::format(
-        "ui.scan_radius_tag",
-        &[("radius", &crate::prefs::show_mm(app, r.radius, 1)), ("kind", kind), ("angle", &format!("{:.0}", r.swept))],
-    )
+/// What the readout shows: the round under the resting pointer (or that there is none there)
+/// while it rests on the scan, else the round last tapped. `None`: nothing to read out.
+enum Shown {
+    Round(Round),
+    NoRound,
 }
 
-/// The hint while waiting for a tap, and the last round's tag.
-pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewport::Proj) {
+fn shown() -> Option<Shown> {
+    let tapped = round();
+    let (hovered, missed) = HOVER.with(|h| {
+        let h = h.borrow();
+        (h.round.clone(), h.read_at.is_some() && h.pending.is_none() && h.round.is_none())
+    });
+    match (hovered, tapped) {
+        (Some(h), _) => Some(Shown::Round(h)),
+        (None, None) if missed => Some(Shown::NoRound),
+        (None, t) => t.map(Shown::Round),
+    }
+}
+
+/// The rows Quick Measure's corner shows while tapping (as "label  value", the way it lays out a
+/// measurement): R and Ø, which side the round is on, the angle it turns, a bend's radius, and how
+/// closely the scan fits it. `None` when the tool is off.
+pub(crate) fn readout(app: &SolveApp) -> Option<Vec<(String, String)>> {
+    use solidcraft_ui_text::{tr, tr_label};
+    state()?;
+    let mm = |v: f64| crate::prefs::show_mm(app, v, 1);
+    Some(match shown() {
+        None => Vec::new(),
+        Some(Shown::NoRound) => vec![(String::new(), tr("ui.scan_radius_none").to_owned())],
+        Some(Shown::Round(r)) => {
+            let mut rows = vec![
+                ("R".to_owned(), mm(r.radius)),
+                ("Ø".to_owned(), mm(2.0 * r.radius)),
+                (tr("ui.scan_radius_side").to_owned(), tr(if r.convex { "ui.scan_radius_convex" } else { "ui.scan_radius_concave" }).to_owned()),
+                (tr_label("Angle").to_owned(), format!("{:.0}°", r.swept)),
+            ];
+            if let Some(bend) = r.along_circle {
+                rows.push((tr("ui.scan_radius_bend").to_owned(), mm(bend)));
+            }
+            rows.push((tr("ui.scan_radius_fit").to_owned(), format!("± {}", mm(r.rms))));
+            rows
+        }
+    })
+}
+
+/// The arc of `r` as the view draws it (worked out by the scan crate).
+fn arc(r: &Round) -> Vec<Vec3> {
+    solidcraft_engine::cmd::scan::round_arc(r.axis, r.centre, r.middle, r.swept)
+}
+
+/// The hint while waiting for a tap, and the rounds read drawn on the scan: the tapped one in the
+/// accent, the one under the resting pointer faintly, each as its fitted arc with its middle.
+pub(crate) fn draw(_app: &SolveApp, painter: &egui::Painter, proj: &crate::viewport::Proj) {
     use egui::{Stroke, vec2};
     let Some(State::Picking(last)) = state() else { return };
     let t = solidcraft_theme::Tokens::get();
     let font = egui::FontId::proportional(t.font_small);
     let hint = painter.clip_rect().center_top() + vec2(0.0, 24.0);
-    painter.text(hint, egui::Align2::CENTER_TOP, solidcraft_ui_text::tr("ui.scan_radius_pick"), font.clone(), t.text);
-    let mut tags = crate::view_tags::Tags::default();
-    // The round under the resting pointer, faint (a tap keeps it), unless it is the one tapped.
+    painter.text(hint, egui::Align2::CENTER_TOP, solidcraft_ui_text::tr("ui.scan_radius_pick"), font, t.text);
     let hovered = HOVER.with(|h| h.borrow().round.clone()).filter(|h| last.as_ref().is_none_or(|l| l.at != h.at));
-    let rounds = last.iter().map(|r| (r, t.accent, t.text)).chain(hovered.iter().map(|r| (r, t.text_dim, t.text_dim)));
-    for (r, line, ink) in rounds {
-        let Some(at) = proj.to_screen(r.middle) else { continue };
-        let galley = painter.layout_no_wrap(label(app, r), font.clone(), ink);
-        let rect = tags.place(at, galley.size() + vec2(10.0, 6.0));
-        painter.line_segment([at, rect.left_bottom()], Stroke::new(1.0, line));
-        painter.circle_filled(at, 3.0, line);
-        painter.rect_filled(rect, 3.0, t.panel);
-        painter.rect_stroke(rect, 3.0, Stroke::new(1.0, line), egui::StrokeKind::Inside);
-        painter.galley(rect.min + vec2(5.0, 3.0), galley, ink);
+    for (r, ink) in last.iter().map(|r| (r, t.accent)).chain(hovered.iter().map(|r| (r, t.text_dim))) {
+        let line: Vec<egui::Pos2> = arc(r).into_iter().filter_map(|p| proj.to_screen(p)).collect();
+        if line.len() >= 2 {
+            painter.add(egui::Shape::line(line, Stroke::new(2.0, ink)));
+        }
+        if let Some(at) = proj.to_screen(r.middle) {
+            painter.circle_filled(at, 3.0, ink);
+        }
     }
 }
 
@@ -244,6 +297,41 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solidcraft_engine::geom::Vec3Geom as _;
+
+    /// An outside round of `radius` turning 90° about an axis along X, its middle at `middle`.
+    fn round_at(middle: Vec3, radius: f64) -> Round {
+        let c = radius * std::f64::consts::FRAC_1_SQRT_2;
+        Round {
+            scan: "Scan".into(),
+            at: [middle.x, middle.y, middle.z],
+            radius,
+            convex: true,
+            swept: 90.0,
+            axis: Vec3::new(1.0, 0.0, 0.0),
+            centre: middle + Vec3::new(0.0, c, -c),
+            middle,
+            rms: 0.02,
+            along_circle: None,
+            edge_on: None,
+            answered: false,
+        }
+    }
+
+    /// The arc drawn for a round lies on it: every point its radius from the axis, the middle
+    /// one at the round's middle, spanning the angle it turns.
+    #[test]
+    fn the_arc_drawn_is_the_round_fitted() {
+        let r = round_at(Vec3::new(30.0, 1.5, 18.5), 5.0);
+        let pts = arc(&r);
+        assert!(pts.len() > 3);
+        for p in &pts {
+            assert!(((*p - r.centre).len() - 5.0).abs() < 1e-9, "on the round: {p:?}");
+        }
+        assert!((pts[pts.len() / 2] - r.middle).len() < 1e-9, "centred on the middle");
+        let (a, b) = (pts[0] - r.centre, pts[pts.len() - 1] - r.centre);
+        assert!((a.dot(b) / 25.0).acos().to_degrees().round() == 90.0, "spans the angle it turns");
+    }
 
     /// The button turns tapping on and off; a round read is offered for its edge once.
     #[test]
@@ -254,12 +342,13 @@ mod tests {
         assert!(picking(&h.app) && crate::toolbar::shows_pressed(&h.app, "scan.radius"));
         h.app.start("scan.radius");
         assert!(!picking(&h.app), "pressed again, it ends");
-        let r =
-            Round { scan: "Scan".into(), at: [0.0; 3], radius: 3.0, convex: true, swept: 90.0, middle: Vec3::ZERO, edge_on: None, answered: false };
+        let r = round_at(Vec3::ZERO, 3.0);
         set(Some(State::Picking(Some(r.clone()))));
-        assert!(label(&h.app, &r).contains('3'));
-        assert!(!label(&h.app, &r).contains('²'), "a radius is a length: {}", label(&h.app, &r));
+        let rows = readout(&h.app).expect("read out while tapping");
+        assert!(rows.iter().any(|(l, v)| l == "R" && v.contains('3')), "{rows:?}");
+        assert!(rows.iter().all(|(_, v)| !v.contains('²')), "a radius is a length: {rows:?}");
         set(None);
+        assert!(readout(&h.app).is_none(), "nothing once it ends");
     }
 
     /// One click tool at a time, and nothing leaves one on unseen: Length on Scan ends Radius from
@@ -318,6 +407,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(read.is_some_and(|r| (r - 5.0).abs() < 0.2), "the 5 mm round read under the pointer: {read:?}");
         assert!(round().is_none(), "nothing tapped");
+        let rows = readout(&h.app).unwrap_or_default();
+        assert!(rows.iter().any(|(l, v)| l == "R" && v.starts_with('5')), "read out in Quick Measure's corner: {rows:?}");
+        h.frames(2);
+        assert!(crate::scenario::rect_of("measure:quick").is_some(), "the corner shows it");
         h.step(&json!({"move": [5.0, 5.0]})).unwrap();
         h.frames(2);
         assert!(HOVER.with(|v| v.borrow().round.is_none()), "moved off, it goes");
@@ -341,7 +434,7 @@ mod tests {
         let c = 5.0 * std::f64::consts::FRAC_PI_4.cos();
         let at = [30.0, 5.0 - c, 15.0 + c];
         let middle = Vec3::new(at[0], at[1], at[2]);
-        let r = Round { scan, at, radius: 5.0, convex: true, swept: 90.0, middle, edge_on: Some("Part".into()), answered: false };
+        let r = Round { scan, at, edge_on: Some("Part".into()), ..round_at(middle, 5.0) };
         set(Some(State::Picking(Some(r))));
         h.frames(3);
         let ok = crate::scenario::handle_at("dialog:ok").expect("the fillet is offered");

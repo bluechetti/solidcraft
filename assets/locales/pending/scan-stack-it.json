@@ -2,5 +2,25 @@
   "en": {
     "cmd.scan_stack_it": "Stack It",
     "help.scan.stack_it": "Builds a part from its sections as slabs: each slab's outline extruded with its holes, the slabs joined. For a cast part or a wheel's hub Revolve It cannot turn."
+  },
+  "ar": {
+    "cmd.scan_stack_it": "تكديس الشرائح",
+    "help.scan.stack_it": "يبني القطعة من مقاطعها شرائحَ: يُبثق محيط كل شريحة مع ثقوبها ثم تُضم الشرائح. لقطعة مصبوبة أو لمحور عجلة لا يستطيع «تدوير الجسم الدوراني» بناءه."
+  },
+  "he": {
+    "cmd.scan_stack_it": "ערימת פרוסות",
+    "help.scan.stack_it": "בונה חלק מהחתכים שלו כפרוסות: קו המתאר של כל פרוסה נשלף עם החורים שלה, והפרוסות מאוחדות. לחלק יצוק או לטבור גלגל ש'סיבוב גוף סיבובי' לא יכול לבנות."
+  },
+  "ja": {
+    "cmd.scan_stack_it": "スラブ積層",
+    "help.scan.stack_it": "断面をスラブとして積み上げて部品を作ります。各スラブの輪郭を穴ごと押し出し、スラブを結合します。「回転体を回転」で作れない鋳物やホイールのハブに使います。"
+  },
+  "vi": {
+    "cmd.scan_stack_it": "Xếp lớp",
+    "help.scan.stack_it": "Dựng chi tiết từ các mặt cắt thành từng lớp: đùn biên dạng mỗi lớp cùng các lỗ của nó rồi nối các lớp lại. Dùng cho chi tiết đúc hoặc moay-ơ bánh xe mà Xoay vật tròn xoay không dựng được."
+  },
+  "zh": {
+    "cmd.scan_stack_it": "分层叠合",
+    "help.scan.stack_it": "将零件的截面作为板层来构建：每层轮廓连同其孔一起拉伸，再将各层合并。用于“旋转回转体”无法构建的铸件或轮毂。"
   }
 }

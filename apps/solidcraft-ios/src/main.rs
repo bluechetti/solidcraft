@@ -480,7 +480,9 @@ fn run() -> eframe::Result {
             app.preferences.pencil_mode = false;
             app.preferences.touchscreen_navigation = false;
             if let Some(rs) = &cc.wgpu_render_state {
-                app.set_wgpu(rs, DEPTH_BITS, 0, rs.msaa_samples);
+                // The window device's lost watch, where the panels and pictures look; egui draws 1x.
+                let window = solidcraft_ui_egui::gpu::watch_window(rs, 1);
+                app.set_wgpu(rs, DEPTH_BITS, 0, window.msaa_samples);
                 solidcraft_ui_egui::gpu::install_picture_renderer(rs);
             }
             // The app opens on an empty design (no sample part).

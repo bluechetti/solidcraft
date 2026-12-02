@@ -24,6 +24,7 @@ blend	false
 body	false
 bom	false
 boss	false
+boundary	false
 boundary_fill	false
 bounding_solid	false
 box	false
@@ -222,6 +223,7 @@ measure	false
 merge_lines	false
 mesh_body	false
 mesh_export	false
+mesh_import	false
 mesh_reduce	false
 min_radius	false
 mirror	false
@@ -320,6 +322,11 @@ rollback	false
 rotate_member	false
 save	false
 scale	false
+scan_edit_surface	false
+scan_fit_patches	false
+scan_free_form	false
+scan_mirror_fill	false
+scan_refit	false
 screw	false
 section	false
 select	false
@@ -391,6 +398,7 @@ surface_extrude	false
 surface_fair	false
 surface_fillet	false
 surface_loft	false
+surface_morph	false
 surface_offset	false
 surface_patch	false
 surface_reverse_normal	false
@@ -406,6 +414,7 @@ svg	false
 swap	false
 sweep	false
 text	false
+thicken	false
 thread	false
 timeline_2d	false
 timeline_play	false
