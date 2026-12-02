@@ -1128,6 +1128,22 @@ fn try_seed(reading: &Reading, slot: &mut Slot, seed: usize, reach: f64, options
         .into_iter()
         .flatten()
         .collect();
+        // A seed at the end of a narrow flat face (where a chamfer meets the next at a corner) can
+        // have a patch no plane fits while a gently bent cone does, and the cone then grows over
+        // the whole face (a 2.8 mm chamfer read as a cone 26 mm in radius, and not read as a
+        // chamfer). Where no plane grew, one is grown from the region the curved kind took, when
+        // it lies on it within the tolerance, and kept as any simpler kind is: taking nearly as much.
+        let mut grown = grown;
+        if at == reach
+            && !grown.iter().any(|g| g.0.kind() == Kind::Plane)
+            && let Some(most) = grown.iter().max_by(|a, b| a.2.total_cmp(&b.2)).map(|g| g.1.clone())
+            && let Some(k) = KINDS.iter().position(|x| *x == Kind::Plane)
+            && let Some(mut visits) = kind_visits.get(k).and_then(|v| v.lock().ok())
+            && let Some((shape, region)) = grow_kind(reading, &mut visits, seed, &most, Kind::Plane, tolerance, size)
+        {
+            let area = reading.area_of(&region);
+            grown.insert(0, (shape, region, area));
+        }
         if first_patch.is_none() {
             first_patch = Some(patch.clone());
         }
