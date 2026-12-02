@@ -433,6 +433,10 @@ fn text_overflow_scrolls_without_moving_the_form_or_losing_keyboard_focus() {
 
     for multiline in [false, true] {
         let ctx = context();
+        // The keys below are Windows' and Linux's (Ctrl+End is the end of the text). egui reads
+        // them by the context's OS, the host's by default, and on a Mac Ctrl+End moves nothing:
+        // the test pins the OS so it reads the same on every machine that runs it.
+        ctx.set_os(egui::os::OperatingSystem::Windows);
         let id = egui::Id::unique("text_overflow");
         let original = if multiline {
             (1..=20).map(|i| format!("Line {i:02}")).collect::<Vec<_>>().join("\n")
