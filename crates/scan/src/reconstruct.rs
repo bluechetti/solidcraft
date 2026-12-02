@@ -2516,6 +2516,27 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     };
     let floors: BTreeSet<usize> =
         (0..faces.len()).filter(|&j| (0..faces.len()).any(|k| hole(k) && is_floor_of(&faces[k], &faces[j]) && faces_into(k, j))).collect();
+    let corners_of = |k: usize| -> Vec<Vec3> { whole(k).triangles.iter().filter_map(|&t| scan.corners(t)).flatten().collect() };
+    // From the tori Find All fitted to the wire; else, where it fitted none, from the scan's
+    // normals alone.
+    let coil = crate::coil::read(&faces, &corners_of, outcome.tolerance).or_else(|| crate::coil::read_by_motion(scan, &faces, outcome.tolerance));
+    // A thread's flanks: Find All reads each turn of a flank as a torus on a scan, a sphere on a
+    // CAD mesh's facets, a cone, or leaves it freeform; whatever is not on the helix the reading
+    // fits away.
+    let thread = if coil.is_some() {
+        None
+    } else {
+        let flanks: Vec<(usize, Vec<usize>)> = (0..faces.len())
+            .filter(|&k| !piece(k) && matches!(faces[k].shape, Shape::Torus { .. } | Shape::Sphere { .. } | Shape::Cone { .. }))
+            .map(|k| (k, whole(k).triangles.clone()))
+            .chain(outcome.segments.iter().skip(shaped.len()).filter(|s| s.shape.is_none()).map(|s| (usize::MAX, s.triangles.clone())))
+            .collect();
+        let mut thread = crate::coil::read_thread(scan, &faces, &flanks, sign, outcome.tolerance);
+        if let Some(t) = thread.as_mut() {
+            t.faces.remove(&usize::MAX);
+        }
+        thread
+    };
     let mut revolve = revolve(&faces, size);
     // A wheel: round about an axis, the rest repeated evenly round it.
     let mut spokes = None;
@@ -2525,7 +2546,14 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
             let turning: f64 = r.members.iter().filter(|&&k| !matches!(faces[k].shape, Shape::Plane { .. })).map(|&k| faces[k].area).sum();
             r.share >= SPOKED_TURNED && turning >= SPOKED_ROUND * total
         })
-        && let Some(found) = spokes_about(&faces, &round.axis, &round.members).filter(|sp| round.share + sp.share >= MOSTLY_TURNED)
+        && let Some(found) = {
+            // A thread's flanks repeat along its helix, not round the axis: four turns of an M10's
+            // flanks, read as alike faces evenly round it, made a threaded rod a wheel of five
+            // spokes, and Revolve It turned its teeth into rings.
+            let mut not_spokes = round.members.clone();
+            not_spokes.extend(thread.iter().flat_map(|t| t.faces.iter().copied()));
+            spokes_about(&faces, &round.axis, &not_spokes).filter(|sp| round.share + sp.share >= MOSTLY_TURNED)
+        }
     {
         revolve = Some(round);
         spokes = Some(found);
@@ -2671,27 +2699,6 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
         })
         .collect();
     let chamfers: Vec<EdgeChamfer> = chamfered.into_iter().filter(|c| !profiled.contains(&c.face)).collect();
-    let corners_of = |k: usize| -> Vec<Vec3> { whole(k).triangles.iter().filter_map(|&t| scan.corners(t)).flatten().collect() };
-    // From the tori Find All fitted to the wire; else, where it fitted none, from the scan's
-    // normals alone.
-    let coil = crate::coil::read(&faces, &corners_of, outcome.tolerance).or_else(|| crate::coil::read_by_motion(scan, &faces, outcome.tolerance));
-    // A thread's flanks: Find All reads each turn of a flank as a torus on a scan, a sphere on a
-    // CAD mesh's facets, a cone, or leaves it freeform; whatever is not on the helix the reading
-    // fits away.
-    let thread = if coil.is_some() {
-        None
-    } else {
-        let flanks: Vec<(usize, Vec<usize>)> = (0..faces.len())
-            .filter(|&k| !piece(k) && matches!(faces[k].shape, Shape::Torus { .. } | Shape::Sphere { .. } | Shape::Cone { .. }))
-            .map(|k| (k, whole(k).triangles.clone()))
-            .chain(outcome.segments.iter().skip(shaped.len()).filter(|s| s.shape.is_none()).map(|s| (usize::MAX, s.triangles.clone())))
-            .collect();
-        let mut thread = crate::coil::read_thread(scan, &faces, &flanks, sign, outcome.tolerance);
-        if let Some(t) = thread.as_mut() {
-            t.faces.remove(&usize::MAX);
-        }
-        thread
-    };
     let pipe = if coil.is_some() {
         None
     } else {
