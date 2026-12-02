@@ -4,14 +4,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::types::Point3;
+use super::types::{Direction3, Point3};
 
 /// A plane given by a point on it and the way it faces.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct TemplatePlane {
     pub point: Point3,
-    pub normal: Point3,
+    pub normal: Direction3,
 }
 
 /// Make a flat template of a wall from its scan, as a sketch on a plane through the wall: the outline picked, laid flat

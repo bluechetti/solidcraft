@@ -28,8 +28,9 @@ name = "solidcraft-cli"
 path = "src/main.rs"
 
 # The `solidcraft-cli` each package installs beside the app: it starts the app's own executable as
-# the CLI, so a package holds one copy of the engine (packaging/*/package.*). The CLI-only
-# downloads and the Python client get the real CLI, which the package scripts build beside it.
+# the CLI, so a package holds one copy of the engine (packaging/*/package.*, packaging/windows/
+# package.ps1). The CLI-only downloads and the Python client get the real CLI, which the package
+# scripts build beside it.
 [[bin]]
 name = "solidcraft-cli-bundle"
 path = "src/bundle_stub.rs"
@@ -38,6 +39,9 @@ path = "src/bundle_stub.rs"
 default = ["raytrace-cpu", "profile"]
 bundled-render-library = ["solidcraft-engine/bundled-render-library"]
 raytrace-cpu = ["solidcraft-engine/raytrace-cpu"]
+# The probe kernel (crates/kernel-probe) compiled in, chosen with SOLIDCRAFT_KERNEL=probe: for
+# testing the kernel layer's seam only, never in a release build.
+kernel-probe = ["dep:solidcraft-kernel-probe"]
 # The profiler, compiled in so any build can say where its time goes (`--profile`,
 # SOLIDCRAFT_PROFILE=1); it records nothing until asked.
 profile = ["solidcraft-engine/profile"]
@@ -47,11 +51,11 @@ solidcore-profile = ["solidcraft-engine/solidcore-profile"]
 [dependencies]
 solidcraft-viewport-gpu = { workspace = true }
 solidcraft-viewport = { workspace = true }
-solidcore-record = { workspace = true }
 solidcraft-engine = { workspace = true }
 solidcraft-exchange = { workspace = true }
 solidcraft-gpu = { workspace = true }
 solidcraft-mcp = { workspace = true }
+solidcraft-kernel-probe = { workspace = true, optional = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -59,6 +63,9 @@ serde_json = { workspace = true }
 # The memory cap of a script worker (src/scx_worker.rs): a Job Object on Windows, RLIMIT_AS elsewhere.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# The Windows launcher (src/bundle_stub.rs) leaves Ctrl+C to the app through a safe API (already in
+# the tree through the app).
+signal-hook = { version = "0.4.5", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["resource"] }

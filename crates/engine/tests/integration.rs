@@ -2,6 +2,8 @@
 //! its own). Each file under `tests/` is one module here, unchanged; a new file goes in this list
 //! (sorted), or in Cargo.toml as its own `[[test]]` when it must run alone.
 
+#[path = "chamfer_no_size_builds.rs"]
+mod chamfer_no_size_builds;
 #[path = "mesh_export_regressions.rs"]
 mod mesh_export_regressions;
 #[path = "pleat_regressions.rs"]

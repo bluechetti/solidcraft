@@ -80,7 +80,7 @@ fn sparse_and_dense_rows_match_over_seeded_mixed_rank_matrices() {
 #[test]
 fn real_sketch_jacobians_keep_redundant_blocks_and_support() {
     use crate::ConstraintKind;
-    use solidcore_record::Vec2;
+    use solidcraft_kernel::api::record::Vec2;
 
     for seed in 0..8 {
         let mut sk = Sketch::new();
@@ -192,8 +192,8 @@ fn adds_rank_keeps_what_one_solve_per_constraint_keeps() {
     use crate::model::ConstraintKind::{DistanceX, DistanceY, Length, Radius, Tangent};
     use crate::model::CurveKind;
     use crate::solver::{Analysis, solve_with};
-    use solidcore_record::Vec2;
     use solidcraft_geom::prelude::*;
+    use solidcraft_kernel::api::record::Vec2;
     let v = Vec2::new;
     let mut sk = Sketch::new();
     let p: Vec<usize> = [v(10.0, 5.0), v(50.0, 5.0), v(50.0, 25.0), v(10.0, 25.0)].into_iter().map(|q| sk.add_point(q, None).unwrap()).collect();
@@ -252,8 +252,8 @@ fn adds_rank_keeps_what_one_solve_per_constraint_keeps() {
 fn first_order_moves_match_the_solve_on_a_rectangle() {
     use crate::model::ConstraintKind::{Coincident, Horizontal, Length, Vertical};
     use crate::solver::{Analysis, solve_with};
-    use solidcore_record::Vec2;
     use solidcraft_geom::prelude::*;
+    use solidcraft_kernel::api::record::Vec2;
     let v = Vec2::new;
     let mut sk = Sketch::new();
     let p: Vec<usize> = [v(0.0, 0.0), v(40.0, 0.0), v(40.0, 30.0), v(0.0, 30.0)].into_iter().map(|q| sk.add_point(q, None).unwrap()).collect();

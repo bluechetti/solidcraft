@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::features::FeatureResult;
-use super::types::{AngleExpr, LengthExpr, Point3};
+use super::types::{AngleExpr, Direction3, LengthExpr, Point3};
 
 /// The ways a scan could stand on the ground, steadiest first: its broad flat faces and the poses
 /// it would rest in, then lying along its own axes. Reads only; `scan.stand_on_base` stands it on
@@ -158,7 +158,7 @@ pub struct ScanPlane {
     /// A point of the plane, in mm.
     pub point: Point3,
     /// The way the plane faces (either way; need not be unit length).
-    pub normal: Point3,
+    pub normal: Direction3,
 }
 
 /// Complete a scan by its mirror image: the scan reflected in its mirror plane, and the reflected
@@ -2275,7 +2275,7 @@ pub struct ScanSectionAxis {
     /// A point on the axis, in mm.
     pub origin: Point3,
     /// Its direction.
-    pub dir: Point3,
+    pub dir: Direction3,
 }
 
 /// What `scan.section_sketch` returns.

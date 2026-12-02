@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::types::{LengthExpr, Point3};
+use super::types::{Direction3, LengthExpr, Point3};
 
 /// A brush swept over the scan: the triangles within `radius` of each place, reached across the
 /// scan from the triangle under it.
@@ -26,7 +26,7 @@ pub struct ScanPolygon {
     /// they draw the polygon on the picture.
     pub points: Vec<Point3>,
     /// The way the view looks.
-    pub direction: Point3,
+    pub direction: Direction3,
     /// The eye of a perspective view. Default: none, an orthographic view.
     #[serde(default)]
     pub eye: Option<Point3>,

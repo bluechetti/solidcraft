@@ -1105,6 +1105,7 @@ fn a_nurbs_surface_round_trips_through_an_import_feature() {
             components: Vec::new(),
             skip: Vec::new(),
             records: None,
+            body_index: None,
         },
     )
     .unwrap();

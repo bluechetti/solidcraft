@@ -32,4 +32,7 @@ platforms = [
 third-party = [
     { name = "solidcore", path = "solidcore/crates/solidcore" },
     { name = "solidcore-ops", path = "solidcore/crates/solidcore-ops" },
+    # cadmpeg is reached only through crates/cadmpeg and solidcore-cadir (`cargo xtask layers`).
+    { name = "cadmpeg-core" },
+    { name = "cadmpeg-ir" },
 ]

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::features::FeatureResult;
-use super::types::Point3;
+use super::types::{Direction3, Point3};
 
 /// Align a scan one of five ways: by its own shape (`own_axes`, as `scan.quick_align`), onto
 /// another scan (`to_scan`, as `scan.register`), several passes together (`all`, as
@@ -270,7 +270,7 @@ pub struct ScanDatumPlaneParams {
     pub point: Point3,
     /// The plane's direction, either way. Default: the plane fitted to the face at `point`.
     #[serde(default)]
-    pub normal: Option<Point3>,
+    pub normal: Option<Direction3>,
 }
 
 /// Lay a scan in the frame of three datum planes: the first plane (the one the part rests on)

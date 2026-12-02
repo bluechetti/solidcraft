@@ -2758,7 +2758,7 @@ fn parse_sided_loop_curves(s: &str) -> Result<BTreeSet<String>> {
                             "curve" => curve = Some(map.next_value_seed(BoundedIdSeed)?),
                             "side" => {
                                 let side = map.next_value::<BorrowedKey<'de>>()?;
-                                if !matches!(side.0.as_ref(), "inside" | "outside" | "left" | "right") {
+                                if !matches!(side.0.as_ref(), "inside" | "outside" | "left" | "right" | "both") {
                                     return Err(de::Error::custom("invalid curve side"));
                                 }
                                 side_ok = true;
@@ -3637,6 +3637,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         #[serde(default)]
         least_face_piece_order: bool,
         #[serde(default)]
+        section_face_order: bool,
+        #[serde(default)]
         pattern_names_in_order: bool,
         #[serde(default)]
         inserted: bool,
@@ -3671,6 +3673,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 shell_piece_order: w.shell_piece_order,
                 kernel_piece_order: w.kernel_piece_order,
                 least_face_piece_order: w.least_face_piece_order,
+                section_face_order: w.section_face_order,
                 pattern_names_in_order: w.pattern_names_in_order,
                 inserted: w.inserted,
                 link_faces: w.link_faces,
@@ -3714,6 +3717,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         #[serde(default)]
         least_face_piece_order: bool,
         #[serde(default)]
+        section_face_order: bool,
+        #[serde(default)]
         pattern_names_in_order: bool,
         #[serde(default)]
         inserted: bool,
@@ -3735,6 +3740,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         skip: Vec<u64>,
         #[serde(default)]
         records: Option<crate::SharedRecords>,
+        #[serde(default)]
+        body_index: Option<usize>,
     }
     impl From<ImportWire> for crate::Feature {
         fn from(w: ImportWire) -> Self {
@@ -3754,6 +3761,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 shell_piece_order: w.shell_piece_order,
                 kernel_piece_order: w.kernel_piece_order,
                 least_face_piece_order: w.least_face_piece_order,
+                section_face_order: w.section_face_order,
                 pattern_names_in_order: w.pattern_names_in_order,
                 inserted: w.inserted,
                 link_faces: w.link_faces,
@@ -3761,7 +3769,14 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 touching: w.touching,
                 profile_frame: w.profile_frame,
                 made_from: w.made_from,
-                kind: crate::FeatureKind::Import { file: w.file, step: w.step, components: w.components, skip: w.skip, records: w.records },
+                kind: crate::FeatureKind::Import {
+                    file: w.file,
+                    step: w.step,
+                    components: w.components,
+                    skip: w.skip,
+                    records: w.records,
+                    body_index: w.body_index,
+                },
             }
         }
     }
@@ -3797,6 +3812,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         #[serde(default)]
         least_face_piece_order: bool,
         #[serde(default)]
+        section_face_order: bool,
+        #[serde(default)]
         pattern_names_in_order: bool,
         #[serde(default)]
         inserted: bool,
@@ -3831,6 +3848,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 shell_piece_order: w.shell_piece_order,
                 kernel_piece_order: w.kernel_piece_order,
                 least_face_piece_order: w.least_face_piece_order,
+                section_face_order: w.section_face_order,
                 pattern_names_in_order: w.pattern_names_in_order,
                 inserted: w.inserted,
                 link_faces: w.link_faces,
