@@ -41,7 +41,11 @@ fn scripts_run_in_a_capped_worker_and_the_server_outlives_them() {
     for code in ["l = []\nwhile True:\n    l.append('x' * 1000000)", "s = 'a' * (10**10)", "x = [0] * (10**10)"] {
         let (text, err) = run(code);
         assert!(err, "{code} ran: {text}");
-        assert!(text.contains("MemoryError") || text.contains("ran out of memory"), "{code}: {text}");
+        // macOS does not enforce the worker's address-space limit (RLIMIT_AS), so the growing list
+        // there is stopped by the time limit instead.
+        let stopped = text.contains("MemoryError") || text.contains("ran out of memory");
+        let timed_out = cfg!(target_os = "macos") && text.contains("longer than its limit");
+        assert!(stopped || timed_out, "{code}: {text}");
     }
     let (text, err) = run("open('Cargo.toml').read()");
     assert!(err && text.contains("PermissionError"), "{text}");

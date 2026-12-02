@@ -1365,7 +1365,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("solidcraft-extract-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        // Whole, as the code keeps it (macOS's temp folder is a link to /private/var).
+        std::fs::canonicalize(&dir).unwrap()
     }
 
     fn volumes(s: &Session) -> BTreeMap<String, i64> {

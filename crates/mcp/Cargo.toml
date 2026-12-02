@@ -19,7 +19,10 @@ solidcraft-mcp-server = { workspace = true }
 serde_json = { workspace = true }
 # A screenshot of several views reads each view's PNG and lays them out as one picture.
 image = { workspace = true }
-# Script mode (src/scx): runs model-written Python with no access to the host.
+
+# Script mode (src/scx): runs model-written Python with no access to the host. Not in the browser:
+# monty's hasher wants a random source wasm32-unknown-unknown lacks (src/scx/sandbox_wasm.rs).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 monty = { workspace = true }
 monty-types = { workspace = true }
 

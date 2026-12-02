@@ -5,6 +5,7 @@
 //! Measured against the usual tools on the same tasks, it cuts the cost of a modelling session by
 //! 20-59 % (docs/mcp.md links the benchmark).
 
+#[cfg_attr(target_arch = "wasm32", path = "sandbox_wasm.rs")]
 pub mod sandbox;
 #[cfg(test)]
 mod tests;
