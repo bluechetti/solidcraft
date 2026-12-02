@@ -1,0 +1,26 @@
+{
+  "ar": {
+    "cmd.scan_cut_back_it": "القص حتى الوجه"
+  },
+  "de": {
+    "cmd.scan_cut_back_it": "Auf Fläche zurückschneiden"
+  },
+  "en": {
+    "cmd.scan_cut_back_it": "Cut Back It"
+  },
+  "he": {
+    "cmd.scan_cut_back_it": "חיתוך חזרה עד הפאה"
+  },
+  "ja": {
+    "cmd.scan_cut_back_it": "面まで切り戻し"
+  },
+  "ko": {
+    "cmd.scan_cut_back_it": "면까지 잘라내기"
+  },
+  "vi": {
+    "cmd.scan_cut_back_it": "Cắt lùi về mặt"
+  },
+  "zh": {
+    "cmd.scan_cut_back_it": "切回到面"
+  }
+}

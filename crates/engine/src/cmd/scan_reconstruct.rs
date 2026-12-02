@@ -25,11 +25,11 @@ use super::CommandSpec;
 use crate::params::{bad, bool_, str_};
 use crate::schema::scan_reconstruct::ScanFitSample;
 use crate::schema::scan_reconstruct::{
-    ScanBuildResult, ScanChamferItParams, ScanChamferItResult, ScanChamfered, ScanCutItParams, ScanEdgeChamfer, ScanEdgeRound, ScanExtrudeItParams,
-    ScanFilletItParams, ScanFilletItResult, ScanFilleted, ScanFindAllParams, ScanFindAllResult, ScanHole, ScanHoleForm, ScanHoleItParams,
-    ScanNestParams, ScanPatternItParams, ScanPrism, ScanReconstructParams, ScanReconstructResult, ScanReconstructSelectionParams, ScanRepeat,
-    ScanRestParams, ScanRestResult, ScanRevolveItParams, ScanRotational, ScanShapeFound, ScanShapeItParams, ScanShell, ScanShellItParams, ScanSpokes,
-    ScanStackItParams, ScanToCadParams, ScanToCadResult, ScanTurned, ScanWheelBuilt, ScanWheelSpoke,
+    ScanBuildResult, ScanChamferItParams, ScanChamferItResult, ScanChamfered, ScanCutBackItParams, ScanCutItParams, ScanEdgeChamfer, ScanEdgeRound,
+    ScanExtrudeItParams, ScanFilletItParams, ScanFilletItResult, ScanFilleted, ScanFindAllParams, ScanFindAllResult, ScanHole, ScanHoleForm,
+    ScanHoleItParams, ScanNestParams, ScanPatternItParams, ScanPrism, ScanReconstructParams, ScanReconstructResult, ScanReconstructSelectionParams,
+    ScanRepeat, ScanRestParams, ScanRestResult, ScanRevolveItParams, ScanRotational, ScanShapeFound, ScanShapeItParams, ScanShell, ScanShellItParams,
+    ScanSpokes, ScanStackItParams, ScanToCadParams, ScanToCadResult, ScanTurned, ScanWheelBuilt, ScanWheelSpoke,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
@@ -43,6 +43,7 @@ const CUT_IT_CONTRACT: TypedContract<ScanCutItParams> = TypedContract::new();
 const HOLE_IT_CONTRACT: TypedContract<ScanHoleItParams> = TypedContract::new();
 const SHAPE_IT_CONTRACT: TypedContract<ScanShapeItParams> = TypedContract::new();
 const STACK_IT_CONTRACT: TypedContract<ScanStackItParams> = TypedContract::new();
+const CUT_BACK_IT_CONTRACT: TypedContract<ScanCutBackItParams> = TypedContract::new();
 const REST_CONTRACT: TypedContract<ScanRestParams> = TypedContract::new();
 const TO_CAD_CONTRACT: TypedContract<ScanToCadParams> = TypedContract::new();
 const PATTERN_IT_CONTRACT: TypedContract<ScanPatternItParams> = TypedContract::new();
@@ -84,7 +85,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("auto_constrain")
         .contract(&REST_CONTRACT)
         .output(output_schema_for::<ScanRestResult>)
-        .params("body?: mesh body (default: the selected or only one); rounds?: 1 to 20 (default 6): after the steps Reconstruct proposes have built `<scan> Reconstructed`, what it leaves of the scan unexplained, piece by piece: each round selects the largest piece the body does not explain yet (scan.select unexplained), reads it as a part of its own (scan.reconstruct_selection) and runs the steps proposed for it, taking back each that is refused or leaves the body no closer to the scan (its fit verdict); a piece that adds nothing is passed over for the next, three in a row end it; the selection is cleared after; one undo step → body, solid, changed, note? (when nothing was kept: why), rounds [{piece, area, proposed, kept, taken_back [{command, why}], note?}], kept, stop (why it ended; a scan that could not be read against the body is said here), verdict?"),
+        .params("body?: mesh body (default: the selected or only one); rounds?: 1 to 20 (default 6): after the steps Reconstruct proposes have built `<scan> Reconstructed`, what it leaves of the scan unexplained, piece by piece: each round selects the largest piece the body does not explain yet (scan.select unexplained), reads it as a part of its own (scan.reconstruct_selection) and runs the steps proposed for it, taking back each that is refused or leaves the body no closer to the scan (its fit verdict); a piece that adds nothing is passed over for the next, three in a row end it; the selection is cleared after; one undo step → body, solid, changed, note? (when nothing was kept: why), rounds [{piece, area, proposed, kept, taken_back [{command, why}], note?}] (a piece inside the body that nothing builds from is cut back to its flat face last, scan.cut_back_it), kept, stop (why it ended; a scan that could not be read against the body is said here), verdict?"),
     CommandSpec::new("scan.to_cad", "Scan to CAD", crate::checked!("scan.to_cad", rest::to_cad))
         .icon("auto_constrain")
         .contract(&TO_CAD_CONTRACT)
@@ -105,6 +106,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&CUT_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
         .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); hole?: index of scan.reconstruct's holes (default 0); into?: body to cut (default: `<scan> Reconstructed`): a circle sketched square to the hole outside its mouth and cut as deep as the scan has the hole, one undo step → sketch, feature, solid, operation, depth, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+    CommandSpec::new("scan.cut_back_it", "Cut Back It", crate::checked!("scan.cut_back_it", fitted_cut_back_it))
+        .icon("extrude")
+        .contract(&CUT_BACK_IT_CONTRACT)
+        .output(output_schema_for::<ScanBuildResult>)
+        .params("body?: mesh body (default: the selected or only one); into?: body to cut (default: `<scan> Reconstructed`): where the body stands over a flat face of the scan (a slab the scan does not have, a step in the part the body fills), cuts the body back to that face. The piece of the scan selected gives the face (scan.select with `unexplained` selects a piece the body does not explain; one whose `side` is `extra` lies inside the body): the plane most of the piece lies on (at least half of it; the rest the steps that rise from it), as far over the scan as the body's material stands over it. Its outline is sketched on the face, grown a little past edges nothing rises from and held at the foot of a step, and cut away as far as the body stands over the face. Refused when the piece is not such a face, the face is under 10 tolerances square or a thousandth of the scan, or the body stands over it by no more than the tolerance or by more than a quarter of its size. Reconstruct the Rest runs it on a piece inside the body that nothing else builds from; one undo step → sketch, feature, solid, operation (cut), lines, depth (how far it cut), note, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.hole_it", "Hole It", crate::checked!("scan.hole_it", fitted_hole_it))
         .icon("hole")
         .contract(&HOLE_IT_CONTRACT)
@@ -3334,6 +3340,7 @@ fitted!(
     fitted_extrude_it => extrude_it,
     fitted_revolve_it => revolve_it,
     fitted_cut_it => cut_it,
+    fitted_cut_back_it => cut_back_it,
     fitted_hole_it => hole_it,
     fitted_loft_it => loft_it,
     fitted_stack_it => stack_it,
@@ -3350,6 +3357,10 @@ fitted!(
 #[path = "scan_reconstruct_shapes.rs"]
 mod shapes;
 use shapes::{coil_it, loft_it, pipe_it, stack_it, thread_it, tubes_it};
+
+#[path = "scan_reconstruct_cut_back.rs"]
+mod cut_back;
+use cut_back::cut_back_it;
 
 #[path = "scan_reconstruct_rest.rs"]
 mod rest;

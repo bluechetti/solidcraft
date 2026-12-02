@@ -952,7 +952,20 @@ pub struct ScanNestParams {
     pub turned: Option<bool>,
 }
 
-/// What Extrude It, Revolve It, Cut It and Pattern It return.
+/// Cut Back It: where the body stands over a flat face of the scan (a slab the scan does not
+/// have), the body cut back to that face over the piece of the scan selected. One undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanCutBackItParams {
+    /// The mesh body. Default: the selected mesh body, else the design's only one.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The body to cut. Default: `<scan> Reconstructed`.
+    #[serde(default)]
+    pub into: Option<String>,
+}
+
+/// What Extrude It, Revolve It, Cut It, Cut Back It and Pattern It return.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanBuildResult {
     /// The scan.

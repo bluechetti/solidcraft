@@ -3154,3 +3154,82 @@ fn a_window_cut_that_worsens_the_fit_is_taken_back_and_said() {
     assert_eq!((judged.state, judged.count), ("kept", Some(5)));
     assert!(judged.fallbacks().is_empty());
 }
+
+/// The scan audit's slab (rank 6, 2026-12-02): a block 60 × 40 × 20 scanned with noise 0.02, and
+/// its body built 22 tall, 2 mm of slab the scan does not have. The scan's top face lies inside
+/// the body, one plane with no wall to read a prism or a plug from, so the rest rounds read it,
+/// built nothing and left the 2 mm. Now the body is cut back to that face: the block's own
+/// 48,000 mm³ within 0.2 %, its top 20 mm up, and a second run finds nothing left to do.
+#[test]
+fn reconstruct_rest_cuts_a_slab_the_scan_does_not_have_back_to_its_face() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "slab-cut-back");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 22, "body_name": built}));
+    assert!((volume(&s, &built) - 52_800.0).abs() < 1.0);
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({}));
+    assert!(rest["kept"].as_u64().unwrap_or(0) >= 1 && rest["changed"] == true, "the slab is cut back: {rest}");
+    let cut_back = |round: &Value| round["kept"].as_array().is_some_and(|kept| kept.iter().any(|c| c == "scan.cut_back_it"));
+    assert!(rest["rounds"].as_array().is_some_and(|rounds| rounds.iter().any(cut_back)), "by Cut Back It: {rest}");
+    assert!(rest.get("note").is_none(), "something was kept, so no note that nothing was: {rest}");
+    let v = volume(&s, &built);
+    assert!((v - 48_000.0).abs() < 2e-3 * 48_000.0, "{v} mm³ against the part's 48,000: {rest}");
+    let at = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, 30.0), Vec3::new(0.0, 0.0, -1.0), 25.0).expect("the probe meets the block");
+    assert!((at.z - 20.0).abs() < 0.05, "the top is 20 mm up, not {}", at.z);
+    let again = run(&mut s, "scan.reconstruct_rest", json!({}));
+    assert_eq!(again["kept"], 0, "a second run changes nothing: {again}");
+    assert!((volume(&s, &built) - v).abs() < 1e-6 * v, "{again}");
+}
+
+/// The same slab on a block with a boss the body has right: a boss 10 × 10 standing 6 mm on the
+/// top, in the scan and in the body, and the body's block 2 mm too tall round it. The cut back to
+/// the top face is held at the boss's foot: the slab goes, the boss stays (the part's 48,600 mm³
+/// within 0.2 %, the boss's top 26 mm up and the face beside it 20).
+#[test]
+fn cut_back_it_leaves_a_boss_that_stands_on_the_face() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [25, 15, 20], "length": 10, "width": 10, "height": 6, "operation": "join", "targets": ["Part"]}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "slab-and-boss");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 22, "body_name": built}));
+    run(&mut s, "solid.box", json!({"corner": [25, 15, 20], "length": 10, "width": 10, "height": 6, "operation": "join", "targets": [built]}));
+    let pieces = run(&mut s, "scan.select", json!({"body": scan, "unexplained": {"body": built, "piece": 0}}));
+    assert_eq!(pieces["pieces"][0]["side"], "extra", "{pieces}");
+    let cut = run(&mut s, "scan.cut_back_it", json!({"body": scan}));
+    assert_eq!(cut["fit"]["verdict"], "better", "{cut}");
+    assert!((cut["depth"].as_f64().unwrap() - 2.0).abs() < 0.25, "about the 2 mm of slab: {cut}");
+    let v = volume(&s, &built);
+    assert!((v - 48_600.0).abs() < 2e-3 * 48_600.0, "{v} mm³ against the part's 48,600: {cut}");
+    let down = Vec3::new(0.0, 0.0, -1.0);
+    let boss = super::entry_on_body(&s, &built, Vec3::new(30.0, 20.0, 40.0), down, 25.0).expect("the probe meets the boss");
+    let face = super::entry_on_body(&s, &built, Vec3::new(10.0, 10.0, 40.0), down, 25.0).expect("the probe meets the top");
+    assert!((boss.z - 26.0).abs() < 0.05 && (face.z - 20.0).abs() < 0.05, "boss {} and face {}", boss.z, face.z);
+    // With nothing selected it says what to select; with the body as it should be, nothing is extra.
+    run(&mut s, "scan.select", json!({"body": scan, "none": true}));
+    let refused = run_err(&mut s, "scan.cut_back_it", json!({"body": scan}));
+    assert!(refused.contains("unexplained"), "{refused}");
+}
+
+/// A slab thinner than the rounds can see is left, and this holds that it is: at a tolerance of
+/// 0.2 mm a piece is what lies more than 1 mm (five tolerances) from the body, so a body 0.6 mm
+/// too tall has no piece, the rounds end with "the body explains the scan", and the 0.6 mm stays
+/// though the verdict counts it out at 0.2 mm. Open in the scan audit (rank 6, its second cause):
+/// when the rounds find pieces at the tolerance the verdict judges at, this test changes.
+#[test]
+fn a_slab_under_five_tolerances_is_not_seen_by_the_rest_rounds() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "slab-thin");
+    run(&mut s, "scan.tolerance", json!({"tolerance": 0.2}));
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20.6, "body_name": built}));
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({}));
+    assert_eq!(rest["kept"], 0, "{rest}");
+    assert_eq!(rest["stop"], "the body explains the scan", "{rest}");
+    assert!((volume(&s, &built) - 60.0 * 40.0 * 20.6).abs() < 1.0);
+}
