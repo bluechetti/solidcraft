@@ -185,6 +185,35 @@ pub(crate) fn best_circle(points: &[Vec2], tolerance: f64) -> Option<(Vec2, f64)
     (radius.is_finite() && radius > 0.0 && radius < 1000.0 * extent.max(tolerance)).then_some((center, radius))
 }
 
+/// An arc bends at least this many tolerances away from its chord at its middle (its sagitta).
+/// One that bends less lies within the tolerance of a line, and is a line: a run that failed as a
+/// line by a hair and passed as a circle of a huge radius was drawn as an arc (a CAD mesh's
+/// straight sides, each run a facet or two into the round at its end, came out as arcs of r 787,
+/// 808 and 3,366 mm bending 0.06 mm: scan audit of 2026-12-02). The line is tested first, by the
+/// farthest of the points from their least-squares line, which for an arc is two thirds of its
+/// sagitta: a line holds every arc of up to 1.5 tolerances of bend, so none falls between the two
+/// rules. (Tested by half the range of the points across the line, a line holds an arc of two
+/// tolerances and the rule here would be 2; that line sits midway between its farthest points,
+/// not through their middle, and a silhouette traced in steps came out a hair past its tolerance.)
+const ARC_SAGITTAS: f64 = 1.5;
+
+/// An arc's radius is at most this many times its chord: past that it turns under 1.2° from end
+/// to end, a line to any use a sketch has for it, whatever the tolerance.
+const MOST_RADIUS_CHORDS: f64 = 50.0;
+
+/// Whether a circle of `radius` swept through `swept` radians by a run is an arc and not a line
+/// drawn round: its sagitta over the run above [`ARC_SAGITTAS`] tolerances and its radius within
+/// [`MOST_RADIUS_CHORDS`] chords.
+fn bends(radius: f64, swept: f64, tolerance: f64) -> bool {
+    if swept >= std::f64::consts::PI {
+        return true;
+    }
+    // r (1 - cos(swept / 2)), written so that a huge radius does not cancel.
+    let sagitta = 2.0 * radius * (0.25 * swept).sin().powi(2);
+    let chord = 2.0 * radius * (0.5 * swept).sin();
+    sagitta > ARC_SAGITTAS * tolerance && radius <= MOST_RADIUS_CHORDS * chord
+}
+
 /// The area a closed run of points encloses, either way round.
 fn enclosed(points: &[Vec2]) -> f64 {
     let n = points.len();
@@ -196,7 +225,8 @@ fn turn(points: &[Vec2], center: Vec2) -> f64 {
     points.windows(2).map(|w| (w[0] - center).cross(w[1] - center)).sum::<f64>().signum()
 }
 
-/// [`best_circle`], if the points run round it in order by less than [`MOST_SWEEP`].
+/// [`best_circle`], if the points run round it in order by less than [`MOST_SWEEP`], it
+/// [`bends`] as an arc does, and the points lie closely enough along it to show it.
 fn circle_fit(points: &[Vec2], tolerance: f64) -> Option<(Fit, f64)> {
     let (center, radius) = best_circle(points, tolerance)?;
     let way = turn(points, center);
@@ -213,7 +243,17 @@ fn circle_fit(points: &[Vec2], tolerance: f64) -> Option<(Fit, f64)> {
         last = last.max(along);
         swept = swept.max(along);
     }
-    if !(swept < MOST_SWEEP) {
+    if !(swept < MOST_SWEEP) || !bends(radius, swept, tolerance) {
+        return None;
+    }
+    // The points show the arc only where they are: between two of them the arc stands off their
+    // chord by the chord's own sagitta, and where that is more than the tolerance nothing says
+    // the run is round there. A span from a round on across a straight side to the next round
+    // (a mesh's side is two or three points 20 mm apart) fitted a circle through the side's ends
+    // and the rounds' first points, bulging half a millimetre off the side between them. Such a
+    // run is not one arc: the span ends at the side.
+    let widest = points.windows(2).map(|w| w[0].dist(w[1])).fold(0.0, f64::max);
+    if widest * widest > 8.0 * radius * tolerance {
         return None;
     }
     let circle = Fit::Circle { center, radius };
@@ -236,7 +276,10 @@ fn cornered(run: &[Vec2], tolerance: f64) -> bool {
 /// An arc's points turn at most this much from one long chord to the next.
 const ARC_TURN: f64 = 45.0 * std::f64::consts::PI / 180.0;
 
-/// The run `from..=to` as a line, or else a circle, if one fits it within `tolerance`.
+/// The run `from..=to` as a line if one holds it within `tolerance`, else as an arc if a circle
+/// does and the run bends as an arc does ([`bends`]) with no corner in it. Neither: the run is
+/// more than one piece, and [`longest`] ends the span where the line still held, which on a side
+/// running into a round is the corner.
 fn fitted(points: &[Vec2], from: usize, to: usize, tolerance: f64) -> Option<Span> {
     let run = &points[from..=to];
     if run.len() == 2 {
@@ -407,6 +450,55 @@ pub fn polyline(raw: &[Vec2], closed: bool, tolerance: f64) -> Option<Outline> {
     Some(Outline::Chain(pieces))
 }
 
+/// `points`, a run in order, as spans: each the longest one fit holds from where the one before
+/// ended, neighbours one fit holds joined, and each joint moved to where its two sides fit best.
+fn spans_of(points: &[Vec2], tolerance: f64) -> Option<Vec<Span>> {
+    let last = points.len() - 1;
+    // Each span the longest one fit holds, from where the one before ended.
+    let mut spans = vec![longest(points, 0, tolerance)?];
+    while spans[spans.len() - 1].to < last {
+        let next = longest(points, spans[spans.len() - 1].to, tolerance)?;
+        spans.push(next);
+    }
+    // Neighbours one fit holds are one; each joint moved to where the two sides fit best.
+    for _ in 0..3 {
+        let mut k = 0;
+        while k + 1 < spans.len() {
+            if let Some(joined) = fitted(points, spans[k].from, spans[k + 1].to, tolerance) {
+                spans[k] = joined;
+                spans.remove(k + 1);
+            } else {
+                k += 1;
+            }
+        }
+        let mut moved = false;
+        for k in 0..spans.len().saturating_sub(1) {
+            let (a, b) = (spans[k], spans[k + 1]);
+            let reach = 3.max((a.to - a.from).min(b.to - b.from) / 3);
+            let (lowest, highest) = ((a.from + 1).max(a.to.saturating_sub(reach)), (b.to - 1).min(a.to + reach));
+            let mut best = (a.off.max(b.off), a, b);
+            for at in lowest..=highest {
+                if at == a.to {
+                    continue;
+                }
+                if let (Some(first), Some(second)) = (fitted(points, a.from, at, tolerance), fitted(points, at, b.to, tolerance))
+                    && first.off.max(second.off) < best.0 - 1e-12
+                {
+                    best = (first.off.max(second.off), first, second);
+                }
+            }
+            if best.1.to != a.to {
+                (spans[k], spans[k + 1]) = (best.1, best.2);
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    Some(spans)
+}
+
 /// `raw`, a run of points in order, as lines and arcs each within `tolerance` of its points, end
 /// to end (a closed run ends where it starts; one a circle fits is that circle). `None` for fewer
 /// than three points.
@@ -438,47 +530,19 @@ pub fn chain(raw: &[Vec2], closed: bool, tolerance: f64) -> Option<Outline> {
         points.rotate_left(start);
         points.push(points[0]);
     }
-    let last = points.len() - 1;
-    // Each span the longest one fit holds, from where the one before ended.
-    let mut spans = vec![longest(&points, 0, tolerance)?];
-    while spans[spans.len() - 1].to < last {
-        let next = longest(&points, spans[spans.len() - 1].to, tolerance)?;
-        spans.push(next);
-    }
-    // Neighbours one fit holds are one; each joint moved to where the two sides fit best.
-    for _ in 0..3 {
-        let mut k = 0;
-        while k + 1 < spans.len() {
-            if let Some(joined) = fitted(&points, spans[k].from, spans[k + 1].to, tolerance) {
-                spans[k] = joined;
-                spans.remove(k + 1);
-            } else {
-                k += 1;
-            }
-        }
-        let mut moved = false;
-        for k in 0..spans.len().saturating_sub(1) {
-            let (a, b) = (spans[k], spans[k + 1]);
-            let reach = 3.max((a.to - a.from).min(b.to - b.from) / 3);
-            let (lowest, highest) = ((a.from + 1).max(a.to.saturating_sub(reach)), (b.to - 1).min(a.to + reach));
-            let mut best = (a.off.max(b.off), a, b);
-            for at in lowest..=highest {
-                if at == a.to {
-                    continue;
-                }
-                if let (Some(first), Some(second)) = (fitted(&points, a.from, at, tolerance), fitted(&points, at, b.to, tolerance))
-                    && first.off.max(second.off) < best.0 - 1e-12
-                {
-                    best = (first.off.max(second.off), first, second);
-                }
-            }
-            if best.1.to != a.to {
-                (spans[k], spans[k + 1]) = (best.1, best.2);
-                moved = true;
-            }
-        }
-        if !moved {
-            break;
+    let mut spans = spans_of(&points, tolerance)?;
+    // A closed run's seam was put where its curvature changes most, by a look at a few points
+    // either side, and can be a point or two off the joint it stands for: the span that ends
+    // there then runs that far into its neighbour, and no joint is moved across the seam (a
+    // rounded rectangle's side ended a point into the round, tilted 0.03 mm). The run is begun
+    // again at its first joint, which has been put where its two sides fit best, so the old seam
+    // is a joint like the others.
+    if closed && spans.len() >= 2 && spans[0].to > 0 && spans[0].to < points.len() - 1 {
+        let mut again: Vec<Vec2> = points[..points.len() - 1].to_vec();
+        again.rotate_left(spans[0].to);
+        again.push(again[0]);
+        if let Some(better) = spans_of(&again, tolerance) {
+            (points, spans) = (again, better);
         }
     }
     // A closed run's last and first spans may be one across the seam.
@@ -522,6 +586,103 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
+
+    /// A clean rounded rectangle 60 × 40 with rounds of r 10, as a CAD mesh's cut gives it: each
+    /// straight side its two ends and one point between, each round every 6.4° (a chord 0.0156 mm
+    /// inside the round at its middle). Four lines and four arcs of r 10, the sides straight: the
+    /// sides were arcs of 800 to 3,400 mm, each running a facet or two into the round.
+    #[test]
+    fn a_clean_rounded_rectangle_with_three_points_a_side_is_four_lines_and_four_arcs() {
+        let (w, h, r) = (60.0, 40.0, 10.0);
+        let mut raw = Vec::new();
+        let corners = [(w - r, r, -90.0f64), (w - r, h - r, 0.0), (r, h - r, 90.0), (r, r, 180.0)];
+        for (k, (cx, cy, from)) in corners.iter().enumerate() {
+            for step in 0..=14 {
+                let a = (from + 90.0 * f64::from(step) / 14.0).to_radians();
+                raw.push(Vec2::new(cx + r * a.cos(), cy + r * a.sin()));
+            }
+            // The side's middle point, between this round's end and the next round's start.
+            let (nx, ny, nfrom) = corners[(k + 1) % 4];
+            let end = *raw.last().unwrap();
+            let next = Vec2::new(nx + r * nfrom.to_radians().cos(), ny + r * nfrom.to_radians().sin());
+            raw.push((end + next) / 2.0);
+        }
+        for tolerance in [0.1, 0.03] {
+            let Some(Outline::Chain(pieces)) = chain(&raw, true, tolerance) else { panic!("a chain at {tolerance}") };
+            let lines: Vec<&Piece> = pieces.iter().filter(|p| matches!(p, Piece::Line { .. })).collect();
+            let arcs: Vec<f64> = pieces.iter().filter_map(|p| if let Piece::Arc { radius, .. } = p { Some(*radius) } else { None }).collect();
+            assert_eq!((lines.len(), arcs.len()), (4, 4), "at {tolerance}: {pieces:?}");
+            assert!(arcs.iter().all(|radius| (radius - r).abs() < 0.02), "at {tolerance}: {arcs:?}");
+            for line in lines {
+                let (a, b) = (line.from(), line.to());
+                let side = ((a.x - b.x).abs() < 0.02 && (a.x.abs() < 0.02 || (a.x - w).abs() < 0.02))
+                    || ((a.y - b.y).abs() < 0.02 && (a.y.abs() < 0.02 || (a.y - h).abs() < 0.02));
+                assert!(side, "at {tolerance}: a line off the sides: {line:?}");
+            }
+        }
+    }
+
+    /// An arc is drawn only where the points show it: three points 10 mm apart on a circle of
+    /// r 12 (each chord's own sagitta 1.1 mm) are not an arc at a tolerance of 0.1, the same arc
+    /// with a point every millimetre is.
+    #[test]
+    fn an_arc_is_not_drawn_through_points_too_far_apart_to_show_it() {
+        let on =
+            |n: usize| -> Vec<Vec2> { (0..=n).map(|k| 1.7 * k as f64 / n as f64).map(|a: f64| Vec2::new(12.0 * a.cos(), 12.0 * a.sin())).collect() };
+        let Some(Outline::Chain(sparse)) = chain(&on(2), false, 0.1) else { panic!("a chain") };
+        assert!(sparse.iter().all(|p| matches!(p, Piece::Line { .. })), "{sparse:?}");
+        let Some(Outline::Chain(dense)) = chain(&on(20), false, 0.1) else { panic!("a chain") };
+        assert!(matches!(dense[..], [Piece::Arc { radius, .. }] if (radius - 12.0).abs() < 1e-6), "{dense:?}");
+    }
+
+    /// A straight run of noisy points is a line whatever circle fits it better: over 2,000 runs
+    /// of 40 points with noise a third of the tolerance, none is an arc (the rule before took any
+    /// circle within the tolerance once the line failed).
+    #[test]
+    fn a_noisy_straight_run_is_never_an_arc() {
+        let mut state = 0x2026_1202_u64;
+        let mut noise = || {
+            // The sum of twelve uniform draws, less six: near enough a unit normal.
+            (0..12)
+                .map(|_| {
+                    state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    (state >> 11) as f64 / (1u64 << 53) as f64
+                })
+                .sum::<f64>()
+                - 6.0
+        };
+        let tolerance = 0.3;
+        let mut arcs = 0;
+        for _ in 0..2000 {
+            let raw: Vec<Vec2> = (0..40).map(|k| Vec2::new(0.5 * f64::from(k), 0.1 * noise())).collect();
+            let Some(Outline::Chain(pieces)) = chain(&raw, false, tolerance) else { panic!("a chain") };
+            arcs += pieces.iter().filter(|p| matches!(p, Piece::Arc { .. })).count();
+        }
+        assert_eq!(arcs, 0);
+    }
+
+    /// An arc is told from a line by how far it bends: of r 100, a run 10 long bends 0.125 (under
+    /// 1.5 tolerances of 0.1: one line, within 0.09 of every point), a run 12 long bends 0.18 and a
+    /// run 40 long 2 (each one arc of r 100). None is split.
+    #[test]
+    fn a_gentle_arc_is_one_line_under_one_and_a_half_tolerances_of_bend_and_one_arc_above() {
+        let run = |length: f64| -> Vec<Vec2> {
+            let n = 60;
+            (0..=n)
+                .map(|k| -0.5 * length / 100.0 + (length / 100.0) * f64::from(k) / f64::from(n))
+                .map(|a| Vec2::new(100.0 * a.sin(), 100.0 * a.cos()))
+                .collect()
+        };
+        let Some(Outline::Chain(short)) = chain(&run(10.0), false, 0.1) else { panic!("a chain") };
+        assert!(matches!(short[..], [Piece::Line { .. }]), "{short:?}");
+        for length in [12.0, 40.0] {
+            let Some(Outline::Chain(long)) = chain(&run(length), false, 0.1) else { panic!("a chain") };
+            assert!(matches!(long[..], [Piece::Arc { radius, .. }] if (radius - 100.0).abs() < 0.01), "{length}: {long:?}");
+        }
+        // And a radius past fifty chords is a line at any tolerance.
+        assert!(!bends(1000.0, 0.01, 1e-9));
+        assert!(bends(1000.0, 0.05, 1e-9));
+    }
 
     /// A rounded rectangle of half sizes `w` and `h`, corners of `r`, counter-clockwise, `per_mm`
     /// points along each millimetre, each moved square to the outline by up to `noise`.
