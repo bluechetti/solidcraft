@@ -6,8 +6,27 @@
 //! preview itself already works from a thinned sample of the scan (a few thousand to forty thousand
 //! points), so what is worked out beside the window is the look over the whole scan for those
 //! points. In the browser, or where no thread can start, the work is done here, as before.
+//!
+//! A preview that values typed since have superseded is let go: a dialog drops its [`Job`], which
+//! marks it superseded. A superseded worker that has not begun never begins, one that has begun
+//! hands back nothing (and work that can stop early polls [`superseded`]). Each kind of preview
+//! (each place that calls [`spawn`]) has one lane, so at most one of its workers works at a time;
+//! one started while the last is still working, or within [`SETTLE`] of it (typing "12.5" is four
+//! edits), first waits [`SETTLE`], and is let go unbegun if a newer edit comes meanwhile. The
+//! dialog keeps drawing its last result until the new one is handed back.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::any::TypeId;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 use solidcraft_engine::Session;
 
@@ -77,11 +96,92 @@ pub(crate) fn beside_window(app: &SolveApp) -> bool {
     cfg!(not(target_arch = "wasm32")) && (FORCED.with(std::cell::Cell::get) || biggest_scan(app) > LARGE)
 }
 
-/// A preview being worked out for the values `key`.
+/// How long a preview started hard on the heels of the last one waits before it begins: a newer
+/// edit in that time lets it go unbegun.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) const SETTLE: Duration = Duration::from_millis(150);
+
+/// What a job's worker and its dialog share.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[derive(Debug, Default)]
+pub(crate) struct Flags {
+    /// The dialog has let the job go (a newer one took its place, or the dialog closed).
+    superseded: AtomicBool,
+    /// The worker began the work.
+    worked: AtomicBool,
+    /// The worker handed its result back.
+    delivered: AtomicBool,
+    /// The worker is done, with or without a result.
+    finished: AtomicBool,
+}
+
+#[cfg(test)]
+impl Flags {
+    pub(crate) fn superseded(&self) -> bool {
+        self.superseded.load(Ordering::Acquire)
+    }
+    pub(crate) fn worked(&self) -> bool {
+        self.worked.load(Ordering::Acquire)
+    }
+    pub(crate) fn delivered(&self) -> bool {
+        self.delivered.load(Ordering::Acquire)
+    }
+    pub(crate) fn finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
+    }
+}
+
+/// One kind of preview's workers: one works at a time, and the last one started.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Lane {
+    working: Mutex<()>,
+    last: Mutex<Option<(Instant, Arc<Flags>)>>,
+}
+
+/// The lanes, one per place that calls [`spawn`] (each passes work of a type of its own).
+#[cfg(not(target_arch = "wasm32"))]
+static LANES: LazyLock<Mutex<HashMap<TypeId, Arc<Lane>>>> = LazyLock::new(Mutex::default);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lane(of: TypeId) -> Arc<Lane> {
+    LANES.lock().unwrap_or_else(PoisonError::into_inner).entry(of).or_default().clone()
+}
+
+thread_local! {
+    /// The job a worker thread works for.
+    static WORKING_FOR: std::cell::RefCell<Option<Arc<Flags>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// On a worker: whether the dialog has let this job go, so the work can stop early (its result
+/// would go nowhere). Always false on the window thread.
+pub(crate) fn superseded() -> bool {
+    WORKING_FOR.with(|f| f.borrow().as_ref().is_some_and(|f| f.superseded.load(Ordering::Acquire)))
+}
+
+/// Marks the worker done however it ends.
+#[cfg(not(target_arch = "wasm32"))]
+struct Finished(Arc<Flags>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Finished {
+    fn drop(&mut self) {
+        self.0.finished.store(true, Ordering::Release);
+    }
+}
+
+/// A preview being worked out for the values `key`. Dropped, it is superseded.
 #[derive(Debug)]
 pub(crate) struct Job<K, T> {
     pub key: K,
     done: std::sync::Mutex<Receiver<T>>,
+    flags: Arc<Flags>,
+}
+
+impl<K, T> Drop for Job<K, T> {
+    fn drop(&mut self) {
+        self.flags.superseded.store(true, Ordering::Release);
+    }
 }
 
 /// What [`Job::poll`] found.
@@ -101,32 +201,73 @@ impl<K, T> Job<K, T> {
             Err(TryRecvError::Disconnected) => Poll::Lost,
         }
     }
+
+    /// What the worker has done so far (tests only).
+    #[cfg(test)]
+    pub(crate) fn flags(&self) -> Arc<Flags> {
+        self.flags.clone()
+    }
 }
 
 /// Start `work` on a copy of the session beside the window for the values `key`. `None` where no
-/// thread can start: the caller does the work itself.
+/// thread can start: the caller does the work itself. The work waits its turn in its lane (and
+/// [`SETTLE`] first when it follows the last one closely); dropping the job lets it go.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn spawn<K, T: Send + 'static>(app: &SolveApp, key: K, work: impl FnOnce(&Session) -> T + Send + 'static) -> Option<Job<K, T>> {
+pub(crate) fn spawn<K, T: Send + 'static, F: FnOnce(&Session) -> T + Send + 'static>(app: &SolveApp, key: K, work: F) -> Option<Job<K, T>> {
+    let lane = lane(TypeId::of::<F>());
+    let flags = Arc::new(Flags::default());
+    let settle = {
+        let mut last = lane.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let close = last.as_ref().is_some_and(|(at, before)| at.elapsed() < SETTLE || !before.finished.load(Ordering::Acquire));
+        *last = Some((Instant::now(), flags.clone()));
+        close
+    };
     let copy = app.session.scratch();
     let (tx, rx) = std::sync::mpsc::channel();
     #[cfg(test)]
     let gate = GATE.with(|g| g.borrow().clone());
-    std::thread::Builder::new()
-        .name("scan-preview".into())
-        .spawn(move || {
-            let made = work(&copy);
-            #[cfg(test)]
-            if let Some(g) = gate {
-                g.wait();
+    let shared = flags.clone();
+    let started = std::thread::Builder::new().name("scan-preview".into()).spawn(move || {
+        let flags = shared;
+        let _finished = Finished(flags.clone());
+        let gone = || flags.superseded.load(Ordering::Acquire);
+        if settle {
+            let start = Instant::now();
+            while start.elapsed() < SETTLE && !gone() {
+                std::thread::sleep(Duration::from_millis(10));
             }
-            let _ = tx.send(made);
-        })
-        .ok()?;
-    Some(Job { key, done: std::sync::Mutex::new(rx) })
+        }
+        if gone() {
+            return;
+        }
+        let _turn = lane.working.lock().unwrap_or_else(PoisonError::into_inner);
+        if gone() {
+            return;
+        }
+        flags.worked.store(true, Ordering::Release);
+        WORKING_FOR.with(|f| *f.borrow_mut() = Some(flags.clone()));
+        let made = work(&copy);
+        #[cfg(test)]
+        if let Some(g) = gate {
+            g.wait();
+        }
+        if gone() {
+            return;
+        }
+        if tx.send(made).is_ok() {
+            flags.delivered.store(true, Ordering::Release);
+        }
+    });
+    if started.is_err() {
+        // No worker: the next preview of this kind need not wait for this one.
+        flags.finished.store(true, Ordering::Release);
+        return None;
+    }
+    Some(Job { key, done: std::sync::Mutex::new(rx), flags })
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn spawn<K, T: Send + 'static>(_: &SolveApp, _: K, _: impl FnOnce(&Session) -> T + Send + 'static) -> Option<Job<K, T>> {
+pub(crate) fn spawn<K, T: Send + 'static, F: FnOnce(&Session) -> T + Send + 'static>(_: &SolveApp, _: K, _: F) -> Option<Job<K, T>> {
     None
 }
 

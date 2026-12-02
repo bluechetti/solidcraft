@@ -204,7 +204,9 @@ fn asked(app: &SolveApp, k: &FitShape, inputs: &[SelInput]) -> Option<Value> {
         }
         p
     };
-    p["tolerance"] = json!(k.within);
+    // In millimetres, as OK sends it: a bare number is read in the design's units, so in an inch
+    // design the preview fitted at 25.4 times the tolerance OK keeps.
+    p["tolerance"] = json!(format!("{} mm", k.within));
     Some(p)
 }
 
@@ -216,6 +218,10 @@ fn compute(
     colours: Option<(crate::scan_deviation::Colours, f64)>,
 ) -> Result<Painted, String> {
     let found = fit_preview_of(s, p, shape).map_err(|e| e.to_string())?;
+    // Let go while it fitted (a newer edit took its place): painting it would go nowhere.
+    if scan_job::superseded() {
+        return Err(String::new());
+    }
     let mut out = Vec::new();
     match colours {
         // Values typed over the fit: the region by how far it lies off the shape they make.
@@ -514,7 +520,7 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
     use solidcore_record::Vec3;
     use solidcraft_engine::Sel;
 
@@ -581,6 +587,276 @@ mod tests {
         }
         h.frames(3);
         assert!((fitted(&h).0 - free).abs() < 1e-9);
+    }
+
+    /// A surface `at(u, v)` over a `nu` × `nv` grid of the unit square (closed round in u with
+    /// `wrap_u`, in v with `wrap_v`), inserted as a scan: its name.
+    fn surface(h: &mut crate::scenario::Harness, file: &str, (wrap_u, wrap_v): (bool, bool), at: impl Fn(f64, f64) -> Vec3) -> String {
+        let (nu, nv) = (48usize, 24usize);
+        let (columns, rows) = (if wrap_u { nu } else { nu + 1 }, if wrap_v { nv } else { nv + 1 });
+        let mut obj = String::new();
+        for j in 0..rows {
+            for i in 0..columns {
+                let p = at(i as f64 / nu as f64, j as f64 / nv as f64);
+                obj.push_str(&format!("v {} {} {}\n", p.x, p.y, p.z));
+            }
+        }
+        for j in 0..nv {
+            for i in 0..nu {
+                let (j1, i1) = ((j + 1) % rows, (i + 1) % columns);
+                let (a, b, c, d) = (j * columns + i + 1, j * columns + i1 + 1, j1 * columns + i + 1, j1 * columns + i1 + 1);
+                obj.push_str(&format!("f {a} {b} {d}\nf {a} {d} {c}\n"));
+            }
+        }
+        let path = h.dir.join(file);
+        std::fs::write(&path, obj).unwrap();
+        let reply = h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        reply["bodies"][0].as_str().unwrap().to_owned()
+    }
+
+    /// Every shape with each value its fields hold: the shape the preview shows is the shape OK
+    /// keeps, to 1e-9, with the value held as typed (scan audit #9 (d)).
+    #[test]
+    fn the_preview_of_each_held_value_is_what_ok_keeps() {
+        use solidcraft_engine::cmd::scan::fitting::Shape as S;
+        use solidcraft_engine::geom::prelude::*;
+        use std::f64::consts::{PI, TAU};
+        let tilted = Vec3::new(0.05, 0.0, 1.0);
+        let unit = |v: Vec3| v.normalized().unwrap();
+        // (shape, file, closed in v, the surface, the click, what is held, as `Held`).
+        type Surface = Box<dyn Fn(f64, f64) -> Vec3>;
+        let cases: Vec<(usize, &str, bool, Surface, Vec3, super::Held)> = vec![
+            (
+                0,
+                "plane.obj",
+                false,
+                Box::new(|u, v| Vec3::new(40.0 * u, 20.0 * v, 0.0)),
+                Vec3::new(20.0, 10.0, 0.0),
+                super::Held { axis: Some(tilted), ..Default::default() },
+            ),
+            (
+                1,
+                "tube.obj",
+                false,
+                Box::new(|u, v| Vec3::new(5.0 * (TAU * u).cos(), 5.0 * (TAU * u).sin(), 24.0 * v)),
+                Vec3::new(5.0, 0.0, 12.0),
+                super::Held { radius: Some(6.0), ..Default::default() },
+            ),
+            (
+                1,
+                "tube.obj",
+                false,
+                Box::new(|u, v| Vec3::new(5.0 * (TAU * u).cos(), 5.0 * (TAU * u).sin(), 24.0 * v)),
+                Vec3::new(5.0, 0.0, 12.0),
+                super::Held { axis: Some(tilted), ..Default::default() },
+            ),
+            (
+                2,
+                "ball.obj",
+                false,
+                Box::new(|u, v| {
+                    let (a, b) = (TAU * u, PI * (0.15 + 0.7 * v));
+                    Vec3::new(8.0 * b.sin() * a.cos(), 8.0 * b.sin() * a.sin(), 8.0 * b.cos())
+                }),
+                Vec3::new(8.0, 0.0, 0.0),
+                super::Held { radius: Some(7.0), ..Default::default() },
+            ),
+            (
+                3,
+                "cone.obj",
+                false,
+                Box::new(|u, v| {
+                    let z = 5.0 + 15.0 * v;
+                    let r = z * (PI / 6.0).tan();
+                    Vec3::new(r * (TAU * u).cos(), r * (TAU * u).sin(), z)
+                }),
+                Vec3::new(12.5 * (PI / 6.0).tan(), 0.0, 12.5),
+                super::Held { half_angle: Some(25f64.to_radians()), ..Default::default() },
+            ),
+            (
+                3,
+                "cone.obj",
+                false,
+                Box::new(|u, v| {
+                    let z = 5.0 + 15.0 * v;
+                    let r = z * (PI / 6.0).tan();
+                    Vec3::new(r * (TAU * u).cos(), r * (TAU * u).sin(), z)
+                }),
+                Vec3::new(12.5 * (PI / 6.0).tan(), 0.0, 12.5),
+                super::Held { axis: Some(tilted), ..Default::default() },
+            ),
+            (
+                4,
+                "ring.obj",
+                true,
+                Box::new(|u, v| {
+                    let (a, b) = (TAU * u, TAU * v);
+                    let r = 10.0 + 3.0 * b.cos();
+                    Vec3::new(r * a.cos(), r * a.sin(), 3.0 * b.sin())
+                }),
+                Vec3::new(13.0, 0.0, 0.0),
+                super::Held { major: Some(11.0), ..Default::default() },
+            ),
+            (
+                4,
+                "ring.obj",
+                true,
+                Box::new(|u, v| {
+                    let (a, b) = (TAU * u, TAU * v);
+                    let r = 10.0 + 3.0 * b.cos();
+                    Vec3::new(r * a.cos(), r * a.sin(), 3.0 * b.sin())
+                }),
+                Vec3::new(13.0, 0.0, 0.0),
+                super::Held { minor: Some(2.5), ..Default::default() },
+            ),
+            (
+                4,
+                "ring.obj",
+                true,
+                Box::new(|u, v| {
+                    let (a, b) = (TAU * u, TAU * v);
+                    let r = 10.0 + 3.0 * b.cos();
+                    Vec3::new(r * a.cos(), r * a.sin(), 3.0 * b.sin())
+                }),
+                Vec3::new(13.0, 0.0, 0.0),
+                super::Held { axis: Some(tilted), ..Default::default() },
+            ),
+        ];
+        let close = |a: f64, b: f64, what: &str, case: &str| assert!((a - b).abs() < 1e-9, "{case}: {what} {a} shown, {b} kept");
+        let same = |a: Vec3, b: &Value, what: &str, case: &str| {
+            for (i, x) in [a.x, a.y, a.z].into_iter().enumerate() {
+                close(x, b[i].as_f64().unwrap_or(f64::NAN), what, case);
+            }
+        };
+        for (shape, file, wrap_v, at, click, held) in cases {
+            let mut h = crate::scenario::Harness::new();
+            // Every shape but the plane goes round its axis in u.
+            let body = surface(&mut h, file, (shape != 0, wrap_v), at);
+            // In inches: a tolerance sent as a bare number would be read as inches.
+            h.app.run("document.units", json!({"units": "in"})).unwrap();
+            h.app.start(super::COMMANDS[shape]);
+            if let Some(d) = h.app.dialog.as_mut() {
+                d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: click });
+            }
+            h.frames(3);
+            if let Some(Kind::ScanFit(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+                k.held = held.clone();
+            }
+            h.frames(3);
+            let case = format!("{} holding {}", super::COMMANDS[shape], held.json());
+            let Some(d) = h.app.dialog.as_ref() else { panic!("{case}: the Fit dialog") };
+            let Kind::ScanFit(k) = &d.kind else { panic!("{case}: the Fit dialog") };
+            let Some(Ok(p)) = k.shown.as_ref().map(|s| &s.result) else { panic!("{case}: fitted: {:?}", k.shown.as_ref().map(|s| &s.result)) };
+            let shown = p.found.fitted.clone();
+            let cmds = super::commands(k, &d.inputs).unwrap();
+            let (id, params) = cmds.last().cloned().unwrap();
+            assert_eq!(params["hold"], held.json(), "{case}: OK holds what the preview held");
+            let asked = &k.shown.as_ref().map(|s| s.params.clone()).unwrap_or_default()["tolerance"];
+            assert_eq!(asked, &params["tolerance"], "{case}: the preview fits at the tolerance OK keeps");
+            assert!(asked.as_str().is_some_and(|t| t.ends_with(" mm")), "{case}: {asked}");
+            let kept = h.app.run(&id, params).unwrap_or_else(|e| panic!("{case}: OK: {e}"));
+            close(shown.rms, kept["rms"].as_f64().unwrap_or(f64::NAN), "rms", &case);
+            match shown.shape {
+                S::Plane { normal, .. } => {
+                    same(normal, &kept["plane"]["normal"], "normal", &case);
+                    close(normal.dot(unit(tilted)).abs(), 1.0, "the normal held", &case);
+                }
+                S::Cylinder { axis, radius, .. } => {
+                    same(axis, &kept["cylinder"]["axis"], "axis", &case);
+                    close(radius, kept["cylinder"]["radius"].as_f64().unwrap_or(f64::NAN), "radius", &case);
+                    if held.radius.is_some() {
+                        close(radius, 6.0, "the radius held", &case);
+                    } else {
+                        close(axis.dot(unit(tilted)).abs(), 1.0, "the axis held", &case);
+                    }
+                }
+                S::Sphere { center, radius } => {
+                    same(center, &kept["sphere"]["center"], "centre", &case);
+                    close(radius, kept["sphere"]["radius"].as_f64().unwrap_or(f64::NAN), "radius", &case);
+                    close(radius, 7.0, "the radius held", &case);
+                }
+                S::Cone { apex, axis, half_angle } => {
+                    same(apex, &kept["cone"]["apex"], "apex", &case);
+                    same(axis, &kept["cone"]["axis"], "axis", &case);
+                    close(half_angle.to_degrees(), kept["cone"]["half_angle"].as_f64().unwrap_or(f64::NAN), "half-angle", &case);
+                    if held.half_angle.is_some() {
+                        close(half_angle.to_degrees(), 25.0, "the half-angle held", &case);
+                    } else {
+                        close(axis.dot(unit(tilted)).abs(), 1.0, "the axis held", &case);
+                    }
+                }
+                S::Torus { center, axis, major, minor } => {
+                    same(center, &kept["torus"]["center"], "centre", &case);
+                    same(axis, &kept["torus"]["axis"], "axis", &case);
+                    close(major, kept["torus"]["major"].as_f64().unwrap_or(f64::NAN), "major", &case);
+                    close(minor, kept["torus"]["minor"].as_f64().unwrap_or(f64::NAN), "minor", &case);
+                    match (held.major, held.minor) {
+                        (Some(m), _) => close(major, m, "the radius held", &case),
+                        (_, Some(m)) => close(minor, m, "the tube held", &case),
+                        _ => close(axis.dot(unit(tilted)).abs(), 1.0, "the axis held", &case),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Two quick edits on a large scan: the first edit's worker is let go and hands nothing back,
+    /// the second is the one worker left, the fit shown before stays drawn while it works, and
+    /// what the dialog shows in the end is the last edit's (scan audit, previews).
+    #[test]
+    fn two_quick_edits_leave_one_worker_and_show_the_last() {
+        let mut h = crate::scenario::Harness::new();
+        let body = tube(&mut h, 5.0);
+        h.app.start("scan.fit_cylinder");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: Vec3::new(5.0, 0.0, 12.0) });
+        }
+        h.frames(3);
+        let radius = |h: &crate::scenario::Harness| {
+            let Some(Kind::ScanFit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the Fit dialog") };
+            let Some(Ok(p)) = k.shown.as_ref().map(|s| &s.result) else { panic!("fitted: {:?}", k.shown.as_ref().map(|s| &s.result)) };
+            let solidcraft_engine::cmd::scan::fitting::Shape::Cylinder { radius, .. } = p.found.fitted.shape else { panic!("a cylinder") };
+            radius
+        };
+        let pending = |h: &crate::scenario::Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::ScanFit(k)) => k.pending.as_ref().map(|j| j.flags()),
+            _ => None,
+        };
+        let free = radius(&h);
+        assert!((free - 5.0).abs() < 0.1, "radius {free}");
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        let mut workers = Vec::new();
+        for typed in ["11", "12"] {
+            h.step(&json!({"click": {"handle": "dialog:length:Diameter"}})).unwrap();
+            h.step(&json!({"key": "A", "cmd": true})).unwrap();
+            h.step(&json!({"text": typed})).unwrap();
+            h.frames(1);
+            workers.push(pending(&h).expect("a worker for the edit"));
+        }
+        let [first, last] = &workers[..] else { panic!("two workers") };
+        assert!(first.superseded(), "the first edit's worker is let go");
+        assert!(!last.superseded(), "the last edit's worker is kept");
+        assert!((radius(&h) - free).abs() < 1e-12, "the fit shown before stays drawn while the new one is worked out");
+        gate.open();
+        for _ in 0..400 {
+            h.frames(1);
+            if pending(&h).is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        for _ in 0..400 {
+            if first.finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(first.finished() && !first.delivered(), "the first worker handed nothing back");
+        assert!(last.worked() && last.delivered(), "one worker survived and handed its fit back");
+        assert!(pending(&h).is_none(), "nothing still worked out");
+        assert!((radius(&h) - 6.0).abs() < 1e-9, "the last edit's fit is shown: radius {}", radius(&h));
     }
 
     /// Part of the tube brushed first: the dialog opens on What is selected, fits that part as it

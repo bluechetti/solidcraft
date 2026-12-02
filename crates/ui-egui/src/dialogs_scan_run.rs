@@ -545,6 +545,10 @@ fn place(app: &SolveApp, k: &mut ScanRun, inputs: &[SelInput]) {
 fn placed_on_copy(s: &solidcraft_engine::Session, id: &str, p: &Value, rgb: [u8; 3]) -> Result<Placed, String> {
     let ran = vec![(id.to_owned(), p.clone())];
     let prepared = s.scratch().compute_commands(&ran, None).map_err(|e| e.to_string())?;
+    // Let go while it ran (a newer preview took its place): painting it would go nowhere.
+    if crate::scan_job::superseded() {
+        return Err(String::new());
+    }
     let reply = prepared.steps().last().map(|(_, _, reply)| reply.clone()).unwrap_or(Value::Null);
     let copy = prepared.computed();
     let laying = PLACING.contains(&id) && id != "scan.combine";
