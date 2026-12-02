@@ -198,7 +198,7 @@ impl Request {
             }
             Kind::Insert if self.mesh || solidcraft_engine::io::is_mesh_path(&self.path) => {
                 // The window reads a file that states no unit in millimetres and says so in a
-                // note with the other units to try; the command alone refuses a tiny one unasked.
+                // note with the other units to try; the command alone warns of a tiny one read unasked.
                 let mut params = self.params();
                 let states_its_unit = solidcraft_engine::io::is_gltf_path(&self.path)
                     || std::path::Path::new(&self.path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
@@ -648,7 +648,7 @@ fn default_reuse_import(app: &SolveApp, request: &mut Request) {
 pub(crate) fn preferred_options(app: &SolveApp, path: &str) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     // An STL or OBJ file states no unit: the window reads it in millimetres and says so in a note
-    // that offers the other units (`mesh_units_note`); the command alone refuses a tiny one unasked.
+    // that offers the other units (`mesh_units_note`); the command alone warns of a tiny one read unasked.
     let states_its_unit = solidcraft_engine::io::is_gltf_path(path)
         || std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
     if solidcraft_engine::io::is_mesh_path(path) && !states_its_unit {
