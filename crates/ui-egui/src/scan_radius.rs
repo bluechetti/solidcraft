@@ -219,9 +219,7 @@ fn shown() -> Option<Shown> {
 /// closely the scan fits it. `None` when the tool is off.
 pub(crate) fn readout(app: &SolveApp) -> Option<Vec<(String, String)>> {
     use solidcraft_ui_text::{tr, tr_label};
-    if state().is_none() {
-        return None;
-    }
+    state()?;
     let mm = |v: f64| crate::prefs::show_mm(app, v, 1);
     Some(match shown() {
         None => Vec::new(),

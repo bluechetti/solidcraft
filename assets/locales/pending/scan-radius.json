@@ -1,7 +1,7 @@
 {
   "en": {
     "cmd.scan_radius": "Radius from Scan",
-    "help.scan.radius": "Tap a round on the scan to read its radius, side, angle and fit; the reading shows in the measurement corner, where a click copies it. When a model edge runs along it, OK fillets that edge at that radius.",
+    "help.scan.radius": "Tap a round on the scan to read its radius, side, angle and fit. If a model edge runs along it, OK fillets that edge at that radius.",
     "ui.scan_radius_bend": "Bend R",
     "ui.scan_radius_concave": "Inside round",
     "ui.scan_radius_convex": "Outside round",
