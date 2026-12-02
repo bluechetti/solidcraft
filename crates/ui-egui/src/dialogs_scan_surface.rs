@@ -177,6 +177,8 @@ pub struct EditSurface {
     pub tolerance: f64,
     /// The scan's tolerance as changed here, kept by OK.
     keep_tolerance: Option<(String, f64)>,
+    /// Keep for this scan ticked: OK keeps a changed tolerance for every tool (else it is this tool's).
+    keep_for_scan: bool,
     /// The scan under the surface is coloured by how far it is from it (on by default); off, the
     /// scan is drawn as it is, so nothing sits under the points but the scan itself.
     pub colours: bool,
@@ -244,6 +246,11 @@ struct Before {
 /// How many edits Undo Last Change goes back, at most.
 const HISTORY: usize = 100;
 
+/// Whether the faces were edited here: points moved or the net reshaped, which OK has not kept yet.
+pub(crate) fn edited(k: &EditSurface) -> bool {
+    k.reshaped || k.moved.iter().any(|m| *m)
+}
+
 impl Default for EditSurface {
     fn default() -> Self {
         EditSurface {
@@ -280,6 +287,7 @@ impl Default for EditSurface {
             slide: [1.0, 0.0],
             tolerance: 0.0,
             keep_tolerance: None,
+            keep_for_scan: false,
             colours: true,
             check: Vec::new(),
             drag: None,
@@ -442,6 +450,8 @@ pub struct FitSurface {
     pub tolerance: f64,
     within: f64,
     keep_tolerance: Option<(String, f64)>,
+    /// Keep for this scan ticked: OK keeps a changed tolerance for every tool (else it is this tool's).
+    keep_for_scan: bool,
     /// OK trims the surface to the area's outline.
     pub trim: bool,
     shown: Option<FitShown>,
@@ -468,6 +478,7 @@ impl Default for FitSurface {
             tolerance: 0.0,
             within: 0.0,
             keep_tolerance: None,
+            keep_for_scan: false,
             trim: true,
             shown: None,
         }
@@ -608,7 +619,7 @@ pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &
     } else {
         clicked(inputs).map(|(body, _)| body)
     };
-    let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance);
+    let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance, &mut k.keep_for_scan);
     (k.within, k.keep_tolerance) = (t.mm, t.keep);
     let details = [tr("ui.scan_fit_detail_auto"), tr("ui.scan_fit_detail_set")];
     choice_row(ui, tr("ui.scan_fit_detail"), "scan_fit_detail", &mut k.detail, &details);
@@ -1666,7 +1677,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool {
         if let (Some(sh), Some(name)) = (k.shade.as_mut(), scan.as_deref()) {
             sh.base = crate::scan_fidelity::of(app, Some(name));
         }
-        let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance);
+        let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance, &mut k.keep_for_scan);
         k.keep_tolerance = t.keep;
         recolour(k);
         if let Some(stats) = fidelity(app, k).map(|(s, _)| s) {

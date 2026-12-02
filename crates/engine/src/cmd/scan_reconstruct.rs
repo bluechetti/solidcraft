@@ -108,7 +108,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("hole")
         .contract(&HOLE_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
-        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); hole?: index of scan.reconstruct's holes (default: the first with a `form`); thread?: bool (default true: a bore the size of a tap drill drilled as tapped, its thread listed; false: plain); into?: body to drill (default: `<scan> Reconstructed`): a hole read as a Hole feature makes it (its `form`: counterbore, countersink, drilled blind with its drill point or a flat bottom, tapped) drilled with Hole at its mouth along its axis, through or as deep as the scan has it, the sizes read as designed; one undo step The hole's size is a parameter, `hole1_diameter` for hole 0 (`hole1_cb_diameter` and `hole1_cb_depth` for a counterbore, `hole1_csk_diameter` for a countersink); its depth stays a number. → feature, solid, operation, depth, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); hole?: index of scan.reconstruct's holes (default: the first with a `form`); thread?: bool (default false: a bore the size of a tap drill drilled plain at that size, which the scan cannot tell from a tapped one; true: tapped with the thread its size suggests, listed); into?: body to drill (default: `<scan> Reconstructed`): a hole read as a Hole feature makes it (its `form`: counterbore, countersink, drilled blind with its drill point or a flat bottom, tapped) drilled with Hole at its mouth along its axis, through or as deep as the scan has it, the sizes read as designed; one undo step The hole's size is a parameter, `hole1_diameter` for hole 0 (`hole1_cb_diameter` and `hole1_cb_depth` for a counterbore, `hole1_csk_diameter` for a countersink); its depth stays a number. → feature, solid, operation, depth, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.loft_it", "Loft It", crate::checked!("scan.loft_it", fitted_loft_it))
         .icon("loft")
         .contract(&SHAPE_IT_CONTRACT)
@@ -148,7 +148,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("fillet")
         .contract(&FILLET_IT_CONTRACT)
         .output(output_schema_for::<ScanFilletItResult>)
-        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to fillet (default: `<scan> Reconstructed`): each round along an edge that scan.reconstruct reads and no profile holds (its `fillets`), measured off the scan as Fillet from Scan does at the edge of the body it rounds; the edges where a round fits the scan filleted at the radius measured, one Fillet for each radius, one undo step; an edge where the scan shows a sharp edge, or no edge of the body, is set aside → body, solid, fillets [{radius, edges}], set_aside, features, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); into?: body to fillet (default: `<scan> Reconstructed`): each round along an edge that scan.reconstruct reads and no profile holds (its `fillets`), measured off the scan as Fillet from Scan does at the edge of the body it rounds; the edges where a round fits the scan filleted at the radius measured (to 0.01 mm, edges within 3 % of each other at their mean: no rounding to a stock size), one Fillet for each radius, one undo step; an edge where the scan shows a sharp edge, or no edge of the body, is set aside → body, solid, fillets [{radius, edges, suggested? (the multiple of 0.5 mm it is near, not used)}], set_aside, features, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.shell_it", "Shell It", crate::checked!("scan.shell_it", fitted_shell_it))
         .icon("shell")
         .contract(&SHELL_IT_CONTRACT)
@@ -2555,7 +2555,9 @@ pub(super) fn hole_it(s: &mut Session, p: &Value) -> Result<Value> {
     // A size as the parameter that holds it, or as the number when no name is free.
     let size =
         |s: &mut Session, base: &str, value: f64| user_parameter(s, base, value).map_or_else(|| json!(format!("{value} mm")), |name| json!(name));
-    match bool_(p, "thread").unwrap_or(true).then_some(form.thread).flatten() {
+    // Plain unless asked: a scan cannot see a thread, and a plain hole the size of a tap drill was
+    // tapped unasked (scan audit, rank 34).
+    match bool_(p, "thread").unwrap_or(false).then_some(form.thread).flatten() {
         Some(thread) => params["thread"] = json!(thread),
         // Its size is a parameter, `hole1_diameter` for the first hole, so it is edited by name.
         None => params["diameter"] = size(s, &format!("hole{}_diameter", index + 1), 2.0 * form.radius),
@@ -2957,22 +2959,44 @@ pub(super) fn fillet_it(s: &mut Session, p: &Value) -> Result<Value> {
         // Fillet's pick reaches (T-LESS 19: no edge there).
         let on_edge = surface.edges.get(e).and_then(|line| halfway_along(line)).map_or(edge, at);
         match chains.iter_mut().find(|c| c.0.contains(&e)) {
-            Some(chain) => chain.2.push(measured.radius),
-            None => chains.push((surface.tangent_chain(e, 2f64.to_radians()), on_edge, vec![measured.radius])),
+            // As measured: rounding to 0.5 mm (1.2 filleted at 1.0) was unasked (scan audit, rank 34).
+            Some(chain) => chain.2.push(measured.fitted),
+            None => chains.push((surface.tangent_chain(e, 2f64.to_radians()), on_edge, vec![measured.fitted])),
         }
     }
     if chains.is_empty() {
         let note = format!("none of the {} rounds Reconstruct reads fits the scan better than a sharp edge of `{solid}` there", rounds.len());
         return nothing(solid, rounds.len(), note);
     }
-    // The radius measured most often along each chain (the smaller of a tie), and the chains by it.
-    let key = |r: f64| (r * 1e6).round() as i64;
-    let mut by_radius: std::collections::BTreeMap<i64, (f64, Vec<[f64; 3]>)> = std::collections::BTreeMap::new();
-    for (_, edge, radii) in &chains {
-        let count = |r: f64| radii.iter().filter(|&&q| key(q) == key(r)).count();
-        let Some(radius) = radii.iter().copied().max_by(|&a, &b| count(a).cmp(&count(b)).then(b.total_cmp(&a))) else { continue };
-        by_radius.entry(key(radius)).or_insert((radius, Vec::new())).1.push(*edge);
+    // Each chain's radius, the middle of those measured along it; chains within 3 % (and 0.02 mm)
+    // of each other are one radius, their mean to a hundredth of a millimetre, one Fillet.
+    let mut each: Vec<(f64, [f64; 3])> = chains
+        .iter()
+        .filter_map(|(_, edge, radii)| {
+            let mut r = radii.clone();
+            r.sort_by(f64::total_cmp);
+            r.get(r.len() / 2).map(|m| (*m, *edge))
+        })
+        .collect();
+    each.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut groups: Vec<Vec<(f64, [f64; 3])>> = Vec::new();
+    for (r, edge) in each {
+        match groups.last_mut() {
+            Some(g) if g.first().is_some_and(|(first, _)| r - first <= (0.03 * first).max(0.02)) => g.push((r, edge)),
+            _ => groups.push(vec![(r, edge)]),
+        }
     }
+    let by_radius: Vec<(f64, Vec<[f64; 3]>)> = groups
+        .into_iter()
+        .map(|g| {
+            let mean = g.iter().map(|(r, _)| r).sum::<f64>() / g.len().max(1) as f64;
+            ((mean * 100.0).round() / 100.0, g.into_iter().map(|(_, e)| e).collect())
+        })
+        .collect();
+    let suggested = |radius: f64| {
+        let round = super::fillet::STEP.max((radius / super::fillet::STEP).round() * super::fillet::STEP);
+        ((round - radius).abs() > 1e-9).then_some(round)
+    };
     let run_fillet = super::super::find_command("solid.fillet").ok_or_else(|| EngineError::UnknownCommand("solid.fillet".into()))?;
     // A Fillet the kernel refuses is taken back, so the next is tried on the body as it was.
     let fillet = |s: &mut Session, radius: f64, edges: &[[f64; 3]]| -> Result<Value> {
@@ -2986,11 +3010,11 @@ pub(super) fn fillet_it(s: &mut Session, p: &Value) -> Result<Value> {
         made
     };
     let (mut fillets, mut features, mut refused, mut first_refusal) = (Vec::new(), Vec::new(), 0, None);
-    for (radius, edges) in by_radius.into_values() {
+    for (radius, edges) in by_radius {
         // All the chains of one radius as one Fillet; if the kernel refuses that, each alone.
         let tries: Vec<Vec<[f64; 3]>> = match fillet(s, radius, &edges) {
             Ok(made) => {
-                fillets.push(ScanFilleted { radius, edges: edges.len() });
+                fillets.push(ScanFilleted { radius, edges: edges.len(), suggested: suggested(radius) });
                 features.push(made);
                 continue;
             }
@@ -3004,7 +3028,7 @@ pub(super) fn fillet_it(s: &mut Session, p: &Value) -> Result<Value> {
         for one in tries {
             match fillet(s, radius, &one) {
                 Ok(made) => {
-                    fillets.push(ScanFilleted { radius, edges: 1 });
+                    fillets.push(ScanFilleted { radius, edges: 1, suggested: suggested(radius) });
                     features.push(made);
                 }
                 Err(e) => {

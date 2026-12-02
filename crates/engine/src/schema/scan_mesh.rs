@@ -207,8 +207,11 @@ pub struct ScanRemeshResult {
     pub scan_rms: f64,
     pub scan_p95: f64,
     pub uncovered: f64,
-    /// The scan's feature, changed.
+    /// The step's feature.
     pub feature: u64,
+    /// The body an offset or a shell made beside the scan (the scan itself is left as it is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
 }

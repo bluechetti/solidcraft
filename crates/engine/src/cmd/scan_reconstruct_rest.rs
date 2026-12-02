@@ -350,8 +350,6 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         ),
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
-    // The features in the design before the route builds: what it adds is the route's model.
-    let before: std::collections::BTreeSet<u64> = s.doc.features.iter().map(|f| f.id).collect();
     let mut kept = 0;
     let mut losses: Vec<ScanLoss> = Vec::new();
     for step in proposals {
@@ -429,14 +427,11 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             _ => None,
         };
         let takes = wrap_share.is_some_and(|w| w > route_share + SECOND_TRY_MARGIN);
-        // The route's features taken out, the wrap left; a route that cannot be taken out keeps
-        // its place.
-        let mine: Vec<Value> = s.doc.features.iter().map(|f| f.id).filter(|id| !before.contains(id)).map(|id| json!(id)).collect();
-        let wrap_feature = wrap.as_ref().ok().and_then(|w| w.pointer("/feature/feature")).and_then(Value::as_u64);
-        let route_features: Vec<Value> = mine.into_iter().filter(|id| id.as_u64() != wrap_feature).collect();
-        let taken_out = takes && (route_features.is_empty() || run(s, "timeline.delete", json!({"features": route_features})).is_ok());
+        // Both kept, the one that holds less of the scan hidden: the route's features stay to edit
+        // (they were taken out unseen; scan audit, rank 21).
+        let hide = |s: &mut Session, body: &str| run(s, "browser.visibility", json!({"visible": false, "items": [body]})).is_ok();
         let percent = |x: f64| format!("{:.0}%", 100.0 * x);
-        if taken_out {
+        if takes && (!built || hide(s, &solid)) {
             let body = wrap_body.clone().unwrap_or_default();
             verdict = run(s, "scan.verdict", json!({"body": scan, "model": body})).ok();
             kept = 1;
@@ -445,7 +440,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             model = Some(body.clone());
             let why = if built {
                 format!(
-                    "the route's model `{solid}` held {} of the scan within the tolerance; the wrap `{body}` holds {} (the least of the scan on it and it on the scan), so the wrap is kept and the route's features taken out",
+                    "the route's model `{solid}` held {} of the scan within the tolerance; the wrap `{body}` holds {} (the least of the scan on it and it on the scan), so the wrap is shown and `{solid}` hidden, its features kept to edit",
                     percent(route_share),
                     percent(wrap_share.unwrap_or(0.0))
                 )
@@ -459,7 +454,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                 "freeform",
                 "degraded",
                 "scan",
-                format!("{why}. A wrap is a freeform body: its faces are not features to edit. For the route's own model, run scan.to_cad {{\"second_try\": false}}"),
+                format!("{why}. A wrap is a freeform body: its faces are not features to edit. The route's model is hidden, not gone; scan.to_cad {{\"second_try\": false}} builds without the wrap"),
             ));
             second_try = Some(ScanSecondTry {
                 kept: "wrap".into(),
@@ -470,24 +465,29 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                 why,
             });
         } else {
-            s.restore_checkpoint(mark)?;
+            // The wrap kept hidden beside the route's model when it holds less; taken back when
+            // it was refused or cannot be hidden.
+            let kept_hidden = wrap_body.as_deref().is_some_and(|w| hide(s, w));
+            if !kept_hidden {
+                s.restore_checkpoint(mark)?;
+            }
             // The verdict kept for the design as it is now: the route's again.
             if built {
                 verdict = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok();
             }
             if let Some(last) = steps.last_mut() {
-                last.kept = false;
+                last.kept = kept_hidden;
             }
             let why = match (wrap_share, wrap.as_ref()) {
                 (Some(w), _) if takes => {
                     format!(
-                        "the wrap holds {} of the scan against the route's {}, but the route's features could not be taken out, so they stay",
+                        "the wrap holds {} of the scan against the route's {}, but the route's model could not be hidden, so it stays shown",
                         percent(w),
                         percent(route_share)
                     )
                 }
                 (Some(w), _) => format!(
-                    "the wrap holds {} of the scan, no clear gain on the route's {}, so the route's model is kept",
+                    "the wrap holds {} of the scan, no clear gain on the route's {}, so the route's model is shown and the wrap kept hidden beside it",
                     percent(w),
                     percent(route_share)
                 ),
@@ -499,7 +499,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                 route: route_share,
                 wrap: wrap_share,
                 route_body: built.then(|| solid.clone()),
-                wrap_body: None,
+                wrap_body: wrap_body.filter(|_| kept_hidden),
                 why,
             });
         }

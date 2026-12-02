@@ -107,6 +107,10 @@ pub enum CleanStep {
         with: Vec<BodyName>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         area: Option<StepArea>,
+        /// The result as a body of its own with this name, the scan left as it is (an offset or
+        /// a shell is a new part, not the scan cleaned). None: the scan is made again, as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        into: Option<BodyName>,
     },
 }
 
@@ -255,8 +259,11 @@ impl CleanStep {
                 }
                 p
             }
-            CleanStep::Remesh { cell, sharp, offset, shell, with, area } => {
+            CleanStep::Remesh { cell, sharp, offset, shell, with, area, into } => {
                 let mut p = json!({ "sharp": sharp });
+                if let Some(into) = into {
+                    p["into"] = json!(into.0);
+                }
                 if let Some(o) = offset {
                     p["offset"] = json!(o.as_str());
                 }
@@ -276,6 +283,14 @@ impl CleanStep {
             }
             CleanStep::RemoveMarkers { radius, centres, fair } => json!({ "radius": radius, "centres": centres, "fair": fair }),
             CleanStep::RemoveAndFill { area, fair } => json!({ "area": area, "fair": fair }),
+        }
+    }
+
+    /// The body the step makes of its result, when it is not the scan (Remesh's `into`).
+    pub fn into_body(&self) -> Option<&BodyName> {
+        match self {
+            CleanStep::Remesh { into, .. } => into.as_ref(),
+            _ => None,
         }
     }
 
@@ -865,7 +880,7 @@ mod tests {
                 keep_rim: true,
                 area: Some(StepArea { triangles: 10, runs: Vec::new() }),
             },
-            CleanStep::Remesh { cell: Some(0.0), sharp: false, offset: None, shell: None, with: Vec::new(), area: None },
+            CleanStep::Remesh { cell: Some(0.0), sharp: false, offset: None, shell: None, with: Vec::new(), area: None, into: None },
             CleanStep::Remesh {
                 cell: None,
                 sharp: false,
@@ -873,6 +888,7 @@ mod tests {
                 shell: None,
                 with: vec!["other".into()],
                 area: Some(StepArea { triangles: 10, runs: vec![[0, 4]] }),
+                into: None,
             },
             CleanStep::Remesh {
                 cell: None,
@@ -881,13 +897,15 @@ mod tests {
                 shell: Some("2 mm".into()),
                 with: Vec::new(),
                 area: Some(StepArea { triangles: 10, runs: vec![[0, 4]] }),
+                into: None,
             },
         ];
         for s in &steps {
             assert!(s.check().is_err(), "{s:?}");
         }
         // A Remesh offset is kept as written, a parameter's name and all, and worked out by the values.
-        let offset = CleanStep::Remesh { cell: None, sharp: false, offset: Some("-gap".into()), shell: None, with: Vec::new(), area: None };
+        let offset =
+            CleanStep::Remesh { cell: None, sharp: false, offset: Some("-gap".into()), shell: None, with: Vec::new(), area: None, into: None };
         let text = serde_json::to_string(&offset).unwrap();
         assert_eq!(text, r#"{"op":"remesh","sharp":false,"offset":"-gap"}"#);
         assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), offset);

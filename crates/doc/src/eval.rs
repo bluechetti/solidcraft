@@ -7170,7 +7170,8 @@ impl Model {
                 // stopped may have been cut short (a boolean that gave up): it is not kept either.
                 // A Scan Clean step's result is not cached: the cache would keep every step's copy of
                 // the scan, which the thinning below lets go (the step keeps its own last result).
-                let scan_step = matches!(f.kind, FeatureKind::ScanClean { .. });
+                // One that makes a body of its own (an offset, a shell) is cached as any feature.
+                let scan_step = matches!(&f.kind, FeatureKind::ScanClean { step, .. } if step.into_body().is_none());
                 if !self.no_cache && !watched.cancelled() && !internal && !scan_step {
                     let whole = CachedEval {
                         error: error.clone(),
@@ -7218,7 +7219,7 @@ impl Model {
                     state: state.clone(),
                 });
                 // The step before it on the same scan gives up its copy now, not at the end.
-                if matches!(f.kind, FeatureKind::ScanClean { .. }) {
+                if scan_step {
                     scan_runs::thin(&mut out, &scan_runs::steps_of(doc));
                 }
             }
@@ -20343,6 +20344,19 @@ fn eval_feature_kind(
                 .collect::<Result<_>>()?;
             let with: Vec<&Body> = with.iter().collect();
             match crate::scan_clean::clean(step, &input, &with) {
+                // An offset or a shell made a body of its own (Remesh's `into`): the scan stays as
+                // it is, placed as the scan is (scan audit, rank 36: it replaced the scan).
+                Ok(done) if step.into_body().is_some() => {
+                    let name = step.into_body().map(|n| n.0.clone()).unwrap_or_default();
+                    let made = done.body.with_color(color);
+                    let offset = st.bodies.get(index).and_then(|b| doc.model_body_offset(b).copied());
+                    let made = match offset.filter(|_| !doc.body_offsets.contains_key(&name)) {
+                        Some(offset) => kernel::transform_matrix(&made, offset)?,
+                        None => made,
+                    };
+                    st.bodies.push(ModelBody::new(name, made, f.id));
+                    Ok(())
+                }
                 Ok(done) => {
                     scan_runs::note_step(st, body, &input, &done.body, step, &with);
                     // The scan stays the one its Mesh Import brought in, as a Move of it does.

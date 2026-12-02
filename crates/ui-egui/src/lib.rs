@@ -3460,6 +3460,18 @@ impl SolveApp {
             pending.then_start(id);
             return;
         }
+        // A dialog holding work OK has not kept asks before another tool throws it away, and a
+        // Scan tool's OK still computing is left to finish (scan audit, rank 27: both went unasked).
+        if interactive && let Some(d) = self.dialog.as_mut() {
+            if self.applying.is_none() && dialogs::unsaved_work(d) {
+                d.waiting_tool = Some(id.to_owned());
+                return;
+            }
+            if self.applying.is_some() && dialogs::is_scan(d) {
+                self.set_status(solidcraft_ui_text::tr("ui.dialog_still_working").to_owned(), false);
+                return;
+            }
+        }
         // Cancel before finishing a sketch or waiting for its history marker.
         if interactive && (self.editing_state.is_some() || self.applying.is_some()) {
             dialogs::cancel(self);

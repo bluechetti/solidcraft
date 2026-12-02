@@ -192,6 +192,8 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         scan_tolerances,
         scan_plans,
         scan_flat_patterns,
+        // Which features a scan's Move placed: read by commands, never by evaluation.
+        scan_placed: _,
         // Display only: a plane's drawn size shapes nothing.
         plane_extents: _,
         notes: _,

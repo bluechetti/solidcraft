@@ -1282,8 +1282,13 @@ fn rounds_across_a_prism_are_filleted_back_from_its_scan() {
     let sharp = volume(&s, &solid);
     let filleted = run(&mut s, "scan.fillet_it", json!({}));
     assert_eq!(filleted["set_aside"], 0, "{filleted}");
-    let radii: Vec<f64> = filleted["fillets"].as_array().unwrap().iter().map(|f| f["radius"].as_f64().unwrap()).collect();
-    assert_eq!(radii, [2.0], "{filleted}");
+    // As measured, not snapped to 0.5 mm (scan audit, rank 34): one radius for the four. The scan
+    // of an R 2 reads 1.84 here (a scan's rounds read a little small), and R 2 is offered.
+    let fillets = filleted["fillets"].as_array().unwrap();
+    assert_eq!(fillets.len(), 1, "{filleted}");
+    let radius = fillets[0]["radius"].as_f64().unwrap();
+    assert!((radius - 2.0).abs() < 0.25 && (radius * 100.0 - (radius * 100.0).round()).abs() < 1e-6, "{filleted}");
+    assert_eq!(fillets[0]["suggested"], 2.0, "{filleted}");
     let v = volume(&s, &solid);
     assert!(v < sharp && (v - expected).abs() < 0.002 * expected, "{v} against {expected} (sharp {sharp})");
 }
@@ -1960,6 +1965,9 @@ fn a_plate_with_counterbores_countersinks_and_blind_holes_is_drilled_back_with_h
     }
     let v = volume(&s, &format!("{scan} Reconstructed"));
     assert!((v - expected).abs() < 0.003 * expected, "{v} against the plate's {expected}: {log:#?} {} {}", read["holes"][2], read["holes"][3]);
+    // The tap-drill-sized bore is drilled plain unless asked (scan audit, rank 34).
+    let features = serde_json::to_string(&s.doc.features).unwrap();
+    assert!(!features.contains("M6"), "no thread unasked");
 }
 
 /// Runs every step Reconstruct proposes on `s`, none worse; the commands run.
@@ -2702,9 +2710,9 @@ fn section_to_sketch_draws_the_main_loop_and_its_holes_or_the_loops_picked() {
 /// Scan to CAD's second try, on a part its route builds badly: a block 60 × 40 × 10 with a ball
 /// R 22 through it, a smaller ball on a corner and a ring on its top. The route reads the block
 /// and extrudes it, which holds under half of the scan. The scan is then wrapped too, and the
-/// wrap, holding nearly all of it both ways, is kept in the route's place: `second_try` says
-/// which and why, the route's features are gone, the verdict is the wrap's, and the loss says the
-/// body is freeform. One undo takes it all back. With `second_try` false the route's own model
+/// wrap, holding nearly all of it both ways, is shown in the route's place: `second_try` says
+/// which and why, the route's model is hidden with its features kept to edit (they were taken out;
+/// scan audit, rank 21), the verdict is the wrap's, and the loss says the body is freeform. One undo takes it all back. With `second_try` false the route's own model
 /// stands, as it did before there was a second try.
 #[test]
 fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
@@ -2734,8 +2742,9 @@ fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
     let wrap_body = second["wrap_body"].as_str().unwrap().to_owned();
     assert_eq!((second["route_body"].as_str(), done["solid"].as_str()), (Some(route_body.as_str()), Some(wrap_body.as_str())), "{done}");
     assert!(second["why"].as_str().unwrap().contains(&wrap_body) && done["next"].as_str().unwrap().contains(&wrap_body), "{done}");
-    assert!(s.model.state().body(&wrap_body).is_some() && s.model.state().body(&route_body).is_none(), "the wrap alone is in the design");
-    assert_eq!(s.doc.features.len(), features + 1, "the route's features are taken out: {done}");
+    assert!(s.model.state().body(&wrap_body).is_some() && s.model.state().body(&route_body).is_some(), "both are in the design");
+    assert!(s.body_visible(&wrap_body) && !s.body_visible(&route_body), "the wrap shown, the route's model hidden");
+    assert!(s.doc.features.len() > features + 1, "the route's features are kept: {done}");
     let (scan_within, model_within) = (done["verdict"]["scan_within"].as_f64().unwrap(), done["verdict"]["model_within"].as_f64().unwrap());
     assert!((scan_within.min(model_within) - wrap_share).abs() < 1e-9, "the verdict is the wrap's: {done}");
     assert!(done.get("rest").is_none(), "the rest rounds were the route's: {done}");

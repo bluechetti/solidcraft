@@ -43,6 +43,8 @@ pub struct NewFreeForm {
     pub tolerance: f64,
     /// The scan's tolerance as changed here, kept by OK.
     keep_tolerance: Option<(String, f64)>,
+    /// Keep for this scan ticked: OK keeps a changed tolerance for every tool (else it is this tool's).
+    keep_for_scan: bool,
     /// The scan under the face is coloured by how far it is from it (on by default).
     pub colours: bool,
     clicks: Vec<Vec3>,
@@ -68,6 +70,7 @@ impl Default for NewFreeForm {
             stiffness: 0.0,
             tolerance: 0.0,
             keep_tolerance: None,
+            keep_for_scan: false,
             colours: true,
             clicks: Vec::new(),
             pending: None,
@@ -381,7 +384,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut NewFreeForm) -> bool {
     if k.fit != 0 {
         crate::dialogs_scan_surface::colours_row(ui, &mut k.colours);
         let scan = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).and_then(|m| m.scan.clone());
-        k.keep_tolerance = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance).keep;
+        k.keep_tolerance = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance, &mut k.keep_for_scan).keep;
     }
     fit(app, k);
     if k.pending.is_some() {

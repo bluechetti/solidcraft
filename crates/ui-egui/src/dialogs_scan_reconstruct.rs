@@ -99,7 +99,8 @@ fn label(app: &SolveApp, reading: &Reading, step: &Proposal) -> String {
             let kind = match form {
                 Some(f) if f.counterbore.is_some() => "ui.scan_reconstruct_hole_counterbore",
                 Some(f) if f.countersink.is_some() => "ui.scan_reconstruct_hole_countersink",
-                Some(f) if f.thread.is_some() => "ui.scan_reconstruct_hole_tapped",
+                // Drilled plain at the size: a scan cannot see a thread (Hole It's `thread` taps it).
+                Some(f) if f.thread.is_some() => "ui.scan_reconstruct_hole_tap_size",
                 _ => "ui.scan_reconstruct_hole_drilled",
             };
             let diameter = hole.map_or(0.0, |h| 2.0 * h.radius);

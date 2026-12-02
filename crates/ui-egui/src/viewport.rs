@@ -9998,6 +9998,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::dialogs_scan_template::tick(app);
     // Survey Scan: a next step's button opens that tool.
     crate::dialogs_scan_survey::tick(app);
+    crate::dialogs::discard_tick(app);
     crate::dialogs_scan_verdict::tick(app);
     // Align: a way chosen opens its tool.
     crate::dialogs_scan_align_passes::tick(app);

@@ -1,0 +1,24 @@
+{
+  "en": {
+    "ui.dialog_discard_work": "What you did here is not kept yet. Discard it and open {tool}, or go back and press OK to keep it.",
+    "ui.dialog_discard_work_back": "Back",
+    "ui.dialog_discard_work_discard": "Discard",
+    "ui.dialog_still_working": "Still working on OK: wait for it, or press Cancel first",
+    "ui.scan_reconstruct_hole_tap_size": "a tap drill size, drilled plain",
+    "ui.scan_to_cad_cleaned": "Tidied the scan first: {steps}",
+    "ui.scan_to_cad_second_try": "Try a wrap too",
+    "ui.scan_tolerance_keep": "Keep for this scan",
+    "ui.scan_tolerance_keep_tip": "Every Scan tool, Scan Deviation and Scan Verdict use it from now on. Unticked, it is for this tool only."
+  },
+  "de": {
+    "ui.dialog_discard_work": "Was Sie hier getan haben, ist noch nicht übernommen. Verwerfen und {tool} öffnen, oder zurück und mit OK übernehmen.",
+    "ui.dialog_discard_work_back": "Zurück",
+    "ui.dialog_discard_work_discard": "Verwerfen",
+    "ui.dialog_still_working": "OK läuft noch: warten Sie, oder drücken Sie zuerst Abbrechen",
+    "ui.scan_reconstruct_hole_tap_size": "Kernlochgröße, ohne Gewinde gebohrt",
+    "ui.scan_to_cad_cleaned": "Scan zuerst bereinigt: {steps}",
+    "ui.scan_to_cad_second_try": "Auch eine Hülle versuchen",
+    "ui.scan_tolerance_keep": "Für diesen Scan behalten",
+    "ui.scan_tolerance_keep_tip": "Alle Scan-Werkzeuge, Scan-Abweichung und Scan-Urteil verwenden sie ab jetzt. Nicht angehakt gilt sie nur für dieses Werkzeug."
+  }
+}

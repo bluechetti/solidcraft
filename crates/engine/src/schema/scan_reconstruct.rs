@@ -839,11 +839,14 @@ pub struct ScanFilletItParams {
     pub into: Option<String>,
 }
 
-/// One radius Fillet It filleted at, and how many edges.
+/// One radius Fillet It filleted at (as measured off the scan, to a hundredth of a millimetre), how
+/// many edges, and the round size it is near (a multiple of 0.5 mm), offered and not used.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanFilleted {
     pub radius: f64,
     pub edges: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<f64>,
 }
 
 /// What Fillet It returns.

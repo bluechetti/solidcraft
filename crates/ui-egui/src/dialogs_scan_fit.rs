@@ -76,6 +76,8 @@ pub struct FitShape {
     pub tolerance: f64,
     /// A changed tolerance OK keeps for the scan.
     keep_tolerance: Option<(String, f64)>,
+    /// Keep for this scan ticked: OK keeps a changed tolerance for every tool (else it is this tool's).
+    keep_for_scan: bool,
     /// The tolerance in force, mm.
     within: f64,
     /// Values typed over the fit, kept while the rest is fitted again (`hold`).
@@ -288,7 +290,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
     }
     let selected = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0).map(|s| s.scan.clone());
     let scan = if k.area == AREA_SELECTED { selected } else { picked(app, inputs).map(|(body, _)| body) };
-    let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance);
+    let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance, &mut k.keep_for_scan);
     (k.within, k.keep_tolerance) = (t.mm, t.keep);
     let keeps = [tr("ui.scan_fit_keep_face"), tr("ui.scan_fit_keep_construction"), tr("ui.scan_fit_keep_both")];
     choice_row(ui, tr("ui.scan_fit_keep"), "scan_fit_keep", &mut k.keep, &keeps);

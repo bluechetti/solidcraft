@@ -1573,14 +1573,6 @@ fn reduce_keeps_a_fine_box_its_shape() {
     assert!(refused.contains("not both"), "{refused}");
 }
 
-/// A box with a copied triangle: Repair takes the copy off, one undo step; then the box needs none.
-#[test]
-fn repair_takes_a_copied_triangle_off() {
-    let mut triangles = fine_box(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0), 4);
-    let copy = triangles[5];
-    triangles.push([copy[1], copy[2], copy[0]]);
-    let (mut s, body) = session_with_triangles("repair", &triangles);
-    let count = |s: &Session| s.model.state().body(&body).and_then(|b| b.body.triangle_mesh()).map_or(0, |(_, t)| t.len());
 /// Reduce to a tolerance: a dome goes as far as 0.05 mm lets it and says what was measured, never
 /// more than was asked; a tighter tolerance keeps more; a share with it is the fewest to go down
 /// to; a flat-sided box loses nearly everything at no distance; and the step is kept with its
@@ -1616,6 +1608,14 @@ fn reduce_to_a_tolerance_stays_within_it_and_says_what_it_measured() {
     assert!(reply["triangles"].as_u64().unwrap() <= 200 && reply["farthest"].as_f64().unwrap() <= 0.01, "{reply}");
 }
 
+/// A box with a copied triangle: Repair takes the copy off, one undo step; then the box needs none.
+#[test]
+fn repair_takes_a_copied_triangle_off() {
+    let mut triangles = fine_box(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0), 4);
+    let copy = triangles[5];
+    triangles.push([copy[1], copy[2], copy[0]]);
+    let (mut s, body) = session_with_triangles("repair", &triangles);
+    let count = |s: &Session| s.model.state().body(&body).and_then(|b| b.body.triangle_mesh()).map_or(0, |(_, t)| t.len());
     let before = count(&s);
     let reply = run(&mut s, "scan.repair", json!({}));
     assert_eq!((reply["duplicates"].as_u64(), reply["triangles"].as_u64()), (Some(1), Some(before as u64 - 1)), "{reply}");
@@ -3717,6 +3717,32 @@ fn planes_and_curves_made_from_a_scan_move_with_it() {
     }
     run(&mut s, "edit.undo", json!({}));
     assert!((plane_at(&s) - plane0).len() < 1e-12 && (first(&s) - scan0).len() < 1e-12, "one undo puts all back");
+}
+
+/// The plane fitted to a scan goes back with the scan when the scan's Move is suppressed or
+/// deleted, and is placed again when the suppression is lifted: it stayed where the Move had put
+/// it while the scan went back (scan audit, rank 32).
+#[test]
+fn what_a_scans_move_placed_goes_back_when_the_move_does() {
+    let (mut s, scan) = session_with_a_plate_and_boss("placed-goes-back");
+    let fitted = run(&mut s, "scan.fit_plane", json!({"point": [8, 8, 8]}));
+    let plane_feature = fitted["feature"]["feature"].as_u64().unwrap();
+    let plane_at = |s: &Session| match s.model.state().construct.iter().find(|c| c.feature == plane_feature).map(|c| c.geom.clone()) {
+        Some(solidcraft_doc::construct::ConstructGeom::Plane(p)) => p.origin,
+        other => panic!("{other:?}"),
+    };
+    let plane0 = plane_at(&s);
+    let moved = run(&mut s, "solid.move", json!({"bodies": [scan], "translate": [10, -4, 25], "axis": [0, 0, 1], "angle": "30 deg"}));
+    let feature = moved["feature"].as_u64().unwrap();
+    let plane1 = plane_at(&s);
+    assert!((plane1 - plane0).len() > 1.0, "the plane went with the scan");
+    run(&mut s, "timeline.suppress", json!({"feature": feature, "suppressed": true}));
+    assert!((plane_at(&s) - plane0).len() < 1e-9, "suppressed: the plane back with the scan");
+    run(&mut s, "timeline.suppress", json!({"feature": feature, "suppressed": false}));
+    assert!((plane_at(&s) - plane1).len() < 1e-9, "lifted: the plane placed again");
+    run(&mut s, "timeline.delete", json!({"feature": feature}));
+    assert!((plane_at(&s) - plane0).len() < 1e-9, "deleted: the plane back with the scan");
+    assert!(s.doc.scan_placed.is_empty(), "nothing left to follow");
 }
 
 /// An ASCII STL of a flat floor 100 mm square on z = 0 with balls of the radii given sunk half into

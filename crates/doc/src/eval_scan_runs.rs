@@ -96,7 +96,8 @@ pub(crate) fn steps_of(doc: &Document) -> std::collections::HashMap<u64, String>
     doc.features
         .iter()
         .filter_map(|f| match &f.kind {
-            FeatureKind::ScanClean { body, .. } => Some((f.id, body.0.clone())),
+            // A step that makes a body of its own (an offset, a shell) is no step of the scan's run.
+            FeatureKind::ScanClean { body, step } if step.into_body().is_none() => Some((f.id, body.0.clone())),
             _ => None,
         })
         .collect()
@@ -171,6 +172,9 @@ pub(crate) fn whole_last(results: &mut [FeatureResult]) {
 /// or as a run's thinned scan.
 pub(crate) fn stand_in(before: &ModelState, f: &Feature) -> Option<ModelState> {
     let FeatureKind::ScanClean { body, step } = &f.kind else { return None };
+    if step.into_body().is_some() {
+        return None;
+    }
     // A step that names parameters is run from the values of the design: none stand in for it.
     if step.needs_values() {
         return None;

@@ -150,6 +150,8 @@ pub struct ScanRun {
     pub rounds: usize,
     /// Scan to CAD: the clean steps Survey names are run first.
     pub clean: bool,
+    /// Scan to CAD: a part its route builds badly is wrapped too, the one that holds less hidden.
+    pub second_try: bool,
     /// Roll onto Scan: the Flat Patterns the design keeps (sketch id and name), and the one chosen.
     pub patterns: Vec<(u64, String)>,
     pub pattern: usize,
@@ -183,6 +185,7 @@ impl ScanRun {
             discard: false,
             rounds: 6,
             clean: true,
+            second_try: true,
             patterns: Vec::new(),
             pattern: 0,
             area: crate::scan_area::Area::clean(),
@@ -258,6 +261,29 @@ fn input(label: &'static str, multi: bool, names: impl IntoIterator<Item = Strin
     let mut i = SelInput::new(label, BODIES, multi);
     i.items = names.into_iter().map(|name| Sel::Body { name }).collect();
     i
+}
+
+/// What Scan to CAD did besides building, said after OK (the verdict card that follows shows only
+/// the result): the clean steps run on the scan, and which of the route's model and the wrap is
+/// shown (scan audit, rank 21: the wrap replaced the features unseen).
+pub(crate) fn to_cad_note(reply: &Value) -> Option<String> {
+    const CLEAN: [&str; 4] = ["scan.repair", "scan.remove_floating", "scan.fill_holes", "scan.denoise"];
+    let cleaned: Vec<&str> = reply["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|st| st["kept"] == true && st["command"].as_str().is_some_and(|c| CLEAN.contains(&c)))
+        .filter_map(|st| st["command"].as_str())
+        .map(|c| solidcraft_ui_text::tr_label(crate::command_label(c)))
+        .collect();
+    let mut said = Vec::new();
+    if !cleaned.is_empty() {
+        said.push(solidcraft_ui_text::format("ui.scan_to_cad_cleaned", &[("steps", &cleaned.join(", "))]));
+    }
+    if let Some(why) = reply["second_try"]["why"].as_str() {
+        said.push(why.to_owned());
+    }
+    (!said.is_empty()).then(|| said.join(". "))
 }
 
 pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
@@ -372,6 +398,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInp
         }
         "scan.to_cad" => {
             form_row(ui, tr("ui.scan_to_cad_clean"), |ui| check(ui, &mut k.clean));
+            form_row(ui, tr("ui.scan_to_cad_second_try"), |ui| check(ui, &mut k.second_try));
             form_row(ui, tr("ui.scan_run_rounds"), |ui| ui_kit::number_field(ui, &mut k.rounds, 0..=20, 0.2, ""));
             ui_kit::text(ui, tr("ui.scan_to_cad_hint"), ui_kit::Text::Hint("scan_to_cad_hint"));
         }
@@ -788,7 +815,7 @@ pub fn commands(app: &SolveApp, k: &ScanRun, inputs: &[SelInput]) -> Result<Vec<
             p
         }
         "scan.reconstruct_rest" => json!({"body": need(0, "ui.scan_run_pick_scan")?, "rounds": k.rounds}),
-        "scan.to_cad" => json!({"body": need(0, "ui.scan_run_pick_scan")?, "clean": k.clean, "rest": k.rounds}),
+        "scan.to_cad" => json!({"body": need(0, "ui.scan_run_pick_scan")?, "clean": k.clean, "rest": k.rounds, "second_try": k.second_try}),
         "scan.mesh_from_points" => json!({"trim": if k.sparse == 0 { 0.0 } else { 0.3 }}),
         "scan.combine" | "scan.align_all" => {
             let names = items(inputs, 0).body_names();
@@ -1013,6 +1040,7 @@ mod tests {
             shell: None,
             with: Vec::new(),
             area: None,
+            into: Some("Scan Offset".into()),
         };
         let mut kind = Kind::ScanRun(refilled.clone());
         crate::dialogs_scan_clean::refill(&mut kind, &step);

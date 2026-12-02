@@ -3294,7 +3294,13 @@ fn move_bodies(s: &mut Session, p: &Value) -> Result<Value> {
         // read back from the Move feature it made, in the same undo step.
         let world = reply.get("feature").and_then(Value::as_u64).and_then(|id| super::scan::made_from::world_move(s, id));
         match world {
-            Some(world) => super::scan::made_from::place(s, &carried.placed, &world),
+            Some(world) => {
+                super::scan::made_from::place(s, &carried.placed, &world);
+                // Kept, so deleting or suppressing the Move puts them back with the scan.
+                if let Some(id) = reply.get("feature").and_then(Value::as_u64) {
+                    s.doc_mut().scan_placed.insert(id, carried.placed.clone());
+                }
+            }
             None => return Err(bad(cmd, "the move of the scan could not be read back to move what was made from it: move it `alone`")),
         }
         let names: Vec<String> = carried.placed.iter().filter_map(|id| s.doc.feature(*id).map(|f| f.name.clone())).collect();
