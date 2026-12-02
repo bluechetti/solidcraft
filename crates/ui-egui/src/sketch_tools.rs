@@ -310,9 +310,68 @@ fn marks(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     });
 }
 
+/// The tools whose button turns on clicking in the view rather than opening a dialog. At most one
+/// is on at a time (one click fired every one on), and Esc, another tool or (for the scan's own)
+/// leaving the Scan workspace ends it: they were left on unseen (scan audit, rank 26).
+const CLICK_MODES: [&str; 5] = ["scan.remove_markers", "scan.measure_line", "scan.radius", "scan.deviation_pin", "inspect.check_add"];
+
+/// Whether the click tool `id` is on.
+fn click_mode_on(app: &SolveApp, id: &str) -> bool {
+    match id {
+        "scan.remove_markers" => crate::scan_markers::picking(app),
+        "scan.measure_line" => crate::scan_line::picking(app),
+        "scan.radius" => crate::scan_radius::picking(app),
+        "scan.deviation_pin" => crate::scan_deviation::pinning(app),
+        "inspect.check_add" => crate::inspection_plan::adding(app),
+        _ => false,
+    }
+}
+
+/// Ends the click tool `id`. Whether it was on.
+fn end_click_mode(app: &mut SolveApp, id: &str) -> bool {
+    match id {
+        "scan.remove_markers" => crate::scan_markers::end(app),
+        "scan.measure_line" => crate::scan_line::end(app),
+        "scan.radius" => crate::scan_radius::end(app),
+        "scan.deviation_pin" => crate::scan_deviation::end_pinning(app),
+        "inspect.check_add" => crate::inspection_plan::end_adding(app),
+        _ => false,
+    }
+}
+
+/// Ends every click tool but `keep`. Whether any was on.
+pub(crate) fn end_click_modes(app: &mut SolveApp, keep: Option<&str>) -> bool {
+    let mut any = false;
+    for id in CLICK_MODES.into_iter().filter(|id| Some(*id) != keep) {
+        any |= end_click_mode(app, id);
+    }
+    any
+}
+
+thread_local! {
+    /// Whether the Scan workspace was open at the last frame.
+    static IN_SCAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Each frame: leaving the Scan workspace ends its click tools (their buttons are not shown
+/// outside it).
+pub(crate) fn end_scan_click_modes_outside(app: &mut SolveApp) {
+    let now = crate::scan_workspace::active(app);
+    if IN_SCAN.with(|w| w.replace(now)) && !now {
+        for id in CLICK_MODES.into_iter().filter(|id| id.starts_with("scan.")) {
+            end_click_mode(app, id);
+        }
+    }
+}
+
 /// Commands that start with a step of their own: Canvas and Decal ask for the image first,
 /// Edit Canvas opens the canvas panel. False when the command should not go on.
 pub fn start_hook(app: &mut SolveApp, id: &str) -> bool {
+    // Another tool ends a click tool; turning one on ends the others. The view's own commands
+    // (orbit, zoom, fit) and the map the pins sit on leave it on.
+    if !(id.starts_with("view.") || id == "scan.deviation" || CLICK_MODES.contains(&id) && click_mode_on(app, id)) {
+        end_click_modes(app, None);
+    }
     // Scan Deviation's button takes the map away again while it is shown, and measures against
     // the tolerance the scan tools start from.
     if id == "scan.deviation" {

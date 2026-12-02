@@ -36,6 +36,12 @@ pub(crate) fn card(ui: &mut egui::Ui, handle: &str, reply: &Value, current: bool
     ui_kit::assistant_banner(ui, tone, |ui| {
         let title = if met { tr("ui.agent_chat_verdict_met") } else { tr("ui.agent_chat_verdict_not_done") };
         ui.label(RichText::new(title).strong().color(t.text));
+        // Which scan against which model: the model is the one solid shown when none is named,
+        // so hiding a body changed what a fresh reading compared (scan audit, rank 20).
+        if let (Some(scan), Some(model)) = (reply.get("scan").and_then(Value::as_str), reply.get("model").and_then(Value::as_str)) {
+            let compared = solidcraft_ui_text::format("ui.scan_compared", &[("scan", scan), ("model", model)]);
+            ui.add(egui::Label::new(RichText::new(compared).color(t.text_dim).size(t.font_caption)).wrap());
+        }
         let shares = solidcraft_ui_text::format(
             "ui.agent_chat_verdict_shares",
             &[("scan", &share("scan_within")), ("model", &share("model_within")), ("tolerance", &tolerance), ("target", &share("target"))],
@@ -44,11 +50,20 @@ pub(crate) fn card(ui: &mut egui::Ui, handle: &str, reply: &Value, current: bool
         if !current {
             ui.label(RichText::new(tr("ui.agent_chat_verdict_stale")).color(t.text_dim).size(t.font_caption));
         }
+        let issues = reply.get("issues").and_then(Value::as_array).map_or(0, Vec::len);
         for issue in reply.get("issues").and_then(Value::as_array).into_iter().flatten().take(3) {
             if let Some(detail) = issue.get("detail").and_then(Value::as_str) {
                 ui.add(egui::Label::new(RichText::new(format!("• {detail}")).color(t.text_dim).size(t.font_caption)).wrap());
             }
         }
+        // What the card leaves out is counted, not dropped unseen.
+        let more = |ui: &mut egui::Ui, all: usize| {
+            if all > 3 {
+                let said = solidcraft_ui_text::format("ui.agent_chat_verdict_more", &[("count", &(all - 3).to_string())]);
+                ui.label(RichText::new(said).color(t.text_dim).size(t.font_caption));
+            }
+        };
+        more(ui, issues);
         for (i, place) in reply.get("places").and_then(Value::as_array).into_iter().flatten().take(3).enumerate() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(crate::agent_chat::verdict_place(place)).color(t.text).size(t.font_caption));
@@ -68,6 +83,7 @@ pub(crate) fn card(ui: &mut egui::Ui, handle: &str, reply: &Value, current: bool
                 }
             });
         }
+        more(ui, reply.get("places").and_then(Value::as_array).map_or(0, Vec::len));
     });
     action
 }

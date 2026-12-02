@@ -47,6 +47,13 @@ pub(crate) fn toggle(_app: &mut SolveApp) -> bool {
     false
 }
 
+/// Ends the line. Whether one was being drawn.
+pub(crate) fn end(_app: &mut SolveApp) -> bool {
+    let was = state().is_some();
+    set(None);
+    was
+}
+
 /// Whether a click on the scan adds a dot now (the button shows pressed).
 pub(crate) fn picking(_app: &SolveApp) -> bool {
     state().is_some()

@@ -35,6 +35,15 @@ pub(crate) fn toggle(_app: &mut SolveApp) -> bool {
     false
 }
 
+/// Ends asking for a marker; one already picked keeps its confirmation. Whether it was asking.
+pub(crate) fn end(_app: &mut SolveApp) -> bool {
+    let was = state() == Some(State::Picking);
+    if was {
+        set(None);
+    }
+    was
+}
+
 /// Whether a click on the scan picks a marker now.
 pub(crate) fn picking(_app: &SolveApp) -> bool {
     state() == Some(State::Picking)

@@ -153,6 +153,52 @@ feels them: a wrong result first, then what is unclear.
 | 16c | **Flatten** shows a dashed oval away from the part | Air | M now, L with the rest | Now: the flat piece filled, beside the part, the camera framed on both, the dialog's words plain, and what OK makes said. Later: stretch colours on both with a legend, DXF through the sheet metal Flat Pattern's export |
 | 16d | **Holes Plate walkthrough** frames all look the same | Air | M | After OK the scan is drawn as a translucent ghost and the solid as a body; Find All says counts by type; the deviation legend is one line (share within, the worst places); an edited hole shows "Ø8 → Ø12". Ranks 3 and 7 (colours hide with the scan, hole labels) are done |
 
+### Ranks 17–36: hidden state and surprises (code audit, 2026-12-01)
+
+Two read-only passes over the code (clean and place, fit and reconstruct, surfaces and flat
+tools, the check stage, the Scan tab's UI), the first pass's claims then checked by a third read
+that tried to refute them. Nothing was run: each row's **Test:** is the test to write first. A
+person leaving sure of a wrong model ranks first. "Decide" rows change a default and wait for the user.
+
+**Trust: the model looks right and is not**
+
+| # | Finding | Who | Size | Done when |
+|---|---|---|---|---|
+| 17 | **Verdict "done" where Deviation fails.** `judge` needs 90 % (machined) within both ways (`crates/scan/src/verdict.rs:88-148`); Deviation needs 95 % and ≤ 0.1 % far off (`scan.rs:1210-1213`). `met` is set before the `unseen` issue is added | Pro | S | Verdict also needs Deviation's `passes`; an unseen share above the gap blocks `met`. **Test:** a model missing a boss on 8 % of the scan: Deviation fails, Verdict not met |
+| 18 | **Deviation and Verdict judge at different tolerances.** The button measures at 3 × noise when none is kept (`ui-egui/src/scan_deviation.rs:87`); Verdict at the kept one or 0.1 mm | Air | S | Both read one tolerance, and the legend says where it came from (kept, from noise, default) |
+| 19 | **A missing feature reads as unpainted, not red.** Points past 4 × limit are NaN (`scan/src/deviation.rs:41`), painted the plain scan colour (`scan_paint.rs:77`), out of the legend, the rms and "within %" | Air | S | NaN painted as "too far" (theme token) with a legend row and its share; "within %" counts them as out. **Test:** UI test, a box scan against a model short of one end *Done 2026-12-01 (Air): own colour (`analysis.deviation_unmeasured`), a key row with its share, counted out of "within". **Test:** `cargo test -p solidcraft-ui-egui --lib a_part_too_far_to_measure_is_painted_keyed_and_counted_out`* |
+| 20 | **Neither card names what was compared.** Map legend and verdict card print no scan or model name; the model is "the one shown solid", so hiding a body changes a fresh reading | Air | S | Both print `scan → model` *Done 2026-12-01 (Air) for the map's key and the verdict card, which also says "and N more" for what it leaves out. **Test:** `cargo test -p solidcraft-ui-egui --lib scan_deviation::`* |
+| 21 | **Scan to CAD swaps the features for a wrap unseen.** `scan_reconstruct_rest.rs:417-444` deletes the route's features when the wrap holds 2 % more; `second_try` is not shown anywhere in ui-egui and cannot be turned off from the dialog (the hint still says "builds the model as features"). Also left in SCAN-PLAN's 12-01 midday status | Air (card, tick box); **decide**: swap, or keep both and hide the worse | S | The verdict card says which was kept and why; the dialog has the tick box |
+| 22 | **An "ignore" region stops being ignored** once the triangles change (`engine/src/cmd/scan_plan.rs:700`: `continue` on a count mismatch) | Pro | S | Verdict issue "region X no longer fits the scan: mark it again" |
+| 23 | **"Nothing is unseen" when it cannot be worked out** (`ui-egui/src/scan_unseen.rs:59`; `Source::Changed` → `None`) | Air | S | Separate message: "cannot tell after scaling or cleaning in place" *Done 2026-12-01 (Air). **Test:** `cargo test -p solidcraft-ui-egui --lib the_button_paints_a_filled_hole_and_takes_it_away`* |
+| 24 | **Inspection checks re-read their nominal** from the model each time (`inspection_plan.rs:151`): Ø6 becomes Ø8 after an edit, the old ± kept | Pro | M | Nominal stored at add; a changed model flags the check "nominal was Ø6, model now Ø8" |
+
+**Hidden state: what a click acts on**
+
+| # | Finding | Who | Size | Done when |
+|---|---|---|---|---|
+| 25 | **The scan selection outlives everything.** Esc's `select.clear` leaves `scan_selection` (`engine/src/lib.rs:2286`); it then scopes Find Symmetry (`scan.rs:699`), Split with no cutter, the Area row of five dialogs, and which scan every tool targets | Air | S | Esc with nothing else open clears it; the status line shows "N triangles selected on X · Esc clears" while one exists. **Test:** UI scenario, brush, Esc, Find Symmetry reads the whole scan |
+| 26 | **Five click modes stack and ignore Esc** (Remove Markers, Length on Scan, Radius, Pin Deviation, Add Check: thread-locals, `viewport.rs:10026-10066`; one click fires all armed) and stay armed in other workspaces | Air | S | Arming one ends the others; Esc, another tool and leaving the workspace end them. **Test:** arm two, one click adds one thing *Done 2026-12-01 (Air): `sketch_tools::CLICK_MODES`. **Test:** `cargo test -p solidcraft-ui-egui --lib one_click_tool_at_a_time_and_each_way_out_ends_it`* |
+| 27 | **Another tool discards the open dialog's work** (Edit Surface drags, Curve on Scan points, Align by Points pairs; `lib.rs:3615`) and cancels a running OK (`:3458`) | Air; **decide** | M | A dialog with work asks "Keep, Discard, Back"; a running OK is not cancelled by a tool click |
+| 28 | **A dialog's Tolerance row rewrites the scan's tolerance** on OK, even untouched when it started from noise (`scan_fidelity.rs:182-189`): later fits, Wrap, Verdict follow | Air; **decide** | S | Untouched never keeps; a typed one keeps only with a "Keep for this scan" tick |
+| 29 | **Renaming a scan drops its tolerance, plan and kept selections** (`doc/src/document.rs:5690` `rename_body_keys`) | Air (doc, small) | S | Rename carries all three. **Test:** doc unit test *Done 2026-12-01 (Air). **Test:** `cargo test -p solidcraft-doc --lib a_renamed_scan_keeps_its_tolerance_plan_and_selections`* |
+| 30 | **Wrap Scan and Furring Strips run on the click with no dialog**, on the window thread (not in `deferred.rs`'s list); Wrap's `capped`, `tunnels_closed`, `warning` never shown; Furring's strips are mesh bodies, so later tools refuse "N scans" | Air (run beside the window, reply shown); Pro (Furring bodies not counted as scans) | S | Both beside the window with progress; their warnings on the status line |
+| 31 | **Survey's Mesh Units step does nothing**: `dialogs_scan_survey.rs:132` starts the id without its params, `mesh.units {}` is refused | Air | S | The step runs with its params. **Test:** UI test, tiny scan, the step scales it *Done 2026-12-01 (Air): the step is two buttons, Metres and Inches. **Test:** `cargo test -p solidcraft-ui-egui --lib the_units_step_scales_a_tiny_scan`* |
+
+**Engine results that change what was made earlier**
+
+| # | Finding | Who | Size | Done when |
+|---|---|---|---|---|
+| 32 | **A scan Move bakes into earlier sketches and planes** (`scan_made_from.rs:198-217`) with no inverse: delete, suppress or roll back the Move and they stay moved; only undo restores | Pro; **decide** (carry them in the Move feature as bodies are) | M | Deleting the Move returns them. **Test:** stand, section, delete the Move, the section is back |
+| 33 | **Refit to Scan after a Move lands off the scan**: the recipe's points stay pre-Move, the fit is written without `unmoved` (`scan_refit.rs:177-184`); and with Drop hand edits a multi-face surface keeps one face (`:50-60`, `:181`) | Pro | M | Refit un-moves the recipe and the fit; a multi-face network refuses discard. **Test:** free form, stand on base, refit: rms unchanged |
+| 34 | **Unasked value changes in Reconstruct**: a plain hole at a tap-drill size is threaded (`hole_form.rs:256`, `unwrap_or(true)`), Fillet It rounds to 0.5 mm (`scan_fillet.rs:22`), Cut It snaps axes and makes near-through holes through; one-click Scan to CAD shows none | Pro; **decide** (plain by default, measured kept, rounded offered) | S | Replies carry `measured` beside each changed value; Scan to CAD's card lists them |
+| 35 | **Second runs stack**: Revolve It, Cut It, Hole It, Wrap add `Cut It 1.2`, `Wrap2`, a second revolve; to_cad takes back only `worse` (`scan_reconstruct_rest.rs:368`), not `same` | Pro | S | A step whose verdict is `same` is taken back; Wrap Scan says "Wrap1 is already this scan's wrap" |
+| 36 | **Small ones**: Roll onto Scan forgets `grow` (`scan_flatten.rs:36`); Remesh offset/shell and Combine replace the scan (**decide**: a new body); Split after any clean refused as "clean it before that" (`scan_clean.rs:71`); Export Drawings writes 7–8 files for one name (`scan_panel_export.rs:345`); Slice Surface with nothing picked takes the newest non-mesh body, a solid too (`scan_slice.rs:64`); Reduce `within` returns a result past its distance after four tries with no word (uncommitted, `reduce.rs:123-141`) | Pro, Air for export's file list | S each | Each with its own test |
+
+Not changed: the Scan tab's 82 tools and their near-duplicate names (9 "Align…", 7 cuts and sections,
+8 surface makers). The usability test (SCAN-USABILITY-TEST.md) comes before any renaming; only the
+ribbon's "Align Scans" for `scan.register` beside the id `scan.align_scans` is worth fixing now.
+
 Already in hand outside this list: Stack It's lip on the rim and Find All's stage profile (Pro);
 the viewport frame rate on the Air, supersampling and mesh LOD (Air).
 

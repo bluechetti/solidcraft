@@ -28,7 +28,8 @@ use crate::scan_deviation::Colours;
 /// each of its vertices sits on the colour scale (-1 to 1, 0 within the tolerance; not a number
 /// for a vertex left unpainted), and the scale's colours. Or, for a colouring that is no scale
 /// (Find All's regions), each vertex's own colour in `own` ([`paint_colour`], 0 for one left
-/// unpainted), which `scale` and `colours` then give way to.
+/// unpainted), which `scale` and `colours` then give way to. `unmeasured` is the colour of a vertex
+/// whose scale is not a number ([`paint_colour`], 0 to leave it unpainted).
 #[derive(Clone)]
 pub(crate) struct Painting {
     pub scan: String,
@@ -36,6 +37,7 @@ pub(crate) struct Painting {
     pub scale: Arc<Vec<f32>>,
     pub colours: Colours,
     pub own: Option<Arc<Vec<u32>>>,
+    pub unmeasured: u32,
 }
 
 /// Whether the scans' triangles are painted in the view now (a shaded view on the GPU): when not,
@@ -72,9 +74,9 @@ pub(crate) fn scene_key(app: &SolveApp) -> u64 {
     h.finish()
 }
 
-/// A painting's colour for a place on the scale.
-fn colour_of(colours: Colours, s: f32) -> u32 {
-    if s.is_nan() { 0 } else { paint_colour(crate::scan_deviation::colour(colours, f64::from(s))) }
+/// A painting's colour for a place on the scale; `unmeasured` for none.
+fn colour_of(colours: Colours, unmeasured: u32, s: f32) -> u32 {
+    if s.is_nan() { unmeasured } else { paint_colour(crate::scan_deviation::colour(colours, f64::from(s))) }
 }
 
 /// The colours for `painting` on the triangles `tris` made from `mesh` (the scan's), and on each of
@@ -153,7 +155,7 @@ fn whole_colours(painting: &Painting, mesh: &Mesh, tris: &Arc<SharedTris>) -> Op
     }
     let per_vertex: Vec<u32> = match &painting.own {
         Some(own) => own.as_ref().clone(),
-        None => painting.scale.iter().map(|s| colour_of(painting.colours, *s)).collect(),
+        None => painting.scale.iter().map(|s| colour_of(painting.colours, painting.unmeasured, *s)).collect(),
     };
     let made = if tris.shares_mesh_vertices() { per_vertex } else { tris.from_mesh_vertices(&mesh.triangles, &per_vertex)? };
     let made = Arc::new(made);
@@ -178,13 +180,13 @@ fn level_colours(painting: &Painting, mesh: &Arc<Mesh>, level: &Arc<SharedTris>)
     if let Err(found) = start {
         return found;
     }
-    let (scale, colours, own, mesh, made) = (painting.scale.clone(), painting.colours, painting.own.clone(), mesh.clone(), level.clone());
+    let (scale, colours, unmeasured, own, mesh, made) =
+        (painting.scale.clone(), painting.colours, painting.unmeasured, painting.own.clone(), mesh.clone(), level.clone());
     let job = move || {
         let painted = match own {
             Some(own) => nearest_on(&mesh.positions, &own, &made).map(Arc::new),
-            None => {
-                strongest_on(&mesh.positions, &scale, &made).map(|scale| Arc::new(scale.iter().map(|s| colour_of(colours, *s)).collect::<Vec<u32>>()))
-            }
+            None => strongest_on(&mesh.positions, &scale, &made)
+                .map(|scale| Arc::new(scale.iter().map(|s| colour_of(colours, unmeasured, *s)).collect::<Vec<u32>>())),
         };
         with_store(|s| {
             s.levels.insert(at, Level::Made(made, painted));
@@ -414,7 +416,8 @@ mod tests {
         let mesh = Arc::new(Mesh { positions: positions.clone(), triangles, ..Default::default() });
         let tris = Arc::new(SharedTris::of(&mesh));
         let colours: Colours = [[0; 3]; 5];
-        let painting = Painting { scan: "Scan".into(), key: 9_000_003, scale: Arc::new(Vec::new()), colours, own: Some(Arc::new(own.clone())) };
+        let painting =
+            Painting { scan: "Scan".into(), key: 9_000_003, scale: Arc::new(Vec::new()), colours, own: Some(Arc::new(own.clone())), unmeasured: 0 };
         let (painted, _) = paint(&painting, &mesh, &tris, &[]).expect("painted");
         assert_eq!(painted.levels[0].as_slice(), own.as_slice(), "the scan in its own colours");
         let (coarse, coarse_triangles) = sheet(11);
@@ -444,7 +447,7 @@ mod tests {
         let mut scale = vec![0.0f32; 9];
         scale[4] = 1.0;
         scale[8] = f32::NAN;
-        let painting = Painting { scan: "Scan".into(), key: 9_000_001, scale: Arc::new(scale), colours, own: None };
+        let painting = Painting { scan: "Scan".into(), key: 9_000_001, scale: Arc::new(scale), colours, own: None, unmeasured: 0 };
         let (painted, levels) = paint(&painting, &mesh, &tris, &[]).expect("painted");
         assert!(levels.is_empty());
         let whole = &painted.levels[0];

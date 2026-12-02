@@ -5730,6 +5730,17 @@ impl Document {
         if let Some(c) = self.body_components.remove(old) {
             self.body_components.insert(new.to_string(), c);
         }
+        // A scan's tolerance, plan and kept selections go with it: a renamed scan fell back to the
+        // default tolerance and lost its plan (scan audit, rank 29).
+        if let Some(t) = self.scan_tolerances.remove(old) {
+            self.scan_tolerances.insert(new.to_string(), t);
+        }
+        if let Some(plan) = self.scan_plans.remove(old) {
+            self.scan_plans.insert(new.to_string(), plan);
+        }
+        for k in self.scan_selections.iter_mut().filter(|k| k.body == old) {
+            k.body = new.to_string();
+        }
         let rename = |e: &mut BrowserEntry| {
             if e.is_item(old) {
                 *e = BrowserEntry::item(new);

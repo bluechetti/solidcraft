@@ -10022,6 +10022,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
         }
     }
+    crate::sketch_tools::end_scan_click_modes_outside(app);
     // Add Check: a click on the model adds a check of the face under it.
     if crate::inspection_plan::adding(app)
         && resp.clicked()

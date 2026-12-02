@@ -14,6 +14,9 @@ pub struct AnalysisColors {
     /// Scan deviation, from far below a result through within the tolerance to far above it: each
     /// side blends through a lighter colour on its way out, so a little off reads apart from a lot.
     pub deviation: [[f32; 3]; 5],
+    /// Scan deviation: a part of the scan too far from the model to measure (where the model is
+    /// missing a feature the scan has), apart from every colour of the scale and from a plain scan.
+    pub deviation_unmeasured: [f32; 3],
     /// Stripe the negative draft and blocked faces too, so colour is not the only cue.
     pub hatch: bool,
 }
@@ -25,6 +28,7 @@ impl AnalysisColors {
         access: [[0.20, 0.75, 0.30], [0.85, 0.22, 0.20]],
         curvature: [[0.08, 0.12, 0.45], [0.53, 0.51, 0.425], [0.98, 0.90, 0.40]],
         deviation: [[0.15, 0.30, 0.85], [0.30, 0.75, 0.92], [0.20, 0.75, 0.30], [0.96, 0.82, 0.18], [0.86, 0.20, 0.18]],
+        deviation_unmeasured: [0.62, 0.18, 0.66],
         hatch: false,
     };
 }

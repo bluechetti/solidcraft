@@ -74,6 +74,13 @@ pub(crate) fn toggle(_app: &mut SolveApp) -> bool {
     false
 }
 
+/// Ends asking for taps. Whether it was asking.
+pub(crate) fn end(_app: &mut SolveApp) -> bool {
+    let was = state().is_some();
+    set(None);
+    was
+}
+
 /// Whether a click on the scan reads a round now (the button shows pressed).
 pub(crate) fn picking(_app: &SolveApp) -> bool {
     state().is_some()
@@ -253,6 +260,31 @@ mod tests {
         assert!(label(&h.app, &r).contains('3'));
         assert!(!label(&h.app, &r).contains('²'), "a radius is a length: {}", label(&h.app, &r));
         set(None);
+    }
+
+    /// One click tool at a time, and nothing leaves one on unseen: Length on Scan ends Radius from
+    /// Scan (one click fired both), Esc ends it, another tool ends it, and leaving the Scan
+    /// workspace ends it (scan audit, rank 26).
+    #[test]
+    fn one_click_tool_at_a_time_and_each_way_out_ends_it() {
+        let mut h = crate::scenario::Harness::new();
+        crate::scan_workspace::enter(&mut h.app, true).unwrap();
+        h.app.start("scan.radius");
+        h.app.start("scan.measure_line");
+        assert!(!picking(&h.app) && crate::scan_line::picking(&h.app), "Length on Scan ended Radius");
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        h.frame_with(vec![esc]);
+        assert!(!crate::scan_line::picking(&h.app), "Esc ended it");
+        h.app.start("scan.radius");
+        h.app.start("inspect.check_add");
+        assert!(!picking(&h.app) && crate::inspection_plan::adding(&h.app), "another tool ended it");
+        h.app.start("inspect.check_add");
+        h.app.start("scan.radius");
+        h.frames(1);
+        assert!(picking(&h.app), "still on in the Scan workspace");
+        crate::scan_workspace::enter(&mut h.app, false).unwrap();
+        h.frames(1);
+        assert!(!picking(&h.app), "leaving the Scan workspace ended it");
     }
 
     /// With the pointer resting on a round of the scan, the round a tap there would read is read
