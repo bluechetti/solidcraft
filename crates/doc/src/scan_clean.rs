@@ -51,8 +51,12 @@ pub enum CleanStep {
         at: Vec<[f64; 3]>,
     },
     /// Reduce Mesh: to a share of the triangles, a count, or as far as an error allows; within
-    /// `area` only when it has one (the share then of the area's triangles).
+    /// `area` only when it has one (the share then of the area's triangles). With `within` (mm),
+    /// the surface stays that near the scan as the step met it, measured as a distance both ways,
+    /// and a share or count is then the fewest it may go down to (neither: as far as it can).
     Reduce {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ratio: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,8 +228,11 @@ impl CleanStep {
                 }
                 p
             }
-            CleanStep::Reduce { ratio, triangles, max_error, keep_rim, area } => {
+            CleanStep::Reduce { within, ratio, triangles, max_error, keep_rim, area } => {
                 let mut p = json!({ "keep_rim": keep_rim });
+                if let Some(w) = within {
+                    p["within"] = json!(w);
+                }
                 if let Some(a) = area {
                     p["area"] = json!(a);
                 }
@@ -325,6 +332,7 @@ impl CleanStep {
             CleanStep::Remesh { area: Some(_), with, .. } if !with.is_empty() => bad("fuses other scans in only over the whole scan, not an area"),
             CleanStep::Remesh { area: Some(_), offset: Some(_), .. } => bad("offsets only the whole scan, not an area"),
             CleanStep::Remesh { area: Some(_), shell: Some(_), .. } => bad("makes only the whole scan a shell, not an area"),
+            CleanStep::Reduce { within: Some(w), .. } if !(w.is_finite() && *w > 0.0) => bad("stays within a length above 0"),
             CleanStep::Reduce { ratio, triangles, max_error, .. } => {
                 if ratio.is_some_and(|r| !(r > 0.0 && r <= 1.0)) {
                     bad("keeps a share above 0 and at most 1")
@@ -385,6 +393,9 @@ pub enum Report {
         collapses: usize,
         stopped: &'static str,
         largest_error: f64,
+        /// With a tolerance: the farthest a point of the scan as it was lies from the reduced
+        /// surface (mm), and the share of its points within the tolerance.
+        measured: Option<(f64, f64)>,
     },
     Repair {
         joined: usize,
@@ -627,7 +638,7 @@ fn work(step: &CleanStep, scan: &Body, with: &[&Body]) -> Result<Cleaned, Refuse
             };
             made(&done.positions, &done.triangles, report)
         }
-        CleanStep::Reduce { ratio, triangles: count, max_error, keep_rim, area } => {
+        CleanStep::Reduce { within: held, ratio, triangles: count, max_error, keep_rim, area } => {
             let before = on.triangle_count();
             let flags = within(area.as_ref(), before)?;
             // A share is of the area's triangles; the rest are kept as they are.
@@ -638,25 +649,41 @@ fn work(step: &CleanStep, scan: &Body, with: &[&Body]) -> Result<Cleaned, Refuse
             let target = match (ratio, count) {
                 (Some(r), _) => outside + ((r * inside as f64).round() as usize).max(1),
                 (_, Some(n)) => usize::try_from(*n).unwrap_or(usize::MAX),
-                _ if *max_error > 0.0 => 0,
+                _ if *max_error > 0.0 || held.is_some() => 0,
                 _ => outside + (inside / 2).max(1),
             };
-            if target >= before && *max_error == 0.0 {
-                return Err(Refused::Nothing(
-                    format!("the scan has {before} triangles already: ask for fewer"),
-                    Report::Reduce { before, collapses: 0, stopped: reduce::Stopped::Target.name(), largest_error: 0.0 },
-                ));
+            let nothing = |why: String, stopped: reduce::Stopped| {
+                Refused::Nothing(why, Report::Reduce { before, collapses: 0, stopped: stopped.name(), largest_error: 0.0, measured: None })
+            };
+            if target >= before && (target > 0 || (*max_error == 0.0 && held.is_none())) {
+                return Err(nothing(format!("the scan has {before} triangles already: ask for fewer"), reduce::Stopped::Target));
             }
-            let reduced = reduce::reduce_within(&on, reduce::Settings { target, max_error: *max_error, keep_rim: *keep_rim }, flags.as_deref())
-                .ok_or_else(|| Refused::Failed("the scan has no triangles to reduce".into()))?;
-            if reduced.collapses == 0 {
-                return Err(Refused::Nothing(
-                    "nothing could be collapsed within the error allowed".into(),
-                    Report::Reduce { before, collapses: 0, stopped: reduced.stopped.name(), largest_error: 0.0 },
-                ));
-            }
-            let report =
-                Report::Reduce { before, collapses: reduced.collapses, stopped: reduced.stopped.name(), largest_error: reduced.largest_error };
+            let settings = reduce::Settings { target, max_error: *max_error, keep_rim: *keep_rim };
+            let (reduced, measured) = match held {
+                Some(w) => {
+                    let done = reduce::reduce_within_tolerance(&on, settings, *w, flags.as_deref())
+                        .ok_or_else(|| Refused::Failed("the scan has no triangles to reduce".into()))?;
+                    if done.reduced.collapses == 0 {
+                        return Err(nothing(format!("nothing could be collapsed within {w} mm of the scan"), done.reduced.stopped));
+                    }
+                    (done.reduced, Some((done.farthest, done.share_within)))
+                }
+                None => {
+                    let reduced = reduce::reduce_within(&on, settings, flags.as_deref())
+                        .ok_or_else(|| Refused::Failed("the scan has no triangles to reduce".into()))?;
+                    if reduced.collapses == 0 {
+                        return Err(nothing("nothing could be collapsed within the error allowed".into(), reduced.stopped));
+                    }
+                    (reduced, None)
+                }
+            };
+            let report = Report::Reduce {
+                before,
+                collapses: reduced.collapses,
+                stopped: reduced.stopped.name(),
+                largest_error: reduced.largest_error,
+                measured,
+            };
             made(&reduced.positions, &reduced.triangles, report)
         }
         CleanStep::RemoveMarkers { radius, centres, fair } => {
@@ -824,12 +851,14 @@ mod tests {
         let steps = [
             CleanStep::RemoveFloating { below: 0.6, keep: Vec::new(), remove: Vec::new() },
             CleanStep::FillHoles { max_edges: 2, fair: true, at: Vec::new() },
-            CleanStep::Reduce { ratio: Some(0.5), triangles: Some(3), max_error: 0.0, keep_rim: true, area: None },
+            CleanStep::Reduce { within: None, ratio: Some(0.5), triangles: Some(3), max_error: 0.0, keep_rim: true, area: None },
+            CleanStep::Reduce { within: Some(0.0), ratio: None, triangles: None, max_error: 0.0, keep_rim: true, area: None },
             CleanStep::Denoise { strength: Some(9.0), area: None },
             // Runs out of order, past the scan, or empty.
             CleanStep::Denoise { strength: None, area: Some(StepArea { triangles: 10, runs: vec![[5, 2], [1, 1]] }) },
             CleanStep::Denoise { strength: None, area: Some(StepArea { triangles: 10, runs: vec![[8, 5]] }) },
             CleanStep::Reduce {
+                within: None,
                 ratio: None,
                 triangles: None,
                 max_error: 0.1,
@@ -866,7 +895,14 @@ mod tests {
         let resolved = offset.resolved(|_| Ok(-1.5)).unwrap();
         assert!(!resolved.needs_values() && matches!(&resolved, CleanStep::Remesh { offset: Some(e), .. } if literal_length(e) == Some(-1.5)));
         assert!(offset.resolved(|_| Ok(f64::NAN)).is_err());
-        let fine = CleanStep::Reduce { ratio: Some(0.5), triangles: None, max_error: 0.1, keep_rim: false, area: None };
+        // A tolerance is kept only by a step that has one: a step without is saved as it always was.
+        let held = CleanStep::Reduce { within: Some(0.05), ratio: None, triangles: None, max_error: 0.0, keep_rim: true, area: None };
+        held.check().unwrap();
+        let text = serde_json::to_string(&held).unwrap();
+        assert_eq!(text, r#"{"op":"reduce","within":0.05,"max_error":0.0,"keep_rim":true}"#);
+        assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), held);
+        assert_eq!(held.params(), serde_json::json!({"within": 0.05, "keep_rim": true}));
+        let fine = CleanStep::Reduce { within: None, ratio: Some(0.5), triangles: None, max_error: 0.1, keep_rim: false, area: None };
         fine.check().unwrap();
         let text = serde_json::to_string(&fine).unwrap();
         assert_eq!(text, r#"{"op":"reduce","ratio":0.5,"max_error":0.1,"keep_rim":false}"#);

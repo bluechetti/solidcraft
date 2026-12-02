@@ -1573,6 +1573,41 @@ fn repair_takes_a_copied_triangle_off() {
     triangles.push([copy[1], copy[2], copy[0]]);
     let (mut s, body) = session_with_triangles("repair", &triangles);
     let count = |s: &Session| s.model.state().body(&body).and_then(|b| b.body.triangle_mesh()).map_or(0, |(_, t)| t.len());
+/// Reduce to a tolerance: a dome goes as far as 0.05 mm lets it and says what was measured, never
+/// more than was asked; a tighter tolerance keeps more; a share with it is the fewest to go down
+/// to; a flat-sided box loses nearly everything at no distance; and the step is kept with its
+/// tolerance, made again the same after an undo and redo.
+#[test]
+fn reduce_to_a_tolerance_stays_within_it_and_says_what_it_measured() {
+    let dome = dome_triangles(60);
+    let (mut s, body) = session_with_triangles("reduce-within", &dome);
+    let count = |s: &Session| s.model.state().body(&body).and_then(|b| b.body.triangle_mesh()).map_or(0, |(_, t)| t.len());
+    let before = count(&s);
+    let reply = run(&mut s, "scan.reduce", json!({"within": "0.05 mm"}));
+    let (within, farthest, share) = (reply["within"].as_f64().unwrap(), reply["farthest"].as_f64().unwrap(), reply["share_within"].as_f64().unwrap());
+    assert!(within == 0.05 && farthest > 0.0 && farthest <= 0.05 && share == 1.0, "{reply}");
+    let loose = count(&s);
+    assert!(loose < before / 2 && reply["triangles"].as_u64() == Some(loose as u64), "{loose} of {before}: {reply}");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(count(&s), before, "one undo step");
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(count(&s), loose, "the step makes the same scan again");
+    run(&mut s, "edit.undo", json!({}));
+    let tight = run(&mut s, "scan.reduce", json!({"within": 0.005}));
+    assert!(tight["farthest"].as_f64().unwrap() <= 0.005 && count(&s) > loose, "{tight}");
+    run(&mut s, "edit.undo", json!({}));
+    // With a share too, the share is where it stops if the tolerance would let it go on.
+    let floor = run(&mut s, "scan.reduce", json!({"within": 0.05, "ratio": 0.9}));
+    assert!(floor["stopped"] == "target" && count(&s) > loose && floor["farthest"].as_f64().unwrap() <= 0.05, "{floor}");
+    for bad in [json!({"within": 0}), json!({"within": -1}), json!({"within": "nonsense"})] {
+        assert!(s.execute("scan.reduce", &bad).is_err(), "{bad}");
+    }
+
+    let (mut flat, _) = session_with_triangles("reduce-within-flat", &fine_box(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0), 12));
+    let reply = run(&mut flat, "scan.reduce", json!({"within": 0.01}));
+    assert!(reply["triangles"].as_u64().unwrap() <= 200 && reply["farthest"].as_f64().unwrap() <= 0.01, "{reply}");
+}
+
     let before = count(&s);
     let reply = run(&mut s, "scan.repair", json!({}));
     assert_eq!((reply["duplicates"].as_u64(), reply["triangles"].as_u64()), (Some(1), Some(before as u64 - 1)), "{reply}");

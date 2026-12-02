@@ -430,12 +430,24 @@ pub(super) fn reduce(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => length(s, p, "max_error", 1.0, cmd)?,
         None => 0.0,
     };
+    let within = match crate::params::expr(p, "within") {
+        Some(_) => {
+            let w = length(s, p, "within", 1.0, cmd)?;
+            if !(w > 0.0) {
+                return Err(bad(cmd, "`within` must be a length above 0"));
+            }
+            Some(w)
+        }
+        None => None,
+    };
     let keep_rim = crate::params::bool_(p, "keep_rim").unwrap_or(true);
     let name = mesh_name(s, p, cmd)?;
     let area = super::flatten::step_area(s, p, &name, cmd)?;
-    let done = apply(s, p, &name, CleanStep::Reduce { ratio, triangles, max_error, keep_rim, area }, cmd)?;
+    let done = apply(s, p, &name, CleanStep::Reduce { within, ratio, triangles, max_error, keep_rim, area }, cmd)?;
     let count = done.triangles;
-    let Report::Reduce { before, collapses, stopped, largest_error } = done.report else { return Err(bad(cmd, "the step did something else")) };
+    let Report::Reduce { before, collapses, stopped, largest_error, measured } = done.report else {
+        return Err(bad(cmd, "the step did something else"));
+    };
     let reply = ScanReduceResult {
         body: name,
         before,
@@ -443,6 +455,9 @@ pub(super) fn reduce(s: &mut Session, p: &Value) -> Result<Value> {
         collapses,
         stopped: stopped.into(),
         largest_error,
+        within,
+        farthest: measured.map(|(farthest, _)| farthest),
+        share_within: measured.map(|(_, share)| share),
         feature: done.feature,
         changed: done.changed(),
         note: done.nothing,

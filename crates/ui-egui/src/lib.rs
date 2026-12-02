@@ -2223,6 +2223,12 @@ impl SolveApp {
             {
                 self.set_status(friendly_error(id, note), false);
             }
+            // A scan reduced to a tolerance: how far the scan was measured to lie from the result.
+            if id == "scan.reduce"
+                && let Some(note) = dialogs_scan_clean::reduced_note(self, v)
+            {
+                self.set_status(note, false);
+            }
             // A sketch id can be reused after undo or deletion. Its predecessor's view
             // must never become the starting camera of the newly created sketch.
             if id == "sketch.create"

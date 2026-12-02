@@ -9,8 +9,11 @@
 //! the holes within it, and a click by an outline ticks or unticks that ring (a rim ticked is
 //! capped). OK closes the ticked ones, one undo step.
 //!
-//! Reduce Mesh (`scan.reduce`): how much of the scan to keep (and the count it means), the most a
-//! collapse may move the surface, and whether the rim stays put; OK reduces it, one undo step.
+//! Reduce Mesh (`scan.reduce`): to a tolerance (how far the surface may move from the scan, a
+//! quarter of the scan's own tolerance until one is typed; as few triangles as that allows) or to
+//! a share (how much of the scan to keep, the count it means, and the most a collapse may move
+//! the surface), and whether the rim stays put; OK reduces it, one undo step, and the status line
+//! says how far the scan was measured to lie from the result.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -93,7 +96,11 @@ pub fn refill(kind: &mut Kind, step: &CleanStep) {
             k.at = at.iter().map(|p| solidcore_record::Vec3::new(p[0], p[1], p[2])).collect();
             k.by_hand = !at.is_empty();
         }
-        (Kind::ScanReduce(k), CleanStep::Reduce { ratio, max_error, keep_rim, area, .. }) => {
+        (Kind::ScanReduce(k), CleanStep::Reduce { within, ratio, max_error, keep_rim, area, .. }) => {
+            // A step keeps the way it was made: one with no tolerance is a share, as it always was.
+            k.to = if within.is_some() { TO_TOLERANCE } else { TO_SHARE };
+            k.within = within.unwrap_or(0.0);
+            k.floor = ratio.filter(|_| within.is_some());
             k.percent = ratio.map_or(50.0, |r| (100.0 * r).clamp(1.0, 99.0));
             k.max_error = *max_error;
             k.keep_rim = *keep_rim;
@@ -608,9 +615,23 @@ pub fn clean_up_commands(k: &CleanUp) -> Result<Vec<(String, Value)>, String> {
     Ok(vec![("scan.clean_up".into(), p)])
 }
 
+/// Reduce Mesh's two ways: as far as a tolerance allows, or to a share of the triangles.
+pub const TO_TOLERANCE: usize = 0;
+pub const TO_SHARE: usize = 1;
+/// The tolerance Reduce Mesh starts from, as a share of the scan's own: the scan's tolerance is
+/// what a fit is held to, and reducing may use up only part of it.
+const REDUCE_SHARE_OF_TOLERANCE: f64 = 0.25;
+
 /// The Reduce Mesh dialog's values.
 #[derive(Clone, Debug)]
 pub struct Reduce {
+    /// [`TO_TOLERANCE`] or [`TO_SHARE`].
+    pub to: usize,
+    /// How far the surface may move from the scan, in mm; 0 until one is typed (a quarter of the
+    /// scan's tolerance).
+    pub within: f64,
+    /// Editing a step made with a tolerance and a share: the share, kept as it is.
+    pub floor: Option<f64>,
     /// The share of the triangles to keep, in percent.
     pub percent: f64,
     /// The most a collapse may move the surface, in mm; 0 for no such limit.
@@ -629,6 +650,9 @@ pub struct Reduce {
 impl Default for Reduce {
     fn default() -> Self {
         Reduce {
+            to: TO_TOLERANCE,
+            within: 0.0,
+            floor: None,
             percent: 50.0,
             max_error: 0.0,
             keep_rim: true,
@@ -803,6 +827,30 @@ pub fn reduce_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Reduce, inputs: &[
         k.scan = Some((app.session.revision, found));
     }
     let tr = solidcraft_ui_text::tr;
+    let ways = [tr("ui.scan_reduce_to_tolerance"), tr("ui.scan_reduce_to_share")];
+    ui_kit::choice_row(ui, tr("ui.scan_reduce_to"), "scan_reduce_to", &mut k.to, &ways);
+    if k.to == TO_TOLERANCE {
+        let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
+        let start = reduce_tolerance(app, k, 0.0);
+        let mut value = reduce_tolerance(app, k, k.within);
+        form_row(ui, tr("ui.scan_reduce_within"), |ui| ui_kit::length_field(ui, &mut value, &units, decimals.max(3)));
+        if !(value.is_finite() && value > 0.0) {
+            value = start;
+        }
+        // Typed here it is the tool's own; left alone it follows the scan's tolerance.
+        k.within = if (value - start).abs() > 1e-12 { value.min(100.0) } else { 0.0 };
+        form_row(ui, tr("ui.scan_reduce_rim"), |ui| check(ui, &mut k.keep_rim));
+        area_row(app, ui, "scan_reduce_area", &mut k.area, k.kept.as_ref());
+        mark_area(app, &k.area, k.kept.as_ref(), inputs, &mut k.marks);
+        if let Some(Err(why)) = area_count(&k.marks) {
+            ui_kit::text(ui, &crate::dialogs::shown_error(&why), ui_kit::Text::Report("scan_reduce_area_error", true));
+        }
+        if let Some(Err(why)) = k.scan.as_ref().map(|(_, r)| r) {
+            ui_kit::text(ui, &crate::dialogs::shown_error(why), ui_kit::Text::Report("scan_reduce_error", true));
+        }
+        ui_kit::text(ui, tr("ui.scan_reduce_within_hint"), ui_kit::Text::Hint("scan_reduce_hint"));
+        return false;
+    }
     let format = |v: f64| format!("{v:.0} %");
     form_row(ui, tr("ui.scan_reduce_keep"), |ui| {
         ui_kit::slider(ui, &mut k.percent, 1.0..=99.0, ui_kit::Slider { format, ..ui_kit::Slider::default() })
@@ -854,6 +902,34 @@ pub fn reduce_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Reduce, inputs: &[
     false
 }
 
+/// The tolerance Reduce Mesh would hold to, in mm: `own` when one was typed, else a quarter of the
+/// scan's tolerance.
+fn reduce_tolerance(app: &SolveApp, k: &Reduce, own: f64) -> f64 {
+    if own.is_finite() && own > 0.0 {
+        return own;
+    }
+    let scan = k.scan.as_ref().and_then(|(_, r)| r.as_ref().ok()).map(|(name, _)| name.as_str());
+    REDUCE_SHARE_OF_TOLERANCE * crate::scan_fidelity::of(app, scan)
+}
+
+/// What the status line says of a scan reduced to a tolerance, from the command's reply: the
+/// triangles before and after, and how far the scan was measured to lie from the result.
+pub(crate) fn reduced_note(app: &SolveApp, reply: &Value) -> Option<String> {
+    let (within, farthest) = (reply.get("within")?.as_f64()?, reply.get("farthest")?.as_f64()?);
+    let count = |key: &str| reply.get(key).and_then(Value::as_u64).map(|n| n.to_string());
+    let (before, after) = (count("before")?, count("triangles")?);
+    let len = |v: f64| crate::prefs::show_mm(app, v, 1);
+    let (farthest_shown, within_shown) = (len(farthest), len(within));
+    let mut with =
+        vec![("before", before.as_str()), ("after", after.as_str()), ("farthest", farthest_shown.as_str()), ("within", within_shown.as_str())];
+    if farthest <= within {
+        return Some(solidcraft_ui_text::format("ui.scan_reduce_done", &with));
+    }
+    let share = format!("{:.1}", 100.0 * reply.get("share_within").and_then(Value::as_f64).unwrap_or(0.0));
+    with.push(("share", share.as_str()));
+    Some(solidcraft_ui_text::format("ui.scan_reduce_done_over", &with))
+}
+
 /// What OK runs: the scan reduced.
 pub fn reduce_commands(app: &SolveApp, k: &Reduce, inputs: &[crate::selection::SelInput]) -> Result<Vec<(String, Value)>, String> {
     let (body, _) = k.scan.as_ref().ok_or("still reading the scan")?.1.as_ref().map_err(Clone::clone)?;
@@ -861,8 +937,15 @@ pub fn reduce_commands(app: &SolveApp, k: &Reduce, inputs: &[crate::selection::S
     if p.get("body").is_none() {
         p["body"] = json!(body);
     }
-    p["ratio"] = json!((k.percent / 100.0).clamp(0.01, 0.99));
     p["keep_rim"] = json!(k.keep_rim);
+    if k.to == TO_TOLERANCE {
+        p["within"] = json!(format!("{} mm", reduce_tolerance(app, k, k.within)));
+        if let Some(floor) = k.floor {
+            p["ratio"] = json!(floor);
+        }
+        return Ok(vec![("scan.reduce".into(), p)]);
+    }
+    p["ratio"] = json!((k.percent / 100.0).clamp(0.01, 0.99));
     if k.max_error > 0.0 {
         p["max_error"] = json!(format!("{} mm", k.max_error));
     }
@@ -1079,7 +1162,31 @@ mod tests {
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
         h.app.start("scan.reduce");
         h.frames(2);
-        // No error limit is a choice, not a 0 typed: the length shows only once a limit is set.
+        // It opens on a tolerance: a quarter of the scan's (0.1 mm for a scan with none kept),
+        // or the one typed.
+        assert!(crate::scenario::rect_of("dialog:row:Stay within").is_some(), "the tolerance");
+        assert!(crate::scenario::rect_of("dialog:row:Keep").is_none(), "no share while to a tolerance");
+        let Some(d) = h.app.dialog.as_ref() else { panic!("open") };
+        let Kind::ScanReduce(k) = &d.kind else { panic!("the Reduce Mesh dialog") };
+        let own = super::reduce_tolerance(&h.app, k, 0.0);
+        let scans = crate::scan_fidelity::of(&h.app, k.scan.as_ref().and_then(|(_, r)| r.as_ref().ok()).map(|(name, _)| name.as_str()));
+        assert!((own - 0.25 * scans).abs() < 1e-12 && own > 0.0, "{own} of {scans}");
+        let cmds = super::reduce_commands(&h.app, k, &d.inputs).unwrap();
+        assert_eq!(cmds[0].1["within"], json!(format!("{own} mm")), "{}", cmds[0].1);
+        assert!(cmds[0].1.get("ratio").is_none() && cmds[0].1.get("max_error").is_none(), "{}", cmds[0].1);
+        let reply = h.app.run("scan.reduce", cmds[0].1.clone()).unwrap();
+        assert!(reply["farthest"].as_f64().unwrap() <= own && reply["triangles"].as_u64().unwrap() < 1728, "{reply}");
+        let said = super::reduced_note(&h.app, &reply).unwrap();
+        assert!(said.starts_with("1728 triangles now ") && said.contains("farthest"), "{said}");
+        assert_eq!(h.app.status.as_ref().map(|(text, _, error)| (text.as_str(), *error)), Some((said.as_str(), false)), "said on the status line");
+        h.app.run("edit.undo", json!({})).unwrap();
+        // To a share is as it was. No error limit is a choice, not a 0 typed: the length shows
+        // only once a limit is set.
+        if let Some(Kind::ScanReduce(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.to = super::TO_SHARE;
+        }
+        h.frames(2);
+        assert!(crate::scenario::rect_of("dialog:row:Stay within").is_none(), "no tolerance while to a share");
         assert!(crate::scenario::rect_of("dialog:row:Error limit").is_some(), "the choice");
         assert!(crate::scenario::rect_of("dialog:row:Most error").is_none(), "no length while None");
         if let Some(Kind::ScanReduce(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {

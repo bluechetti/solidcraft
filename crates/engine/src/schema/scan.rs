@@ -2058,6 +2058,12 @@ pub struct ScanReduceParams {
     /// reached.
     #[serde(default)]
     pub max_error: Option<LengthExpr>,
+    /// A tolerance: the reduced surface stays this near the scan as it was, measured as a
+    /// distance both ways (the reply's `farthest` is what was measured). `ratio` or `triangles`
+    /// is then the fewest it may go down to; with neither it goes as far as the tolerance lets
+    /// it. Slower than a share alone: every collapse is checked against the scan.
+    #[serde(default)]
+    pub within: Option<LengthExpr>,
     /// Keep the scan's open edges where they are. Default: true.
     #[serde(default)]
     pub keep_rim: Option<bool>,
@@ -2095,6 +2101,14 @@ pub struct ScanReduceResult {
     pub stopped: String,
     /// The largest error of any collapse made, root mean square, in mm.
     pub largest_error: f64,
+    /// With `within`: the tolerance in mm, the farthest a point of the scan as it was lies from
+    /// the reduced surface (mm), and the share of its points within the tolerance (0 to 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farthest: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_within: Option<f64>,
     /// The Scan Clean step that keeps the settings (with `in_place`, the Insert Mesh feature the
     /// scan was written back into). None when there was nothing to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
