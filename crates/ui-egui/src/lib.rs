@@ -2280,12 +2280,13 @@ impl SolveApp {
             {
                 self.set_status(said, false);
             }
-            // A scan tool that found nothing to do says so: it is no failure, and nothing changed.
+            // What a scan tool says besides its result, changed or not: a note (also when it found
+            // nothing to do, which is no failure), a warning, and Wrap's and Furring's own words
+            // on what they gave up.
             if id.starts_with("scan.")
-                && v.get("changed") == Some(&Value::Bool(false))
-                && let Some(note) = v.get("note").and_then(Value::as_str)
+                && let Some(said) = scan_reply_said(id, v)
             {
-                self.set_status(friendly_error(id, note), false);
+                self.set_status(said, false);
             }
             // A scan reduced to a tolerance: how far the scan was measured to lie from the result.
             if id == "scan.reduce"
@@ -6013,6 +6014,39 @@ pub fn friendly_error(id: &str, e: &str) -> String {
     let msg = i18n::tr_engine_error(&msg);
     let msg = solidcraft_ui_text::tr_label(&msg);
     if msg.starts_with(label) { msg.to_string() } else { format!("{label}: {msg}") }
+}
+
+/// What a scan command's reply says besides its result, for the status line: its `note` and its
+/// `warning`, whether or not the body changed (a note was shown only when nothing changed, so a
+/// warning on a made body went unsaid), and what Wrap Scan and Furring Strips gave up: the most
+/// patches holding the wrap back, the scan's tunnels closed before it was wrapped, and the batten
+/// lines left out for want of brackets. `None`: it said nothing.
+fn scan_reply_said(id: &str, v: &Value) -> Option<String> {
+    let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+    let count = |k: &str| v.get(k).and_then(Value::as_u64).filter(|n| *n > 0);
+    let mut said: Vec<String> = Vec::new();
+    for t in [text("note"), text("warning")].into_iter().flatten() {
+        if !said.iter().any(|s| s == t) {
+            said.push(t.to_owned());
+        }
+    }
+    if id == "scan.wrap_scan" {
+        if v.get("capped").and_then(Value::as_bool) == Some(true) {
+            said.push(match count("patches_wanted") {
+                Some(n) => solidcraft_ui_text::format("ui.scan_wrap_capped_wanted", &[("wanted", &n.to_string())]),
+                None => solidcraft_ui_text::tr("ui.scan_wrap_capped").to_owned(),
+            });
+        }
+        if let Some(n) = count("tunnels_closed") {
+            said.push(solidcraft_ui_text::format("ui.scan_wrap_tunnels_closed", &[("count", &n.to_string())]));
+        }
+    }
+    if id == "scan.furring"
+        && let Some(n) = count("unsupported")
+    {
+        said.push(solidcraft_ui_text::format("ui.scan_furring_unsupported", &[("count", &n.to_string())]));
+    }
+    (!said.is_empty()).then(|| friendly_error(id, &said.join("; ")))
 }
 
 pub fn now_ms() -> f64 {

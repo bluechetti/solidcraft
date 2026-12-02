@@ -80,6 +80,39 @@ mod tests {
         assert!(!crate::workspace::visible_tabs(&h.app).contains(&"SCAN"), "SCAN is not a design tab");
     }
 
+    /// A scan tool's reply that changed the body still has its note and warning said on the status
+    /// line (they were said only when nothing changed), and Wrap Scan and Furring Strips say what
+    /// they gave up (scan audit #30: `capped`, `tunnels_closed`, `warning` never reached the window).
+    #[test]
+    fn a_scan_replys_note_and_warning_are_said_when_the_body_changed() {
+        let mut h = crate::scenario::Harness::new();
+        let status = |h: &crate::scenario::Harness| h.app.status.as_ref().map(|(text, _, error)| (text.clone(), *error));
+        let reply =
+            json!({"body": "Scan", "changed": true, "note": "the rim was evened out within 0.2 mm", "warning": "3 ears were left: they fold"});
+        h.app.command_completed("scan.tidy_rim", Ok(reply)).unwrap();
+        let (said, error) = status(&h).expect("said on the status line");
+        assert!(said.contains("the rim was evened out within 0.2 mm") && said.contains("3 ears were left: they fold"), "{said}");
+        assert!(!error, "a note is no failure");
+        // Nothing changed: said as before.
+        h.app.status = None;
+        h.app.command_completed("scan.tidy_rim", Ok(json!({"body": "Scan", "changed": false, "note": "no ears or rows on the rim"}))).unwrap();
+        assert!(status(&h).is_some_and(|(s, _)| s.contains("no ears or rows on the rim")));
+        // A reply with nothing to say leaves the status line alone.
+        h.app.status = None;
+        h.app.command_completed("scan.tidy_rim", Ok(json!({"body": "Scan", "changed": true}))).unwrap();
+        assert!(status(&h).is_none(), "{:?}", status(&h));
+        // Wrap Scan held back by the most patches, with tunnels closed first.
+        let wrap =
+            json!({"body": "Scan", "surface": "Wrap", "capped": true, "patches_wanted": 21000, "tunnels_closed": 2, "warning": "short of the goal"});
+        h.app.command_completed("scan.wrap_scan", Ok(wrap)).unwrap();
+        let (said, _) = status(&h).expect("the wrap says what it gave up");
+        assert!(said.contains("short of the goal") && said.contains("21000") && said.contains("2 tunnel"), "{said}");
+        // Furring Strips with batten lines left out.
+        h.app.command_completed("scan.furring", Ok(json!({"body": "Wall", "unsupported": 3, "segments": 12}))).unwrap();
+        let (said, _) = status(&h).expect("furring says what it left out");
+        assert!(said.contains("3 batten line"), "{said}");
+    }
+
     /// Every tool of the Scan tab is a button there; the ones not built yet are greyed with the
     /// issue that tracks them, and refuse when called.
     #[test]

@@ -1,0 +1,8 @@
+{
+  "en": {
+    "ui.scan_furring_unsupported": "{count} batten line(s) left out: each needs at least two brackets",
+    "ui.scan_wrap_capped": "the most patches held the wrap back, short of the tolerance",
+    "ui.scan_wrap_capped_wanted": "the most patches held the wrap back: the tolerance asks for about {wanted}",
+    "ui.scan_wrap_tunnels_closed": "{count} tunnel(s) of the scan closed before it was wrapped"
+  }
+}
