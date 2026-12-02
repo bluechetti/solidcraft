@@ -281,6 +281,38 @@ and nothing is proposed. First step: an `extra` piece that is one plane with the
 past it proposes cutting the body back to that plane, kept only on a better fit; the block test
 of b10cb43975 holds it.
 
+### Wrap under its cap, measured on real scans (2026-12-01, evening)
+From runs a stopped research session left on the Pro (`/tmp/w4`, jobs `w4-modes` and
+`w4-own-cap`; the test switch it used is kept as
+`~/Projects/scan-audit/runs/wrap-cap-2026-12-01/cap-modes.patch`). Not read by that session: the
+reading here is from its logs alone.
+
+**The pump, capped at 12,000 patches (the tolerance asks for 71,303): going on from the last try
+is the best of the three, and the fastest.**
+
+| How the cap is reached | Scale of the budgets | Scan within tolerance | p99 | Wrap's time |
+|---|---|---|---|---|
+| Held, each try going on from the last (fa8b670ea2, as now) | × 19.8 | **57.0 %** | 2.83 mm | 243 s |
+| Held, each try from the scan again (as before) | × 25.5 | 32.1 % | 4.71 mm | 544 s |
+| Unheld, straight to the cap (the old last resort) | – | 46.8 % | 5.90 mm | 512 s |
+
+So the bumpy ball's fall (92.5 → 82.8 %) is not what real capped wraps do: on the pump the new
+way holds nearly twice as much of the scan as the old. That worry is closed.
+
+**The own scan: the held reduction never gets under the cap, at any budget.** Its tries, the
+budgets scaled 96 to 8,351,022 times: 37,149 patches, then 30,903, 30,670, and 30,665 for every
+try after, against a cap of 12,000. No budget is what holds it: something else refuses the
+collapses (the held reduction keeps open rims, `keep_rim`, and refuses slivers and needles; the
+scan has 28 tunnels closed and much open edge). With no try under the cap, Wrap falls to the
+unheld reduction, and that is the wrap that lies 53 mm off at p99 and 110 mm at worst, then
+takes 15 minutes to mesh.
+- **Fix to try:** find what holds the 30,665 (count the collapses refused by each rule on the
+  own scan: rim, sliver, needle, sides); most likely the rim's points, to be let go along the rim
+  within the budget. And when no held try fits, say so and keep the tightest held try over the
+  cap (30,665 patches, near the scan) before falling to one that is not held at all.
+- **Check:** the own scan's capped wrap within a few tolerances at p99, not 53 mm; the pump as in
+  the table.
+
 ## Real parts, as people use them: audit of 2026-11-29, known failures
 
 Six real scans were each given the job a person would bring, worked over MCP with only the bundled
