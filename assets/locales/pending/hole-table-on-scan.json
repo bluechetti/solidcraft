@@ -1,7 +1,42 @@
 {
+  "ar": {
+    "ui.hole_table_none": "جدول الثقوب: لا ثقوب دائرية في الأجسام الظاهرة",
+    "ui.hole_table_none_on_scan": "جدول الثقوب: لا ثقوب دقيقة هنا. أعد البناء أولًا، أو استخدم نمط البراغي على المسح",
+    "ui.hole_table_skipped": "جدول الثقوب: لم يُقرأ: {bodies} (المسح بلا ثقوب دقيقة)"
+  },
+  "de": {
+    "ui.hole_table_none": "Bohrungstabelle: keine runden Bohrungen in den gezeigten Körpern",
+    "ui.hole_table_none_on_scan": "Bohrungstabelle: hier keine exakten Bohrungen. Erst rekonstruieren, oder auf einem Scan Lochkreis verwenden",
+    "ui.hole_table_skipped": "Bohrungstabelle: nicht gelesen: {bodies} (ein Scan hat keine exakten Bohrungen)"
+  },
   "en": {
     "ui.hole_table_none": "Hole Table: no round holes in the shown solids",
     "ui.hole_table_none_on_scan": "Hole Table: no exact holes here. Reconstruct first, or use Bolt Pattern on a scan",
     "ui.hole_table_skipped": "Hole Table: not read: {bodies} (a scan has no exact holes)"
+  },
+  "he": {
+    "ui.hole_table_none": "טבלת חורים: אין חורים עגולים בגופים המוצגים",
+    "ui.hole_table_none_on_scan": "טבלת חורים: אין כאן חורים מדויקים. שחזר תחילה, או השתמש בתבנית ברגים על סריקה",
+    "ui.hole_table_skipped": "טבלת חורים: לא נקרא: {bodies} (לסריקה אין חורים מדויקים)"
+  },
+  "ja": {
+    "ui.hole_table_none": "穴テーブル: 表示中のソリッドに丸穴がありません",
+    "ui.hole_table_none_on_scan": "穴テーブル: ここには正確な穴がありません。先に再構築するか、スキャンにはボルトパターンを使ってください",
+    "ui.hole_table_skipped": "穴テーブル: 読み取らず: {bodies}（スキャンには正確な穴がありません）"
+  },
+  "ko": {
+    "ui.hole_table_none": "구멍 표: 표시된 솔리드에 둥근 구멍이 없음",
+    "ui.hole_table_none_on_scan": "구멍 표: 여기에는 정확한 구멍이 없습니다. 먼저 재구성하거나, 스캔에는 볼트 패턴을 쓰세요",
+    "ui.hole_table_skipped": "구멍 표: 읽지 않음: {bodies} (스캔에는 정확한 구멍이 없음)"
+  },
+  "vi": {
+    "ui.hole_table_none": "Bảng lỗ: không có lỗ tròn trong các khối đang hiện",
+    "ui.hole_table_none_on_scan": "Bảng lỗ: không có lỗ chính xác ở đây. Hãy tái dựng trước, hoặc dùng Kiểu lỗ bu lông trên bản quét",
+    "ui.hole_table_skipped": "Bảng lỗ: không đọc: {bodies} (bản quét không có lỗ chính xác)"
+  },
+  "zh": {
+    "ui.hole_table_none": "孔表：显示的实体中没有圆孔",
+    "ui.hole_table_none_on_scan": "孔表：此处没有精确的孔。请先重建，或对扫描使用螺栓孔分布",
+    "ui.hole_table_skipped": "孔表：未读取：{bodies}（扫描没有精确的孔）"
   }
 }
