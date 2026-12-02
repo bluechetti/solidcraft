@@ -248,15 +248,38 @@ fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64, clo
     edges.sort_by(f64::total_cmp);
     let edge = edges.get(edges.len() / 2).copied().unwrap_or(0.0);
     let mut eps = (2.0 * tolerance).max(0.004 * size).max(edge);
-    loop {
-        let thinned: Vec<Vec<[f64; 2]>> = rings
+    let thin = |eps: f64| -> Vec<Vec<[f64; 2]>> {
+        rings
             .iter()
             .enumerate()
             .filter(|(k, r)| *k == 0 || area(r).abs() > LEAST_HOLE * whole)
             .map(|(_, r)| thin_ring(r, eps))
             .filter(|r| r.len() >= 3 && area(r).abs() > 0.0)
-            .collect();
+            .collect()
+    };
+    let crosses = |rings: &[Vec<[f64; 2]>]| {
+        rings
+            .iter()
+            .any(|r| solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| solidcore_record::Vec2::new(p[0], p[1])).collect::<Vec<_>>()))
+    };
+    loop {
+        let thinned = thin(eps);
         if thinned.iter().map(Vec::len).sum::<usize>() <= OUTLINE_MOST || eps > size {
+            // Thinning takes a corner away when it lies within `eps` of the line through its
+            // neighbours, and nothing stops that line from passing the far side of another
+            // stretch of the outline: where the area has a narrow neck the thinned ring crosses
+            // itself, and the outline as read was refused for it (a helmet, 24 of 45 areas:
+            // PRO-MEASUREMENTS.md of 2026-12-02). Thinned closer it keeps the corners that hold
+            // the neck open: by halves, down to an eighth, as long as the corners stay few
+            // enough. The ring as the scan gives it does not cross itself.
+            if crosses(&thinned) {
+                for closer in [0.5, 0.25, 0.125] {
+                    let again = thin(eps * closer);
+                    if again.iter().map(Vec::len).sum::<usize>() <= OUTLINE_MOST && !crosses(&again) {
+                        return again;
+                    }
+                }
+            }
             return thinned;
         }
         eps *= 1.5;
