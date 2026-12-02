@@ -62,6 +62,26 @@ sites moved out of the UI: plane handle maths in `solidcraft_scan::plane_handle`
   refitted live beside the window, the region coloured by its distance from the edited shape; OK
   keeps the hold; Fit all values again lets go. The engine's fit preview takes `hold` too.
   **Test:** `cargo test -p solidcraft-ui-egui --lib a_diameter_typed_over_a_fit_is_kept`
+- **#5** (Air, in the Pro's files: pull before editing `reconstruct.rs` or `scan_reconstruct.rs`):
+  the rim's Revolve It **34.2 % → 61.9 %** of the scan within 0.2 mm (Stack It 52.9 %), five
+  windows cut. The turned axis is held to the scan under the round faces (`axis_on_scan`: 37.4 %
+  alone); a wheel whose spokes were only seen as windows takes its profile from the scan's
+  section through a spoke. Left: the spokes themselves (crowned, not turned; a revolve tops out
+  near 75 %), and the `rim-revolve` job in `tests/scan-jobs.toml` not yet run by `cargo xtask scan-jobs`.
+  **Test:** `cargo test -p solidcraft-engine --lib a_spoked_wheel_is_revolved_from_its_section_through_a_spoke`
+- **#14** (Air, in the Pro's files: pull before editing `reduce.rs`, `wrap_scan.rs` or
+  `crates/geom/src/compare.rs`): Wrap's reducing was the timeouts. The guard now asks the scan a
+  yes or no (`TriangleTree::reaches`), the same mesh ten times as fast, and a capped wrap's tries
+  go on from the last one. The rim, one round's reducing: 254 s → 26 s; Scan to CAD on the rim
+  98.6 % of the scan within 0.2 mm (98.3 % recorded), 243 s on the Air. The sweep's runs again on
+  the Pro: Scan to CAD on the pump 664 → 187 s, its Wrap done in 245 s, the door mirror refused
+  with a reason at 181 s. **The own scan's Wrap still takes 1,497 s and 27 GB**: not the
+  reduction now but `export_mesh` in `wrap_scan` (the check that the wrap can be drawn), on a
+  capped wrap that holds 31 % of the scan (SCAN-RESEARCH.md, rank 14: a fix proposed, a choice
+  of behaviour, not built). Also left: a capped ball fell 92.5 → 82.8 % (it used to fall to the
+  unheld reduction), to watch on real capped wraps; a wrap under its cap still reduces once a
+  round, up to seven; the guard on threads not tried.
+  **Test:** `cargo test -p solidcraft-scan --lib wrap_reduction_times -- --ignored --nocapture`
 - **#10** (`d17bb8d1e3`): Split's envelope has a handle beside the cutter plane (Split and Slice
   already had the plane arrow). No box dragger: no scan dialog takes a box yet. Holes Plate waits
   on #16. **Test:** `cargo test -p solidcraft-ui-egui --lib the_envelopes_arrow_sets_its_thickness`
@@ -72,7 +92,10 @@ sites moved out of the UI: plane handle maths in `solidcraft_scan::plane_handle`
   cells; Select Region lights what a click takes. Left: the tour's NO PREVIEW flag on the next run.
 - **#13** (`00f2153d84`, `65c4cb43d7`): Edit Surface's drag was 99 ms a frame (5–8 fps) on the
   housing; now 16.5 ms median (16.1–45.5) on a 180,000 triangle dome, the drag's own work, no GPU.
-  Left for the Pro: `scan.edit_surface` itself, about 0.2 s.
+  The command itself was 190 ms (the scan under the surface found one point at a time): 37 ms
+  with the points found side by side, the reply the same (`crates/scan/src/surface_edit.rs`, the
+  Pro's file: pull before editing it).
+  **Test:** `cargo test -p solidcraft-engine --lib edit_surface_command_times -- --ignored --nocapture`
   **Test:** `cargo test -p solidcraft-ui-egui --lib edit_surface_drag_frame_times -- --ignored --nocapture`
 - Engine scan tests: the 14 slowest marked heavy in `.config/nextest.toml` (a local run of
   `cmd::scan::` was 14.5 min, 65 % of it in 15 tests); see SCAN-TESTING.md.
@@ -116,7 +139,19 @@ recorded), and is the **Test:** for each of these, with `--only <job>`:
 | 13 | **Free Form very slow** | Air measures (frame and edit times), Pro fixes the engine side | M | Times before and after, on the Air |
 | 14 | **Sweep timeouts** (Scan to CAD and Wrap on the pump, Scan.stl, the 8 M door) and **68 commands never past "invalid parameters"** | Pro | M | A recipe per command in sweep.py; the timeouts timed with the profiler |
 | 15 | **Audit scripts**: rows picked by label, each click's target logged, Free Form / Reconstruct Selection / Fit Cylinder clips rewritten | Pro | M | Before the next overnight run (which waits for the user) |
-| 16 | **"To look at"**: Select Polygon "very weird", Flatten "kinda weird", Range Radius "confusing", E2E Holes Plate "makes no sense" | the user first | – | The user says what felt wrong (a sentence each); then it is sized and ranked. *2026-12-01 (Pro): stills sent, other apps researched, proposals in UX-16-RESEARCH.md; waiting on the user* |
+| 16 | **"To look at"**: Select Polygon "very weird", Flatten "kinda weird", Range Radius "confusing", E2E Holes Plate "makes no sense". *2026-12-01: the user said to use the proposals in SCAN-UX-16.md as they stand; sized below (16a–16d)* | see below | – | see below |
+
+### Rank 16, sized (2026-12-01: "use the proposals", SCAN-UX-16.md)
+
+Built from parts SolidCraft already has, as that file's last section says. In the order a person
+feels them: a wrong result first, then what is unclear.
+
+| # | Tool | Who | Size | Done when |
+|---|---|---|---|---|
+| 16a | **Select Polygon** picks scattered patches | Pro (`crates/scan/src/selection.rs`: the depth test, "any part inside"), then Air (the outline, keys) | M | First a test on the bunny that fails on the patches (likely cause: the coarse depth grid and middles-only in `seen_inside`). Then: the outline a screen polygon like the view's box select, closed by its first corner or Enter, Backspace takes a corner back, Esc cancels, Shift adds and Ctrl/Cmd toggles; a UI scenario |
+| 16b | **Range Radius** reads as jargon and vanishes | Pro (in hand: `scan_radius.rs`, `quick_measure.rs`) | M | The read goes to Quick Measure's readout; a click pins it; the round under the pointer is lit and its arc drawn; the words say convex or concave, the error, and "no round here" |
+| 16c | **Flatten** shows a dashed oval away from the part | Air | M now, L with the rest | Now: the flat piece filled, beside the part, the camera framed on both, the dialog's words plain, and what OK makes said. Later: stretch colours on both with a legend, DXF through the sheet metal Flat Pattern's export |
+| 16d | **Holes Plate walkthrough** frames all look the same | Air | M | After OK the scan is drawn as a translucent ghost and the solid as a body; Find All says counts by type; the deviation legend is one line (share within, the worst places); an edited hole shows "Ø8 → Ø12". Ranks 3 and 7 (colours hide with the scan, hole labels) are done |
 
 Already in hand outside this list: Stack It's lip on the rim and Find All's stage profile (Pro);
 the viewport frame rate on the Air, supersampling and mesh LOD (Air).

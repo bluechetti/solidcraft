@@ -27,6 +27,292 @@ literature for the fixes.
 
 ---
 
+## The plan's unresearched items, researched on 2026-12-01 (ranks 5, 13, 14)
+
+SCAN-PLAN.md's open items that had no cause or fix written down. Research only: nothing here is
+built yet. The one red test left over, `an_stl_section_is_fitted_with_the_parts_lines_arcs_and_circles`,
+is in `tests/KNOWN_FAILING_TESTS` (this fork's mesh sections, on purpose): nothing to research.
+
+### Rank 13, the engine side: `scan.edit_surface` takes 0.19 s (measured, cause confirmed)
+- **Measured** on the Air, one control point moved on an 8 × 8 Fit Surface, a 180,000 triangle
+  dome: 186–198 ms a call. By stage: `surface::covered` 159 ms, `surface_edit::distance` 36 ms;
+  reading the surface, the STEP text, `write_back` with its refresh, and undo are each under
+  0.5 ms. On a 3,200 triangle dome: 39 ms (22 + 16).
+- **Cause:** both find a foot on the surface for each scan point one by one, on one thread.
+  `covered_facing` (surface_edit.rs:163) does it for up to 24,000 triangle middles (three times
+  `REFIT_POINTS`), then `distance` (surface_edit.rs:196) again for the 6,162 kept. Each foot is a
+  search of 100 guesses and up to 12 Gauss–Newton steps. It runs on every edit while the design
+  has a scan, refit or not, only for the reply's rms and max.
+- **It is once per OK, not per frame.** The drag (the "very slow" a person felt) was the Air's
+  fix, 99 → 16.5 ms a frame. This is what is left when the dialog's OK runs the command.
+- **Fix, tried:** the feet found side by side with `crate::par::map` (in order, as
+  `network::shade_values` does since 00f2153d84). 190 → **37 ms** (covered 31, distance 6.4) on
+  the Air, rms and max the same to the last digit. The patch was not kept (the Pro's file).
+- **Further, not tried:** `distance` could start each foot from the (u, v) `covered` found, and
+  the pass over every triangle for the box (what is left of the 31 ms) could use the scan's grid.
+- **Check:** an ignored timing beside the Air's (`edit_surface_drag_frame_times`): the command
+  on the 180,000 triangle dome under 50 ms, its reply's rms and max unchanged.
+
+### Rank 5, the rim's Revolve It: the section route works (measured; none of the three suspects)
+Scripts and output: `~/Projects/scan-audit/runs/rim-round-2026-12-01/` on the Pro (`ceiling5.out`,
+`section.out`).
+- **The old 13–18 % was the axis-point bug** 55e6f1112d fixed, not the cast, the curves or the
+  verdict. One raw half-section revolved (simulated; share of the scan within 0.2 mm): 21–28 %
+  with the axis 0.85 mm off; 52–69 % about Revolve It's axis now; 65.5–77 % about an axis fitted
+  again to the barrel (72–77 % through a spoke centre).
+- **Out of round: no.** The barrel over 34 height bands: ovality 0.05 mm median. But it is
+  0.09 mm off centre about Revolve It's axis, 0.23 mm at the far lip: the axis leans 0.065°.
+  `turning_axis` (reconstruct.rs:1040) averages its members' directions and takes any plane
+  within 5°; a 3,730 mm² plane 4° off gives about a third of the lean, cone 1's own 0.13° most of
+  the rest.
+- **Fitted curves: no.** With the product's own commands (`scan.section_sketch` with `loops`
+  through the barrel wall at 84°, `solid.revolve` about the refitted axis): one outline of 45 arcs
+  and 10 lines, **66.2 % of the scan within 0.2 mm**, 67 % of the model, no windows cut yet
+  (Revolve It 35.2 %, Stack It 52.9 %).
+- **The verdict: a bound, not a fault.** The barrel is 74.5 % of the scan's area, the hub 10.0 %,
+  the spokes 15.5 %. Every scan vertex counts, so hub and spokes score as out today. Best single
+  section by zone: barrel 86–90 %, hub 50–60 %, spokes at most 29 % (crowned, not turned). A pure
+  revolve tops out near 75 %.
+- **Fix, in order:**
+  1. The axis fitted again on the scan: loose planes left out of the direction, then centre and
+     lean fitted to the turned faces' triangles (the first harmonic of r round the axis, band by
+     band; one pass leaves 0.008°). On today's model alone: 38.7 → 51.6 % in the same measure.
+  2. On a wheel (`spokes` set), the profile from `scan.section_sketch`'s main loop on the turned
+     plane at a spoke centre, not from Find All's faces (`turned_profile_of`, profile.rs:2097).
+     The angles are there: `wheel::spokes_seen` (wheel.rs:188), `between_spokes` (profile.rs:2261);
+     the recipe by hand is at scan_reconstruct.rs:672.
+  3. The window cut and pattern as now (`wheel::opening`, wheel.rs:149).
+  4. The spokes need something else (worth at most 4.5 points to a revolve): Stack It's slabs on
+     the spoke band only, or a fitted surface.
+- **Built 2026-12-01 (steps 1 to 3):** the rim's Revolve It 34.2 % → 37.4 % with the axis held to
+  the scan, → **61.9 %** with the profile from the section through a spoke and the five windows
+  cut (rms 0.85 mm: the spokes, revolved as a disc and cut, are where it is off). Under the 66 %
+  of the hand recipe, which cut no windows and took another spoke.
+- **Check:** the rim off centre under 0.1 mm at both lips; Revolve It 65 % or more of the scan
+  within 0.2 mm; one solid; 5 windows 72° apart.
+- **Not known:** the score once the windows are cut from the section body; whether the section's
+  loop closes at every spoke angle (tried at 84° only); why cone 1 fits 0.13° off. Line numbers
+  are the Air's checkout; scan-gaps is ahead.
+
+### Rank 14, the sweep's timeouts: Wrap reduces the whole scan again and again, on one thread (measured)
+Runs and stacks: `~/Projects/scan-audit/runs/timeouts-2026-12-01/` on the Pro (`work/*/sample-*.txt`,
+a stack every 110 s; the release CLI of 34fedd8c79; limit 780 s).
+
+| Run | Result | Where the time was |
+|---|---|---|
+| Scan to CAD, pump | ok in 664 s, 6.6 GB | Reconstruct first, then Wrap's reduction at 440 s; `regular_nets` on 15 threads at 660 s |
+| Wrap, pump | not done at 780 s, 6.2 GB | `Reducer::run` on one thread at 110–550 s; meshing the patches on 15 threads at 660 s |
+| Wrap, own scan | not done at 780 s, 6.1 GB | `Reducer::run` on one thread in every stack to 770 s |
+
+- **Slow, not stuck.** Scan to CAD on the pump finishes a minute past the sweep's 600 s; the
+  pump's Wrap was past the reduction and on its patches when stopped.
+- **Cause:** `wrap` (wrap_scan.rs:2112) calls `reduce_once` each round, and each call starts
+  `reduce::reduce_held` (reduce.rs:94) from the full scan: once at scale 1, then up to
+  `FIT_TRIES` = 5 more at other scales to land under the patch cap, in up to `ROUNDS` = 7 rounds.
+  A reduction is one thread, and under `Reducer::run` the time is `TriangleTree::nearest`
+  (compare.rs:403): every collapse tried is measured against the original scan. The code's own
+  note: at 10 M triangles each reduction is minutes.
+- **Fix, best payoff first** (none tried):
+  1. One reduction shared by the tries. A collapse allowed under a budget is allowed under a
+     looser one, so a try at a larger scale can go on from the tighter try's mesh, not from the
+     scan; and a later round can start from a first reduction held to a small share of the
+     tolerance. To settle first: whether going on gives the same mesh as starting over (the
+     heap's order differs), and whether the goldens hold.
+  2. The guard's measuring side by side: the candidates of a batch of edges that share no
+     triangle measured on threads, taken in the heap's order (as Find All's seeds, 9558ff69a0).
+  3. Progress and Cancel while reducing, so a long Wrap reads as working.
+- **Check:** `sweep.py --timeouts-only`: the three runs above under 600 s, each wrap's patch
+  count and deviation within tolerance of today's; a reductions-per-wrap count in the reply's
+  timings, to see the tries fall.
+- **Built and run again, 2026-12-01** (fa8b670ea2; the release CLI of a0095d2d17 on the Pro, limit
+  780 s; `runs/timeouts-after-2026-12-01/`, `runs/timeouts-own-2026-12-01/`):
+
+  | Run | Before | After |
+  |---|---|---|
+  | Scan to CAD, pump | 664 s | 187 s, 6.5 GB |
+  | Wrap, pump | not done at 780 s | 245 s, 15.1 GB |
+  | Wrap, door mirror (8 M) | over 600 s on 11-29 | refused at 181 s: "the coarse mesh joined the two sides of a wall thinner than the tolerance near (175.6, 101.2, 256.1): a smaller tolerance keeps them apart" |
+  | Wrap, own scan | not done at 780 s | not done at 780 s; done in 1,497 s with a 1,500 s limit, 27.3 GB |
+
+- **The own scan's Wrap is another cause, found in its stacks.** The reduction is over inside
+  150 to 600 s. From 600 s to the end, 15 threads are in `Body::export_mesh` called from
+  `wrap_scan` (scan_wrap_scan.rs:163): the check that the wrap can be drawn, meshed at Standard
+  quality, with the memory climbing from 4 to 27 GB. The wrap it is meshing is not one to keep:
+  capped at 25,944 patches where the 0.1 mm tolerance asks for 1,092,645, 30.9 % of the scan
+  within 0.1 mm, p99 52.9 mm, max 109.7 mm.
+  - **Fix (not built; a choice of behaviour):** before the drawing check, a capped wrap that
+    holds the scan this badly is answered at once with what the cap can hold (the reply's
+    `holds` tolerance and `patches_wanted`), not meshed first; and the drawing check meshes
+    coarsely (it asks whether the faces can be followed, not for a fine mesh), with the fine
+    mesh left to the view.
+  - **Check:** the own scan's Wrap answers inside 600 s and under 8 GB; the pump's and the rim's
+    wraps as now.
+- **Not known:** why the pump's Wrap peaks at 15 GB (the same drawing check is the first place to
+  look); whether the door mirror's refusal is new (its earlier run never got that far); the
+  `point` variants, not run.
+
+### Read in the code, 2026-12-01 (afternoon): Select Polygon, Wrap's rounds and its refusal, Flatten
+Causes found by reading, none run yet; each names the test that would confirm it.
+
+**Select Polygon's scattered patches (rank 16a): the depth test, confirmed in the code.**
+- `Topology::seen_inside` (crates/scan/src/selection.rs:566) fills a depth picture of at most
+  1,024 cells across the polygon's box: each cell keeps the nearest depth of any triangle over its
+  middle. A triangle is taken when its own middle is no deeper than its cell's nearest depth plus
+  `2 × edge + 2 × cell` (line 629).
+- On a face that leans away from the view, the depth across one cell runs on by the cell's size
+  times the slope. Where a cell is larger than the scan's triangles (a polygon drawn large on a
+  fine scan), a face leaning more than about 63° has most of each cell's triangles deeper than
+  that allowance: only the nearest strip of every cell is taken. That is the scattered patches on
+  the bunny's ear, whose sides lean away.
+- The other way, the far side of anything thinner than `2 × edge + 2 × cell` passes the test and
+  is taken with the near side (an ear, a fin, a sheet).
+- The polygon itself is already a screen polygon (dialogs_scan_select.rs:547 lays the screen
+  corners on a plane through the view's target); SCAN-UX-16.md's "corners are 3D hit points" is
+  out of date. Only middles count (line 574).
+- **Fix:** judge a triangle against the surface seen at its own place, not against its cell's
+  nearest depth. Each cell keeps which triangle is nearest at its middle; a triangle is seen when
+  it owns a cell, or when its middle lies no deeper than the plane of its cell's owner taken at
+  that middle, plus the scan's roughness (`2 × edge`). The slope cancels. And a triangle facing
+  away from the view is never seen (unless `through`), which drops the far side of thin parts.
+  "Any part inside" (a triangle with a corner inside the polygon) is SCAN-UX-16.md's rule, a
+  separate small change at line 574.
+- **Check:** a scan-crate test: a fine plate leaning 75° from the view under a large polygon, all
+  of its triangles inside taken (it fails today); a thin fin seen face on, its far side not taken.
+
+**Wrap under its cap still reduces the scan once a round, up to seven (rank 14, what is left).**
+- Each round halves the budgets round the scan points the patches miss (`tighten`,
+  wrap_scan.rs:324, `TIGHTEN` = 0.5) and `reduce_once` starts from the scan again. A reduction
+  kept (`reduce::Kept`, fa8b670ea2) can only go on to looser budgets, and a round's are tighter.
+- **Fix:** reduce the scan once to the tightest budgets any round can reach (`START × tol ×
+  TIGHTEN^(ROUNDS − 1)`, a thirty-second of the first round's) and keep that; each round then
+  goes on from it to its own budgets, every one looser than the kept ones. `Kept::loosened`
+  takes one factor for all points: it needs a sister that takes a budget a point, each at least
+  the kept one. The first reduction costs about what one costs now (the guard asks about every
+  collapse tried either way); the rounds cost the further collapses only.
+- **Check:** `wrap_reduction_times` on the uncapped ball: the reducing of a wrap of several
+  rounds near one reduction's time, the patches and the share within as now.
+
+**Wrap refuses a capped scan with a thin wall at once (the door mirror).**
+- When a round's coarse mesh has a side of more than two faces, an uncapped wrap halves the
+  budgets round that place and tries again; a capped one stops (`if capped || round == ROUNDS {
+  break }`, wrap_scan.rs, in the rounds' loop) and answers `WrapError::Sides`. The cap's scaled
+  budgets are what joined the wall's two sides, and nothing holds them down there.
+- **Fix to try:** round a joined side, hold the budgets to the unscaled ones (the cap's scale
+  not applied to the points near it) and reduce again, as the uncapped rounds do; refuse only
+  when the sides still join at the tolerance itself. Whether the door mirror's wall is thinner
+  than its tolerance is being measured.
+
+**Flatten's "dashed oval on the floor" (rank 16c): it is all the command makes.**
+- `scan.flatten` (crates/engine/src/cmd/scan_flatten.rs:230) unrolls the region onto the world's
+  XY plane beside the scan and sketches only the pattern's outline there, in `Flat Pattern`
+  (line 254). Nothing is filled and the view is not framed on it.
+- `flattened` (line 218) is public and gives the flat triangles, so the dialog can draw the flat
+  piece filled as its preview and frame the view on scan and pattern together with no new
+  command: SCAN-UX-16.md's proposal as it stands, UI work only.
+
+### The rim after the section route: where the 38 % still out is, and what to do next (measured, 2026-12-01)
+Scripts and output: `~/Projects/scan-audit/runs/rim-spokes-2026-12-01/` on the Pro
+(`zones-revolve.out`). Revolve It at 5e4ba05613, 61.9 % reproduced on the Pro.
+
+| Zone | Share of the scan | Within 0.2 mm | Out, in points of the whole |
+|---|---|---|---|
+| Spoke band (r 110–195) | 15.4 % | 12.4 % | 13.5 |
+| Barrel skins | 52.9 % | 83.8 % | 8.6 |
+| Barrel lips and flanges | 21.8 % | 54.0 % | 10.0 |
+| Hub | 9.9 % | 48.2 % | 5.1 |
+
+- **The spoke band is no disc with windows.** 61 % of it is more than 3 mm off, most of that
+  scan lying inside the model's disc: only about 9° either side of a spoke's centre fits, the
+  rest is sloped pockets running down to small windows.
+- **The window cut harms the barrel.** The same section with no windows cut: 64.9 % against
+  62.8 %; the barrel skins 87.3 % against 83.8 %. `cut_openings` (scan_reconstruct.rs) extrudes
+  twice the wheel's depth both ways, so the window's outline grazes the barrel's inner skin
+  along all its height. The outline itself is right (within 0 to 0.8 mm of the scan's edge).
+- **The spoke's angle is a small lever and a fragile one.** By hand, 6° to 18° off a spoke's
+  centre: 64.6 % (the engine's) to 66.1 %. At 24° the main loop is a fragment (5.6 %), and
+  `section_revolved` would take it: it asks only for one outline, and that reply had `left_out`
+  1 and `closed_on_axis` 2. **A fault in 5e4ba05613 to mend.**
+- **The barrel's near misses are the largest cheap part:** 12.6 points of the scan lie 0.2 to
+  0.5 mm off on the barrel, one spoke's section standing for the whole turn (the barrel's
+  ceiling was 86–90 %).
+- Reconstruct the Rest builds nothing on it after (3 pieces, all freeform).
+
+**Next, in order:**
+1. The windows cut only through the disc's own depth where they are (the section's front and
+   back there, plus the tolerance). Measured: +2.1 points.
+2. The barrel's part of the profile from the middle of several half-sections (`turned_sliced`,
+   profile.rs, cuts eight already), the spoke's section kept for hub and web. Up to about +6
+   points; not measured.
+3. The section guarded (`left_out` 0, one loop closed on the axis), each spoke tried and the
+   best fit kept. About +1.5 points.
+4. The pockets as cuts patterned by the wheel's count, read as the plug Reconstruct the Rest
+   already reads (`plug`, scan_reconstruct_rest.rs), which reads prisms only today: it needs a
+   stacked or lofted reading of a sloped plug. The long piece: 13.5 + 5 points lie there.
+
+   Other routes looked at for the spokes: Stack It on the band alone (commands there, no way to
+   select a band round the axis, about 30 features); a fitted surface a pocket (no command cuts
+   a solid with it; a sculpted face); a loft of spoke sections (each slice must be one closed
+   loop, and these spokes run into the disc: does not apply); a wrap of one sector (Wrap takes
+   the whole scan; a dumb surface, and Scan to CAD's whole wrap gives 98.6 % already).
+- **Built 2026-12-01, steps 1 and 3 in part:** the section is taken only as one closed outline
+  with nothing left beside it, each spoke tried in turn; the windows are cut through the depth of
+  their own wall (the scan at the outline's middle half, `wheel::Opening::depth`). The rim by
+  `cargo xtask scan-jobs`: 0.6186 → **0.6189**, rms 0.846 → 0.834 mm. So the depth as read does
+  not give the 2.1 points: most likely the scan at the outline runs down the sloped pockets and
+  the depth read is nearly the wheel's. To look at next: the depth it read, and cutting the
+  window only where the scan is seen through.
+- **Check:** `rim-revolve` in tests/scan-jobs.toml near its 0.7 after steps 1 to 3; the barrel
+  skins 87 % or more with the windows cut.
+- **Not known:** what step 2 gains; whether the kernel builds drafted pocket cuts on this body;
+  what the hub's misses are (stud holes or pockets behind it).
+
+**Stack It's lip, as the code is now.** The earlier fix is in, another way: `specks`
+(scan_reconstruct_shapes.rs, 0c4d436388) decides contact by exact boxes and the kernel's join of
+neighbouring slabs, and the later note says the overhang "is not specks". The suspect is lip slab
+29: it leans, the kernel would not taper it, and it was built straight. Open first step: a slab
+built straight is trimmed or rebuilt from its neighbour's outline when its area jumps.
+`axis_on_scan` moves Stack It's default direction by about 0.05°: its numbers may shift.
+
+**Reconstruct the Rest's extra slab (rank 6), as the code is now.** The signed reading is partly
+there: `scan.select {unexplained}` gives each piece's `side`, `reconstruct_rest` reads an `extra`
+piece again as a plug and refuses cuts on `missing` ones, the deviation reply has `volume_above`
+and `volume_below`. Missing is the slab: one flat scan face inside the body reads as "no prism"
+and nothing is proposed. First step: an `extra` piece that is one plane with the body's material
+past it proposes cutting the body back to that plane, kept only on a better fit; the block test
+of b10cb43975 holds it.
+
+### Wrap under its cap, measured on real scans (2026-12-01, evening)
+From runs a stopped research session left on the Pro (`/tmp/w4`, jobs `w4-modes` and
+`w4-own-cap`; the test switch it used is kept as
+`~/Projects/scan-audit/runs/wrap-cap-2026-12-01/cap-modes.patch`). Not read by that session: the
+reading here is from its logs alone.
+
+**The pump, capped at 12,000 patches (the tolerance asks for 71,303): going on from the last try
+is the best of the three, and the fastest.**
+
+| How the cap is reached | Scale of the budgets | Scan within tolerance | p99 | Wrap's time |
+|---|---|---|---|---|
+| Held, each try going on from the last (fa8b670ea2, as now) | × 19.8 | **57.0 %** | 2.83 mm | 243 s |
+| Held, each try from the scan again (as before) | × 25.5 | 32.1 % | 4.71 mm | 544 s |
+| Unheld, straight to the cap (the old last resort) | – | 46.8 % | 5.90 mm | 512 s |
+
+So the bumpy ball's fall (92.5 → 82.8 %) is not what real capped wraps do: on the pump the new
+way holds nearly twice as much of the scan as the old. That worry is closed.
+
+**The own scan: the held reduction never gets under the cap, at any budget.** Its tries, the
+budgets scaled 96 to 8,351,022 times: 37,149 patches, then 30,903, 30,670, and 30,665 for every
+try after, against a cap of 12,000. No budget is what holds it: something else refuses the
+collapses (the held reduction keeps open rims, `keep_rim`, and refuses slivers and needles; the
+scan has 28 tunnels closed and much open edge). With no try under the cap, Wrap falls to the
+unheld reduction, and that is the wrap that lies 53 mm off at p99 and 110 mm at worst, then
+takes 15 minutes to mesh.
+- **Fix to try:** find what holds the 30,665 (count the collapses refused by each rule on the
+  own scan: rim, sliver, needle, sides); most likely the rim's points, to be let go along the rim
+  within the budget. And when no held try fits, say so and keep the tightest held try over the
+  cap (30,665 patches, near the scan) before falling to one that is not held at all.
+- **Check:** the own scan's capped wrap within a few tolerances at p99, not 53 mm; the pump as in
+  the table.
+
 ## Real parts, as people use them: audit of 2026-11-29, known failures
 
 Six real scans were each given the job a person would bring, worked over MCP with only the bundled

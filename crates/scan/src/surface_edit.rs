@@ -177,16 +177,19 @@ pub fn covered_facing(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: us
     // Thinned before the feet are found, with room for the ones that turn out not to be covered.
     let near = thinned(&near, limit.saturating_mul(3));
     let guesses = samples(surface, &net);
-    let facing: Vec<(Vec3, f64)> = near
-        .into_iter()
-        .filter_map(|(m, n)| {
-            let &(u, v, _) = guesses.iter().min_by(|a, b| a.2.dist(m).total_cmp(&b.2.dist(m)))?;
-            let f = foot_from(surface, &net, m, u, v).filter(|f| f.inside && f.point.dist(m) <= reach)?;
-            let (_, su, sv) = frame(surface, &net, f.u, f.v)?;
-            let along = n.dot(su.cross(sv).normalized()?);
-            (along.abs() >= std::f64::consts::FRAC_1_SQRT_2).then_some((m, along))
-        })
-        .collect();
+    // Each foot is found on its own, so they are found side by side (crate::par, in order): one
+    // by one, Edit Surface's command took 190 ms on a 180,000 triangle scan, 160 of it here.
+    let facing: Vec<(Vec3, f64)> = crate::par::map(near.len(), |k| {
+        let &(m, n) = near.get(k)?;
+        let &(u, v, _) = guesses.iter().min_by(|a, b| a.2.dist(m).total_cmp(&b.2.dist(m)))?;
+        let f = foot_from(surface, &net, m, u, v).filter(|f| f.inside && f.point.dist(m) <= reach)?;
+        let (_, su, sv) = frame(surface, &net, f.u, f.v)?;
+        let along = n.dot(su.cross(sv).normalized()?);
+        (along.abs() >= std::f64::consts::FRAC_1_SQRT_2).then_some((m, along))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     let sign = facing.iter().map(|(_, d)| d.signum()).sum::<f64>().signum();
     let kept: Vec<Vec3> = facing.into_iter().filter(|(_, d)| d.signum() == sign).map(|(m, _)| m).collect();
     (thinned(&kept, limit), if sign < 0.0 { -1.0 } else { 1.0 })
@@ -197,14 +200,16 @@ pub fn distance(surface: &NurbsSurface, points: &[Vec3]) -> (f64, f64) {
     let net = self::points(surface);
     let guesses = samples(surface, &net);
     let (mut squares, mut max, mut n) = (0.0, 0.0f64, 0usize);
-    for p in points {
-        let Some(&(u, v, _)) = guesses.iter().min_by(|a, b| a.2.dist(*p).total_cmp(&b.2.dist(*p))) else { continue };
-        if let Some(f) = foot_from(surface, &net, *p, u, v) {
-            let d = f.point.dist(*p);
-            squares += d * d;
-            max = max.max(d);
-            n += 1;
-        }
+    // Measured side by side, summed in the points' order: the same sum whatever the threads.
+    let found = crate::par::map(points.len(), |k| {
+        let p = points.get(k)?;
+        let &(u, v, _) = guesses.iter().min_by(|a, b| a.2.dist(*p).total_cmp(&b.2.dist(*p)))?;
+        foot_from(surface, &net, *p, u, v).map(|f| f.point.dist(*p))
+    });
+    for d in found.into_iter().flatten() {
+        squares += d * d;
+        max = max.max(d);
+        n += 1;
     }
     if n == 0 { (0.0, 0.0) } else { ((squares / n as f64).sqrt(), max) }
 }
@@ -504,6 +509,33 @@ mod tests {
 
     fn dome(x: f64, y: f64) -> f64 {
         8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2))
+    }
+
+    /// The scan under a surface and its distance are found side by side: each point still gets the
+    /// foot it gets alone, the points kept come in the scan's order, and the sum is the same sum.
+    #[test]
+    fn the_scan_under_a_surface_is_measured_as_one_point_at_a_time() {
+        let (positions, triangles) = field(60.0, 60, dome);
+        let scan = Scan::new(&positions, &triangles);
+        let seed = nearest_triangle(&scan, Vec3::new(30.0, 30.0, 8.0)).unwrap();
+        let fit = fit_surface(&scan, seed, 100.0, 8, 0.0).unwrap();
+        let net = points(&fit.surface);
+        let mut raised = net.clone();
+        raised[3 * 8 + 3].z += 1.5;
+        let surface = with_points(&fit.surface, &raised).unwrap();
+        let on = covered(&scan, &surface, 3.0, 20_000);
+        assert!(on.len() > 4_000, "the dome is covered: {}", on.len());
+        let middles: Vec<Vec3> = (0..scan.triangle_count()).filter_map(|t| scan.corners(t)).map(|[a, b, c]| (a + b + c) / 3.0).collect();
+        let places: Vec<usize> = on.iter().map(|p| middles.iter().position(|m| m == p).expect("a triangle's middle")).collect();
+        assert!(places.windows(2).all(|w| w[0] < w[1]), "in the scan's order");
+        let (mut squares, mut max) = (0.0, 0.0f64);
+        for p in &on {
+            let d = foot(&surface, *p).unwrap().point.dist(*p);
+            squares += d * d;
+            max = max.max(d);
+        }
+        assert_eq!(distance(&surface, &on), ((squares / on.len() as f64).sqrt(), max), "the same to the last digit");
+        assert!(max > 0.5, "the raised point is seen: {max}");
     }
 
     /// A point of a dome's surface pushed 3 mm off comes back, with the ring round it, to within a

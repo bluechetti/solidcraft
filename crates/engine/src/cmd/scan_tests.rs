@@ -4678,3 +4678,24 @@ fn points_of_a_cloud_are_selected_and_the_fits_take_them() {
     assert!(refused(&mut s, json!({"cloud": "Capture", "brush": {"points": [[0, 0, 0]], "radius": 0}})).contains("above 0"));
     assert!(refused(&mut s, json!({"cloud": "Nope", "all": true})).contains("no such point cloud"));
 }
+
+/// How long `scan.edit_surface` takes with a dense scan under the surface (scan audit, rank 13).
+/// Not a check: a timing to compare builds on one machine. It was 190 ms on a MacBook Air with the
+/// scan under the surface found one point at a time, 37 ms side by side:
+/// `cargo test -p solidcraft-engine --lib edit_surface_command_times -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing, run by hand"]
+fn edit_surface_command_times() {
+    let (mut s, _) = session_with_triangles("edit-surface-times", &dome_triangles(300));
+    run(&mut s, "scan.fit_surface", json!({"point": [30, 30, 8], "radius": 28, "controls": 8}));
+    let mut each = Vec::new();
+    for _ in 0..5 {
+        let start = super::surface::editable(&s, None, "test").unwrap();
+        let up = solidcraft_scan::surface_edit::points(&start.surface)[3 * 8 + 3] + Vec3::new(0.0, 0.0, 0.5);
+        let t = std::time::Instant::now();
+        run(&mut s, "scan.edit_surface", json!({"moves": [{"point": [3, 3], "to": [up.x, up.y, up.z]}]}));
+        each.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    each.sort_by(f64::total_cmp);
+    println!("scan.edit_surface, a dome of 180,000 triangles: ms a call: median {:.1}, range {:.1}–{:.1}", each[2], each[0], each[4]);
+}

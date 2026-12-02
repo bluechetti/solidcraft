@@ -7656,7 +7656,6 @@ dependencies = [
  "solidcore-record",
  "solidcore-tess",
  "solidcraft-color",
- "solidcraft-profile",
  "solidcraft-viewport",
  "thiserror 2.0.21",
  "wgpu",

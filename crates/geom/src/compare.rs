@@ -422,6 +422,48 @@ impl TriangleTree {
         hit.map(|i| (best2.sqrt(), i))
     }
 
+    /// Whether `near` says yes of any triangle whose box comes within `radius` of `p`: the
+    /// triangles are offered nearest box first and the search stops at the first yes, never
+    /// looking in a box clearly farther off than `radius`. With `near` asking whether a triangle
+    /// itself comes within `radius`, this is what [`Self::nearest`] says with its distance held to
+    /// `radius`, found sooner (a reduction held to a scan asks it millions of times, of points
+    /// that mostly are within, where `nearest` goes on to the nearest of all).
+    pub fn any_near(&self, p: Vec3, radius: f64, mut near: impl FnMut([Vec3; 3]) -> bool) -> bool {
+        if !p.is_finite() || !(radius >= 0.0) || self.ids.is_empty() {
+            return false;
+        }
+        // A box is left out only when it is clearly farther than the radius: a triangle is judged
+        // by `near`, never by its box's rounding.
+        let limit = radius * radius * (1.0 + 1e-9) + f64::MIN_POSITIVE;
+        let mut stack: Vec<u32> = Vec::with_capacity(64);
+        stack.push(0);
+        while let Some(ni) = stack.pop() {
+            let Some(node) = self.nodes.get(ni as usize) else { continue };
+            if box_dist2(&node.bbox, p) > limit {
+                continue;
+            }
+            if node.leaf {
+                for k in node.a..node.b {
+                    let Some(corners) = self.tri(k as usize) else { continue };
+                    if near(corners) {
+                        return true;
+                    }
+                }
+                continue;
+            }
+            let d = |i: u32| self.nodes.get(i as usize).map_or(f64::INFINITY, |n| box_dist2(&n.bbox, p));
+            // The nearer child is searched first (pushed last).
+            if d(node.a) <= d(node.b) {
+                stack.push(node.b);
+                stack.push(node.a);
+            } else {
+                stack.push(node.a);
+                stack.push(node.b);
+            }
+        }
+        false
+    }
+
     /// The index in the mesh of every triangle with a point within `radius` of `p`, added to `out`.
     pub fn within(&self, p: Vec3, radius: f64, out: &mut Vec<u32>) {
         if !p.is_finite() || !(radius >= 0.0) || self.ids.is_empty() {

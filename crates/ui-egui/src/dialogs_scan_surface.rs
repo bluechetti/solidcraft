@@ -3528,7 +3528,10 @@ mod tests {
             h.frames(2);
         }
         each.sort_by(f64::total_cmp);
-        println!("edit surface drag, a dome of 180,000 triangles: ms a frame, per drag of 30 moves: median {:.1}, range {:.1}–{:.1}", each[2], each[0], each[4]);
+        println!(
+            "edit surface drag, a dome of 180,000 triangles: ms a frame, per drag of 30 moves: median {:.1}, range {:.1}–{:.1}",
+            each[2], each[0], each[4]
+        );
     }
 
     /// A handle of a fitted surface dragged up through the viewport's own input moves its point and

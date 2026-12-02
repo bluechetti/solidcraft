@@ -389,12 +389,11 @@ fn handle_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
         return None;
     }
     let (origin, normal) = crate::plane_handle::picked(app, &first)?;
-    let n = normal.normalized()?;
     let b = scan_bounds(app, &scan)?;
     let middle = (b.min + b.max) * 0.5;
     let size = (b.max - b.min).len();
-    let centre = middle - n * (middle - origin).dot(n);
-    Some((crate::plane_handle::Plane { origin: centre, normal: n, half: 0.4 * size }, k.shift))
+    let centred = solidcraft_engine::cmd::scan::plane_handle::Plane { origin, normal }.centred_on(middle)?;
+    Some((crate::plane_handle::Plane { origin: centred.origin, normal: centred.normal, half: 0.4 * size }, k.shift))
 }
 
 thread_local! {

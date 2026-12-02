@@ -3,7 +3,6 @@
 
 use serde_json::Value;
 use solidcore_record::Vec3;
-use solidcraft_geom::prelude::*;
 use solidcraft_scan::bolt_pattern::{self, Hole, Pattern};
 use solidcraft_scan::fit::{Kind, Shape};
 use solidcraft_scan::reconstruct::Axis;
@@ -38,7 +37,7 @@ fn direction_of(v: &Value, cmd: &str) -> Result<Vec3> {
         Some("X") => Some(Vec3::X),
         Some("Y") => Some(Vec3::Y),
         Some("Z") => Some(Vec3::Z),
-        _ => crate::params::vec3(v).filter(|d| d.is_finite()).and_then(|d| d.normalized()),
+        _ => crate::params::vec3(v).and_then(solidcraft_scan::bolt_pattern::direction),
     };
     named.ok_or_else(|| bad(cmd, "`direction` is X, Y, Z or a direction [x, y, z] that is not zero"))
 }
@@ -80,7 +79,7 @@ fn bolt_pattern(s: &mut Session, p: &Value) -> Result<Value> {
             let Shape::Plane { normal, .. } = fitted.shape else {
                 return Err(bad(cmd, "the scan at `point` is not a flat face: give a point on the flat face the holes are in, or `direction`"));
             };
-            let normal = normal.normalized().ok_or_else(|| bad(cmd, "the face at `point` has no normal"))?;
+            let normal = solidcraft_scan::bolt_pattern::direction(normal).ok_or_else(|| bad(cmd, "the face at `point` has no normal"))?;
             Some((normal, fitted.rms, fitted.max))
         }
         None => None,

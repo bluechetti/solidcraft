@@ -355,7 +355,10 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
                 }
                 Fitted::Cone { axis, half_angle, .. } => {
                     let mut degrees = held.half_angle.unwrap_or(half_angle).to_degrees();
-                    if form_row(ui, tr("ui.scan_fit_half_angle"), |ui| ui_kit::angle_field(ui, &mut degrees)).changed() && degrees > 0.0 && degrees < 90.0 {
+                    if form_row(ui, tr("ui.scan_fit_half_angle"), |ui| ui_kit::angle_field(ui, &mut degrees)).changed()
+                        && degrees > 0.0
+                        && degrees < 90.0
+                    {
                         held.half_angle = Some(degrees.to_radians());
                     }
                     direction_field(ui, held, axis);

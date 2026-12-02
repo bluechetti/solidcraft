@@ -9,8 +9,9 @@
 //! 1. **Coarse mesh**: the scan reduced by [`crate::reduce::reduce_held`], every collapse held
 //!    within a budget of the scan (twice the tolerance to start: the patches are fitted to the scan
 //!    itself, so the coarse mesh may stray further than they may). More triangles than the most
-//!    patches allow: every budget doubled and the scan reduced again, so the tolerance is given up
-//!    evenly.
+//!    patches allow: every budget scaled up and the reduction taken further from where it stopped
+//!    ([`crate::reduce::Kept::loosened`]), so the tolerance is given up evenly and the scan itself
+//!    is reduced once a round.
 //! 5. **Rounds** ([`wrap`]): the patches measured against the scan; where a scan point is farther
 //!    than the tolerance, the budget of the scan points within two rings of it is halved and steps
 //!    1–4 run again from the scan, up to [`ROUNDS`] times, the best kept (d0's rounds, driven by
@@ -45,8 +46,11 @@ pub const ROUNDS: usize = 7;
 /// The first budget as a multiple of the tolerance: the patches are fitted to the scan, not to the
 /// coarse mesh, so it may stray further than they may (d0 starts at four); the rounds fix the rest.
 const START: f64 = 2.0;
-/// Reductions tried to fit within the most patches, and how near the cap a fit may stop.
-const FIT_TRIES: usize = 5;
+/// Reductions tried to fit within the most patches, and how near the cap a fit may stop. A try
+/// goes on from an earlier try's mesh, not from the scan, so a dozen cost little (five, when each
+/// reduced the scan again, was what could be afforded; going on from a mesh, the tries close in
+/// on the cap from the side over it a step at a time and five could stop just short).
+const FIT_TRIES: usize = 12;
 const NEAR_CAP: f64 = 0.85;
 /// A coarse face below this shape ([`shape`]: about a 12° smallest angle) and longer than [`LONG`]
 /// tolerances is a needle to mend: its patches would be too thin for any tessellation to follow (a
@@ -164,6 +168,10 @@ pub struct Coarse {
     /// Coarse triangles whose patches still have a corner outside the fair corners ([`unfair`])
     /// after [`fair_corners`]: none where it could mend them all within the tolerance.
     pub unfair: usize,
+    /// Reductions of the scan made over all the rounds: one a round, and one more for each try at
+    /// fitting within the most patches (a try goes on from an earlier one's mesh, so it costs far
+    /// less than the round's first).
+    pub reductions: usize,
 }
 
 impl Coarse {
@@ -218,34 +226,38 @@ fn evenly(n: usize, most: usize) -> Vec<usize> {
 /// tolerance given up evenly, not where an unheld reduction happens to cut) and corrected up to
 /// [`FIT_TRIES`] times; only then is it reduced to the cap unheld. The bool says whether the cap
 /// bounded it, the first number by how much the budgets were scaled, the second how many patches
-/// the budgets as given would have laid.
-fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> Result<(reduce::Reduced, bool, f64, usize), WrapError> {
+/// the budgets as given would have laid, the third how many reductions were made (the scan's own,
+/// and one for each try taken further from it).
+fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> Result<(reduce::Reduced, bool, f64, usize, usize), WrapError> {
     let held = reduce::Settings { target: 4, max_error: 0.0, keep_rim: true };
-    let at = |scale: f64| -> Result<reduce::Reduced, WrapError> {
-        let scaled: Vec<f64> = budget.iter().map(|b| b * scale).collect();
-        reduce::reduce_held(scan, held, &scaled, tree).ok_or(WrapError::Reduce)
-    };
+    let mut reductions = 1;
     // Patches it would lay: three to a triangle, four to each pair laid as one quad (a little
     // margin, as the tidy pass may pair a few triangles differently).
     let count = |r: &reduce::Reduced| patches_laid(&r.positions, &r.triangles);
-    let first = at(1.0)?;
+    let (first, kept) = reduce::reduce_held_kept(scan, held, budget, tree).ok_or(WrapError::Reduce)?;
     let wanted = count(&first);
     if wanted <= cap {
-        return Ok((first, false, 1.0, wanted));
+        return Ok((first, false, 1.0, wanted, reductions));
     }
+    // The scan itself is reduced once. Every try below has looser budgets than the tightest try
+    // still over the cap, so it goes on from that try's mesh ([`reduce::Kept::loosened`]): the
+    // further collapses only. Reduced from the scan each time, a capped wrap of the water pump
+    // spent ten minutes and more here on one thread, most of its time.
+    let mut tightest = (1.0, kept);
     // Triangles fall about as 1 / scale (a held edge grows as √budget across a curved face): start
     // at the scale that estimate gives, keeping the largest result that fits. How fast they fall
     // depends on the scan (as 1 / scale² on a finely bumped blob, where correcting by 1 / scale
     // swung between 590 and 5,800 patches for a cap of 2,000 and kept 590), so once two tries lie
     // either side of the cap the next is where the line through them in log-log meets it. Two or
-    // three reductions where doubling took up to a dozen (10M triangles: each reduction is minutes).
+    // three tries where doubling took up to a dozen.
     let aim = (NEAR_CAP * 0.5 + 0.5) * cap as f64;
     let mut scale = (count(&first) as f64 / cap as f64) * 1.05;
     let mut best: Option<(f64, reduce::Reduced)> = None;
     // The nearest tries under and over the cap: (scale, patches).
     let (mut under, mut over): (Option<(f64, usize)>, Option<(f64, usize)>) = (None, Some((1.0, wanted)));
     for _ in 0..FIT_TRIES {
-        let r = at(scale)?;
+        reductions += 1;
+        let (r, state) = tightest.1.loosened(scale / tightest.0);
         let n = count(&r);
         if n <= cap {
             let better = best.as_ref().is_none_or(|(_, b)| r.triangles.len() > b.triangles.len());
@@ -260,6 +272,7 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
             }
         } else if over.is_none_or(|(s, _)| scale > s) {
             over = Some((scale, n));
+            tightest = (scale, state);
         }
         scale = match (under, over) {
             (Some((s1, n1)), Some((s2, n2))) if n1 > 0 && n2 > n1 && s1 > s2 => {
@@ -274,10 +287,10 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
         };
     }
     match best {
-        Some((k, r)) => Ok((r, true, k, wanted)),
+        Some((k, r)) => Ok((r, true, k, wanted, reductions)),
         None => {
             let to_cap = reduce::Settings { target: (cap / 3).max(4), max_error: 0.0, keep_rim: false };
-            Ok((reduce::reduce(scan, to_cap).ok_or(WrapError::Reduce)?, true, scale, wanted))
+            Ok((reduce::reduce(scan, to_cap).ok_or(WrapError::Reduce)?, true, scale, wanted, reductions + 1))
         }
     }
 }
@@ -2108,8 +2121,10 @@ pub fn wrap(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
     let mut best: Option<Wrap> = None;
     // Where a round's coarse mesh had a side of more than two faces (the first such round's).
     let mut joined: Option<Vec3> = None;
+    let mut reductions = 0;
     for round in 1..=ROUNDS {
-        let (mut r, capped, scale, wanted) = reduce_once(scan, &tree, &budget, cap)?;
+        let (mut r, capped, scale, wanted, made) = reduce_once(scan, &tree, &budget, cap)?;
+        reductions += made;
         if r.triangles.is_empty() {
             return Err(WrapError::Reduce);
         }
@@ -2158,11 +2173,12 @@ pub fn wrap(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
             order.into_iter().take(WORST).filter_map(|k| sampled.get(k).and_then(|&v| scan.positions.get(v)).map(|&p| (p, d[k]))).collect();
         let met = spread.within >= settings.share && spread.max <= 3.0 * tol;
         let better = best.as_ref().is_none_or(|b| spread.within > b.scan_to_patches.within);
-        let coarse = Coarse { positions: r.positions, triangles: r.triangles, rounds: round, met, capped, wanted, unfair };
+        let coarse = Coarse { positions: r.positions, triangles: r.triangles, rounds: round, met, capped, wanted, unfair, reductions };
         if better {
             best = Some(Wrap { faces, coarse, scan_to_patches: spread, worst });
         } else if let Some(b) = best.as_mut() {
             b.coarse.rounds = round;
+            b.coarse.reductions = reductions;
         }
         if met || capped || round == ROUNDS {
             break;
@@ -2313,7 +2329,7 @@ mod tests {
         let (p, t) = sphere(20.0, 60, 120);
         let scan = Scan::new(&p, &t);
         let tree = TriangleTree::of(&p, &t);
-        let (r, capped, _, _) = reduce_once(&scan, &tree, &vec![0.1; p.len()], usize::MAX).expect("reduce");
+        let (r, capped, _, _, _) = reduce_once(&scan, &tree, &vec![0.1; p.len()], usize::MAX).expect("reduce");
         assert!(!capped);
         // Every coarse point lies within its budget of the scan, by the guard.
         let worst = r.positions.iter().map(|q| tree.nearest(*q).map_or(f64::INFINITY, |(d, _)| d)).fold(0.0, f64::max);
@@ -2625,5 +2641,95 @@ mod tests {
         let nets: Vec<[Vec3; 16]> =
             w.faces.iter().map(|f| std::array::from_fn(|k| crate::surface_edit::points(f).get(k).copied().unwrap_or(Vec3::ZERO))).collect();
         assert!(regular_nets(&nets).iter().all(|ok| *ok), "a patch folds");
+    }
+
+    /// A ball of radius 20 with bumps 0.3 mm high every 3 mm or so, `n` × `n` cells: more detail
+    /// than the most patches can follow within 0.2 mm, so a wrap of it is capped.
+    fn bumpy_ball(n: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let (mut p, t) = sphere(20.0, n, n);
+        for q in &mut p {
+            let (th, ph) = ((q.z / 20.0).clamp(-1.0, 1.0).acos(), q.y.atan2(q.x));
+            *q = *q * (1.0 + 0.015 * (19.0 * th).sin() * (38.0 * ph).sin());
+        }
+        (p, t)
+    }
+
+    /// The triangles of a binary STL file, each with its own three points.
+    fn binary_stl(path: &str) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let bytes = std::fs::read(path).expect("the scan file");
+        let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+        let (mut p, mut t) = (Vec::with_capacity(3 * count), Vec::with_capacity(count));
+        for k in 0..count {
+            let at = 84 + 50 * k + 12;
+            let f = |i: usize| f64::from(f32::from_le_bytes(bytes[at + 4 * i..at + 4 * i + 4].try_into().unwrap()));
+            let base = p.len() as u32;
+            for c in 0..3 {
+                p.push(Vec3::new(f(3 * c), f(3 * c + 1), f(3 * c + 2)));
+            }
+            t.push([base, base + 1, base + 2]);
+        }
+        (p, t)
+    }
+
+    /// How many times a wrap reduces the scan and how long that takes (scan audit, rank 14: the
+    /// sweep's timeouts). Not a check: a timing to compare builds on one machine, on a bumpy ball of
+    /// 125,000 triangles (`SOLIDCRAFT_WRAP_BALL`: its cells a side, 250), or on the binary STL
+    /// `SOLIDCRAFT_WRAP_STL` names (welded first, as an
+    /// import welds it); with `SOLIDCRAFT_WRAP_WHOLE` set, the whole wrap too:
+    /// `cargo test -p solidcraft-scan --lib wrap_reduction_times -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing, run by hand"]
+    fn wrap_reduction_times() {
+        let (p, t) = match std::env::var("SOLIDCRAFT_WRAP_STL") {
+            Ok(path) => {
+                let (p, t) = binary_stl(&path);
+                let rep = welded(&p);
+                let mut id = vec![u32::MAX; p.len()];
+                let mut kept = Vec::new();
+                for (v, &r) in rep.iter().enumerate() {
+                    if r as usize == v {
+                        id[v] = kept.len() as u32;
+                        kept.push(p[v]);
+                    }
+                }
+                let t: Vec<[u32; 3]> =
+                    t.iter().map(|c| c.map(|v| id[rep[v as usize] as usize])).filter(|c| c[0] != c[1] && c[1] != c[2] && c[2] != c[0]).collect();
+                (kept, t)
+            }
+            Err(_) => bumpy_ball(std::env::var("SOLIDCRAFT_WRAP_BALL").ok().and_then(|n| n.parse().ok()).unwrap_or(250)),
+        };
+        let scan = Scan::new(&p, &t);
+        // The most patches: the default, or what `SOLIDCRAFT_WRAP_PATCHES` says (the ball wants about
+        // 1,650 at 0.2 mm, so 600 caps it).
+        let most = std::env::var("SOLIDCRAFT_WRAP_PATCHES").ok().and_then(|n| n.parse().ok());
+        let settings = Settings { max_patches: most.unwrap_or(Settings::default().max_patches), ..Settings::default() };
+        let s = |from: std::time::Instant| from.elapsed().as_secs_f64();
+        let from = std::time::Instant::now();
+        let tree = TriangleTree::of(&p, &t);
+        println!("{} triangles, {} points; the scan's tree {:.1} s", t.len(), p.len(), s(from));
+        let budget = vec![START * settings.tolerance; p.len()];
+        let from = std::time::Instant::now();
+        let (r, capped, scale, wanted, reductions) = reduce_once(&scan, &tree, &budget, settings.max_patches).expect("reduce");
+        println!(
+            "one round's reducing: {:.1} s, {reductions} reductions, {} triangles left (capped {capped}, budgets × {scale:.2}, {wanted} patches wanted of {})",
+            s(from),
+            r.triangles.len(),
+            settings.max_patches
+        );
+        let worst = par::map(r.positions.len(), |k| tree.nearest(r.positions[k]).map_or(f64::INFINITY, |(d, _)| d)).into_iter().fold(0.0, f64::max);
+        println!("its points lie within {worst:.3} mm of the scan (budgets {:.3})", START * settings.tolerance * scale);
+        if std::env::var("SOLIDCRAFT_WRAP_WHOLE").is_ok() {
+            let from = std::time::Instant::now();
+            let w = wrap(&scan, &settings).expect("a wrap");
+            println!(
+                "the whole wrap: {:.1} s, {} rounds, {} reductions, {} patches, {:.1} % within {} mm",
+                s(from),
+                w.coarse.rounds,
+                w.coarse.reductions,
+                w.faces.len(),
+                100.0 * w.scan_to_patches.within,
+                settings.tolerance
+            );
+        }
     }
 }
