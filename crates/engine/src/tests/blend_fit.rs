@@ -600,10 +600,15 @@ fn keep_edge_on_a_circle_split_by_a_flat_equals_the_default_round() {
     }
 }
 
-/// without the tangent chain, keep_edge rounds the edge picked, not the other one.
+/// Without the tangent chain, keep_edge rounds the whole circle from either of its two pieces:
+/// the flat cuts the shaft's wall along its length, so the wall no longer wraps and the circle
+/// is two edges that meet where the wall's seam was. A seam is no feature, so a round does not
+/// end at one (#17591, as the tube-to-flange round of `fillet_connected_rounds_tests`): both
+/// picks give the d = 1.9 row of the closed-form table above, the whole circle's round, where
+/// upstream's values (339.0023215 and 338.4843755) were the rounds stopped at the old seam.
 #[test]
-fn keep_edge_without_the_chain_rounds_the_picked_edge_of_a_split_circle() {
-    for (pick, want) in [([0.0, 2.0, 0.0], 339.002_321_5), ([0.0, -1.0, 1.732_050_8], 338.484_375_5)] {
+fn keep_edge_without_the_chain_rounds_the_whole_of_a_circle_split_at_its_seam() {
+    for (pick, want) in [([0.0, 2.0, 0.0], 339.184_922_1), ([0.0, -1.0, 1.732_050_8], 339.184_922_1)] {
         let mut s = flatted_shaft(Some(1.9));
         run(&mut s, "solid.fillet", json!({"edges": [pick], "radius": 0.6, "tangent_chain": false, "fit": "keep_edge"}));
         let got = volume(&mut s);
