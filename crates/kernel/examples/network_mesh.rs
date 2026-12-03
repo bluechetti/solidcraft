@@ -59,9 +59,19 @@ fn run() -> Result<(), String> {
     // NETWORK_EACH=1: every patch meshed alone at the same chord, the ten slowest named.
     if std::env::var_os("NETWORK_EACH").is_some() {
         let mut times: Vec<(f64, usize)> = Vec::new();
-        for (i, net) in nets.iter().enumerate() {
+        let every: usize = std::env::var("NETWORK_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
+        for (i, net) in nets.iter().enumerate().filter(|(i, _)| i % every == 0) {
             let t = std::time::Instant::now();
-            let ok = sew_network(&[face(net)]).map_err(|e| e.to_string()).and_then(|b| b.export_mesh(&spec).map_err(|e| e.to_string())).is_ok();
+            let meshed = sew_network(&[face(net)]).map_err(|e| e.to_string()).and_then(|b| b.export_mesh(&spec).map_err(|e| e.to_string()));
+            let ok = meshed.is_ok();
+            let tris = meshed.as_ref().map_or(0, |(m, _)| m.triangles.len());
+            let sag = meshed.as_ref().map_or(0.0, |(m, _)| worst_sag(net, &m.positions, &m.triangles) / spec.chord);
+            if let Some(out) = std::env::var_os("NETWORK_TRIS_OUT") {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(out) {
+                    let _ = writeln!(f, "{i} {:.4} {tris} {sag:.3}", t.elapsed().as_secs_f64());
+                }
+            }
             times.push((t.elapsed().as_secs_f64(), if ok { i } else { usize::MAX - i }));
         }
         // NETWORK_EACH_OUT=path: every patch's time alone, `index seconds ok` a line.
@@ -80,6 +90,9 @@ fn run() -> Result<(), String> {
             println!("  {t:.2} s{}", if ok { "" } else { " (fails)" });
             describe("   ", i, &nets);
         }
+    }
+    if std::env::var_os("NETWORK_ONLY_EACH").is_some() {
+        return Ok(());
     }
     let started = std::time::Instant::now();
     let meshed = body.export_mesh(&spec);
@@ -137,4 +150,56 @@ fn describe(what: &str, fi: usize, nets: &[Net]) {
         "{what} patch {fi}: corners by chords {chords:.1?}, by tangents {tangents:.1?}, sides {sides:.3?}, first corner {:.3?}",
         [n[0].x, n[0].y, n[0].z]
     );
+}
+
+fn bez(t: f64) -> ([f64; 4], [f64; 4]) {
+    let s = 1.0 - t;
+    ([s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t], [-3.0 * s * s, 3.0 * s * s - 6.0 * s * t, 6.0 * s * t - 3.0 * t * t, 3.0 * t * t])
+}
+
+/// The point and its two derivatives of a bicubic net (u fastest) at (u, v).
+fn at(net: &Net, u: f64, v: f64) -> (Vec3, Vec3, Vec3) {
+    let ((bu, du), (bv, dv)) = (bez(u), bez(v));
+    let (mut p, mut pu, mut pv) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0));
+    for j in 0..4 {
+        for i in 0..4 {
+            let c = net[j * 4 + i];
+            p += c * (bu[i] * bv[j]);
+            pu += c * (du[i] * bv[j]);
+            pv += c * (bu[i] * dv[j]);
+        }
+    }
+    (p, pu, pv)
+}
+
+/// The farthest a triangle's middle or a side's middle lies from the patch (by a dense sample and
+/// Gauss-Newton to the closest point).
+fn worst_sag(net: &Net, pos: &[Vec3], tris: &[[u32; 3]]) -> f64 {
+    const N: usize = 24;
+    let grid: Vec<(f64, f64, Vec3)> =
+        (0..=N).flat_map(|j| (0..=N).map(move |i| (i as f64 / N as f64, j as f64 / N as f64))).map(|(u, v)| (u, v, at(net, u, v).0)).collect();
+    let dist = |x: Vec3| -> f64 {
+        let &(mut u, mut v, _) = grid.iter().min_by(|a, b| (a.2 - x).len().total_cmp(&(b.2 - x).len())).expect("grid");
+        for _ in 0..12 {
+            let (p, pu, pv) = at(net, u, v);
+            let r = p - x;
+            let (a, b, c) = (pu.dot(pu), pu.dot(pv), pv.dot(pv));
+            let det = a * c - b * b;
+            if !(det.abs() > 1e-18) {
+                break;
+            }
+            let (gu, gv) = (pu.dot(r), pv.dot(r));
+            u = (u - (c * gu - b * gv) / det).clamp(0.0, 1.0);
+            v = (v - (a * gv - b * gu) / det).clamp(0.0, 1.0);
+        }
+        (at(net, u, v).0 - x).len()
+    };
+    let mut worst = 0.0f64;
+    for t in tris {
+        let [a, b, c] = [pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]];
+        for x in [(a + b + c) * (1.0 / 3.0), (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5] {
+            worst = worst.max(dist(x));
+        }
+    }
+    worst
 }
