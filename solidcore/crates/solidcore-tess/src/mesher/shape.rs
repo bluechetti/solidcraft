@@ -123,6 +123,78 @@ fn narrower_than(a: Vec3, b: Vec3, c: Vec3, tol: f64) -> bool {
     (b - a).cross(c - a).len() < tol * longest
 }
 
+/// Whether triangle `t` faces the way the surface does: its facet on the side of the surface's
+/// normal at its middle (from the surface's points round it in (u, v)), and wound
+/// counter-clockwise in (u, v). A triangle narrower than the surface's sag across its longest
+/// side can face the other way though its (u, v) winding is right.
+fn upright(m: &Mesh<'_>, t: [u32; 3], point: Point<'_>) -> bool {
+    let (Some([a, b, c]), Some([qa, qb, qc])) = (m.corners(t), m.params(t)) else { return true };
+    let wind = orient(qa, qb, qc);
+    if !(wind > 0.0) {
+        return false;
+    }
+    let mid = [(qa[0] + qb[0] + qc[0]) / 3.0, (qa[1] + qb[1] + qc[1]) / 3.0];
+    let span = [qa, qb, qc].iter().flat_map(|q| [(q[0] - mid[0]).abs(), (q[1] - mid[1]).abs()]).fold(0.0, f64::max);
+    let d = 1e-3 * span;
+    match (point([mid[0] + d, mid[1]]), point([mid[0] - d, mid[1]]), point([mid[0], mid[1] + d]), point([mid[0], mid[1] - d])) {
+        (Some(u1), Some(u0), Some(v1), Some(v0)) if d > 0.0 => (b - a).cross(c - a).dot((u1 - u0).cross(v1 - v0)) > 0.0,
+        // Where the surface gives no normal, it is not judged.
+        _ => true,
+    }
+}
+
+/// Triangles left facing against the surface, each mended by flipping one of its sides that is
+/// not kept, where both triangles the flip makes are upright ([`upright`]). The shaping can
+/// leave one where it gives a sliver up (crowded, at a narrow place); what is left after this is
+/// left as it is.
+fn unfold(m: &mut Mesh<'_>, point: Point<'_>) {
+    for _ in 0..4 {
+        let mut mended = false;
+        for ti in 0..m.tris.len() {
+            let Ok(ti) = u32::try_from(ti) else { continue };
+            let Some(&t) = m.tris.get(ti as usize) else { continue };
+            if m.is_frozen(ti) || m.collapsed(t) || upright(m, t, point) {
+                continue;
+            }
+            for k in 0..3 {
+                let [a, b, c] = super::rot3(t, k);
+                let e = key(a, b);
+                if m.kept(e) {
+                    continue;
+                }
+                let Some(&[t1, t2]) = m.sides.get(&e).map(Vec::as_slice) else { continue };
+                let other = if t1 == ti { t2 } else { t1 };
+                if m.is_frozen(other) {
+                    continue;
+                }
+                let Some(&tb) = m.tris.get(other as usize) else { continue };
+                let Some(d) = tb.iter().copied().find(|&v| v != a && v != b) else { continue };
+                if c == d || m.sides.get(&key(c, d)).is_some_and(|ts| !ts.is_empty()) {
+                    continue;
+                }
+                let (n1, n2) = ([a, d, c], [d, b, c]);
+                if upright(m, n1, point) && upright(m, n2, point) {
+                    m.set(ti, n1);
+                    m.set(other, n2);
+                    mended = true;
+                    break;
+                }
+            }
+        }
+        if !mended {
+            break;
+        }
+    }
+}
+
+/// The distance from `x` to the segment `p`–`q`.
+fn segment_distance(x: Vec3, p: Vec3, q: Vec3) -> f64 {
+    let d = q - p;
+    let dd = d.dot(d);
+    let t = if dd > 0.0 { ((x - p).dot(d) / dd).clamp(0.0, 1.0) } else { 0.0 };
+    x.dist(p + d * t)
+}
+
 /// Twice the signed area of the (u, v) triangle `a`, `b`, `c`.
 fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -384,6 +456,66 @@ pub(crate) fn shape(
             m.link(ti);
         }
     }
+    // Each boundary node's place along its loop (3D length from the loop's start), and each
+    // loop's length: sides near each other along a loop are one curve, not a gap across the face.
+    let mut along: Vec<Option<(usize, f64)>> = vec![None; boundary];
+    let mut loop_len: Vec<f64> = Vec::with_capacity(loops.len());
+    for (l, r) in loops.iter().enumerate() {
+        let mut s = 0.0;
+        for k in r.clone() {
+            if let Some(slot) = along.get_mut(k) {
+                *slot = Some((l, s));
+            }
+            let next = if k + 1 < r.end { k + 1 } else { r.start };
+            if let (Some(p), Some(q)) = (m.pos.get(k), m.pos.get(next)) {
+                s += p.dist(*q);
+            }
+        }
+        loop_len.push(s);
+    }
+    let place = |(a, b): (u32, u32)| -> Option<(usize, f64)> {
+        let (la, sa) = (*along.get(a as usize)?)?;
+        let (lb, sb) = (*along.get(b as usize)?)?;
+        let total = *loop_len.get(la)?;
+        // The middle along the loop (the side may close it: from its last node to its first).
+        let mid = if (sb - sa).abs() <= 0.5 * total { 0.5 * (sa + sb) } else { (0.5 * (sa + sb + total)) % total };
+        (la == lb).then_some((la, mid))
+    };
+    // Whether a boundary side lies where the face is narrower than the chord tolerance, and is
+    // already no longer than the face is wide there: the nearest boundary side that is not the
+    // same curve near it (more than three of its lengths away along its loop, or on another
+    // loop, and touching neither of its ends in 3D, as a seam's other run and a pole's sides do)
+    // lies nearer its middle than both the tolerance and its own length. Ruppert's refinement
+    // splits a boundary side down to about the width of the face across it (its local feature
+    // size, Ruppert 1995); where that width is under the chord, the mesh cannot follow the face
+    // anyway, and toward a corner it narrows to (under 60°, where the refinement need not end:
+    // Shewchuk, "Delaunay refinement algorithms for triangular mesh generation", 2002, §4) or
+    // along a sliver, points added for the angle or the sag split such sides ever shorter, round
+    // after round: on a scan's wrap, single patches took 400,000 triangles and 3 minutes.
+    let narrow_across = |m: &Mesh<'_>, e: (u32, u32)| -> bool {
+        let Some(&(ea, eb)) = m.fixed.get(&e) else { return false };
+        let (Some((a, _)), Some((b, _))) = (m.node(ea), m.node(eb)) else { return false };
+        let len = a.dist(b);
+        let mid = (a + b) * 0.5;
+        let here = place((ea, eb));
+        let touch = 1e-9 * len.max(1.0);
+        let touches = |x: Vec3| x.dist(a) <= touch || x.dist(b) <= touch;
+        m.fixed.iter().any(|(_, &(fa, fb))| {
+            if (fa, fb) == (ea, eb) {
+                return false;
+            }
+            if let (Some((l, s)), Some((lf, sf))) = (here, place((fa, fb))) {
+                let total = loop_len.get(l).copied().unwrap_or(0.0);
+                let apart = (s - sf).abs().min(total - (s - sf).abs());
+                if l == lf && apart <= 3.0 * len {
+                    return false;
+                }
+            }
+            let (Some((p, _)), Some((q, _))) = (m.node(fa), m.node(fb)) else { return false };
+            let gap = segment_distance(mid, p, q);
+            !touches(p) && !touches(q) && gap < rules.tol && len <= gap
+        })
+    };
     let per = FLIPS_PER_TRIANGLE.saturating_mul(m.tris.len().max(1));
     // The surface's Delaunay triangulation of the nodes the (u, v) one was made of.
     let mut all: Vec<(u32, u32)> = m.sides.iter().filter(|(_, ts)| ts.len() == 2).map(|(e, _)| *e).collect();
@@ -510,6 +642,19 @@ pub(crate) fn shape(
         }
         if !near.is_empty() {
             let edge_sides: Vec<(u32, u32)> = near.into_iter().filter(|e| m.fixed.contains_key(e)).collect();
+            // A point that would split only sides where the face is narrower than the chord
+            // tolerance ([`narrow_across`]) is not added and the sides not split: the triangle
+            // stays (its angle or sag reported short, as narrow) and the refinement stops there
+            // instead of chasing it round after round. A side longer than asked is still split, an
+            // ear (two sides on the boundary, its height a curve's sag) is split as below, a
+            // triangle of boundary nodes alone is left to the narrow rule below, and a triangle
+            // facing against the surface is refined as before.
+            let ear = (0..3).filter(|&k| matches!(super::rot3(t, k), [x, y, _] if m.fixed.contains_key(&key(x, y)))).count() >= 2;
+            let inner = t.iter().any(|&i| (i as usize) >= boundary);
+            if !long && !ear && inner && !edge_sides.is_empty() && edge_sides.iter().all(|&e| narrow_across(&m, e)) && upright(&m, t, point) {
+                give_up(&mut m, ti, Some(ShapeLimit::Narrow), &mut limits);
+                continue;
+            }
             // A triangle of boundary nodes alone, with at most one side on the boundary, that is
             // narrower than the chord lies where the face is narrower than the chord, finer than
             // the mesh resolves anything (two curves of the face within the chord of each other: a
@@ -564,6 +709,7 @@ pub(crate) fn shape(
         queue.extend(made);
         queue.extend(flipped);
     }
+    unfold(&mut m, point);
     if !encroached.is_empty() {
         return Shaped::Split(encroached.into_values().map(|(a, b)| (a as usize, b as usize, vec![0.5])).collect());
     }

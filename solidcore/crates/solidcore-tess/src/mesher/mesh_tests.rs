@@ -527,7 +527,8 @@ fn a_short_cylinder_keeps_both_rims_when_its_vertices_have_a_larger_tolerance() 
 /// until edge 20 passed 20000 nodes and its faces were refused. Meshed at SolidCraft's export
 /// spec (a chord of 1/5000 of its size), a triangle of boundary nodes narrower than the chord is
 /// left as it is: the body meshes, nothing folds, the mesh is closed, every face short of its
-/// shape is named for a sharp corner or a few degrees, and no edge is near the node bound.
+/// shape is named for a sharp corner or for being narrower than the chord, and no edge is near the
+/// node bound.
 #[test]
 fn a_sliver_narrower_than_the_chord_is_not_split_without_end_on_the_mesh_path() {
     let b = crate::fixtures::fixture("rig_join_cap_touching_lips_base");
@@ -564,16 +565,17 @@ fn a_sliver_narrower_than_the_chord_is_not_split_without_end_on_the_mesh_path() 
     assert!(refused.is_empty(), "{refused:?}");
     assert_closed(&w, "lips on a base");
     // The faces named short of their shape, as measured: the crescent's faces 9, 10 and 16 for
-    // corners sharper than the spec, and faces 5 and 7 for the shaping's rounds alone, with a
-    // smallest angle of 25.05 degrees. Faces 11 and 17, the lips' end walls (1 x 18 mm, a side
-    // 0.0001 mm long at a corner), reach the spec at the longest side the body's extent gives with
-    // its edges counted.
+    // corners sharper than the spec; and the walls and faces beside the crescent (6, 8, 11, 15,
+    // 17, 21), narrower there than the chord (walls 0.0001 mm apart), whose sides there the
+    // shaping does not split once they are no longer than the face is wide (`narrow_across`),
+    // named Narrow. Faces 5 and 7, once short by the rounds alone, reach the spec. Faces 11 and
+    // 17 are the lips' end walls (1 x 18 mm, a side 0.0001 mm long at a corner).
     let named: Vec<usize> = stats.unshaped.iter().map(|u| u.face).collect();
-    assert_eq!(named, [5, 7, 9, 10, 16], "{:?}", stats.unshaped);
+    assert_eq!(named, [6, 8, 9, 10, 11, 15, 16, 17, 21], "{:?}", stats.unshaped);
     for u in &stats.unshaped {
         let corner = u.limits.contains(&crate::ShapeLimit::Corner);
         assert_eq!(corner, [9, 10, 16].contains(&u.face), "{u:?}");
-        assert!(corner || u.smallest_angle > 25.05, "{u:?}");
+        assert!(corner || u.limits.contains(&crate::ShapeLimit::Narrow), "{u:?}");
     }
     let most = plan.edges.iter().map(Vec::len).max().unwrap_or(0);
     assert!(most < edges::MAX_EDGE_NODES / 10, "an edge has {most} nodes");
