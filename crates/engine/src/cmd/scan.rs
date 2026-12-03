@@ -1449,8 +1449,10 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     }
     let model = state.body(&model_name).ok_or_else(|| bad(cmd, format!("no body `{model_name}`")))?;
     // A mesh body (the model as an STL) is measured against as it is, its triangles shared. A
-    // solid or surface is meshed within a quarter of the tolerance and no coarser than a micron,
-    // so the distances read are the surface's to a thousandth of a millimetre.
+    // solid or surface is meshed within a quarter of the tolerance and no coarser than a micron
+    // (the mesher's own floor is a millionth of the model's size: 0.0055 mm on a 5.5 m wrap), so
+    // the distances read are the surface's to that. A face whose refinement stopped at its cap of
+    // points lies farther off (SCAN-RESEARCH: about 100 of a wrap's 30,853, up to 2 mm).
     let chord = (tolerance / 4.0).min(FINE_CHORD);
     let surface: std::sync::Arc<solidcraft_geom::Mesh> = match model.body.display_mesh().filter(|_| model.body.is_mesh()) {
         Some(triangles) => triangles,
@@ -1458,10 +1460,13 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
             model.body.mesh(&solidcraft_kernel::MeshTolerance::chord(chord)).map_err(|e| bad(cmd, format!("`{model_name}`: {e}")))?,
         ),
     };
-    let d = solidcraft_scan::deviation::measure_over(&mesh.positions, &surface, tolerance, 4.0 * limit);
+    // One tree of the model, searched for the nearest surface and for the face each point faces.
+    let against = solidcraft_scan::deviation::Model::new(surface.clone());
+    let d = solidcraft_scan::deviation::measure_on(&mesh.positions, &against, tolerance, 4.0 * limit);
     // For what was worn off or added, each point's distance to the model face it faces (beside a
     // wall the nearest surface is the wall, not the face the material left).
-    let faced = solidcraft_scan::deviation::facing(&mesh.positions, &mesh.triangles, &surface, &d.values, tolerance, 4.0 * limit);
+    let faced = solidcraft_scan::deviation::facing_on(&mesh.positions, &mesh.triangles, &against, &d.values, tolerance, 4.0 * limit);
+    drop(against);
     if d.measured == 0 {
         return Err(bad(cmd, format!("the scan is nowhere near `{model_name}`: no point is within {:.3} mm of it", 4.0 * limit)));
     }

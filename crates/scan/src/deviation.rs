@@ -41,6 +41,45 @@ pub fn measure_over(points: &[Vec3], model: &std::sync::Arc<Mesh>, tolerance: f6
     measure_with(points, model, &TriangleTree::over(model.clone()), tolerance, reach)
 }
 
+/// A model to measure scans against, its tree built once: [`measure_on`] and [`facing_on`] both
+/// search it. A tree for the one and 26 more for the other, each way the faces face a tree of
+/// its own, were the model's triangles sorted twice and their boxes held twice (of a model meshed
+/// in 55 million triangles, 9 GB while they were built).
+pub struct Model {
+    mesh: std::sync::Arc<Mesh>,
+    /// The model's triangles, each of the kind of the way it faces (its place in `ways`).
+    tree: TriangleTree,
+    /// The 26 ways the faces are sorted by: along the axes, the edges and the corners of a cube.
+    ways: Vec<Vec3>,
+}
+
+impl Model {
+    pub fn new(mesh: std::sync::Arc<Mesh>) -> Model {
+        let ways: Vec<Vec3> = (-1..=1)
+            .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| Vec3::new(f64::from(x), f64::from(y), f64::from(z)))))
+            .filter_map(|v| v.normalized())
+            .collect();
+        let none = solidcraft_geom::compare::KINDS;
+        let kinds: Vec<u8> = crate::par::map(mesh.triangles.len(), |k| {
+            let normal = mesh.triangles.get(k).and_then(|t| mesh.tri(t)).and_then(|[a, b, c]| (b - a).cross(c - a).normalized());
+            let Some(normal) = normal else { return none };
+            let way = (0..ways.len()).max_by(|&i, &j| ways[i].dot(normal).total_cmp(&ways[j].dot(normal)));
+            way.and_then(|w| u8::try_from(w).ok()).unwrap_or(none)
+        });
+        let tree = TriangleTree::over_kinds(mesh.clone(), &kinds);
+        Model { mesh, tree, ways }
+    }
+
+    pub fn mesh(&self) -> &std::sync::Arc<Mesh> {
+        &self.mesh
+    }
+}
+
+/// [`measure`] against a [`Model`]. The same numbers.
+pub fn measure_on(points: &[Vec3], model: &Model, tolerance: f64, reach: f64) -> Deviation {
+    measure_with(points, &model.mesh, &model.tree, tolerance, reach)
+}
+
 fn measure_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f64, reach: f64) -> Deviation {
     // A whole scan's points (tens of millions when a selection reads every triangle) are measured
     // across the threads; each point on its own, so the order and the answer do not change.
@@ -105,6 +144,16 @@ const SQUARE_OFF: f64 = 0.9;
 /// within `reach` keeps its value. Both scan and model are wound outward.
 pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &std::sync::Arc<Mesh>, values: &[f32], tolerance: f64, reach: f64) -> Vec<f32> {
     let n = positions.len().min(values.len());
+    if !values[..n].iter().any(|v| v.is_finite() && f64::from(v.abs()) > tolerance) {
+        return values.to_vec();
+    }
+    facing_on(positions, triangles, &Model::new(model.clone()), values, tolerance, reach)
+}
+
+/// [`facing`] against a [`Model`]. The same distances.
+pub fn facing_on(positions: &[Vec3], triangles: &[[u32; 3]], on: &Model, values: &[f32], tolerance: f64, reach: f64) -> Vec<f32> {
+    let model = &on.mesh;
+    let n = positions.len().min(values.len());
     let beyond = |v: f32| v.is_finite() && f64::from(v.abs()) > tolerance;
     if !values[..n].iter().any(|v| beyond(*v)) {
         return values.to_vec();
@@ -122,34 +171,19 @@ pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &std::sync::Arc
             }
         }
     }
-    // The model's faces sorted by which of 26 ways they face (along the axes, the edges and the
-    // corners of a cube), each way a tree of its own.
-    let ways: Vec<Vec3> = (-1..=1)
-        .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| Vec3::new(f64::from(x), f64::from(y), f64::from(z)))))
-        .filter_map(|v| v.normalized())
-        .collect();
     let corner = |i: u32| model.positions.get(i as usize).copied();
     let face = |t: &[u32; 3]| Some([corner(t[0])?, corner(t[1])?, corner(t[2])?]);
-    // Each way's triangles by their place in the model, and its tree reading them from the model
-    // itself: a copy of each way's triangles and of their corners was 100 bytes a triangle more.
-    let mut sorted: Vec<Vec<u32>> = vec![Vec::new(); ways.len()];
-    for (k, t) in model.triangles.iter().enumerate() {
-        let Some(normal) = face(t).and_then(|[a, b, c]| (b - a).cross(c - a).normalized()) else { continue };
-        let Some(way) = (0..ways.len()).max_by(|&i, &j| ways[i].dot(normal).total_cmp(&ways[j].dot(normal))) else { continue };
-        let Ok(k) = u32::try_from(k) else { continue };
-        sorted[way].push(k);
-    }
-    let trees: Vec<Option<TriangleTree>> =
-        sorted.iter().map(|faces| (!faces.is_empty()).then(|| TriangleTree::over_some(model.clone(), faces))).collect();
-    drop(sorted);
     let faced = |i: usize| {
         let value = values[i];
         let Some(normal) = normals[i].normalized() else { return value };
         let p = positions[i];
         let mut best: Option<(f64, f64)> = None;
-        for (_, tree) in ways.iter().zip(&trees).filter(|(way, _)| way.dot(normal) >= SAME_WAY) {
-            let Some(tree) = tree else { continue };
-            let Some((distance, t)) = tree.nearest(p) else { continue };
+        // Each way the scan faces there, searched for on its own: the nearest face that way may
+        // not be one the point lies square off, where the next way's is.
+        for (way, _) in on.ways.iter().enumerate().filter(|(_, way)| way.dot(normal) >= SAME_WAY) {
+            // No farther than the reach, nor than the face already found.
+            let within = best.map_or(reach, |(d, _)| d.min(reach));
+            let Some((distance, t)) = on.tree.nearest_of(p, 1 << way, within) else { continue };
             if !(distance <= reach) || best.is_some_and(|(d, _)| d <= distance) {
                 continue;
             }

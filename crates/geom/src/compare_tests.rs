@@ -145,8 +145,61 @@ fn a_tree_over_a_shared_mesh_finds_what_its_own_copy_finds() {
     }
 }
 
+/// Of triangles exactly as near, `nearest` gives the first in the mesh, however the tree was
+/// built: two faces meeting at an edge, a point out over the edge exactly as far from both.
+#[test]
+fn of_triangles_exactly_as_near_the_first_in_the_mesh_is_taken() {
+    let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    // A floor and a wall meeting along x = 0, the point out over the edge at 45°.
+    let positions = vec![p(0.0, 0.0, 0.0), p(0.0, 10.0, 0.0), p(10.0, 0.0, 0.0), p(0.0, 0.0, -10.0)];
+    let at = p(-1.0, 5.0, 1.0);
+    for triangles in [vec![[0, 2, 1], [0, 1, 3]], vec![[0, 1, 3], [0, 2, 1]]] {
+        let tree = TriangleTree::of(&positions, &triangles);
+        assert_eq!(tree.nearest(at), Some((2f64.sqrt(), 0)), "the first of the two: {triangles:?}");
+    }
+}
+
+/// One tree of a mesh's triangles sorted into kinds finds, among some kinds within a reach, what a
+/// tree over those triangles alone finds; and its boxes in single precision lose no triangle of a
+/// mesh far from the origin.
+#[test]
+fn a_tree_of_kinds_finds_what_a_tree_of_each_kinds_triangles_finds() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let far = Vec3::new(123_456.789, -98_765.432_1, 5_555.5);
+    let mut mesh = Mesh::default();
+    let mut kinds = Vec::new();
+    for i in 0..4000u32 {
+        let c = far + Vec3::new(rnd() * 100.0, rnd() * 50.0, rnd() * 20.0);
+        let base = mesh.positions.len() as u32;
+        for _ in 0..3 {
+            mesh.positions.push(c + Vec3::new(rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0));
+        }
+        mesh.triangles.push([base, base + 1, base + 2]);
+        // 27 kinds, and every 40th triangle of none.
+        kinds.push(if i % 40 == 0 { u8::MAX } else { (i % 27) as u8 });
+    }
+    let mesh = std::sync::Arc::new(mesh);
+    let all = TriangleTree::over_kinds(mesh.clone(), &kinds);
+    let plain = TriangleTree::over(mesh.clone());
+    for round in 0..600 {
+        let p = far + Vec3::new(rnd() * 140.0 - 20.0, rnd() * 90.0 - 20.0, rnd() * 60.0 - 20.0);
+        assert_eq!(all.nearest(p), plain.nearest(p), "{p:?}");
+        let want: u32 = if round % 3 == 0 { 1 << (round % 27) } else { (1 << (round % 27)) | (1 << ((round / 3) % 27)) | (1 << 26) };
+        let which: Vec<u32> = (0..kinds.len() as u32).filter(|&i| kinds[i as usize] < KINDS && want & (1 << kinds[i as usize]) != 0).collect();
+        let alone = TriangleTree::over_some(mesh.clone(), &which);
+        let reach = if round % 2 == 0 { f64::INFINITY } else { 4.0 };
+        assert_eq!(all.nearest_of(p, want, reach), alone.nearest(p).filter(|(d, _)| *d <= reach), "{p:?} kinds {want:b} reach {reach}");
+    }
+}
+
 /// A large mesh's tree, its halves split on threads of their own, is the tree one thread makes:
-/// its triangles in the same order, as many nodes, and the same nearest triangle for any point.
+/// its triangles in the same order, every triangle in a leaf, and the same nearest triangle for any point.
 #[test]
 fn a_tree_split_on_threads_is_the_tree_one_thread_makes() {
     let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -166,30 +219,16 @@ fn a_tree_split_on_threads_is_the_tree_one_thread_makes() {
         triangles.push([base, base + 1, base + 2]);
     }
     let split = TriangleTree::of(&positions, &triangles);
-    let one = {
-        let mut tree = TriangleTree::of(&positions[..3], &triangles[..1]);
-        let centres: Vec<Vec3> =
-            triangles.iter().map(|t| (positions[t[0] as usize] + positions[t[1] as usize] + positions[t[2] as usize]) / 3.0).collect();
-        let tris: Vec<[Vec3; 3]> = triangles.iter().map(|t| t.map(|i| positions[i as usize])).collect();
-        let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
-        tree.nodes = subtree_here(tris.as_slice(), &centres, &mut order, 0);
-        tree.tris = Corners::Own(order.iter().map(|&i| tris[i as usize]).collect());
-        tree.ids = order;
-        tree
-    };
-    let deeper = {
-        let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
-        let centres: Vec<Vec3> =
-            triangles.iter().map(|t| (positions[t[0] as usize] + positions[t[1] as usize] + positions[t[2] as usize]) / 3.0).collect();
-        let tris: Vec<[Vec3; 3]> = triangles.iter().map(|t| t.map(|i| positions[i as usize])).collect();
-        (subtree(tris.as_slice(), &centres, &mut order, 0, 3), order)
-    };
+    let one = TriangleTree::of_split(&positions, &triangles, 0);
+    let deeper = TriangleTree::of_split(&positions, &triangles, 3);
     assert_eq!(split.ids, one.ids, "the same order");
-    assert_eq!((split.nodes.len(), deeper.0.len()), (one.nodes.len(), one.nodes.len()));
-    assert_eq!(deeper.1, one.ids);
+    assert_eq!(deeper.ids, one.ids);
+    let used = |tree: &TriangleTree| tree.nodes.iter().filter(|n| n.leaf()).map(|n| (n.b - n.a) as usize).sum::<usize>();
+    assert_eq!((used(&split), used(&deeper), used(&one)), (one.len(), one.len(), one.len()), "every triangle in one leaf");
     for _ in 0..500 {
         let p = Vec3::new(rnd() * 1100.0 - 50.0, rnd() * 600.0 - 50.0, rnd() * 300.0 - 50.0);
         assert_eq!(split.nearest(p), one.nearest(p), "{p:?}");
+        assert_eq!(deeper.nearest(p), one.nearest(p), "{p:?}");
     }
 }
 

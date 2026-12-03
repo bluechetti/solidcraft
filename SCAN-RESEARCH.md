@@ -182,6 +182,39 @@ kernel's.
   of the area at most; a deepest or nearest distance can be off by the worst sag.
 
 
+### The verdict's trees: one, built once, its nodes 36 bytes: 19.8 to 13.1 GB, 26 to 17 s (2026-12-03, Pro)
+Measured first, on the own scan's wrap as saved by the thinning-first Wrap (55,469,569 triangles
+at the verdict's chord; `runs/wrap-speed-2026-12-02/verdict/`, resident memory read at each
+stage): 2.4 GB with the design open, 8.5 after the model is meshed, 17.8 after `measure_over`,
+a peak of 19.8 in `facing`. The mesh itself is 2.3 GB of that; the trees were the 9 GB on top:
+a node was 64 bytes, the halves of a tree split side by side were joined into a new list at
+every level (all the nodes copied again each time), and `facing` sorted the same triangles into
+26 more trees.
+- **Built:** `TriangleTree` nodes hold their box in single precision, each side rounded outward
+  (36 bytes); a tree's nodes are made once at their greatest count and each half writes its own
+  part; `TriangleTree::over_kinds` takes each triangle's kind and every node knows the kinds
+  under it, so `nearest_of(p, kinds, reach)` finds in the one tree what a tree of those
+  triangles alone found. `deviation::Model` is that tree with the faces' 26 ways as kinds:
+  `measure_on` and `facing_on` share it, and `facing` no longer searches past its reach or
+  past the face it already has.
+- **Ties:** `nearest` now gives, of triangles exactly as near, the first in the mesh (the rule
+  `verdict-pieces` has as `nearest2_first`), so the answer does not depend on how the tree was
+  built. A point over an edge is as far from the faces on both sides; which of them it was read
+  against was whichever the search met first.
+- **Result, same file:** peak 19.8 → 13.1 GB, `scan.verdict` 26.1 → 16.9 s. The reply is the
+  same but for the areas of three places, 0.012 % smaller (128,409 → 128,393 mm²): the ties.
+  Run with the old rule in the new tree they differ from the old trees' too (128,408): the
+  areas always turned on which of two equal faces was met first.
+- **Not 5 GB:** 8.5 GB is there before any tree. The model's mesh is 2.3 GB; what the other
+  3.8 GB of the meshing stage is has not been measured (the plan, each face's points before
+  they are joined, the edges' polylines). That, or `verdict-pieces`' mesh by runs of faces, is
+  what would bring it lower.
+- **Checked:** `cargo xtask fast -p solidcraft-geom -p solidcraft-scan` 1,114 tests pass; the
+  engine's scan, compare, deviation and verdict tests 364 of 365 (the one,
+  `edit_surface_command_stays_within_its_budget`, a timing that fails without this too).
+- **Tests:** `cargo test -p solidcraft-geom --lib compare` (`a_tree_of_kinds_finds_what_a_tree_of_each_kinds_triangles_finds`,
+  `of_triangles_exactly_as_near_the_first_in_the_mesh_is_taken`).
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
