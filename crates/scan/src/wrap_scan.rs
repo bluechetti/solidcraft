@@ -322,21 +322,6 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
     }
 }
 
-/// The scan with its small holes closed, for wrapping: each hole of open edge no wider than `size`
-/// (its ring no longer than a circle of that width) is patched, the patch carrying the surface
-/// across ([`crate::holes`]). The piece's own rim is no hole and stays open. A scan's pinholes
-/// (places the scanner did not see) each keep a ring of coarse triangles round them whatever the
-/// tolerance, so a scan of many cannot be brought under the most patches. `None` when no hole was
-/// closed.
-pub fn small_holes_filled(scan: &Scan, size: f64) -> Option<crate::holes::Filled> {
-    if !(size.is_finite() && size > 0.0) {
-        return None;
-    }
-    let survey = crate::holes::survey(scan);
-    let small: Vec<&crate::holes::Ring> = survey.rings.iter().filter(|r| !r.rim && r.perimeter <= std::f64::consts::PI * size).collect();
-    crate::holes::fill_rings(scan, &small, true)
-}
-
 /// About how many patches the layout lays on a coarse mesh: three to a triangle, four to each pair
 /// laid as one quad (a little margin, as the tidy pass may pair a few triangles differently).
 fn patches_laid(positions: &[Vec3], triangles: &[[u32; 3]]) -> usize {
@@ -2758,26 +2743,6 @@ mod tests {
         assert!(r.triangles.len() < t.len() / 3, "and it is reduced: {} of {}", r.triangles.len(), t.len());
     }
 
-    /// The small holes filled first, the same scan comes under the cap held, its own rim still open.
-    #[test]
-    fn a_scan_with_its_small_holes_filled_comes_under_the_cap() {
-        let (p, t) = pinholed_sheet();
-        let scan = Scan::new(&p, &t);
-        assert!(small_holes_filled(&scan, 1.0).is_none(), "none so small");
-        let filled = small_holes_filled(&scan, 12.0 * crate::handles::median_edge(&p, &t)).expect("filled");
-        assert_eq!((filled.filled, filled.failed), (144, 0));
-        let whole = Scan::new(&filled.positions, &filled.triangles);
-        let rings = crate::holes::survey(&whole).rings;
-        assert!(rings.len() == 1 && rings[0].rim, "the sheet's own rim stays open: {}", rings.len());
-        let tree = TriangleTree::of(&filled.positions, &filled.triangles);
-        let cap = 300;
-        let budget = vec![START * 0.2; filled.positions.len()];
-        let (r, _, _, _, _) = reduce_once(&whole, &tree, &budget, cap).expect("reduce");
-        assert!(patches_laid(&r.positions, &r.triangles) <= cap, "{} patches", patches_laid(&r.positions, &r.triangles));
-        let worst = r.positions.iter().map(|q| tree.nearest(*q).map_or(f64::INFINITY, |(d, _)| d)).fold(0.0, f64::max);
-        assert!(worst < 1.0, "held to the scan: {worst}");
-    }
-
     /// How many times a wrap reduces the scan and how long that takes (scan audit, rank 14: the
     /// sweep's timeouts). Not a check: a timing to compare builds on one machine, on a bumpy ball of
     /// 125,000 triangles (`SOLIDCRAFT_WRAP_BALL`: its cells a side, 250), or on the binary STL
@@ -2804,27 +2769,6 @@ mod tests {
                 (kept, t)
             }
             Err(_) => bumpy_ball(std::env::var("SOLIDCRAFT_WRAP_BALL").ok().and_then(|n| n.parse().ok()).unwrap_or(250)),
-        };
-        // With `SOLIDCRAFT_WRAP_HOLES` a width in median edges, the holes that small filled first.
-        let (p, t) = match std::env::var("SOLIDCRAFT_WRAP_HOLES").ok().and_then(|n| n.parse::<f64>().ok()) {
-            Some(edges) => {
-                let from = std::time::Instant::now();
-                let size = edges * crate::handles::median_edge(&p, &t);
-                match small_holes_filled(&Scan::new(&p, &t), size) {
-                    Some(f) => {
-                        println!(
-                            "holes up to {size:.2} mm across: {} filled, {} left, {} triangles added, {:.1} s",
-                            f.filled,
-                            f.failed,
-                            f.added_triangles,
-                            from.elapsed().as_secs_f64()
-                        );
-                        (f.positions, f.triangles)
-                    }
-                    None => (p, t),
-                }
-            }
-            None => (p, t),
         };
         let scan = Scan::new(&p, &t);
         // The most patches: the default, or what `SOLIDCRAFT_WRAP_PATCHES` says (the ball wants about
