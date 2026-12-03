@@ -241,11 +241,15 @@ pub fn refit(surface: &NurbsSurface, points: &[Vec3], held: &[bool]) -> Option<N
     let mut current = surface.clone();
     // The parameters of each point carried from round to round, from the sampled guesses at first.
     let guesses = samples(surface, &net);
-    let mut params: Vec<(f64, f64)> =
-        points.iter().filter_map(|p| guesses.iter().min_by(|a, b| a.2.dist(*p).total_cmp(&b.2.dist(*p))).map(|g| (g.0, g.1))).collect();
-    if params.len() != points.len() {
-        return None;
-    }
+    // Each point's guess, its foot and its basis are its own work, so they are found side by side
+    // (crate::par, in order) and summed in the points' order: the same surface whatever the
+    // threads. One by one, a drag onto the scan spent 39 ms of its 57 ms frame here.
+    let mut params: Vec<(f64, f64)> = crate::par::map(points.len(), |k| {
+        let p = points.get(k)?;
+        guesses.iter().min_by(|a, b| a.2.dist(*p).total_cmp(&b.2.dist(*p))).map(|g| (g.0, g.1))
+    })
+    .into_iter()
+    .collect::<Option<_>>()?;
     let [nu, nv] = surface.count();
     let id = |i: usize, j: usize| j * nu + i;
     let mut stencils: Vec<[(usize, f64); 3]> = Vec::new();
@@ -261,17 +265,23 @@ pub fn refit(surface: &NurbsSurface, points: &[Vec3], held: &[bool]) -> Option<N
     }
     for _ in 0..3 {
         // The places of the points on the surface as it now is.
-        for (p, uv) in points.iter().zip(params.iter_mut()) {
-            if let Some(f) = foot_from(&current, &net, *p, uv.0, uv.1) {
-                *uv = (f.u, f.v);
-            }
+        let placed = crate::par::map(points.len(), |k| {
+            let (p, &(u, v)) = (points.get(k)?, params.get(k)?);
+            let (u, v) = foot_from(&current, &net, *p, u, v).map_or((u, v), |f| (f.u, f.v));
+            Some(((u, v), basis(&current, u, v)))
+        });
+        let mut bases = Vec::with_capacity(points.len());
+        for (uv, found) in params.iter_mut().zip(placed) {
+            let (at, b) = found?;
+            *uv = at;
+            bases.push(b);
         }
         // Free point k is start[k] + h[k] · directions[k]; the heights h are the unknowns.
         let mut m = vec![0.0f64; free * free];
         let mut rhs = vec![0.0f64; free];
         let mut used = false;
-        for (p, &(u, v)) in points.iter().zip(&params) {
-            let Some(b) = basis(&current, u, v) else { continue };
+        for (p, b) in points.iter().zip(&bases) {
+            let Some(b) = b else { continue };
             // What the surface is there with every free point at its start, taken off the point.
             let mut target = *p;
             for (k, &c) in b.cols.iter().enumerate() {
@@ -576,6 +586,32 @@ mod tests {
         let (nearer, _) = distance(&kept, &on);
         assert!(nearer < off, "the rest follow the scan round it: {nearer} < {off}");
         assert!(refit(&pushed, &on, &vec![true; net.len()]).is_none(), "nothing free");
+    }
+
+    /// The refit finds its feet side by side: on one thread and on many it is the same surface,
+    /// to the last bit.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_refit_is_the_same_on_one_thread_as_on_many() {
+        let (positions, triangles) = field(60.0, 60, dome);
+        let scan = Scan::new(&positions, &triangles);
+        let seed = nearest_triangle(&scan, Vec3::new(30.0, 30.0, 8.0)).unwrap();
+        let fit = fit_surface(&scan, seed, 100.0, 8, 0.0).unwrap();
+        let on = covered(&scan, &fit.surface, 2.0, 2_500);
+        let count = fit.surface.count();
+        let mut net = points(&fit.surface);
+        net[4 * count[0] + 3] += Vec3::new(0.0, 0.0, 3.0);
+        let pushed = with_points(&fit.surface, &net).unwrap();
+        let held: Vec<bool> = around(count, 3, 4, 2).iter().map(|f| !f).collect();
+
+        let on_threads = |n: usize| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap();
+            pool.install(|| points(&refit(&pushed, &on, &held).unwrap()))
+        };
+        let one = on_threads(1);
+        assert_ne!(one, net, "the refit moved the net");
+        assert_eq!(one, on_threads(4));
+        assert_eq!(one, on_threads(7));
     }
 
     /// A net turned and moved is found to be so, and the move undone; a net bent is no move.

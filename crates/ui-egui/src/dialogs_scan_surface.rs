@@ -3530,14 +3530,23 @@ mod tests {
     }
 
     /// A frame of an Edit Surface drag on the dense dome stays within its budget: under 50 ms
-    /// (median of five drags), about 2.8 times the 17.6 ms it took on the MacBook Air in the dev
-    /// profile on 2026-12-02 (99 ms before the drag's fixes). Dragged onto the scan it took 56.7
-    /// ms, over this budget: that one stays a timing only.
+    /// (median of five drags), free or onto the scan. On the MacBook Air in the dev profile on
+    /// 2026-12-02 the free drag took 17.6 ms (99 ms before the drag's fixes) and the drag onto the
+    /// scan 27.8 ms (56.7 ms before the refit found its feet side by side).
     #[test]
     fn an_edit_surface_drag_stays_within_its_budget() {
-        let mut each = drag_frame_times(false);
-        each.sort_by(f64::total_cmp);
-        assert!(each[2] < 50.0, "a drag frame took {:.1} ms (median; range {:.1}–{:.1}), over its 50 ms budget", each[2], each[0], each[4]);
+        for onto in [false, true] {
+            let mut each = drag_frame_times(onto);
+            each.sort_by(f64::total_cmp);
+            let which = if onto { " onto the scan" } else { "" };
+            assert!(
+                each[2] < 50.0,
+                "a drag frame{which} took {:.1} ms (median; range {:.1}–{:.1}), over its 50 ms budget",
+                each[2],
+                each[0],
+                each[4]
+            );
+        }
     }
 
     /// Five drags of 30 moves of one handle on a dome of 180,000 triangles, `onto` the scan or
