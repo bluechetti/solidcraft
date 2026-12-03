@@ -64,6 +64,11 @@ const PARALLEL_EVAL_VERTICES: usize = 2048;
 /// Minimum vertices on curved (non-planar) faces to evaluate in parallel.
 const PARALLEL_CURVED_VERTICES: usize = 256;
 
+/// Faces evaluated at a time before they are joined into the mesh: every face's points held
+/// until all were evaluated was the mesh again in pieces (1.3 GB for a body meshed in 55
+/// million triangles), resident long after it was freed.
+const EVALUATE_BATCH: usize = 1024;
+
 /// One face's evaluated result before sequential concatenation into the mesh.
 enum EvaluatedFace {
     Ok {
@@ -223,81 +228,101 @@ impl TessPlan {
     }
 
     pub(crate) fn evaluate_with_parallel(&self, parallel: bool) -> (Mesh, Vec<crate::RefusedFace>) {
-        let evaluated = crate::par::map("face evaluation", &self.faces, parallel, |f| {
-            Ok(self.evaluate_face(f))
-        });
-        let mut total_verts = 0usize;
-        let mut total_tris = 0usize;
-        for (f, res) in self.faces.iter().zip(&evaluated) {
-            if let Ok(EvaluatedFace::Ok {
-                positions,
-                triangles,
-                ..
-            }) = res
-            {
-                let nodes = positions.len();
-                let Some(end) = total_verts.checked_add(nodes) else {
-                    continue;
-                };
-                if u32::try_from(end).is_err() {
-                    continue;
-                }
-                total_verts = end;
-                let tris = triangles.as_deref().unwrap_or(&f.triangles);
-                let valid = tris
-                    .iter()
-                    .filter(|t| t.iter().all(|&i| (i as usize) < nodes))
-                    .count();
-                total_tris = total_tris.saturating_add(valid);
-            }
-        }
         let mut out = Mesh::default();
-        let _ = out.positions.try_reserve_exact(total_verts);
-        let _ = out.normals.try_reserve_exact(total_verts);
-        let _ = out.triangles.try_reserve_exact(total_tris);
-        let _ = out.tri_face.try_reserve_exact(total_tris);
         let mut refused = Vec::new();
-        for (f, res) in self.faces.iter().zip(evaluated) {
-            let (positions, normals, triangles) = match res {
-                Ok(EvaluatedFace::Ok {
+        let batched = self.faces.len() > EVALUATE_BATCH;
+        if batched {
+            // Room by the plan's own counts (a pole's fan may add a few).
+            let verts = self
+                .faces
+                .iter()
+                .fold(0usize, |n, f| n.saturating_add(f.uv.len()));
+            let tris = self
+                .faces
+                .iter()
+                .fold(0usize, |n, f| n.saturating_add(f.triangles.len()));
+            let _ = out.positions.try_reserve_exact(verts);
+            let _ = out.normals.try_reserve_exact(verts);
+            let _ = out.triangles.try_reserve_exact(tris);
+            let _ = out.tri_face.try_reserve_exact(tris);
+        }
+        for faces in self.faces.chunks(EVALUATE_BATCH) {
+            let evaluated = crate::par::map("face evaluation", faces, parallel, |f| {
+                Ok(self.evaluate_face(f))
+            });
+            let mut total_verts = 0usize;
+            let mut total_tris = 0usize;
+            for (f, res) in faces.iter().zip(&evaluated) {
+                if let Ok(EvaluatedFace::Ok {
                     positions,
-                    normals,
                     triangles,
-                }) => (positions, normals, triangles),
-                Ok(EvaluatedFace::Refused(r)) => {
-                    refused.push(r);
-                    continue;
+                    ..
+                }) = res
+                {
+                    let nodes = positions.len();
+                    let Some(end) = total_verts.checked_add(nodes) else {
+                        continue;
+                    };
+                    if u32::try_from(end).is_err() {
+                        continue;
+                    }
+                    total_verts = end;
+                    let tris = triangles.as_deref().unwrap_or(&f.triangles);
+                    let valid = tris
+                        .iter()
+                        .filter(|t| t.iter().all(|&i| (i as usize) < nodes))
+                        .count();
+                    total_tris = total_tris.saturating_add(valid);
                 }
-                Err(e) => {
+            }
+            if !batched {
+                let _ = out.positions.try_reserve_exact(total_verts);
+                let _ = out.normals.try_reserve_exact(total_verts);
+                let _ = out.triangles.try_reserve_exact(total_tris);
+                let _ = out.tri_face.try_reserve_exact(total_tris);
+            }
+            for (f, res) in faces.iter().zip(evaluated) {
+                let (positions, normals, triangles) = match res {
+                    Ok(EvaluatedFace::Ok {
+                        positions,
+                        normals,
+                        triangles,
+                    }) => (positions, normals, triangles),
+                    Ok(EvaluatedFace::Refused(r)) => {
+                        refused.push(r);
+                        continue;
+                    }
+                    Err(e) => {
+                        refused.push(crate::RefusedFace {
+                            face: f.face as usize,
+                            reason: e.to_string(),
+                        });
+                        continue;
+                    }
+                };
+                let base = out.positions.len();
+                let nodes = positions.len();
+                // Every index the face's triangles take must fit the mesh's u32 indices: a face past
+                // them is refused, never numbered at u32::MAX.
+                if base
+                    .checked_add(nodes)
+                    .is_none_or(|end| u32::try_from(end).is_err())
+                {
                     refused.push(crate::RefusedFace {
                         face: f.face as usize,
-                        reason: e.to_string(),
+                        reason: format!("its vertices lie past the mesh's {} index", u32::MAX),
                     });
                     continue;
                 }
-            };
-            let base = out.positions.len();
-            let nodes = positions.len();
-            // Every index the face's triangles take must fit the mesh's u32 indices: a face past
-            // them is refused, never numbered at u32::MAX.
-            if base
-                .checked_add(nodes)
-                .is_none_or(|end| u32::try_from(end).is_err())
-            {
-                refused.push(crate::RefusedFace {
-                    face: f.face as usize,
-                    reason: format!("its vertices lie past the mesh's {} index", u32::MAX),
-                });
-                continue;
-            }
-            out.positions.extend(positions);
-            out.normals.extend(normals);
-            let tris = triangles.as_deref().unwrap_or(&f.triangles);
-            for t in tris {
-                if t.iter().all(|&i| (i as usize) < nodes) {
-                    let at = |i: u32| u32::try_from(base + i as usize).unwrap_or(u32::MAX);
-                    out.triangles.push([at(t[0]), at(t[1]), at(t[2])]);
-                    out.tri_face.push(f.face);
+                out.positions.extend(positions);
+                out.normals.extend(normals);
+                let tris = triangles.as_deref().unwrap_or(&f.triangles);
+                for t in tris {
+                    if t.iter().all(|&i| (i as usize) < nodes) {
+                        let at = |i: u32| u32::try_from(base + i as usize).unwrap_or(u32::MAX);
+                        out.triangles.push([at(t[0]), at(t[1]), at(t[2])]);
+                        out.tri_face.push(f.face);
+                    }
                 }
             }
         }

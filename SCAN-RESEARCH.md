@@ -182,7 +182,7 @@ kernel's.
   of the area at most; a deepest or nearest distance can be off by the worst sag.
 
 
-### The verdict's trees: one, built once, its nodes 36 bytes: 19.8 to 13.1 GB, 26 to 17 s (2026-12-03, Pro)
+### The verdict's trees: one, built once, its nodes 36 bytes; faces evaluated a batch at a time: 17.0 to 9.1 GB, 26 to 17 s (2026-12-03, Pro)
 Measured first, on the own scan's wrap as saved by the thinning-first Wrap (55,469,569 triangles
 at the verdict's chord; `runs/wrap-speed-2026-12-02/verdict/`, resident memory read at each
 stage): 2.4 GB with the design open, 8.5 after the model is meshed, 17.8 after `measure_over`,
@@ -205,13 +205,23 @@ every level (all the nodes copied again each time), and `facing` sorted the same
   same but for the areas of three places, 0.012 % smaller (128,409 → 128,393 mm²): the ties.
   Run with the old rule in the new tree they differ from the old trees' too (128,408): the
   areas always turned on which of two equal faces was met first.
-- **Not 5 GB:** 8.5 GB is there before any tree. The model's mesh is 2.3 GB; what the other
-  3.8 GB of the meshing stage is has not been measured (the plan, each face's points before
-  they are joined, the edges' polylines). That, or `verdict-pieces`' mesh by runs of faces, is
-  what would bring it lower.
+- **The meshing stage, measured:** 2.4 GB before the plan, 5.0 with it (its lists are 1.1 GB;
+  the rest is what the mesher freed, still resident), 6.2 with every face's points evaluated,
+  8.4 once they are joined into the 2.3 GB mesh. **Built:** `TessPlan::evaluate` evaluates and
+  joins 1,024 faces at a time (`EVALUATE_BATCH`); a body of fewer is evaluated as before. The
+  stage ends at 7.2 GB, the verdict's reply the same.
+- **Resident is not what is held:** a freed list stays in the resident figure (`ps`) on macOS;
+  the 1.3 GB of centres a tree is split by is still counted after it is dropped. By the
+  footprint (`top`'s MEM, what Activity Monitor shows; `verdict/foot.sh`) the verdict's peak is
+  **17.0 GB before all of this and 9.1 GB after** (resident 18.5 and 10.9).
+- **What is left of the 9 GB:** the design open (2.4), the mesh (2.3), the plan while it is
+  evaluated (1.1 and what the mesher left), the tree (1.5; 1.5 more while it is built). Lower
+  than that is a coarser chord (`FINE_CHORD` asks a micron of a model 5.5 m long, 55 million
+  triangles; not the same numbers) or `verdict-pieces`' mesh a run of faces at a time.
 - **Checked:** `cargo xtask fast -p solidcraft-geom -p solidcraft-scan` 1,114 tests pass; the
   engine's scan, compare, deviation and verdict tests 364 of 365 (the one,
-  `edit_surface_command_stays_within_its_budget`, a timing that fails without this too).
+  `edit_surface_command_stays_within_its_budget`, a timing that fails without this too);
+  `cargo test -p solidcore-tess` in `solidcore/` passes.
 - **Tests:** `cargo test -p solidcraft-geom --lib compare` (`a_tree_of_kinds_finds_what_a_tree_of_each_kinds_triangles_finds`,
   `of_triangles_exactly_as_near_the_first_in_the_mesh_is_taken`).
 
