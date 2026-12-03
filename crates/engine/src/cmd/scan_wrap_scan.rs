@@ -157,13 +157,29 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         Err(e) => return Err(bad(cmd, format!("the {} patches could not be sewn: {e}", faces.len()))),
     };
     let patch_count = if plane_count > 0 { kept.len() } else { w.faces.len() };
-    // A body the view and every mesh export can draw, or none: some faces (long thin ones across a
-    // CAD export's rounded edges) are more than the tessellator can follow, and a body kept with
-    // them would fail to show and could tie up an export.
-    if let Err(e) = sewn.export_mesh(&solidcraft_io::MeshQuality::Standard.spec(sewn.size())) {
+    // A body the view can draw, or none: some faces (long thin ones across a CAD export's rounded
+    // edges) are more than the tessellator can follow, and a body kept with them would fail to
+    // show. Checked on the plan the view draws (display tolerance, as an import's parts are
+    // checked), not on a standard export mesh: on a large scan's wrap (26,000 patches, 4 m) that
+    // mesh took 1,450 s and 27 GB to say only that the wrap can be drawn.
+    let unmeshed = match sewn.mesh_plan(&solidcraft_kernel::display_tolerance(sewn.size())) {
+        Ok(plan) => plan.faces_with_triangles(sewn.face_count()).iter().filter(|h| !**h).count(),
+        Err(e) => {
+            return Err(bad(
+                cmd,
+                format!(
+                    "the wrap could not be drawn ({e}); a CAD export is built better by Reconstruct, a scan by a larger tolerance or fewer patches"
+                ),
+            ));
+        }
+    };
+    if unmeshed > 0 {
         return Err(bad(
             cmd,
-            format!("the wrap could not be drawn ({e}); a CAD export is built better by Reconstruct, a scan by a larger tolerance or fewer patches"),
+            format!(
+                "the wrap could not be drawn ({unmeshed} of its {} faces have no triangles); a CAD export is built better by Reconstruct, a scan by a larger tolerance or fewer patches",
+                sewn.face_count()
+            ),
         ));
     }
     // The kernel's full check of the body kept, said in the reply: a wrap was kept on its patches
