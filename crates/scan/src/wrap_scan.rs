@@ -2791,16 +2791,32 @@ mod tests {
                 sizes.sort_unstable_by(|a, b| b.cmp(a));
                 let upto = |n: usize| sizes.iter().filter(|s| **s <= n).count();
                 format!(
-                    "{} pieces: the largest {:?}; of 1 triangle {}, of 4 or fewer {}, of 20 or fewer {}",
+                    "{} pieces: the largest {:?}; of 1 {}, of 3 or fewer {}, of 4 or fewer {}, of 8 or fewer {}, of 20 or fewer {}, of 100 or fewer {}",
                     sizes.len(),
                     &sizes[..sizes.len().min(5)],
                     upto(1),
+                    upto(3),
                     upto(4),
-                    upto(20)
+                    upto(8),
+                    upto(20),
+                    upto(100)
                 )
             };
             println!("the scan: {}", pieces(p.len(), &t));
             println!("left: {}", pieces(r.positions.len(), &r.triangles));
+            // The open edges as loops (rim points joined by open sides): how many, and their sides.
+            let loops = |points: usize, triangles: &[[u32; 3]]| {
+                let mut sides = std::collections::HashMap::<(u32, u32), usize>::new();
+                for t in triangles {
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                    }
+                }
+                let open: Vec<[u32; 3]> = sides.iter().filter(|(_, n)| **n == 1).map(|(&(a, b), _)| [a, b, b]).collect();
+                format!("{} open sides in {}", open.len(), pieces(points, &open))
+            };
+            println!("the scan's rim: {}", loops(p.len(), &t));
+            println!("the rim left: {}", loops(r.positions.len(), &r.triangles));
         }
         if std::env::var("SOLIDCRAFT_WRAP_WHOLE").is_ok() {
             let from = std::time::Instant::now();
