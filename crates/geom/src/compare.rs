@@ -207,13 +207,37 @@ const LEAF: usize = 4;
 /// Fewest triangles a [`TriangleTree`] splits on another thread.
 const SPLIT_BESIDE: usize = 100_000;
 
+/// Where a tree being built reads its triangles' corners: a list of them, or a mesh's own
+/// ([`Picked`]), so a tree over a mesh it shares is built without a copy of every corner.
+trait Triangles: Sync {
+    fn corners(&self, i: usize) -> Option<[Vec3; 3]>;
+}
+
+impl Triangles for [[Vec3; 3]] {
+    fn corners(&self, i: usize) -> Option<[Vec3; 3]> {
+        self.get(i).copied()
+    }
+}
+
+/// The triangles `ids` of `mesh`, in that order.
+struct Picked<'a> {
+    mesh: &'a Mesh,
+    ids: &'a [u32],
+}
+
+impl Triangles for Picked<'_> {
+    fn corners(&self, i: usize) -> Option<[Vec3; 3]> {
+        self.mesh.tri(self.mesh.triangles.get(*self.ids.get(i)? as usize)?)
+    }
+}
+
 /// The box round `order`'s triangles, the box round their centres, and the axis that is
 /// longest across the centres.
-fn boxes_of(tris: &[[Vec3; 3]], centres: &[Vec3], order: &[u32]) -> (Aabb3, Aabb3, usize) {
+fn boxes_of<T: Triangles + ?Sized>(tris: &T, centres: &[Vec3], order: &[u32]) -> (Aabb3, Aabb3, usize) {
     let (mut bbox, mut cb) = (Aabb3::EMPTY, Aabb3::EMPTY);
     for &i in order {
-        if let (Some(t), Some(c)) = (tris.get(i as usize), centres.get(i as usize)) {
-            bbox = bbox.union(&box_of(t));
+        if let (Some(t), Some(c)) = (tris.corners(i as usize), centres.get(i as usize)) {
+            bbox = bbox.union(&box_of(&t));
             cb.add(*c);
         }
     }
@@ -242,7 +266,7 @@ fn split_at_median(centres: &[Vec3], order: &mut [u32], axis: usize) -> usize {
 /// The tree over `order`, the triangles from `lo` in the tree's order, its root first, its two
 /// halves split on threads of their own for `levels` more levels. Each range is split as one
 /// thread splits it, so the triangles end in the same order and the tree has the same shape.
-fn subtree(tris: &[[Vec3; 3]], centres: &[Vec3], order: &mut [u32], lo: usize, levels: u32) -> Vec<Node> {
+fn subtree<T: Triangles + ?Sized>(tris: &T, centres: &[Vec3], order: &mut [u32], lo: usize, levels: u32) -> Vec<Node> {
     if levels == 0 || order.len() < SPLIT_BESIDE {
         return subtree_here(tris, centres, order, lo);
     }
@@ -274,7 +298,7 @@ fn subtree(tris: &[[Vec3; 3]], centres: &[Vec3], order: &mut [u32], lo: usize, l
 }
 
 /// [`subtree`] on this thread alone.
-fn subtree_here(tris: &[[Vec3; 3]], centres: &[Vec3], order: &mut [u32], lo: usize) -> Vec<Node> {
+fn subtree_here<T: Triangles + ?Sized>(tris: &T, centres: &[Vec3], order: &mut [u32], lo: usize) -> Vec<Node> {
     let n = order.len();
     let empty = Node { bbox: Aabb3::EMPTY, a: 0, b: 0, leaf: true };
     let mut nodes = vec![empty];
@@ -352,7 +376,7 @@ impl TriangleTree {
         let mut order: Vec<u32> = (0..u32::try_from(tris.len()).unwrap_or(u32::MAX)).collect();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);
         let levels = usize::BITS - threads.leading_zeros() - 1;
-        let nodes = subtree(&tris, &centres, &mut order, 0, levels);
+        let nodes = subtree(tris.as_slice(), &centres, &mut order, 0, levels);
         drop(centres);
         let tris_in_order = order.iter().filter_map(|&i| tris.get(i as usize).copied()).collect();
         let ids_in_order = order.iter().filter_map(|&i| ids.get(i as usize).copied()).collect();
@@ -363,8 +387,37 @@ impl TriangleTree {
     /// than a copy of its own: a scan's copy was 72 bytes a triangle (2 GB for 28 million), held
     /// as long as the tree. The same tree, found the same way.
     pub fn over(mesh: std::sync::Arc<Mesh>) -> TriangleTree {
-        let TriangleTree { ids, nodes, .. } = TriangleTree::of(&mesh.positions, &mesh.triangles);
-        TriangleTree { tris: Corners::Shared(mesh), ids, nodes }
+        let all = 0..u32::try_from(mesh.triangles.len()).unwrap_or(u32::MAX);
+        TriangleTree::shared(mesh, all)
+    }
+
+    /// [`TriangleTree::over`] the triangles `which` of `mesh` alone (their indices in it, which
+    /// [`Self::nearest`] gives back): the tree [`TriangleTree::of`] makes of those triangles in
+    /// that order, without a copy of them.
+    pub fn over_some(mesh: std::sync::Arc<Mesh>, which: &[u32]) -> TriangleTree {
+        TriangleTree::shared(mesh, which.iter().copied())
+    }
+
+    /// The tree over the triangles `which` of `mesh`, built reading their corners from the mesh:
+    /// no copy of them is made even while it is built (a copy in the mesh's order and one in the
+    /// tree's were 144 bytes a triangle, 12 GB for a model meshed fine in 85 million).
+    fn shared(mesh: std::sync::Arc<Mesh>, which: impl Iterator<Item = u32>) -> TriangleTree {
+        let (mut ids, mut centres) = (Vec::new(), Vec::new());
+        for i in which {
+            if let Some(t) = mesh.triangles.get(i as usize).and_then(|t| mesh.tri(t))
+                && t.iter().all(|p| p.is_finite())
+            {
+                ids.push(i);
+                centres.push((t[0] + t[1] + t[2]) / 3.0);
+            }
+        }
+        let mut order: Vec<u32> = (0..u32::try_from(ids.len()).unwrap_or(u32::MAX)).collect();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);
+        let levels = usize::BITS - threads.leading_zeros() - 1;
+        let nodes = subtree(&Picked { mesh: &mesh, ids: &ids }, &centres, &mut order, 0, levels);
+        drop(centres);
+        let ids_in_order = order.iter().filter_map(|&i| ids.get(i as usize).copied()).collect();
+        TriangleTree { tris: Corners::Shared(mesh), ids: ids_in_order, nodes }
     }
 
     /// The corners of the triangle at place `k` in the tree.

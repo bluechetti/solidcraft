@@ -128,11 +128,20 @@ fn a_tree_over_a_shared_mesh_finds_what_its_own_copy_finds() {
     let n = mesh.positions.len() as u32;
     mesh.triangles.push([0, 1, n - 1]);
     let own = TriangleTree::new(&mesh);
-    let shared = TriangleTree::over(std::sync::Arc::new(mesh));
+    // Some of its triangles alone (every third, and the one not finite): the tree of those.
+    let some: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|i| i % 3 == 0).collect();
+    let picked: Vec<[u32; 3]> = some.iter().map(|&i| mesh.triangles[i as usize]).collect();
+    let own_some = TriangleTree::of(&mesh.positions, &picked);
+    let mesh = std::sync::Arc::new(mesh);
+    let shared = TriangleTree::over(mesh.clone());
+    let shared_some = TriangleTree::over_some(mesh, &some);
     assert_eq!((shared.len(), own.len()), (3000, 3000), "the triangle with a corner not finite left out");
+    assert_eq!((shared_some.len(), own_some.len()), (1000, 1000));
     for _ in 0..500 {
         let p = Vec3::new(rnd() * 140.0 - 20.0, rnd() * 90.0 - 20.0, rnd() * 60.0 - 20.0);
         assert_eq!(shared.nearest(p), own.nearest(p), "{p:?}");
+        // The same triangle as far: named by its place in the mesh, not among those picked.
+        assert_eq!(shared_some.nearest(p), own_some.nearest(p).map(|(d, t)| (d, some[t as usize])), "{p:?}");
     }
 }
 
@@ -163,7 +172,7 @@ fn a_tree_split_on_threads_is_the_tree_one_thread_makes() {
             triangles.iter().map(|t| (positions[t[0] as usize] + positions[t[1] as usize] + positions[t[2] as usize]) / 3.0).collect();
         let tris: Vec<[Vec3; 3]> = triangles.iter().map(|t| t.map(|i| positions[i as usize])).collect();
         let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
-        tree.nodes = subtree_here(&tris, &centres, &mut order, 0);
+        tree.nodes = subtree_here(tris.as_slice(), &centres, &mut order, 0);
         tree.tris = Corners::Own(order.iter().map(|&i| tris[i as usize]).collect());
         tree.ids = order;
         tree
@@ -173,7 +182,7 @@ fn a_tree_split_on_threads_is_the_tree_one_thread_makes() {
         let centres: Vec<Vec3> =
             triangles.iter().map(|t| (positions[t[0] as usize] + positions[t[1] as usize] + positions[t[2] as usize]) / 3.0).collect();
         let tris: Vec<[Vec3; 3]> = triangles.iter().map(|t| t.map(|i| positions[i as usize])).collect();
-        (subtree(&tris, &centres, &mut order, 0, 3), order)
+        (subtree(tris.as_slice(), &centres, &mut order, 0, 3), order)
     };
     assert_eq!(split.ids, one.ids, "the same order");
     assert_eq!((split.nodes.len(), deeper.0.len()), (one.nodes.len(), one.nodes.len()));

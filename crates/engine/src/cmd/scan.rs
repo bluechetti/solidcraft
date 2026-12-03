@@ -1458,7 +1458,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
             model.body.mesh(&solidcraft_kernel::MeshTolerance::chord(chord)).map_err(|e| bad(cmd, format!("`{model_name}`: {e}")))?,
         ),
     };
-    let d = solidcraft_scan::deviation::measure(&mesh.positions, &surface, tolerance, 4.0 * limit);
+    let d = solidcraft_scan::deviation::measure_over(&mesh.positions, &surface, tolerance, 4.0 * limit);
     // For what was worn off or added, each point's distance to the model face it faces (beside a
     // wall the nearest surface is the wall, not the face the material left).
     let faced = solidcraft_scan::deviation::facing(&mesh.positions, &mesh.triangles, &surface, &d.values, tolerance, 4.0 * limit);

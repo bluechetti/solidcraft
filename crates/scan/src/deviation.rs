@@ -32,7 +32,16 @@ pub struct Deviation {
 /// The deviation of `points` from `model`. Points farther than `reach` from it are left out of the
 /// numbers; `tolerance` is what counts as on it.
 pub fn measure(points: &[Vec3], model: &Mesh, tolerance: f64, reach: f64) -> Deviation {
-    let tree = TriangleTree::new(model);
+    measure_with(points, model, &TriangleTree::new(model), tolerance, reach)
+}
+
+/// [`measure`] against a model that is shared: its tree reads the model's own triangles, with no
+/// copy of them (a model meshed fine for a verdict is tens of millions). The same numbers.
+pub fn measure_over(points: &[Vec3], model: &std::sync::Arc<Mesh>, tolerance: f64, reach: f64) -> Deviation {
+    measure_with(points, model, &TriangleTree::over(model.clone()), tolerance, reach)
+}
+
+fn measure_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f64, reach: f64) -> Deviation {
     // A whole scan's points (tens of millions when a selection reads every triangle) are measured
     // across the threads; each point on its own, so the order and the answer do not change.
     let values: Vec<f32> = crate::par::map(points.len(), |i| {
@@ -94,7 +103,7 @@ const SQUARE_OFF: f64 = 0.9;
 /// short. So is a point next along the scan to one found beyond it this way, and so on outward (the
 /// dent's floor right by the wall is within the tolerance of the wall). A point with no such face
 /// within `reach` keeps its value. Both scan and model are wound outward.
-pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &Mesh, values: &[f32], tolerance: f64, reach: f64) -> Vec<f32> {
+pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &std::sync::Arc<Mesh>, values: &[f32], tolerance: f64, reach: f64) -> Vec<f32> {
     let n = positions.len().min(values.len());
     let beyond = |v: f32| v.is_finite() && f64::from(v.abs()) > tolerance;
     if !values[..n].iter().any(|v| beyond(*v)) {
@@ -121,26 +130,31 @@ pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &Mesh, values: 
         .collect();
     let corner = |i: u32| model.positions.get(i as usize).copied();
     let face = |t: &[u32; 3]| Some([corner(t[0])?, corner(t[1])?, corner(t[2])?]);
-    let mut sorted: Vec<Vec<[u32; 3]>> = vec![Vec::new(); ways.len()];
-    for t in &model.triangles {
+    // Each way's triangles by their place in the model, and its tree reading them from the model
+    // itself: a copy of each way's triangles and of their corners was 100 bytes a triangle more.
+    let mut sorted: Vec<Vec<u32>> = vec![Vec::new(); ways.len()];
+    for (k, t) in model.triangles.iter().enumerate() {
         let Some(normal) = face(t).and_then(|[a, b, c]| (b - a).cross(c - a).normalized()) else { continue };
         let Some(way) = (0..ways.len()).max_by(|&i, &j| ways[i].dot(normal).total_cmp(&ways[j].dot(normal))) else { continue };
-        sorted[way].push(*t);
+        let Ok(k) = u32::try_from(k) else { continue };
+        sorted[way].push(k);
     }
     let trees: Vec<Option<TriangleTree>> =
-        sorted.iter().map(|faces| (!faces.is_empty()).then(|| TriangleTree::of(&model.positions, faces))).collect();
+        sorted.iter().map(|faces| (!faces.is_empty()).then(|| TriangleTree::over_some(model.clone(), faces))).collect();
+    drop(sorted);
     let faced = |i: usize| {
         let value = values[i];
         let Some(normal) = normals[i].normalized() else { return value };
         let p = positions[i];
         let mut best: Option<(f64, f64)> = None;
-        for (way, tree) in ways.iter().zip(&trees).filter(|(way, _)| way.dot(normal) >= SAME_WAY) {
-            let (Some(tree), Some(faces)) = (tree, sorted.get(ways.iter().position(|w| w == way).unwrap_or(usize::MAX))) else { continue };
+        for (_, tree) in ways.iter().zip(&trees).filter(|(way, _)| way.dot(normal) >= SAME_WAY) {
+            let Some(tree) = tree else { continue };
             let Some((distance, t)) = tree.nearest(p) else { continue };
             if !(distance <= reach) || best.is_some_and(|(d, _)| d <= distance) {
                 continue;
             }
-            let Some((m, foot)) = faces
+            let Some((m, foot)) = model
+                .triangles
                 .get(t as usize)
                 .and_then(face)
                 .and_then(|[a, b, c]| Some(((b - a).cross(c - a).normalized()?, closest_on_triangle(p, a, b, c))))
@@ -609,6 +623,9 @@ mod tests {
             }
         }
         let d = measure(&positions, &model, 0.05, 30.0);
+        let model = std::sync::Arc::new(model);
+        // Read from the model itself, the numbers are those of a tree with its own copy.
+        assert_eq!(measure_over(&positions, &model, 0.05, 30.0), d);
         let faced = facing(&positions, &triangles, &model, &d.values, 0.05, 30.0);
         assert!(faced.iter().all(|v| (f64::from(*v) - 1.0).abs() < 1e-6), "{:?}", &faced[..5]);
         let regions = beyond(&positions, &triangles, &faced, 0.05).regions;
@@ -652,6 +669,9 @@ mod tests {
         }
         let d = measure(&positions, &model, 0.05, 10.0);
         let by_nearest = beyond(&positions, &triangles, &d.values, 0.05).volume_below;
+        let model = std::sync::Arc::new(model);
+        // Read from the model itself, the numbers are those of a tree with its own copy.
+        assert_eq!(measure_over(&positions, &model, 0.05, 10.0), d);
         let faced = facing(&positions, &triangles, &model, &d.values, 0.05, 10.0);
         let by_face = beyond(&positions, &triangles, &faced, 0.05).volume_below;
         // What was worn off: under each cell of the floor, its area times its corners' mean depth.
