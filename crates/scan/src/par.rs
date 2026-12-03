@@ -15,6 +15,21 @@ pub(crate) fn map<R: Send>(count: usize, f: impl Fn(usize) -> R + Sync + Send) -
     }
 }
 
+/// `f` of each item of `items` and its index, changing it in place: on the desktop over rayon's
+/// pool, in the browser build on the calling thread. Each item is its own, so the result does not
+/// depend on the threads.
+pub(crate) fn each_mut<T: Send>(items: &mut [T], f: impl Fn(usize, &mut T) + Sync + Send) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        items.par_iter_mut().enumerate().for_each(|(i, x)| f(i, x));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        items.iter_mut().enumerate().for_each(|(i, x)| f(i, x));
+    }
+}
+
 /// How many threads [`map`] runs on: rayon's pool on the desktop, one in the browser build.
 pub(crate) fn threads() -> usize {
     #[cfg(not(target_arch = "wasm32"))]

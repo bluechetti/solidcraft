@@ -1448,20 +1448,12 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         return Err(bad(cmd, "measure the scan against another body, not itself"));
     }
     let model = state.body(&model_name).ok_or_else(|| bad(cmd, format!("no body `{model_name}`")))?;
-    // A mesh body (the model as an STL) is measured against as it is, its triangles shared. A
-    // solid or surface is meshed within a quarter of the tolerance and no coarser than a micron,
-    // so the distances read are the surface's to a thousandth of a millimetre.
     let chord = (tolerance / 4.0).min(FINE_CHORD);
-    let surface: std::sync::Arc<solidcraft_geom::Mesh> = match model.body.display_mesh().filter(|_| model.body.is_mesh()) {
-        Some(triangles) => triangles,
-        None => std::sync::Arc::new(
-            model.body.mesh(&solidcraft_kernel::MeshTolerance::chord(chord)).map_err(|e| bad(cmd, format!("`{model_name}`: {e}")))?,
-        ),
-    };
-    let d = solidcraft_scan::deviation::measure_over(&mesh.positions, &surface, tolerance, 4.0 * limit);
-    // For what was worn off or added, each point's distance to the model face it faces (beside a
-    // wall the nearest surface is the wall, not the face the material left).
-    let faced = solidcraft_scan::deviation::facing(&mesh.positions, &mesh.triangles, &surface, &d.values, tolerance, 4.0 * limit);
+    let read = model_read(&model.body, &mesh.positions, &mesh.triangles, chord, tolerance, 4.0 * limit)
+        .map_err(|e| bad(cmd, format!("`{model_name}`: {e}")))?;
+    // `faced`: for what was worn off or added, each point's distance to the model face it faces
+    // (beside a wall the nearest surface is the wall, not the face the material left).
+    let solidcraft_scan::deviation::Read { deviation: d, faced, places: model_places } = read;
     if d.measured == 0 {
         return Err(bad(cmd, format!("the scan is nowhere near `{model_name}`: no point is within {:.3} mm of it", 4.0 * limit)));
     }
@@ -1476,10 +1468,8 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     let far = (FAR_TOLERANCES * tolerance).min(limit);
     // The other way round: the model's surface against the scan, which alone shows material the
     // scan does not have.
-    let borne = shown_mesh(s, &mesh.body).map(|scan| {
-        let places = solidcraft_scan::deviation::places(&surface, solidcraft_scan::deviation::MOST_PLACES);
-        solidcraft_scan::deviation::borne_out(&places, &select::scan_tree(&scan), tolerance, far, 4.0 * limit)
-    });
+    let borne = shown_mesh(s, &mesh.body)
+        .map(|scan| solidcraft_scan::deviation::borne_out(&model_places, &select::scan_tree(&scan), tolerance, far, 4.0 * limit));
     // By area, each point a third of its triangles' (counted point by point, a CAD mesh's slivers
     // weighed as a fine round's points).
     let shares = solidcraft_scan::deviation::shares(&mesh.positions, &mesh.triangles, &d.values, tolerance, far);
@@ -1642,6 +1632,92 @@ fn why_not(
 const CLEARANCE_EXACT: usize = 32;
 /// The most scan points too far off to be measured that are asked whether they are in the solid.
 const CLEARANCE_FAR: usize = 2_000;
+
+/// Nodes of the model's fine mesh a verdict reads at a time (a piece is about 0.5 GB with its trees).
+const PIECE_NODES: usize = 2_000_000;
+
+/// The scan (`positions`, `triangles`) read against the model `body`
+/// ([`solidcraft_scan::deviation::Read`]). A mesh body (the model as an STL) is measured against as
+/// it is, its triangles shared. A solid or surface is meshed within `chord` (a quarter of the
+/// tolerance and no coarser than a micron, so the distances read are the surface's to a thousandth
+/// of a millimetre), its plan evaluated a run of faces at a time and each run measured and dropped:
+/// a 4 m wrap's mesh and trees at once took 21 GB. The same numbers as the whole mesh gives.
+fn model_read(
+    body: &solidcraft_kernel::Body,
+    positions: &[Vec3],
+    triangles: &[[u32; 3]],
+    chord: f64,
+    tolerance: f64,
+    reach: f64,
+) -> std::result::Result<solidcraft_scan::deviation::Read, String> {
+    model_read_in(body, positions, triangles, chord, tolerance, reach, PIECE_NODES)
+}
+
+/// [`model_read`], `piece_nodes` nodes of the mesh at a time.
+fn model_read_in(
+    body: &solidcraft_kernel::Body,
+    positions: &[Vec3],
+    triangles: &[[u32; 3]],
+    chord: f64,
+    tolerance: f64,
+    reach: f64,
+    piece_nodes: usize,
+) -> std::result::Result<solidcraft_scan::deviation::Read, String> {
+    use solidcraft_geom::tess::{EvaluateMesh, TessPlan};
+    use solidcraft_scan::deviation;
+    let most = deviation::MOST_PLACES;
+    let whole = |surface: std::sync::Arc<solidcraft_geom::Mesh>| {
+        let d = deviation::measure_over(positions, &surface, tolerance, reach);
+        let faced = deviation::facing(positions, triangles, &surface, &d.values, tolerance, reach);
+        deviation::Read { places: deviation::places(&surface, most), faced, deviation: d }
+    };
+    if let Some(shown) = body.display_mesh().filter(|_| body.is_mesh()) {
+        return Ok(whole(shown));
+    }
+    let t = solidcraft_kernel::MeshTolerance::chord(chord);
+    // A body with no plan of its own (another kernel holds it) is meshed whole.
+    let Ok(plan) = body.mesh_plan(&t) else {
+        return body.mesh(&t).map(|m| whole(std::sync::Arc::new(m))).map_err(|e| e.to_string());
+    };
+    // Runs of faces in the plan's order, so the pieces' triangles one after another are the whole
+    // mesh's in its order.
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    let (mut start, mut nodes) = (0, 0);
+    for (k, f) in plan.faces.iter().enumerate() {
+        nodes += f.uv.len();
+        if nodes >= piece_nodes {
+            runs.push(start..k + 1);
+            (start, nodes) = (k + 1, 0);
+        }
+    }
+    if start < plan.faces.len() {
+        runs.push(start..plan.faces.len());
+    }
+    let expected = plan.faces.iter().map(|f| f.triangles.iter().filter(|t| t.iter().all(|&i| (i as usize) < f.uv.len())).count()).sum();
+    let piece = |k: usize| {
+        let mut surfaces = Vec::new();
+        let mut moved: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        let mut faces = Vec::new();
+        for f in plan.faces.get(runs.get(k)?.clone())? {
+            let mut f = f.clone();
+            if let Some(i) = f.surface {
+                let at = match moved.get(&i) {
+                    Some(&at) => at,
+                    None => {
+                        let at = u32::try_from(surfaces.len()).ok()?;
+                        surfaces.push(plan.surfaces.get(i as usize)?.clone());
+                        moved.insert(i, at);
+                        at
+                    }
+                };
+                f.surface = Some(at);
+            }
+            faces.push(f);
+        }
+        Some(TessPlan { surfaces, faces, ..TessPlan::default() }.evaluate_mesh())
+    };
+    Ok(deviation::read_in_pieces(positions, triangles, runs.len(), &piece, Some(expected), tolerance, reach, most))
+}
 
 /// Whether the scan (`positions`, each with its distance from the model's mesh in `values`: below
 /// 0 inside it, not a number when too far off to be measured) clears the solid `model`: the

@@ -400,7 +400,7 @@ impl TriangleTree {
 
     /// The tree over the triangles `which` of `mesh`, built reading their corners from the mesh:
     /// no copy of them is made even while it is built (a copy in the mesh's order and one in the
-    /// tree's were 144 bytes a triangle, 12 GB for a model meshed fine in 85 million).
+    /// tree's were 144 bytes a triangle).
     fn shared(mesh: std::sync::Arc<Mesh>, which: impl Iterator<Item = u32>) -> TriangleTree {
         let (mut ids, mut centres) = (Vec::new(), Vec::new());
         for i in which {
@@ -473,6 +473,48 @@ impl TriangleTree {
             }
         }
         hit.map(|i| (best2.sqrt(), i))
+    }
+
+    /// [`Self::nearest`], with the squared distance, and of the triangles exactly that near the one
+    /// first in the mesh: the same answer however the mesh's triangles are split among trees, so a
+    /// mesh measured a piece at a time reads as the whole (where `nearest` takes whichever of them
+    /// its search meets first, and a point exactly as far from a face beside a hole as from the
+    /// hole's wall took its side from either).
+    pub fn nearest2_first(&self, p: Vec3) -> Option<(f64, u32)> {
+        if !p.is_finite() || self.ids.is_empty() {
+            return None;
+        }
+        let (mut best2, mut hit): (f64, Option<u32>) = (f64::INFINITY, None);
+        let mut stack: Vec<u32> = Vec::with_capacity(64);
+        stack.push(0);
+        while let Some(ni) = stack.pop() {
+            let Some(node) = self.nodes.get(ni as usize) else { continue };
+            if box_dist2(&node.bbox, p) > best2 {
+                continue;
+            }
+            if node.leaf {
+                for k in node.a..node.b {
+                    let Some([a, b, c]) = self.tri(k as usize) else { continue };
+                    let Some(&id) = self.ids.get(k as usize) else { continue };
+                    let d2 = (closest_on_triangle(p, a, b, c) - p).len2();
+                    if d2 < best2 || (d2 == best2 && hit.is_none_or(|h| id < h)) {
+                        best2 = d2;
+                        hit = Some(id);
+                    }
+                }
+                continue;
+            }
+            let d = |i: u32| self.nodes.get(i as usize).map_or(f64::INFINITY, |n| box_dist2(&n.bbox, p));
+            let (da, db) = (d(node.a), d(node.b));
+            let (near, far, dn, df) = if da <= db { (node.a, node.b, da, db) } else { (node.b, node.a, db, da) };
+            if df <= best2 {
+                stack.push(far);
+            }
+            if dn <= best2 {
+                stack.push(near);
+            }
+        }
+        hit.map(|i| (best2, i))
     }
 
     /// Whether `near` says yes of any triangle whose box comes within `radius` of `p`: the

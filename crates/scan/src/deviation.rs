@@ -46,22 +46,35 @@ fn measure_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f
     // across the threads; each point on its own, so the order and the answer do not change.
     let values: Vec<f32> = crate::par::map(points.len(), |i| {
         let Some(&p) = points.get(i) else { return f32::NAN };
-        let Some((distance, t)) = tree.nearest(p) else { return f32::NAN };
+        // Of triangles exactly as near, the first in the model, as a model read a piece at a time
+        // takes it ([`read_in_pieces`]).
+        let Some((d2, t)) = tree.nearest2_first(p) else { return f32::NAN };
+        let distance = d2.sqrt();
         if !(distance <= reach) {
             return f32::NAN;
         }
-        let sign = model
-            .triangles
-            .get(t as usize)
-            .and_then(|&[a, b, c]| Some([*model.positions.get(a as usize)?, *model.positions.get(b as usize)?, *model.positions.get(c as usize)?]))
-            .and_then(|[a, b, c]| {
-                let normal = (b - a).cross(c - a).normalized()?;
-                let off = p - closest_on_triangle(p, a, b, c);
-                Some(if off.dot(normal) < 0.0 { -1.0 } else { 1.0 })
-            })
-            .unwrap_or(1.0);
+        let sign = side_of(model, t, p);
         (sign * distance) as f32
     });
+    summed(values, tolerance)
+}
+
+/// Which side of the model's triangle `t` the point `p` is: -1 behind it (inside), else 1.
+fn side_of(model: &Mesh, t: u32, p: Vec3) -> f64 {
+    model
+        .triangles
+        .get(t as usize)
+        .and_then(|&[a, b, c]| Some([*model.positions.get(a as usize)?, *model.positions.get(b as usize)?, *model.positions.get(c as usize)?]))
+        .and_then(|[a, b, c]| {
+            let normal = (b - a).cross(c - a).normalized()?;
+            let off = p - closest_on_triangle(p, a, b, c);
+            Some(if off.dot(normal) < 0.0 { -1.0 } else { 1.0 })
+        })
+        .unwrap_or(1.0)
+}
+
+/// What the distances `values` add up to ([`Deviation`]).
+fn summed(values: Vec<f32>, tolerance: f64) -> Deviation {
     let measured: Vec<f64> = values.iter().filter(|v| v.is_finite()).map(|&v| f64::from(v)).collect();
     let n = measured.len().max(1) as f64;
     let extreme = |side: f32| {
@@ -105,11 +118,43 @@ const SQUARE_OFF: f64 = 0.9;
 /// within `reach` keeps its value. Both scan and model are wound outward.
 pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &std::sync::Arc<Mesh>, values: &[f32], tolerance: f64, reach: f64) -> Vec<f32> {
     let n = positions.len().min(values.len());
-    let beyond = |v: f32| v.is_finite() && f64::from(v.abs()) > tolerance;
-    if !values[..n].iter().any(|v| beyond(*v)) {
+    if !values[..n].iter().any(|v| is_beyond(*v, tolerance)) {
         return values.to_vec();
     }
-    // The scan's normal at each point: its triangles', by their areas.
+    let normals = scan_normals(positions, triangles, n);
+    let ways = ways();
+    let corner = |i: u32| model.positions.get(i as usize).copied();
+    let face = |t: &[u32; 3]| Some([corner(t[0])?, corner(t[1])?, corner(t[2])?]);
+    // Each way's triangles by their place in the model, and its tree reading them from the model
+    // itself: a copy of each way's triangles and of their corners was 100 bytes a triangle more.
+    let mut sorted: Vec<Vec<u32>> = vec![Vec::new(); ways.len()];
+    for (k, t) in model.triangles.iter().enumerate() {
+        let Some(way) = face(t).and_then(|c| way_of(&ways, c)) else { continue };
+        let Ok(k) = u32::try_from(k) else { continue };
+        sorted[way].push(k);
+    }
+    let trees: Vec<Option<TriangleTree>> =
+        sorted.iter().map(|faces| (!faces.is_empty()).then(|| TriangleTree::over_some(model.clone(), faces))).collect();
+    drop(sorted);
+    let faced = |i: usize| {
+        let Some(normal) = normals[i].normalized() else { return values[i] };
+        let p = positions[i];
+        let found = ways.iter().zip(&trees).filter(|(way, _)| way.dot(normal) >= SAME_WAY).map(|(_, tree)| {
+            let (d2, t) = tree.as_ref().and_then(|tree| tree.nearest2_first(p))?;
+            Some((d2.sqrt(), model.triangles.get(t as usize).and_then(face).map_or(0.0, |c| square_side(p, c))))
+        });
+        faced_from(values[i], found, tolerance, reach)
+    };
+    spread_out(values, triangles, n, tolerance, faced)
+}
+
+/// Whether a distance is beyond the tolerance.
+fn is_beyond(v: f32, tolerance: f64) -> bool {
+    v.is_finite() && f64::from(v.abs()) > tolerance
+}
+
+/// The scan's normal at each of its first `n` points: its triangles', by their areas.
+fn scan_normals(positions: &[Vec3], triangles: &[[u32; 3]], n: usize) -> Vec<Vec3> {
     let mut normals = vec![Vec3::ZERO; n];
     for t in triangles {
         let [a, b, c] = t.map(|i| i as usize);
@@ -122,77 +167,71 @@ pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &std::sync::Arc
             }
         }
     }
-    // The model's faces sorted by which of 26 ways they face (along the axes, the edges and the
-    // corners of a cube), each way a tree of its own.
-    let ways: Vec<Vec3> = (-1..=1)
+    normals
+}
+
+/// The 26 ways the model's faces are sorted by: along the axes, the edges and the corners of a cube.
+fn ways() -> Vec<Vec3> {
+    (-1..=1)
         .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| Vec3::new(f64::from(x), f64::from(y), f64::from(z)))))
         .filter_map(|v| v.normalized())
-        .collect();
-    let corner = |i: u32| model.positions.get(i as usize).copied();
-    let face = |t: &[u32; 3]| Some([corner(t[0])?, corner(t[1])?, corner(t[2])?]);
-    // Each way's triangles by their place in the model, and its tree reading them from the model
-    // itself: a copy of each way's triangles and of their corners was 100 bytes a triangle more.
-    let mut sorted: Vec<Vec<u32>> = vec![Vec::new(); ways.len()];
-    for (k, t) in model.triangles.iter().enumerate() {
-        let Some(normal) = face(t).and_then(|[a, b, c]| (b - a).cross(c - a).normalized()) else { continue };
-        let Some(way) = (0..ways.len()).max_by(|&i, &j| ways[i].dot(normal).total_cmp(&ways[j].dot(normal))) else { continue };
-        let Ok(k) = u32::try_from(k) else { continue };
-        sorted[way].push(k);
+        .collect()
+}
+
+/// Which of `ways` a triangle faces most nearly (`None` for one with no normal).
+fn way_of(ways: &[Vec3], [a, b, c]: [Vec3; 3]) -> Option<usize> {
+    let normal = (b - a).cross(c - a).normalized()?;
+    (0..ways.len()).max_by(|&i, &j| ways[i].dot(normal).total_cmp(&ways[j].dot(normal)))
+}
+
+/// Which side of the model triangle `[a, b, c]` the point `p` is, as 1 or -1, when it lies square
+/// off it (within [`SQUARE_OFF`]); 0 when it does not, or the triangle has no normal. Only a face
+/// the point lies square off counts, as a dent's floor lies under the face the material left. One
+/// reached past its edge is another part of the surface facing that way: a thin slab's rim corner,
+/// its normal halfway between the top and the side, found a patch 1.9 mm along the rim that way,
+/// six times the slab's thickness, where the nearest surface was 0.16 mm off.
+fn square_side(p: Vec3, [a, b, c]: [Vec3; 3]) -> f64 {
+    let Some(m) = (b - a).cross(c - a).normalized() else { return 0.0 };
+    let off = p - closest_on_triangle(p, a, b, c);
+    if off.len() > 1e-9 && off.dot(m).abs() < SQUARE_OFF * off.len() {
+        return 0.0;
     }
-    let trees: Vec<Option<TriangleTree>> =
-        sorted.iter().map(|faces| (!faces.is_empty()).then(|| TriangleTree::over_some(model.clone(), faces))).collect();
-    drop(sorted);
-    let faced = |i: usize| {
-        let value = values[i];
-        let Some(normal) = normals[i].normalized() else { return value };
-        let p = positions[i];
-        let mut best: Option<(f64, f64)> = None;
-        for (_, tree) in ways.iter().zip(&trees).filter(|(way, _)| way.dot(normal) >= SAME_WAY) {
-            let Some(tree) = tree else { continue };
-            let Some((distance, t)) = tree.nearest(p) else { continue };
-            if !(distance <= reach) || best.is_some_and(|(d, _)| d <= distance) {
-                continue;
-            }
-            let Some((m, foot)) = model
-                .triangles
-                .get(t as usize)
-                .and_then(face)
-                .and_then(|[a, b, c]| Some(((b - a).cross(c - a).normalized()?, closest_on_triangle(p, a, b, c))))
-            else {
-                continue;
-            };
-            // Only a face the point lies square off (within [`SQUARE_OFF`]), as a dent's floor lies
-            // under the face the material left. One reached past its edge is another part of the
-            // surface facing that way: a thin slab's rim corner, its normal halfway between the top
-            // and the side, found a patch 1.9 mm along the rim that way, six times the slab's
-            // thickness, where the nearest surface was 0.16 mm off.
-            let off = p - foot;
-            if off.len() > 1e-9 && off.dot(m).abs() < SQUARE_OFF * off.len() {
-                continue;
-            }
-            // Above or below that face.
-            let side = if off.dot(m) < 0.0 { -1.0 } else { 1.0 };
-            best = Some((distance, side));
+    if off.dot(m) < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// A point's distance as [`facing`] reads it: `value` (its distance from the nearest of the
+/// model's surface), or the distance to the nearest face facing its way, from `found`: for each of
+/// the ways it faces, in order, the nearest face that way (its distance, and its side from
+/// [`square_side`]), `None` where the model has none.
+fn faced_from(value: f32, found: impl Iterator<Item = Option<(f64, f64)>>, tolerance: f64, reach: f64) -> f32 {
+    let mut best: Option<(f64, f64)> = None;
+    for (distance, side) in found.flatten() {
+        if !(distance <= reach) || best.is_some_and(|(d, _)| d <= distance) || side == 0.0 {
+            continue;
         }
-        // A point clearly in or out of the material (beyond the tolerance of the nearest surface)
-        // keeps that side: a face facing its way but on the other side is across a cavity from it
-        // (a blob a depth camera left inside a hollow part's chamber, 20 mm from the far wall), not
-        // the face this material left; read by it, regions came out on the wrong side and about the
-        // reach deep. A dent's floor beside a slot's wall is on the side the wall says.
-        // A point clearly outside the material (material added, or the blob in a chamber) is
-        // measured to the nearest surface: the face it would have left is a worn point's question.
-        let own = f64::from(value);
-        if own.is_finite() && own > tolerance {
-            return value;
-        }
-        best.filter(|(_, side)| !(own.is_finite() && own.abs() > tolerance && own.signum() != *side))
-            .map_or(value, |(distance, side)| (side * distance) as f32)
-    };
-    // The points beyond the tolerance first, then round after round the points next to one that
-    // came out beyond it.
+        best = Some((distance, side));
+    }
+    // A point clearly in or out of the material (beyond the tolerance of the nearest surface)
+    // keeps that side: a face facing its way but on the other side is across a cavity from it
+    // (a blob a depth camera left inside a hollow part's chamber, 20 mm from the far wall), not
+    // the face this material left; read by it, regions came out on the wrong side and about the
+    // reach deep. A dent's floor beside a slot's wall is on the side the wall says.
+    // A point clearly outside the material (material added, or the blob in a chamber) is
+    // measured to the nearest surface: the face it would have left is a worn point's question.
+    let own = f64::from(value);
+    if own.is_finite() && own > tolerance {
+        return value;
+    }
+    best.filter(|(_, side)| !(own.is_finite() && own.abs() > tolerance && own.signum() != *side))
+        .map_or(value, |(distance, side)| (side * distance) as f32)
+}
+
+/// `values` with the points beyond the tolerance read by `faced`, then round after round the points
+/// next to one that came out beyond it.
+fn spread_out(values: &[f32], triangles: &[[u32; 3]], n: usize, tolerance: f64, faced: impl Fn(usize) -> f32 + Sync + Send) -> Vec<f32> {
     let mut out = values.to_vec();
     let mut done = vec![false; n];
-    let mut front: Vec<usize> = (0..n).filter(|&i| beyond(values[i])).collect();
+    let mut front: Vec<usize> = (0..n).filter(|&i| is_beyond(values[i], tolerance)).collect();
     front.iter().for_each(|&i| done[i] = true);
     let mut beside: Vec<Vec<u32>> = Vec::new();
     while !front.is_empty() {
@@ -211,7 +250,7 @@ pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &std::sync::Arc
         let mut next = Vec::new();
         for (&i, value) in front.iter().zip(found) {
             out[i] = value;
-            if beyond(value) {
+            if is_beyond(value, tolerance) {
                 for &j in &beside[i] {
                     if !std::mem::replace(&mut done[j as usize], true) {
                         next.push(j as usize);
@@ -222,6 +261,177 @@ pub fn facing(positions: &[Vec3], triangles: &[[u32; 3]], model: &std::sync::Arc
         front = next;
     }
     out
+}
+
+/// What a verdict reads of the model ([`read_in_pieces`]): the scan's distances from it as
+/// [`measure`] gives them, each point's as [`facing`] reads it, and places on it as [`places`]
+/// spreads them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    pub deviation: Deviation,
+    pub faced: Vec<f32>,
+    pub places: Vec<(Vec3, f64)>,
+}
+
+/// [`measure`], [`facing`] and [`places`] of a model given a piece at a time: `piece(k)` for each
+/// `k` below `pieces` is the next piece of its mesh, the pieces' triangles one after another being
+/// the model's in its order (`expected` of them, if known). A model meshed fine for a verdict (a
+/// 4 m wrap within a micron) took 21 GB as one mesh and its trees; a piece is meshed, measured and
+/// dropped. Each point takes the nearest over the pieces, so the numbers are those of the whole
+/// mesh; only a point exactly as far from two triangles in different pieces may take its side from
+/// the other. `piece` is asked for each piece once, or twice when some of the scan lies beyond the
+/// tolerance (for [`facing`]) or `expected` was not the count.
+#[allow(clippy::too_many_arguments)]
+pub fn read_in_pieces(
+    positions: &[Vec3],
+    triangles: &[[u32; 3]],
+    pieces: usize,
+    piece: &dyn Fn(usize) -> Option<Mesh>,
+    expected: Option<usize>,
+    tolerance: f64,
+    reach: f64,
+    most: usize,
+) -> Read {
+    let n = positions.len();
+    let most = most.max(1);
+    // Each point's nearest squared distance so far, that triangle's place in the model (of those
+    // exactly as near, the first, as [`measure`] takes it) and the point's side of it.
+    let mut near: Vec<(f64, usize, f64)> = vec![(f64::INFINITY, usize::MAX, 1.0); n];
+    let mut kept: Vec<[Vec3; 3]> = Vec::new();
+    let guess = expected.map(|t| t.div_ceil(most).max(1));
+    let mut total = 0usize;
+    for k in 0..pieces {
+        let Some(m) = piece(k) else { continue };
+        if let Some(stride) = guess {
+            kept_every(&m, total, stride, &mut kept);
+        }
+        total += m.triangles.len();
+        let Some(bounds) = bounds_of(&m.positions) else { continue };
+        let tree = TriangleTree::new(&m);
+        let from = total - m.triangles.len();
+        crate::par::each_mut(&mut near, |i, (best2, first, side)| {
+            let Some(&p) = positions.get(i) else { return };
+            if !p.is_finite() || box_dist2(bounds, p) > *best2 {
+                return;
+            }
+            if let Some((d2, t)) = tree.nearest2_first(p)
+                && (d2 < *best2 || (d2 == *best2 && from + (t as usize) < *first))
+            {
+                (*best2, *first, *side) = (d2, from + t as usize, side_of(&m, t, p));
+            }
+        });
+    }
+    let values: Vec<f32> = near
+        .iter()
+        .map(|&(d2, _, side)| {
+            let d = d2.sqrt();
+            if d <= reach { (side * d) as f32 } else { f32::NAN }
+        })
+        .collect();
+    drop(near);
+    let stride = total.div_ceil(most).max(1);
+    let places_known = guess == Some(stride);
+    if !places_known {
+        kept.clear();
+    }
+    let any_beyond = values.iter().any(|v| is_beyond(*v, tolerance));
+    // The ways each point faces, for the points [`facing`] may read: (point, way, the nearest face
+    // that way so far, its side from [`square_side`]).
+    let normals = if any_beyond { scan_normals(positions, triangles, n) } else { Vec::new() };
+    let ways = ways();
+    let mut slots: Vec<(u32, u8, f64, usize, f64)> = Vec::new();
+    for (i, normal) in normals.iter().enumerate() {
+        let own = f64::from(values[i]);
+        let (Some(normal), Ok(point)) = (normal.normalized(), u32::try_from(i)) else { continue };
+        if own.is_finite() && own > tolerance {
+            continue;
+        }
+        for (w, way) in ways.iter().enumerate() {
+            if way.dot(normal) >= SAME_WAY {
+                slots.push((point, w as u8, f64::INFINITY, usize::MAX, 0.0));
+            }
+        }
+    }
+    if !places_known || !slots.is_empty() {
+        let mut at = 0usize;
+        for k in 0..pieces {
+            let Some(m) = piece(k) else { continue };
+            if !places_known {
+                kept_every(&m, at, stride, &mut kept);
+            }
+            let from = at;
+            at += m.triangles.len();
+            if slots.is_empty() {
+                continue;
+            }
+            // Each way's triangles, in the model's order, and each one's place in the piece.
+            let mut sorted: Vec<Vec<[u32; 3]>> = vec![Vec::new(); ways.len()];
+            let mut place: Vec<Vec<usize>> = vec![Vec::new(); ways.len()];
+            for (k, t) in m.triangles.iter().enumerate() {
+                if let Some(w) = m.tri(t).and_then(|c| way_of(&ways, c)) {
+                    sorted[w].push(*t);
+                    place[w].push(k);
+                }
+            }
+            let trees: Vec<Option<(TriangleTree, [Vec3; 2])>> = sorted
+                .iter()
+                .map(|tris| {
+                    let corners: Vec<Vec3> = tris.iter().filter_map(|t| m.tri(t)).flatten().collect();
+                    Some((TriangleTree::of(&m.positions, tris), bounds_of(&corners)?))
+                })
+                .collect();
+            crate::par::each_mut(&mut slots, |_, (point, way, best2, first, side)| {
+                let w = usize::from(*way);
+                let (Some(Some((tree, bounds))), Some(&p)) = (trees.get(w), positions.get(*point as usize)) else { return };
+                let gap = box_dist2(*bounds, p);
+                if gap > *best2 || gap.sqrt() > reach {
+                    return;
+                }
+                let Some((d2, t)) = tree.nearest2_first(p) else { return };
+                let Some(at) = place.get(w).and_then(|p| p.get(t as usize)).map(|k| from + k) else { return };
+                if d2 < *best2 || (d2 == *best2 && at < *first) {
+                    (*best2, *first) = (d2, at);
+                    *side = sorted.get(w).and_then(|tris| m.tri(tris.get(t as usize)?)).map_or(0.0, |c| square_side(p, c));
+                }
+            });
+        }
+    }
+    let places = places_of(kept, most);
+    let faced = if any_beyond {
+        let mut read = values.clone();
+        let mut k = 0;
+        while k < slots.len() {
+            let point = slots[k].0;
+            let end = k + slots[k..].iter().take_while(|s| s.0 == point).count();
+            let found = slots[k..end].iter().map(|&(_, _, d2, _, side)| d2.is_finite().then_some((d2.sqrt(), side)));
+            read[point as usize] = faced_from(values[point as usize], found, tolerance, reach);
+            k = end;
+        }
+        let n = n.min(values.len());
+        spread_out(&values, triangles, n, tolerance, |i| read[i])
+    } else {
+        values.clone()
+    };
+    Read { deviation: summed(values, tolerance), faced, places }
+}
+
+/// The corners of every `stride`th triangle of the model, counting from the first of `m`, whose
+/// place in the model is `from`.
+fn kept_every(m: &Mesh, from: usize, stride: usize, kept: &mut Vec<[Vec3; 3]>) {
+    let first = (stride - from % stride) % stride;
+    kept.extend(m.triangles.iter().skip(first).step_by(stride).filter_map(|t| m.tri(t)));
+}
+
+/// The box round the finite points (`None` with none).
+fn bounds_of(points: &[Vec3]) -> Option<[Vec3; 2]> {
+    let mut finite = points.iter().filter(|p| p.is_finite());
+    let first = *finite.next()?;
+    Some(finite.fold([first, first], |[lo, hi], p| [lo.min(*p), hi.max(*p)]))
+}
+
+/// The squared distance from `p` to the box (0 inside it).
+fn box_dist2([lo, hi]: [Vec3; 2], p: Vec3) -> f64 {
+    (lo - p).max(p - hi).max(Vec3::ZERO).len2()
 }
 
 /// A patch of the scan beyond the tolerance on one side of the model: a dent, a worn place, a
@@ -477,10 +687,15 @@ pub fn places(model: &Mesh, most: usize) -> Vec<(Vec3, f64)> {
     let most = most.max(1);
     let corners =
         |t: &[u32; 3]| Some([*model.positions.get(t[0] as usize)?, *model.positions.get(t[1] as usize)?, *model.positions.get(t[2] as usize)?]);
-    let area = |[a, b, c]: [Vec3; 3]| 0.5 * (b - a).cross(c - a).len();
     let stride = model.triangles.len().div_ceil(most).max(1);
-    let kept: Vec<[Vec3; 3]> =
-        model.triangles.iter().step_by(stride).filter_map(corners).filter(|t| area(*t) > 0.0 && area(*t).is_finite()).collect();
+    places_of(model.triangles.iter().step_by(stride).filter_map(corners).collect(), most)
+}
+
+/// [`places`] on the triangles `kept` (the model's every so many).
+fn places_of(kept: Vec<[Vec3; 3]>, most: usize) -> Vec<(Vec3, f64)> {
+    let most = most.max(1);
+    let area = |[a, b, c]: [Vec3; 3]| 0.5 * (b - a).cross(c - a).len();
+    let kept: Vec<[Vec3; 3]> = kept.into_iter().filter(|t| area(*t) > 0.0 && area(*t).is_finite()).collect();
     let total: f64 = kept.iter().map(|t| area(*t)).sum();
     if !(total > 0.0) {
         return Vec::new();
@@ -689,6 +904,80 @@ mod tests {
     /// A flat 40 × 40 scan with a dent 1.5 deep over a round patch of radius 8, against the flat
     /// model: the volume lost is the dent's (π R² D / 2 for its parabolic bowl), one region below
     /// the model, deepest at its middle; nothing above. The scan is open, and so is the model.
+    /// A model read a piece at a time gives the numbers it gives read whole: each point's distance
+    /// and side, each as [`facing`] reads it, and the places spread on it, whatever the pieces.
+    #[test]
+    fn a_model_read_in_pieces_reads_as_the_whole_does() {
+        use super::*;
+        // A bumpy floor 40 mm square with a wall along one side, cut fine (as a verdict's model is).
+        let cells = 60u32;
+        let mut model = Mesh::default();
+        let at = |i: u32, j: u32| {
+            let (x, y) = (40.0 * f64::from(i) / f64::from(cells), 40.0 * f64::from(j) / f64::from(cells));
+            Vec3::new(x, y, 0.3 * (x / 3.0).sin() * (y / 4.0).cos())
+        };
+        for i in 0..=cells {
+            for j in 0..=cells {
+                model.positions.push(at(i, j));
+            }
+        }
+        let index = |i: u32, j: u32| i * (cells + 1) + j;
+        for i in 0..cells {
+            for j in 0..cells {
+                model.triangles.push([index(i, j), index(i + 1, j), index(i + 1, j + 1)]);
+                model.triangles.push([index(i, j), index(i + 1, j + 1), index(i, j + 1)]);
+            }
+        }
+        let base = model.positions.len() as u32;
+        model.positions.extend([Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 40.0, 0.0), Vec3::new(0.0, 40.0, -10.0), Vec3::new(0.0, 0.0, -10.0)]);
+        model.triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]]);
+        // The scan: worn 1.5 deep by the wall, a lump on the far side, and noise.
+        let n = 90u32;
+        let mut positions = Vec::new();
+        for i in 0..=n {
+            for j in 0..=n {
+                let (x, y) = (0.2 + 39.6 * f64::from(i) / f64::from(n), 0.2 + 39.6 * f64::from(j) / f64::from(n));
+                let worn = -1.5 * ((5.0 - x) / 3.0).clamp(0.0, 1.0);
+                let lump = if (x - 30.0).powi(2) + (y - 20.0).powi(2) < 16.0 { 0.8 } else { 0.0 };
+                let noise = 0.02 * ((7.0 * x + 3.0 * y).sin());
+                positions.push(Vec3::new(x, y, 0.3 * (x / 3.0).sin() * (y / 4.0).cos() + worn + lump + noise));
+            }
+        }
+        let mut triangles = Vec::new();
+        let at = |i: u32, j: u32| i * (n + 1) + j;
+        for i in 0..n {
+            for j in 0..n {
+                triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        let (tolerance, reach, most) = (0.1, 20.0, 500);
+        let whole = std::sync::Arc::new(model);
+        let d = measure(&positions, &whole, tolerance, reach);
+        let want = Read { faced: facing(&positions, &triangles, &whole, &d.values, tolerance, reach), places: places(&whole, most), deviation: d };
+        assert!(want.faced.iter().zip(&want.deviation.values).any(|(a, b)| a != b), "some points read by the face they face");
+        // Cut into runs of triangles, as a plan's faces are, each run its own mesh.
+        let count = whole.triangles.len();
+        for size in [count, 997, 64, 1] {
+            let runs: Vec<std::ops::Range<usize>> = (0..count).step_by(size).map(|a| a..(a + size).min(count)).collect();
+            let piece = |k: usize| {
+                let run = runs.get(k)?.clone();
+                let mut m = Mesh::default();
+                for t in &whole.triangles[run] {
+                    let base = m.positions.len() as u32;
+                    m.positions.extend(t.map(|v| whole.positions[v as usize]));
+                    m.triangles.push([base, base + 1, base + 2]);
+                }
+                Some(m)
+            };
+            for expected in [Some(count), None, Some(count + 7)] {
+                let got = read_in_pieces(&positions, &triangles, runs.len(), &piece, expected, tolerance, reach, most);
+                // Compared as written out: a point past the reach would be NaN, which equals nothing.
+                assert_eq!(format!("{got:?}"), format!("{want:?}"), "pieces of {size}, {expected:?} expected");
+            }
+        }
+    }
+
     #[test]
     fn a_dents_volume_and_region_are_read_off_an_open_scan() {
         use super::*;

@@ -856,6 +856,49 @@ fn scan_deviation_says_whether_a_scanned_thing_clears_a_solid() {
     assert!(buried["clearance"]["deepest"].as_f64().unwrap() > 2.5, "{buried}");
 }
 
+/// The verdict reads a solid's fine mesh a run of faces at a time and drops each: the scan's
+/// distances, each as read by the face it faces, and the places on the model come out as the whole
+/// mesh gives them, however few faces a run has.
+#[test]
+fn a_solid_read_a_run_of_faces_at_a_time_reads_as_its_whole_mesh() {
+    // A worn tool (a block with its top edges rounded, 1 mm too low on one end) in a pocketed foam.
+    let mut tool = fine_box(Vec3::new(16.0, 11.0, 10.0), Vec3::new(44.0, 29.0, 18.0), 24);
+    for t in &mut tool {
+        for p in t.iter_mut() {
+            if p.x < 20.0 {
+                p.z -= 1.0;
+            }
+        }
+    }
+    let (mut s, scan) = session_with_triangles("pieces", &tool);
+    run(&mut s, "solid.box", json!({"body_name": "Foam", "operation": "new", "length": 60, "width": 40, "height": 20, "center": [30, 20, 10]}));
+    run(&mut s, "solid.box", json!({"length": 30, "width": 20, "height": 10, "center": [30, 20, 15], "operation": "cut", "targets": ["Foam"]}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"base": [30, 20, -1], "axis": [0, 0, 1], "radius": 4, "height": 30, "operation": "cut", "targets": ["Foam"]}),
+    );
+    let state = s.model.state();
+    let (positions, triangles) = state.body(&scan).and_then(|b| b.body.triangle_mesh()).map(|(p, t)| (p.to_vec(), t.to_vec())).unwrap();
+    let foam = &state.body("Foam").unwrap().body;
+    let (chord, tolerance, reach) = (0.001, 0.1, 8.0);
+    let whole = std::sync::Arc::new(foam.mesh(&solidcraft_kernel::MeshTolerance::chord(chord)).unwrap());
+    use solidcraft_scan::deviation;
+    let d = deviation::measure(&positions, &whole, tolerance, reach);
+    let want = deviation::Read {
+        faced: deviation::facing(&positions, &triangles, &whole, &d.values, tolerance, reach),
+        places: deviation::places(&whole, deviation::MOST_PLACES),
+        deviation: d,
+    };
+    assert!(want.deviation.values.iter().any(|v| v.abs() > 0.5), "the worn end is beyond the tolerance");
+    assert!(want.deviation.values.iter().any(|v| v.is_nan()), "and some of the scan past the reach");
+    for nodes in [usize::MAX, 400, 1] {
+        let got = super::model_read_in(foam, &positions, &triangles, chord, tolerance, reach, nodes).unwrap();
+        // Compared as written out: a point past the reach is NaN, which equals nothing.
+        assert!(format!("{got:?}") == format!("{want:?}"), "runs of {nodes} nodes");
+    }
+}
+
 /// A block 60 × 20 × 10 with a boss 20 × 30 on its middle, wider than the block: its outline seen
 /// from above (Section to Sketch with `outline`) is the plus of all it covers, one closed outline
 /// that a cut through the block alone would not draw, dimensioned, with no point of the scan

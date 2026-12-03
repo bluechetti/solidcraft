@@ -140,8 +140,27 @@ fn a_tree_over_a_shared_mesh_finds_what_its_own_copy_finds() {
     for _ in 0..500 {
         let p = Vec3::new(rnd() * 140.0 - 20.0, rnd() * 90.0 - 20.0, rnd() * 60.0 - 20.0);
         assert_eq!(shared.nearest(p), own.nearest(p), "{p:?}");
+        assert_eq!(shared.nearest2_first(p).map(|(d2, _)| d2.sqrt()), own.nearest(p).map(|(d, _)| d), "{p:?}");
         // The same triangle as far: named by its place in the mesh, not among those picked.
         assert_eq!(shared_some.nearest(p), own_some.nearest(p).map(|(d, t)| (d, some[t as usize])), "{p:?}");
+    }
+}
+
+/// `nearest2_first` is `nearest`'s distance, and of triangles exactly as near it gives the first in
+/// the mesh, however the tree was built: two faces meeting at an edge, a point above the edge
+/// exactly as far from both.
+#[test]
+fn of_triangles_exactly_as_near_the_first_in_the_mesh_is_taken() {
+    let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    // A floor and a wall meeting along x = 0, the point out over the edge at 45°.
+    let positions = vec![p(0.0, 0.0, 0.0), p(0.0, 10.0, 0.0), p(10.0, 0.0, 0.0), p(0.0, 0.0, -10.0)];
+    let at = p(-1.0, 5.0, 1.0);
+    for triangles in [vec![[0, 2, 1], [0, 1, 3]], vec![[0, 1, 3], [0, 2, 1]]] {
+        let tree = TriangleTree::of(&positions, &triangles);
+        let (d2, t) = tree.nearest2_first(at).unwrap();
+        assert_eq!(d2, 2.0);
+        assert_eq!(t, 0, "the first of the two: {triangles:?}");
+        assert_eq!(tree.nearest(at).map(|(d, _)| d), Some(d2.sqrt()));
     }
 }
 
