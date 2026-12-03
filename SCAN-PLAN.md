@@ -300,15 +300,14 @@ and rows off the open edges, the rim evened out within a distance).
 Already in hand outside this list: Stack It's lip on the rim and Find All's stage profile (Pro);
 the viewport frame rate on the Air, supersampling and mesh LOD (Air).
 
-## Files each side stays in
+## Who edits what: own tasks, not files
 
-- **Air:** `crates/ui-egui/src/` viewport and display files (`viewport.rs`, `frame_rate.rs`,
-  `control.rs`, `scan_regions.rs`, `scan_shapes.rs`, `scan_deviation.rs`, `hole_table.rs`,
-  `dialogs_scan_select.rs`, `dialogs_scan_clean.rs` for previews), `crates/viewport*`,
-  `crates/ui-kit/` (the shared Preview toggle and dragger), `crates/scan/src/segment.rs`
-  (Find All spans, until handed back).
-- **Pro:** `crates/scan/src/` except `segment.rs` (`stack.rs`, `wheel.rs`, `reconstruct.rs`,
-  `fit*.rs`, `patches*`, `curve*`), `crates/engine/src/cmd/scan_*.rs`,
-  `crates/ui-egui/src/dialogs_scan_fit.rs`, `dialogs_scan_fillet.rs`, `dialogs_scan_free_form.rs`,
-  `examples/demo/doc_shots.py`, everything in `~/Projects/scan-audit/`.
-- A file both need: say so first, and the one who started on it finishes before the other starts.
+Decided 2026-12-02 (the user): the Pro/Air file lists are replaced by task ownership. Each row in
+`~/Projects/scan-audit/FINDINGS-PLAN.md` names its owner, Pro or Air; the owner may edit any file the
+task needs.
+
+1. Before starting a task: pull `scan-gaps`, and write on the task's row the files you'll touch.
+2. Hot files, one Mac at a time (claim them on the row, release when pushed):
+   `crates/scan/src/reconstruct.rs`, `crates/engine/src/cmd/scan_reconstruct.rs`, and the kernel's
+   round code (`solidcore/src/blend/`).
+3. When the task is done: push. The other Mac pulls before its next task.
