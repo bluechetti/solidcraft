@@ -396,6 +396,19 @@ pub(crate) fn shapes(s: &mut Session, p: &Value, cmd: &str, show: bool) -> Resul
     Ok(found)
 }
 
+/// What Find All found on the scan `name` before, if that is still the scan as it is now.
+pub(crate) fn shapes_known(s: &Session, name: &str) -> Option<Arc<ScanShapes>> {
+    s.scan_shapes.clone().filter(|k| k.scan == name && k.current(s))
+}
+
+/// Find All's shapes alone (no holes along an axis, nothing read off them, nothing kept in the
+/// session) on `scan`, a reduction of the scan `name`, read with that scan's tolerance.
+pub(crate) fn shapes_on(s: &Session, name: &str, scan: &Scan, cmd: &str) -> Result<segment::Outcome> {
+    let least = least_tolerance(s, &Value::Null, name, cmd)?;
+    let stop = || solidcraft_kernel::watch::current().is_some_and(|w| w.cancelled());
+    Ok(segment::find_all(scan, &segment::Options { least_tolerance: least, ..segment::Options::default() }, &stop))
+}
+
 fn at(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }

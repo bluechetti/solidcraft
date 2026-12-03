@@ -95,12 +95,10 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         p.get("planes").filter(|v| !v.is_null()).map_or(Ok(true), |v| v.as_bool().ok_or_else(|| bad(cmd, "`planes` must be true or false")))?;
     let scan = on.scan();
     // Find All's planes: the scan is snapped onto them, so the patches laid there lie on them.
-    let regions: Vec<wrap_planes::PlaneRegion> = if with_planes {
-        let found = super::reconstruct::shapes(s, &json!({"body": on.body}), cmd, false)?;
-        let total: f64 = found.outcome.segments.iter().map(|g| g.area).sum();
-        let flat = (PLANE_NOISE * found.outcome.noise).max(PLANE_FLOOR * tolerance);
-        found
-            .outcome
+    let plane_regions = |outcome: &solidcraft_scan::segment::Outcome| -> Vec<wrap_planes::PlaneRegion> {
+        let total: f64 = outcome.segments.iter().map(|g| g.area).sum();
+        let flat = (PLANE_NOISE * outcome.noise).max(PLANE_FLOOR * tolerance);
+        outcome
             .segments
             .iter()
             .filter(|g| g.area >= PLANE_SHARE * total && g.rms <= flat)
@@ -111,12 +109,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 _ => None,
             })
             .collect()
-    } else {
-        Vec::new()
     };
-    let snapped = (!regions.is_empty()).then(|| wrap_planes::snapped(&scan, &regions, tolerance));
-    let snapped_scan = snapped.as_deref().map(|positions| solidcraft_scan::Scan::new(positions, scan.triangles));
-    let base = snapped_scan.as_ref().unwrap_or(&scan);
     // The scan's small tunnels closed (on the copy wrapped): they would keep the coarse mesh at full
     // resolution round them.
     let close_tunnels = p
@@ -131,37 +124,71 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
             }
             v
         }
-        None => handles::DEFAULT_SIZE_EDGES * handles::median_edge(base.positions, base.triangles),
+        None => handles::DEFAULT_SIZE_EDGES * handles::median_edge(scan.positions, scan.triangles),
     };
     // The scales the tunnels are looked for at are counted in the scan's own edges, whichever of it
     // or its reduction they are closed on.
-    let edge = Some(handles::median_edge(base.positions, base.triangles));
+    let edge = Some(handles::median_edge(scan.positions, scan.triangles));
     let close = |of: &solidcraft_scan::Scan| {
         if close_tunnels { handles::close(of, &handles::Settings { max_size: tunnel_size, tolerance, edge }) } else { None }
     };
     let unwrapped = |e| bad(cmd, format!("the scan could not be wrapped: {e}"));
-    // A scan whose tolerance is far out of a wrap's reach (its patches bound it, tens of times
-    // looser than asked) is wrapped from a reduction within the tolerance, its tunnels closed on
-    // that, and fitted to the scan itself: on a 4 m scan of 8,000,000 triangles the tunnels and the
-    // coarse mesh no longer work through every triangle to lay 30,000 patches.
-    let thin = wrap_scan::thinned(base, &settings);
+    let mut regions: Vec<wrap_planes::PlaneRegion> = Vec::new();
     let mut closed = None;
     let mut wrapped = None;
-    if let Some(thin) = &thin {
+    // A scan whose tolerance is far out of a wrap's reach (its patches bound it, tens of times
+    // looser than asked) is wrapped from a reduction within the tolerance: its planes are found
+    // and its tunnels closed on that, and its patches fitted to the scan itself. On a 4 m scan of
+    // 8,000,000 triangles Find All (90 s to find no plane), the tunnels (66 s) and the coarse mesh
+    // no longer work through every triangle to lay 30,000 patches. Where Find All's shapes are
+    // known already, they are the scan's own and are used as they are.
+    let known = if with_planes { super::reconstruct::shapes_known(s, &on.body) } else { None };
+    if known.is_none()
+        && let Some(thin) = wrap_scan::thinned(&scan, &settings)
+    {
+        let found = if with_planes {
+            plane_regions(&super::reconstruct::shapes_on(s, &on.body, &solidcraft_scan::Scan::new(&thin.positions, &thin.triangles), cmd)?)
+        } else {
+            Vec::new()
+        };
         let reduced = solidcraft_scan::Scan::new(&thin.positions, &thin.triangles);
+        let snapped = (!found.is_empty()).then(|| wrap_planes::snapped(&reduced, &found, tolerance));
+        let reduced = snapped.as_deref().map_or(reduced, |positions| solidcraft_scan::Scan::new(positions, &thin.triangles));
         let c = close(&reduced);
         let c_scan = c.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
-        if let Some(w) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), base, &settings, thin.wanted).map_err(unwrapped)? {
-            wrapped = Some(w);
-            closed = c;
+        if let Some(w) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), &scan, &settings, thin.wanted).map_err(unwrapped)? {
+            (wrapped, closed, regions) = (Some(w), c, found);
         }
     }
     let w = match wrapped {
         Some(w) => w,
         None => {
-            closed = close(base);
-            let closed_scan = closed.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
-            wrap_scan::wrap_whole(closed_scan.as_ref().unwrap_or(base), &settings).map_err(unwrapped)?
+            if with_planes {
+                regions = plane_regions(&super::reconstruct::shapes(s, &json!({"body": on.body}), cmd, false)?.outcome);
+            }
+            let snapped = (!regions.is_empty()).then(|| wrap_planes::snapped(&scan, &regions, tolerance));
+            let snapped_scan = snapped.as_deref().map(|positions| solidcraft_scan::Scan::new(positions, scan.triangles));
+            let base = snapped_scan.as_ref().unwrap_or(&scan);
+            // With the shapes known, whether the scan is thinned is asked here, of the scan on its planes.
+            let mut w = None;
+            if known.is_some()
+                && let Some(thin) = wrap_scan::thinned(base, &settings)
+            {
+                let reduced = solidcraft_scan::Scan::new(&thin.positions, &thin.triangles);
+                let c = close(&reduced);
+                let c_scan = c.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
+                if let Some(fitted) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), base, &settings, thin.wanted).map_err(unwrapped)? {
+                    (w, closed) = (Some(fitted), c);
+                }
+            }
+            match w {
+                Some(w) => w,
+                None => {
+                    closed = close(base);
+                    let closed_scan = closed.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
+                    wrap_scan::wrap_whole(closed_scan.as_ref().unwrap_or(base), &settings).map_err(unwrapped)?
+                }
+            }
         }
     };
     if w.faces.is_empty() {
