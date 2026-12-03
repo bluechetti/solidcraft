@@ -1226,8 +1226,8 @@ const FAR_TOLERANCES: f64 = 3.0;
 /// A region of the scan beyond the tolerance this many of its triangles' edges wide (as a square)
 /// is a feature the model has wrong, not noise ([`why_not`]).
 const FEATURE_EDGES: f64 = 5.0;
-/// The coarsest a model is meshed to be measured against, mm.
-const FINE_CHORD: f64 = 0.001;
+/// How closely a model is meshed to be measured against, as a share of the tolerance.
+const CHORD_OF_TOLERANCE: f64 = 0.1;
 
 impl DeviationMap {
     /// Whether the fit passes, both ways: the scan on the model and the model on the scan.
@@ -1450,11 +1450,12 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     }
     let model = state.body(&model_name).ok_or_else(|| bad(cmd, format!("no body `{model_name}`")))?;
     // A mesh body (the model as an STL) is measured against as it is, its triangles shared. A
-    // solid or surface is meshed within a quarter of the tolerance and no coarser than a micron
-    // (the mesher's own floor is a millionth of the model's size: 0.0055 mm on a 5.5 m wrap), so
-    // the distances read are the surface's to that. A face whose refinement stopped at its cap of
-    // points lies farther off (SCAN-RESEARCH: about 100 of a wrap's 30,853, up to 2 mm).
-    let chord = (tolerance / 4.0).min(FINE_CHORD);
+    // solid or surface is meshed within a tenth of the tolerance: the distances read are the
+    // surface's to that, and the mesh is as fine as the question asked needs (a micron whatever
+    // the tolerance was 55 million triangles and 9 GB for a wrap 5.5 m long, where a tenth of 0.1 mm
+    // reads the same shares in 5.7). A face whose refinement stopped at its cap of points lies
+    // farther off: those past a quarter of the tolerance are named (`model_mesh_off`).
+    let chord = tolerance * CHORD_OF_TOLERANCE;
     let mut meshed_off = Vec::new();
     let surface: std::sync::Arc<solidcraft_geom::Mesh> = match model.body.display_mesh().filter(|_| model.body.is_mesh()) {
         Some(triangles) => triangles,

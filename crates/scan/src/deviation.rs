@@ -505,24 +505,56 @@ pub fn shares(positions: &[Vec3], triangles: &[[u32; 3]], values: &[f32], tolera
 
 /// Places spread evenly over `model`'s surface, each with the area it stands for: every triangle
 /// cut into n x n alike, n chosen so each piece is about a `most`th of the whole, a place at each
-/// piece's middle. A mesh of more triangles than `most` gives the middles of evenly spaced ones.
-/// The same model gives the same places.
+/// piece's middle. In a mesh of more triangles than `most`, the triangles smaller than a piece
+/// are taken a run at a time, in the mesh's order and never across two faces: a place at the
+/// middle of the triangle where the run reaches half its area, standing for all of it. So every
+/// part of the surface is stood for by a place on it, however finely it is meshed (the middles of
+/// evenly spaced triangles, each standing for its own area alone, read a share a point apart on
+/// two meshes of one model). The same model gives the same places.
 pub fn places(model: &Mesh, most: usize) -> Vec<(Vec3, f64)> {
     let most = most.max(1);
     let corners =
         |t: &[u32; 3]| Some([*model.positions.get(t[0] as usize)?, *model.positions.get(t[1] as usize)?, *model.positions.get(t[2] as usize)?]);
     let area = |[a, b, c]: [Vec3; 3]| 0.5 * (b - a).cross(c - a).len();
-    let stride = model.triangles.len().div_ceil(most).max(1);
-    let kept: Vec<[Vec3; 3]> =
-        model.triangles.iter().step_by(stride).filter_map(corners).filter(|t| area(*t) > 0.0 && area(*t).is_finite()).collect();
-    let total: f64 = kept.iter().map(|t| area(*t)).sum();
+    let sound = |t: &[Vec3; 3]| area(*t) > 0.0 && area(*t).is_finite();
+    let total: f64 = model.triangles.iter().filter_map(corners).filter(sound).map(area).sum();
     if !(total > 0.0) {
         return Vec::new();
     }
     let each = total / most as f64;
-    let mut out = Vec::with_capacity(most + kept.len());
-    for [a, b, c] in kept {
+    let runs = model.triangles.len() > most;
+    let faces = (model.tri_face.len() == model.triangles.len()).then_some(&model.tri_face);
+    let mut out = Vec::with_capacity(2 * most);
+    // The run of small triangles being gathered: its area, its triangles' middles and areas, its face.
+    let mut run: (f64, Vec<(Vec3, f64)>, Option<u32>) = (0.0, Vec::new(), None);
+    let close = |run: &mut (f64, Vec<(Vec3, f64)>, Option<u32>), out: &mut Vec<(Vec3, f64)>| {
+        let mut so_far = 0.0;
+        let half = run.1.iter().find(|(_, a)| {
+            so_far += a;
+            so_far >= run.0 / 2.0
+        });
+        if let Some((middle, _)) = half.or(run.1.last()) {
+            out.push((*middle, run.0));
+        }
+        run.0 = 0.0;
+        run.1.clear();
+    };
+    for (k, t) in model.triangles.iter().enumerate() {
+        let Some([a, b, c]) = corners(t).filter(sound) else { continue };
         let whole = area([a, b, c]);
+        let face = faces.and_then(|f| f.get(k)).copied();
+        if runs && whole < each {
+            if run.2 != face && !run.1.is_empty() {
+                close(&mut run, &mut out);
+            }
+            run.2 = face;
+            run.0 += whole;
+            run.1.push(((a + b + c) / 3.0, whole));
+            if run.0 >= each {
+                close(&mut run, &mut out);
+            }
+            continue;
+        }
         let n = ((whole / each).sqrt().ceil() as usize).clamp(1, MOST_ACROSS);
         let (u, v, piece) = ((b - a) / n as f64, (c - a) / n as f64, whole / (n * n) as f64);
         for i in 0..n {
@@ -535,6 +567,9 @@ pub fn places(model: &Mesh, most: usize) -> Vec<(Vec3, f64)> {
                 }
             }
         }
+    }
+    if !run.1.is_empty() {
+        close(&mut run, &mut out);
     }
     out
 }
@@ -774,6 +809,42 @@ mod tests {
     use super::*;
 
     /// A closed box mesh from `lo` to `hi`, wound outward.
+    /// A mesh of more triangles than places: the places stand for the whole surface between
+    /// them, each on its own face, and two meshes of one surface read the same share of it.
+    #[test]
+    fn places_on_a_fine_mesh_stand_for_all_of_its_surface() {
+        // A 10 x 10 square in z = 0 (face 0) and one beside it in z = 1 (face 1), each cut n x n.
+        let squares = |n: usize| {
+            let mut m = Mesh::default();
+            for (face, z) in [(0u32, 0.0), (1, 1.0)] {
+                let h = 10.0 / n as f64;
+                for i in 0..n {
+                    for j in 0..n {
+                        let base = m.positions.len() as u32;
+                        let (x, y) = (i as f64 * h + 20.0 * z, j as f64 * h);
+                        m.positions.extend([Vec3::new(x, y, z), Vec3::new(x + h, y, z), Vec3::new(x + h, y + h, z), Vec3::new(x, y + h, z)]);
+                        m.triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]]);
+                        m.tri_face.extend([face, face]);
+                    }
+                }
+            }
+            m
+        };
+        let share_left_of = |m: &Mesh, x: f64| {
+            let places = places(m, 500);
+            assert!(places.len() <= 1100, "{}", places.len());
+            let all: f64 = places.iter().map(|(_, a)| a).sum();
+            assert!((all - 200.0).abs() < 1e-6, "all the surface stood for: {all}");
+            // No place stands for a run across the two faces.
+            assert!(places.iter().all(|(p, _)| p.z == 0.0 || p.z == 1.0));
+            let on_first: f64 = places.iter().filter(|(p, _)| p.z == 0.0).map(|(_, a)| a).sum();
+            assert!((on_first - 100.0).abs() < 1e-6, "{on_first}");
+            places.iter().filter(|(p, _)| p.z == 0.0 && p.x < x).map(|(_, a)| a).sum::<f64>() / 100.0
+        };
+        let (coarse, fine) = (share_left_of(&squares(40), 3.3), share_left_of(&squares(97), 3.3));
+        assert!((coarse - 0.33).abs() < 0.03 && (fine - 0.33).abs() < 0.03, "{coarse} {fine}");
+    }
+
     fn box_mesh(lo: Vec3, hi: Vec3) -> Mesh {
         let p = |i: u32| Vec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
         let triangles =

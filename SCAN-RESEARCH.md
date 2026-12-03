@@ -225,7 +225,7 @@ every level (all the nodes copied again each time), and `facing` sorted the same
 - **Tests:** `cargo test -p solidcraft-geom --lib compare` (`a_tree_of_kinds_finds_what_a_tree_of_each_kinds_triangles_finds`,
   `of_triangles_exactly_as_near_the_first_in_the_mesh_is_taken`).
 
-### The verdict names the model's faces its mesh lies off; the chord by the tolerance, measured (2026-12-03, Pro)
+### The verdict names the model's faces its mesh lies off; its mesh within a tenth of the tolerance (2026-12-03, Pro)
 - **Built:** `Body::mesh_measured` gives the mesh with the faces the mesher measured past the
   chord (`PlanStats::over_tolerance`, which `Body::mesh` drops). `scan.deviation` replies
   `model_mesh_off {faces, worst, share}` for those farther off than a quarter of the tolerance
@@ -233,7 +233,7 @@ every level (all the nodes copied again each time), and `facing` sorted the same
   0.1 % of the area where 0.3 % of the faces were named, above), and `scan.verdict` says it as
   the issue `model_mesh_off`, which does not fail the verdict. On the own scan's saved wrap:
   295 faces, the worst 9.70 mm, those faces 11.6 % of the surface.
-- **The chord by the tolerance, not a micron (measured, not built):** same wrap, tolerance 0.1 mm.
+- **The chord by the tolerance, not a micron (measured):** same wrap, tolerance 0.1 mm.
 
   | chord | footprint | `scan.verdict` | scan within | model within | worst place |
   |---|---|---|---|---|---|
@@ -245,7 +245,21 @@ every level (all the nodes copied again each time), and `facing` sorted the same
   over a point and not one way: it is read at places sampled off the mesh's triangles, so
   another mesh is another sample (`deviation::places`); that share carries about a point of
   sampling noise today, whatever the chord. Runs: `runs/wrap-speed-2026-12-02/verdict/chord.sh`.
-- **Test:** `cmd::scan::tests::faces_meshed_farther_off_than_a_quarter_of_the_tolerance_are_named`.
+- **The model's share was not sampling noise.** `deviation::places` took the middles of evenly
+  spaced triangles of a mesh finer than its places, each standing for its own area alone; it
+  now takes the small triangles a run at a time, a place standing for the whole run, never
+  across two faces. With that the wrap's model share still reads 22.3 / 19.5 / 21.6 % at the
+  three chords: it follows the faces meshed off (295, 259 and 199 of them, 11.6 / 23.5 / 15.9 %
+  of the surface), which differ at each chord. The wrap's folded patches, not the chord.
+- **Clean models, same three chords** (`verdict/clean.sh`, recipes' stages with their models
+  built): holes, housing and pipe read the same to four places; the spring's model share
+  77.51 → 77.59 %, the manifold's 6.31 → 6.43 %; the scan's shares the same; the verdict
+  2.78 → 1.04 s on the manifold, 0.77 → 0.12 s on the spring.
+- **Built:** the verdict's model is meshed within a tenth of the tolerance
+  (`CHORD_OF_TOLERANCE`), not a micron. Own scan's wrap: 9.0 → about 6 GB, 17.6 → 12.7 s.
+- **Test:** `cmd::scan::tests::faces_meshed_farther_off_than_a_quarter_of_the_tolerance_are_named`,
+  `deviation::tests::places_on_a_fine_mesh_stand_for_all_of_its_surface`. Engine and scan tests of scan,
+  deviation, verdict and places: 461 of 462 (the same timing test).
 
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
