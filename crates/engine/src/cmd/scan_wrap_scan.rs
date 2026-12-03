@@ -133,8 +133,12 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => handles::DEFAULT_SIZE_EDGES * handles::median_edge(base.positions, base.triangles),
     };
-    let close =
-        |of: &solidcraft_scan::Scan| if close_tunnels { handles::close(of, &handles::Settings { max_size: tunnel_size, tolerance }) } else { None };
+    // The scales the tunnels are looked for at are counted in the scan's own edges, whichever of it
+    // or its reduction they are closed on.
+    let edge = Some(handles::median_edge(base.positions, base.triangles));
+    let close = |of: &solidcraft_scan::Scan| {
+        if close_tunnels { handles::close(of, &handles::Settings { max_size: tunnel_size, tolerance, edge }) } else { None }
+    };
     let unwrapped = |e| bad(cmd, format!("the scan could not be wrapped: {e}"));
     // A scan whose tolerance is far out of a wrap's reach (its patches bound it, tens of times
     // looser than asked) is wrapped from a reduction within the tolerance, its tunnels closed on

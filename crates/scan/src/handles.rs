@@ -50,6 +50,12 @@ pub struct Settings {
     pub max_size: f64,
     /// How far a fill may stray from what it replaces, and what was removed from the result (mm).
     pub tolerance: f64,
+    /// The edge the scales are counted in (mm); `None`: the scan's own median edge. A scan
+    /// reduced from another gives the other's: a reduction keeps its tunnels (a collapse that
+    /// would close one is refused) at the resolution they had, while its median edge grows, and
+    /// by its own edge the smallest scale passes the largest size (a 4 m scan reduced from
+    /// 8,000,000 triangles to 475,000: 16 mm against 21, and 1 handle closed for 28).
+    pub edge: Option<f64>,
 }
 
 /// The scan with its small handles closed.
@@ -549,7 +555,7 @@ pub fn close(scan: &Scan, settings: &Settings) -> Option<Closed> {
     if before == 0 {
         return None;
     }
-    let median = median_edge(&positions, &triangles);
+    let median = settings.edge.filter(|e| e.is_finite() && *e > 0.0).unwrap_or_else(|| median_edge(&positions, &triangles));
     let max_size = settings.max_size.min(scan.extent());
     let mut scales = Vec::new();
     let mut r = SMALLEST_EDGES * median;
@@ -710,19 +716,19 @@ mod tests {
         let (p, t) = voxels([80, 80, 4], 0.25, |i, j, _| !((38..42).contains(&i) && (38..42).contains(&j)));
         assert_eq!(handles(&p, &t), 1);
         let scan = Scan::new(&p, &t);
-        let closed = close(&scan, &Settings { max_size: 5.0, tolerance: 0.6 }).expect("closes the tunnel");
+        let closed = close(&scan, &Settings { max_size: 5.0, tolerance: 0.6, edge: None }).expect("closes the tunnel");
         assert_eq!((closed.handles_before, closed.handles_after, closed.parts), (1, 0, 1));
         let open = edge_counts(&closed.triangles).iter().filter(|(_, c)| *c != 2).count();
         assert_eq!(open, 0, "the result is closed");
         assert!((4.0..60.0).contains(&closed.removed_area), "removed {} mm²", closed.removed_area);
-        assert!(close(&scan, &Settings { max_size: 2.0, tolerance: 0.6 }).is_none());
+        assert!(close(&scan, &Settings { max_size: 2.0, tolerance: 0.6, edge: None }).is_none());
     }
 
     #[test]
     fn nothing_to_close_or_bad_settings_give_none() {
         let (p, t) = torus(24, 12, 20.0, 6.0);
         let scan = Scan::new(&p, &t);
-        assert!(close(&scan, &Settings { max_size: f64::NAN, tolerance: 0.1 }).is_none());
-        assert!(close(&scan, &Settings { max_size: 1.0, tolerance: -1.0 }).is_none());
+        assert!(close(&scan, &Settings { max_size: f64::NAN, tolerance: 0.1, edge: None }).is_none());
+        assert!(close(&scan, &Settings { max_size: 1.0, tolerance: -1.0, edge: None }).is_none());
     }
 }
