@@ -133,9 +133,33 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => handles::DEFAULT_SIZE_EDGES * handles::median_edge(base.positions, base.triangles),
     };
-    let closed = if close_tunnels { handles::close(base, &handles::Settings { max_size: tunnel_size, tolerance }) } else { None };
-    let closed_scan = closed.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
-    let w = wrap_scan::wrap(closed_scan.as_ref().unwrap_or(base), &settings).map_err(|e| bad(cmd, format!("the scan could not be wrapped: {e}")))?;
+    let close =
+        |of: &solidcraft_scan::Scan| if close_tunnels { handles::close(of, &handles::Settings { max_size: tunnel_size, tolerance }) } else { None };
+    let unwrapped = |e| bad(cmd, format!("the scan could not be wrapped: {e}"));
+    // A scan whose tolerance is far out of a wrap's reach (its patches bound it, tens of times
+    // looser than asked) is wrapped from a reduction within the tolerance, its tunnels closed on
+    // that, and fitted to the scan itself: on a 4 m scan of 8,000,000 triangles the tunnels and the
+    // coarse mesh no longer work through every triangle to lay 30,000 patches.
+    let thin = wrap_scan::thinned(base, &settings);
+    let mut closed = None;
+    let mut wrapped = None;
+    if let Some(thin) = &thin {
+        let reduced = solidcraft_scan::Scan::new(&thin.positions, &thin.triangles);
+        let c = close(&reduced);
+        let c_scan = c.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
+        if let Some(w) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), base, &settings, thin.wanted).map_err(unwrapped)? {
+            wrapped = Some(w);
+            closed = c;
+        }
+    }
+    let w = match wrapped {
+        Some(w) => w,
+        None => {
+            closed = close(base);
+            let closed_scan = closed.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
+            wrap_scan::wrap_whole(closed_scan.as_ref().unwrap_or(base), &settings).map_err(unwrapped)?
+        }
+    };
     if w.faces.is_empty() {
         return Err(bad(cmd, "the scan could not be wrapped: no patch could be laid"));
     }

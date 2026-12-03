@@ -2106,6 +2106,75 @@ fn walked(triangles: &[[u32; 3]]) -> Vec<usize> {
 /// The whole scan wrapped in patches (see the module): rounds of reduce, lay, fit and measure,
 /// detail kept round the scan points the patches miss, until they meet the share or the cap.
 pub fn wrap(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
+    if let Some(thin) = thinned(scan, settings) {
+        let reduced = Scan::new(&thin.positions, &thin.triangles);
+        if let Some(w) = wrap_fitted(&reduced, scan, settings, thin.wanted)? {
+            return Ok(w);
+        }
+    }
+    wrap_whole(scan, settings)
+}
+
+/// [`wrap`] of the scan as it is, never of a reduction of it ([`thinned`]): for a caller that
+/// asked [`thinned`] itself.
+pub fn wrap_whole(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
+    wrap_on(scan, scan, settings, 0)
+}
+
+/// A scan reduced within the tolerance, when even that asks for far more patches than a wrap may
+/// have ([`thinned`]).
+pub struct Thinned {
+    pub positions: Vec<Vec3>,
+    pub triangles: Vec<[u32; 3]>,
+    /// About how many patches the tolerance asks for: what the layout would lay on this.
+    pub wanted: usize,
+}
+
+/// How many times the most patches a wrap may have ([`MOST_HELD`], or the settings' if more) a
+/// scan reduced within the tolerance must still ask for, for the wrap to be made of that
+/// reduction. The count is an estimate (collapses within the tolerance by their mean error, not
+/// held to it point by point: on a 4 m scan 1,420,000 patches where the held reduction said
+/// 1,090,000), so only a scan far over is taken this way; any other is wrapped as before.
+const THIN_OVER: usize = 4;
+
+/// Whether the tolerance is out of a wrap's reach on this scan, found before the wrap's own work:
+/// the scan reduced by edge collapses within the tolerance (quick: none is held against the scan
+/// point by point), when the patches that would take are over [`THIN_OVER`] times the most a wrap
+/// may have. Such a wrap is bounded by its patches, not its tolerance, and holds the scan tens or
+/// hundreds of times looser than asked: [`wrap_fitted`] reduces it from this, a few hundred
+/// thousand triangles, and not from the scan's millions, and fits its patches to the scan itself.
+/// On a 4 m scan of 8,000,000 triangles asking for 0.1 mm: 54 s for 97, 3.7 GB for 6.1, and 51 %
+/// of the scan within the tolerance for 42 % (99 % of it within 4.7 mm for 14.4 mm). `None`
+/// where the tolerance is within reach or nearly: that scan is wrapped as it always was.
+pub fn thinned(scan: &Scan, settings: &Settings) -> Option<Thinned> {
+    let tol = settings.tolerance;
+    if !(tol.is_finite() && tol > 0.0) || scan.triangle_count() == 0 {
+        return None;
+    }
+    let most = MOST_HELD.max(settings.max_patches);
+    // Under three patches a triangle, the scan itself cannot ask for that many.
+    if scan.triangle_count() < THIN_OVER * most / 3 {
+        return None;
+    }
+    let r = reduce::reduce(scan, reduce::Settings { target: 0, max_error: tol, keep_rim: true })?;
+    let wanted = patches_laid(&r.positions, &r.triangles);
+    (wanted > THIN_OVER * most).then_some(Thinned { positions: r.positions, triangles: r.triangles, wanted })
+}
+
+/// [`wrap`] with its coarse mesh reduced from `reduced`, a reduction of `scan` ([`thinned`], its
+/// small tunnels closed or not), and its patches fitted to and measured against `scan` itself.
+/// `wanted` is about how many patches the tolerance asks for ([`Thinned::wanted`]). `None` when
+/// the most patches did not bound the wrap after all: the scan is then wrapped by [`wrap`].
+pub fn wrap_fitted(reduced: &Scan, scan: &Scan, settings: &Settings, wanted: usize) -> Result<Option<Wrap>, WrapError> {
+    let w = wrap_on(reduced, scan, settings, wanted)?;
+    Ok(w.coarse.capped.then_some(w))
+}
+
+/// The wrap: its coarse mesh reduced from `scan`, its patches fitted to and measured against
+/// `fit` (the same scan, or the one `scan` was thinned from: then one round, as the most patches
+/// bound it, and at least `wanted` patches said to be asked for).
+fn wrap_on(scan: &Scan, fit: &Scan, settings: &Settings, wanted_at_least: usize) -> Result<Wrap, WrapError> {
+    let same = std::ptr::eq(scan.positions, fit.positions) && std::ptr::eq(scan.triangles, fit.triangles);
     let tol = settings.tolerance;
     if !(tol.is_finite() && tol > 0.0) || !(settings.share > 0.0 && settings.share <= 1.0) {
         return Err(WrapError::Input("the tolerance must be above zero and the share in (0, 1]"));
@@ -2114,26 +2183,28 @@ pub fn wrap(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
         return Err(WrapError::Input("the scan has no triangles"));
     }
     let tree = TriangleTree::of(scan.positions, scan.triangles);
-    let under = Under { scan, tree: TriangleTree::of(scan.positions, scan.triangles) };
+    let under = Under { scan: fit, tree: TriangleTree::of(fit.positions, fit.triangles) };
     let rep = welded(scan.positions);
     let rings = rings(scan, &rep);
+    // The points measured are the scan's own; the budgets are the reduced scan's.
+    let nf = fit.positions.len();
     let n = scan.positions.len();
-    let mut used = vec![false; n];
-    for t in scan.triangles {
+    let mut used = vec![false; nf];
+    for t in fit.triangles {
         for &v in t {
             if let Some(x) = used.get_mut(v as usize) {
                 *x = true;
             }
         }
     }
-    let used: Vec<usize> = (0..n).filter(|&v| used[v]).collect();
+    let used: Vec<usize> = (0..nf).filter(|&v| used[v]).collect();
     let sampled: Vec<usize> = evenly(used.len(), SAMPLES).into_iter().filter_map(|k| used.get(k).copied()).collect();
     // Each sampled point stands for a third of its triangles' area, so the share within is a
     // share of the surface (as a reader measures it), not of the points: a scan's points are
     // densest where it is detailed, and counting them hid misses on its broad faces.
-    let mut area = vec![0.0; n];
-    for t in scan.triangles {
-        let c = t.map(|v| scan.positions.get(v as usize).copied().unwrap_or(Vec3::ZERO));
+    let mut area = vec![0.0; nf];
+    for t in fit.triangles {
+        let c = t.map(|v| fit.positions.get(v as usize).copied().unwrap_or(Vec3::ZERO));
         let third = (c[1] - c[0]).cross(c[2] - c[0]).len() / 6.0;
         for &v in t {
             if let Some(a) = area.get_mut(v as usize) {
@@ -2183,12 +2254,12 @@ pub fn wrap(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
         }
         let (quads, nets) = layout(&under, &r.positions, &r.triangles);
         let mut faces = surfaces(&nets);
-        let mut d = distances(scan, &faces, &sampled);
+        let mut d = distances(fit, &faces, &sampled);
         let mut spread = spread(&d, &weight, tol);
         // The whole network fitted at once, kept where it lies nearer the scan and no patch folds.
-        if let Some(fitted) = refit(scan, &quads, &nets, &sampled, tol) {
+        if let Some(fitted) = refit(fit, &quads, &nets, &sampled, tol) {
             let refaced = surfaces(&fitted);
-            let d2 = distances(scan, &refaced, &sampled);
+            let d2 = distances(fit, &refaced, &sampled);
             let spread2 = self::spread(&d2, &weight, tol);
             if spread2.within > spread.within || (spread2.within == spread.within && spread2.p99 < spread.p99) {
                 (faces, d, spread) = (refaced, d2, spread2);
@@ -2197,17 +2268,28 @@ pub fn wrap(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
         let mut order: Vec<usize> = (0..d.len()).collect();
         order.sort_by(|&x, &y| d[y].total_cmp(&d[x]));
         let worst: Vec<(Vec3, f64)> =
-            order.into_iter().take(WORST).filter_map(|k| sampled.get(k).and_then(|&v| scan.positions.get(v)).map(|&p| (p, d[k]))).collect();
+            order.into_iter().take(WORST).filter_map(|k| sampled.get(k).and_then(|&v| fit.positions.get(v)).map(|&p| (p, d[k]))).collect();
         let met = spread.within >= settings.share && spread.max <= 3.0 * tol;
         let better = best.as_ref().is_none_or(|b| spread.within > b.scan_to_patches.within);
-        let coarse = Coarse { positions: r.positions, triangles: r.triangles, rounds: round, met, capped, wanted, unfair, reductions };
+        let coarse = Coarse {
+            positions: r.positions,
+            triangles: r.triangles,
+            rounds: round,
+            met,
+            capped,
+            wanted: wanted.max(wanted_at_least),
+            unfair,
+            reductions,
+        };
         if better {
             best = Some(Wrap { faces, coarse, scan_to_patches: spread, worst });
         } else if let Some(b) = best.as_mut() {
             b.coarse.rounds = round;
             b.coarse.reductions = reductions;
         }
-        if met || capped || round == ROUNDS {
+        // A wrap of a thinned scan is one round: the budgets tightened below are the scan's own
+        // points', which a thinned scan's are not.
+        if met || capped || round == ROUNDS || !same {
             break;
         }
         // Keep detail round every scan point the patches miss.
@@ -2679,6 +2761,26 @@ mod tests {
             *q = *q * (1.0 + 0.015 * (19.0 * th).sin() * (38.0 * ph).sin());
         }
         (p, t)
+    }
+
+    /// A tolerance far out of a wrap's reach is found before the wrap's own work, by the scan
+    /// reduced within it: a ball of 125,000 triangles with 0.3 mm bumps asked for a ten thousandth
+    /// of a millimetre keeps nearly every triangle (three patches each, over four times the most
+    /// a wrap may have), and is given thinned, with the patches that asks for; asked for a
+    /// twentieth of a millimetre, or as a scan too small to ask for that many, it is not.
+    #[test]
+    fn a_tolerance_far_out_of_reach_is_found_by_thinning_the_scan() {
+        let (p, t) = bumpy_ball(250);
+        let scan = Scan::new(&p, &t);
+        let far = thinned(&scan, &Settings { tolerance: 1e-4, ..Settings::default() }).expect("out of reach");
+        assert!(far.wanted > THIN_OVER * MOST_HELD, "{} patches", far.wanted);
+        assert!(far.triangles.len() <= t.len() && !far.triangles.is_empty());
+        assert!(thinned(&scan, &Settings { tolerance: 0.05, ..Settings::default() }).is_none(), "within reach");
+        let (p, t) = bumpy_ball(60);
+        assert!(
+            thinned(&Scan::new(&p, &t), &Settings { tolerance: 1e-4, ..Settings::default() }).is_none(),
+            "too few triangles to ask for that many"
+        );
     }
 
     /// The triangles of a binary STL file, each with its own three points.
