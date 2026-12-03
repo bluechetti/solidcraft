@@ -1045,21 +1045,23 @@ fn lid_round_at(script: &Value, edge_name: &str, pick: [f64; 3]) -> Value {
 /// round 0.47.0 saved on the lid's top edge, `F44:side:l1|F44:top#1` with its pick on that edge,
 /// rounded the bottom edge: the number found the other cap, and the pick was not looked at. On the
 /// body the pick was made on, the pick decides between edges told apart only by that number.
-/// Expected values are 0.47.0's, from the issue: the rounds' cylinders centred at z 22.21, the
-/// lid's centre of mass at z 20.347; at the bottom edge they are at z 40.8 - 22.21 = 18.59.
+/// Expected values: the lid's centre of mass at z 20.347, 0.47.0's from the issue. The rounds'
+/// cylinders are r 3 about an axis at z 20.4, so each quarter round's centroid is 2r/pi = 6/pi above
+/// it: z 22.30986 (0.47.0's 22.21 averaged a faceted mesh; this fork's faces give exact centroids,
+/// fb5b1996fb). At the bottom edge they are at z 40.8 - 22.30986 = 18.49014.
 #[test]
 fn a_round_saved_on_a_start_offset_caps_edge_stays_on_the_edge_it_was_picked_on() {
     let script: Value = serde_json::from_str(include_str!("../../../examples/regressions/fillet_saved_on_start_offset_lid_top_edge.json")).unwrap();
     let at_z = |zs: &[f64], z: f64| zs.iter().all(|c| (c - z).abs() < 5e-3);
     let (com, cylinders) = lid_rounds(&script, &[]);
     assert!((com - 20.347).abs() < 1e-3, "centre of mass z {com}");
-    assert!(at_z(&cylinders, 22.21), "{cylinders:?}");
+    assert!(at_z(&cylinders, 22.30986), "{cylinders:?}");
 
     // A pick on an edge named otherwise (the upright where line l1 meets arc a1) does not decide:
     // the name finds its edge, `top#1` the bottom cap now, as without the pick.
     let upright = lid_round_at(&script, "F44:side:l1|F44:top#1", [12.35, -37.1, 20.4]);
     let (_, cylinders) = lid_rounds(&upright, &[]);
-    assert!(at_z(&cylinders, 18.59), "{cylinders:?}");
+    assert!(at_z(&cylinders, 18.49014), "{cylinders:?}");
 
     // A round named on the top edge as builds name it now (`top#2`), then the lid raised 6 mm: the
     // pick, not updated, lies on the bottom edge of the raised lid, an edge named alike but for its
@@ -1068,7 +1070,7 @@ fn a_round_saved_on_a_start_offset_caps_edge_stays_on_the_edge_it_was_picked_on(
     let named_now = lid_round_at(&script, "F44:side:l1|F44:top#2", [0.0, -37.1, 23.4]);
     let (com, cylinders) = lid_rounds(&named_now, &[("parting_z", "wall + pcb_below + pcb_above + 9 mm")]);
     assert!((com - 26.347).abs() < 1e-3, "centre of mass z {com}");
-    assert!(at_z(&cylinders, 28.21), "{cylinders:?}");
+    assert!(at_z(&cylinders, 28.30986), "{cylinders:?}");
 
     // The same round, the lid turned half a turn about the y axis through its box's centre by a
     // Move before it: the box is the one the pick was made on, but the pick, not updated, lies on
@@ -1083,7 +1085,7 @@ fn a_round_saved_on_a_start_offset_caps_edge_stays_on_the_edge_it_was_picked_on(
     commands.insert(at, turn);
     let (com, cylinders) = lid_rounds(&turned, &[]);
     assert!((com - 20.453).abs() < 1e-3, "centre of mass z {com}");
-    assert!(at_z(&cylinders, 18.59), "{cylinders:?}");
+    assert!(at_z(&cylinders, 18.49014), "{cylinders:?}");
 }
 
 /// #23819: a placement of another body cannot change which saved lid edge is rounded.

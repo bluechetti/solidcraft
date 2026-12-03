@@ -58,9 +58,10 @@ fn textconv_prints_a_json_design_as_saved_and_a_container_as_text() {
 }
 
 /// A file textconv can read but not show prints one line with its size and SHA-256 and exits 0, so
-/// `git diff` goes on. That covers a file that is no design, a damaged container and a file over
-/// the design file limit. Two files over the limit with one size but different bytes give different
-/// lines, so that change still shows. A file that is not there fails with 1.
+/// `git diff` goes on. That covers a file that is no design and a damaged container, of any size:
+/// designs have no size limit on the desktop (efec3b7293). Two large files with one size but
+/// different bytes give different lines, so that change still shows. A file that is not there fails
+/// with 1.
 #[test]
 fn textconv_never_stops_git_diff_for_a_file_it_can_read() {
     let dir = Scratch::new("unreadable");
@@ -71,7 +72,8 @@ fn textconv_never_stops_git_diff_for_a_file_it_can_read() {
         assert!(stdout.lines().count() == 1 && stdout.contains("SHA-256 "), "{name}: {}", says(&output));
     }
 
-    // Two sparse files just over the default 256 MB limit, the second with one byte set.
+    // Two sparse files just over the old 256 MB limit, the second with one byte set: read whole,
+    // they are no design.
     let size = (256u64 << 20) + 1;
     let mut lines = Vec::new();
     for (name, set) in [("big.sc", false), ("big-changed.sc", true)] {
@@ -87,7 +89,7 @@ fn textconv_never_stops_git_diff_for_a_file_it_can_read() {
         let output = textconv(&[&path.to_string_lossy()]);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(output.status.success() && output.stderr.is_empty() && stdout.lines().count() == 1, "{}", says(&output));
-        assert!(stdout.contains("too large") && stdout.contains(&format!("({size} bytes, SHA-256 ")), "{stdout}");
+        assert!(stdout.contains(&format!("({size} bytes, SHA-256 ")), "{stdout}");
         lines.push(stdout);
     }
     assert_ne!(lines[0], lines[1], "the changed byte shows");

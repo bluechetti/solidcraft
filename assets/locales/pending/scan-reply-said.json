@@ -1,8 +1,50 @@
 {
+  "ar": {
+    "ui.scan_furring_unsupported": "تُرك {count} خط شرائح: يحتاج كل منها إلى حاملين على الأقل",
+    "ui.scan_wrap_capped": "أوقف الحد الأقصى للرقع التغليف دون بلوغ التفاوت",
+    "ui.scan_wrap_capped_wanted": "أوقف الحد الأقصى للرقع التغليف: يتطلب التفاوت نحو {wanted}",
+    "ui.scan_wrap_tunnels_closed": "أُغلق {count} نفق في المسح قبل تغليفه"
+  },
+  "de": {
+    "ui.scan_furring_unsupported": "{count} Lattenlinie(n) ausgelassen: jede braucht mindestens zwei Halter",
+    "ui.scan_wrap_capped": "die Höchstzahl der Flächenstücke hat die Hülle aufgehalten, die Toleranz nicht erreicht",
+    "ui.scan_wrap_capped_wanted": "die Höchstzahl der Flächenstücke hat die Hülle aufgehalten: die Toleranz verlangt etwa {wanted}",
+    "ui.scan_wrap_tunnels_closed": "{count} Tunnel des Scans vor dem Umhüllen geschlossen"
+  },
   "en": {
     "ui.scan_furring_unsupported": "{count} batten line(s) left out: each needs at least two brackets",
     "ui.scan_wrap_capped": "the most patches held the wrap back, short of the tolerance",
     "ui.scan_wrap_capped_wanted": "the most patches held the wrap back: the tolerance asks for about {wanted}",
     "ui.scan_wrap_tunnels_closed": "{count} tunnel(s) of the scan closed before it was wrapped"
+  },
+  "he": {
+    "ui.scan_furring_unsupported": "{count} קווי סרגלים הושמטו: כל אחד צריך לפחות שתי תושבות",
+    "ui.scan_wrap_capped": "מספר הטלאים המרבי עצר את העטיפה, לפני שהגיעה לטולרנס",
+    "ui.scan_wrap_capped_wanted": "מספר הטלאים המרבי עצר את העטיפה: הטולרנס דורש כ-{wanted}",
+    "ui.scan_wrap_tunnels_closed": "{count} מנהרות בסריקה נסגרו לפני העטיפה"
+  },
+  "ja": {
+    "ui.scan_furring_unsupported": "胴縁の線 {count} 本を除外: それぞれ受け金具が2つ以上必要です",
+    "ui.scan_wrap_capped": "パッチ数の上限で包みが止まり、許容差に届いていません",
+    "ui.scan_wrap_capped_wanted": "パッチ数の上限で包みが止まりました: 許容差には約 {wanted} 必要です",
+    "ui.scan_wrap_tunnels_closed": "包む前にスキャンのトンネル {count} 個を閉じました"
+  },
+  "ko": {
+    "ui.scan_furring_unsupported": "띠장 선 {count}개 제외: 각각 브래킷이 두 개 이상 필요함",
+    "ui.scan_wrap_capped": "최대 패치 수에서 감싸기가 멈춰 공차에 못 미침",
+    "ui.scan_wrap_capped_wanted": "최대 패치 수에서 감싸기가 멈춤: 공차에는 약 {wanted}이(가) 필요함",
+    "ui.scan_wrap_tunnels_closed": "감싸기 전에 스캔의 터널 {count}개를 닫음"
+  },
+  "vi": {
+    "ui.scan_furring_unsupported": "Bỏ qua {count} đường nẹp: mỗi đường cần ít nhất hai giá đỡ",
+    "ui.scan_wrap_capped": "số mảnh tối đa đã giữ lớp bọc lại, chưa đạt dung sai",
+    "ui.scan_wrap_capped_wanted": "số mảnh tối đa đã giữ lớp bọc lại: dung sai cần khoảng {wanted}",
+    "ui.scan_wrap_tunnels_closed": "đã đóng {count} đường hầm của bản quét trước khi bọc"
+  },
+  "zh": {
+    "ui.scan_furring_unsupported": "已略去 {count} 条垫条线：每条至少需要两个支架",
+    "ui.scan_wrap_capped": "曲面片数上限使包裹停下，未达到公差",
+    "ui.scan_wrap_capped_wanted": "曲面片数上限使包裹停下：公差约需 {wanted}",
+    "ui.scan_wrap_tunnels_closed": "包裹前已封闭扫描的 {count} 个通道"
   }
 }

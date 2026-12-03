@@ -17,7 +17,8 @@ fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("solidcraft-link-tree-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    // Whole, as the code keeps it (macOS's temp folder is a link to /private/var).
+    std::fs::canonicalize(&dir).unwrap()
 }
 
 fn open(path: &Path) -> Session {

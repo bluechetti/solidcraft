@@ -179,7 +179,7 @@ pub(super) fn remesh_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let step =
         CleanStep::Remesh { cell, sharp, offset, shell, with: with.iter().cloned().map(Into::into).collect(), area, into: into.map(Into::into) };
     let done = super::clean::apply(s, p, &body, step, cmd)?;
-    let (vertices, triangles) = (done.vertices, done.triangles);
+    let (vertices, triangles) = (done.vertices, done.triangle_count);
     let feature = done.feature.ok_or_else(|| bad(cmd, "the step was not added"))?;
     let Report::Remesh { before, cell, new_rms, new_max, scan_rms, scan_p95, uncovered } = done.report else {
         return Err(bad(cmd, "the step did something else"));

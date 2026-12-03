@@ -1282,13 +1282,13 @@ fn rounds_across_a_prism_are_filleted_back_from_its_scan() {
     let sharp = volume(&s, &solid);
     let filleted = run(&mut s, "scan.fillet_it", json!({}));
     assert_eq!(filleted["set_aside"], 0, "{filleted}");
-    // As measured, not snapped to 0.5 mm (scan audit, rank 34): one radius for the four. The scan
-    // of an R 2 reads 1.84 here (a scan's rounds read a little small), and R 2 is offered.
+    // As measured, not snapped to 0.5 mm (scan audit, rank 34): one radius for the four, and R 2
+    // offered only when the radius measured is not already it (to the hundredth it is built at).
     let fillets = filleted["fillets"].as_array().unwrap();
     assert_eq!(fillets.len(), 1, "{filleted}");
     let radius = fillets[0]["radius"].as_f64().unwrap();
     assert!((radius - 2.0).abs() < 0.25 && (radius * 100.0 - (radius * 100.0).round()).abs() < 1e-6, "{filleted}");
-    assert_eq!(fillets[0]["suggested"], 2.0, "{filleted}");
+    assert_eq!(fillets[0]["suggested"], if radius == 2.0 { Value::Null } else { json!(2.0) }, "{filleted}");
     let v = volume(&s, &solid);
     assert!(v < sharp && (v - expected).abs() < 0.002 * expected, "{v} against {expected} (sharp {sharp})");
 }

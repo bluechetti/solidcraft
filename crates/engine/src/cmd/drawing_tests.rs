@@ -991,7 +991,7 @@ fn save_as_keeps_drawing_sources_through_undo_redo_and_checkpoints() {
     use crate::cmd::design_link::{absolute, resolve};
     for on_copy in [false, true] {
         let folder = Folder::new(&format!("drawing-source-save-as-{on_copy}"));
-        let dir = folder.0.clone();
+        let dir = std::fs::canonicalize(&folder.0).unwrap();
         std::fs::create_dir_all(dir.join("parts")).unwrap();
         std::fs::create_dir_all(dir.join("asm/sub/deeper")).unwrap();
         let part = dir.join("parts/plate.sc");

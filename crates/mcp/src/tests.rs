@@ -5770,9 +5770,10 @@ fn what_agents_read_first_stays_small() {
     let sizes = format!(
         "instructions {instructions}, tools/list {tools}, describe scan.reconstruct {reconstruct}, solid.fillet {fillet}, scan contents {contents}"
     );
-    // About a tenth over each size on v0.48.1 (3394, 46429, 1239, 3760, 756).
+    // About a tenth over each size on v0.48.1 (3394, 46429, 1239, 3760, 756); tools/list about a
+    // tenth over v0.54.0's 67,087 (six assistant_* tools came in v0.53, #24085).
     assert!(instructions <= 3_700, "{sizes}");
-    assert!(tools <= 52_000, "{sizes}");
+    assert!(tools <= 74_000, "{sizes}");
     assert!(reconstruct <= 6_000 && fillet <= 6_000, "docs only, no schemas: {sizes}");
     assert!(contents <= 1_500, "{sizes}");
 }

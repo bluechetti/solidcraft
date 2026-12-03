@@ -1994,7 +1994,8 @@ pub(crate) mod edit_work_override {
 }
 
 /// The pinned analysis is exact (see [`pinned`]); in this crate's tests every analysis is
-/// checked against the dense analysis of the whole component wherever that one is reliable:
+/// checked against the dense analysis of the whole component, at the pose the analysis read
+/// (the lifted one when an arc lies on its chord), wherever that one is reliable:
 /// its Jacobian finite, and its answer the same from a thousandth to a thousand times its
 /// tolerance. (Where it is not, the Jacobian is nearly singular and the two analyses may
 /// decide its rank differently: the dense one on the whole matrix, the pinned one on the
@@ -4571,8 +4572,15 @@ fn solve_inner(
         }
         #[cfg(test)]
         {
+            // The dense analysis reads the pose the pinned one read: at the sketch's own pose an
+            // arc on its chord has its radius at a turning point, where its rows say nothing of
+            // the centre moving off the chord, and the two would answer different questions.
             columns(&mut col, vars, vars);
-            let (_, j, _) = local_system(sk, &lay, &sub, &mut x, &col, vars.len());
+            let pose: &mut [f64] = match lifted.as_mut() {
+                Some(v) => v,
+                None => &mut x,
+            };
+            let (_, j, _) = local_system(sk, &lay, &sub, pose, &col, vars.len());
             let reduced: Vec<bool> = vars.iter().map(|v| det.get(*v).copied().unwrap_or(false)).collect();
             assert_dense_agrees(&j, comp_rank, &reduced);
         }

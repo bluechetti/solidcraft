@@ -1616,7 +1616,9 @@ fn split_to_files_refuses_case_clash_on_disk_without_overwrite() {
         .to_string();
     assert!(err.contains("letter case") || err.contains("collides") || err.contains("already exists"), "{err}");
     assert_eq!(std::fs::read(out.join("PIN.sc")).unwrap(), b"stale");
-    assert!(!out.join("Pin.sc").exists());
+    // By name: on a case-insensitive disk (macOS) `Pin.sc` "exists" because `PIN.sc` does.
+    let names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["PIN.sc"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

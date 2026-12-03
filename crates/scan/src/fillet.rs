@@ -110,19 +110,32 @@ struct Section {
 /// The most points fitted.
 const MOST_POINTS: usize = 6_000;
 
+/// How far a triangle of a round may lean along its edge: the faces an edge joins and the round
+/// between them all run along it, so their normals are square to it. A triangle that leans further
+/// is another surface (the face that ends the edge, the round of the edge that meets it there),
+/// and read in the plane square to the edge it lies inside the corner and pulls the round in.
+/// Kept, a round meeting at the end leans at most this far, inside the corner at most 1.5 % of its
+/// own radius (`r (1 - cos 10°)`); a scan's noise tilts few of a round's triangles further.
+const ALONG: f64 = 10.0 * PI / 180.0;
+
 /// The corners of the scan's triangles near `edges` (within `reach` of their stations' box)
-/// that face out of the corner: each triangle's outward normal (its winding times `outward`)
-/// not turned back against the two faces' outward normals at its nearest station. A round and the
-/// faces it joins all face out of the corner; the inside of a thin wall near the edge (a shelled
-/// part's, a few millimetres in) faces back into it, and read as part of the corner it makes any
-/// round look sharp.
+/// that face out of the corner and run along it: each triangle's outward normal (its winding times
+/// `outward`) not turned back against the two faces' outward normals at its nearest station, and
+/// leaning no more than [`ALONG`] along the edge's direction there (taken between the stations
+/// either side). A round and the faces it joins all face out of the corner; the inside of a thin
+/// wall near the edge (a shelled part's, a few millimetres in) faces back into it, and read as part
+/// of the corner it makes any round look sharp. Near an edge's ends the face that ends it and the
+/// rounds of the edges meeting it there face out too but lean along it: an R 2 round's
+/// neighbours read with it measured 1.77.
 pub fn facing_out(scan: &crate::Scan, edges: &[Vec<Station>], reach: f64, outward: f64) -> Vec<Vec3> {
-    let stations: Vec<&Station> = edges.iter().flatten().collect();
-    let Some(first) = stations.first() else { return Vec::new() };
-    let (lo, hi) = stations.iter().fold((first.point, first.point), |(lo, hi), s| (lo.min(s.point), hi.max(s.point)));
+    let stations: Vec<(usize, usize)> = edges.iter().enumerate().flat_map(|(e, list)| (0..list.len()).map(move |k| (e, k))).collect();
+    let station = |(e, k): (usize, usize)| edges.get(e).and_then(|list| list.get(k));
+    let Some(first) = stations.first().and_then(|&i| station(i)) else { return Vec::new() };
+    let (lo, hi) = stations.iter().filter_map(|&i| station(i)).fold((first.point, first.point), |(lo, hi), s| (lo.min(s.point), hi.max(s.point)));
     let pad = Vec3::new(1.0, 1.0, 1.0) * reach;
     let (lo, hi) = (lo - pad, hi + pad);
     let inside = |q: Vec3| q.x >= lo.x && q.y >= lo.y && q.z >= lo.z && q.x <= hi.x && q.y <= hi.y && q.z <= hi.z;
+    let lean = ALONG.sin();
     let mut out = Vec::new();
     for t in 0..scan.triangle_count() {
         let Some([a, b, c]) = scan.corners(t) else { continue };
@@ -131,8 +144,28 @@ pub fn facing_out(scan: &crate::Scan, edges: &[Vec<Station>], reach: f64, outwar
         }
         let Some(normal) = ((b - a).cross(c - a) * outward).normalized() else { continue };
         let middle = (a + b + c) / 3.0;
-        let Some(near) = stations.iter().min_by(|x, y| x.point.dist(middle).total_cmp(&y.point.dist(middle))) else { continue };
-        if normal.dot(near.faces[0].0 + near.faces[1].0) >= 0.0 {
+        let Some(&(e, k)) = stations.iter().min_by(|x, y| {
+            let d = |i: (usize, usize)| station(i).map_or(f64::INFINITY, |s| s.point.dist(middle));
+            d(**x).total_cmp(&d(**y))
+        }) else {
+            continue;
+        };
+        let Some(near) = station((e, k)) else { continue };
+        if normal.dot(near.faces[0].0 + near.faces[1].0) < 0.0 {
+            continue;
+        }
+        // The edge's direction at the triangle: between the nearest station and the next one on
+        // its side, by how far along the triangle lies (a curved edge turns between them).
+        let ahead = (middle - near.point).dot(near.tangent);
+        let next = if ahead >= 0.0 { station((e, k + 1)) } else { k.checked_sub(1).and_then(|j| station((e, j))) };
+        let tangent = next
+            .and_then(|n| {
+                let gap = n.point.dist(near.point);
+                (gap > 0.0).then(|| near.tangent.lerp(n.tangent, (ahead.abs() / gap).min(1.0)))
+            })
+            .and_then(Vec3::normalized)
+            .unwrap_or(near.tangent);
+        if normal.dot(tangent).abs() <= lean {
             out.extend([a, b, c]);
         }
     }
@@ -929,6 +962,68 @@ mod tests {
         assert_eq!(m.radius, 3.0);
         assert!(m.sharp_rms > 3.0 * m.rms);
         assert!(m.station_low > 2.8 && m.station_high < 3.2, "{m:?}");
+    }
+
+    /// A corner of a plate 8 thick whose top edges along X (at y = 0) and along Y (at x = 0) are
+    /// rounded R 2, as a CAD part's tessellation scans it: the rounds in fine strips (half a
+    /// millimetre along, 7.5° across), where they cross the lower of the two, and the top and the
+    /// side at y = 0 in a few large triangles. Every vertex lies on the part.
+    fn rounded_plate_corner() -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let (r, top, far) = (2.0, 8.0, 30.0);
+        let angles: Vec<f64> = (0..=12).map(|i| FRAC_PI_2 * f64::from(i) / 12.0).collect();
+        let across = |phi: f64| r - r * phi.cos();
+        let up = |phi: f64| top - r + r * phi.sin();
+        let along: Vec<f64> = (0..=56).map(|k| r + 0.5 * f64::from(k)).collect();
+        let mut positions: Vec<Vec3> = Vec::new();
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        // Rows of points, each joined to the next by a strip of triangles.
+        let mut strips = |rows: Vec<Vec<Vec3>>| {
+            for pair in rows.windows(2) {
+                let base = positions.len() as u32;
+                let n = pair[0].len() as u32;
+                positions.extend(pair[0].iter().chain(&pair[1]));
+                for i in 0..n - 1 {
+                    triangles.extend([[base + i, base + i + 1, base + n + i + 1], [base + i, base + n + i + 1, base + n + i]]);
+                }
+            }
+        };
+        strips(angles.iter().map(|&p| along.iter().map(|&x| Vec3::new(x, across(p), up(p))).collect()).collect());
+        strips(angles.iter().map(|&p| along.iter().map(|&y| Vec3::new(across(p), y, up(p))).collect()).collect());
+        strips(angles.iter().map(|&p| angles.iter().map(|&q| Vec3::new(across(q), across(p), up(p).min(up(q)))).collect()).collect());
+        strips(vec![vec![Vec3::new(r, r, top), Vec3::new(far, r, top)], vec![Vec3::new(r, far, top), Vec3::new(far, far, top)]]);
+        strips(vec![vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(far, 0.0, 0.0)], vec![Vec3::new(0.0, 0.0, top - r), Vec3::new(far, 0.0, top - r)]]);
+        // Each triangle wound to face away from a point inside the plate.
+        let inside = Vec3::new(15.0, 15.0, 4.0);
+        for t in &mut triangles {
+            let [a, b, c] = t.map(|i| positions[i as usize]);
+            if (b - a).cross(c - a).dot((a + b + c) / 3.0 - inside) < 0.0 {
+                t.swap(1, 2);
+            }
+        }
+        (positions, triangles)
+    }
+
+    /// Where the edge being measured ends, the round of the edge meeting it there faces out of the
+    /// corner too, and read with it, inside the corner, it made this R 2 measure 1.88 (the known
+    /// plate's 1.77). A round of an edge does not lean along it, so the scan of the round meeting
+    /// it at its end is no part of its section: an exact R 2 reads 2.00.
+    #[test]
+    fn a_round_meeting_the_edge_at_its_end_is_no_part_of_it() {
+        let (positions, triangles) = rounded_plate_corner();
+        let scan = crate::Scan::new(&positions, &triangles);
+        // The edge along X at y = 0, z = 8, as Fillet from Scan steps it: 15 stations in from its ends.
+        let stations: Vec<Station> = (0..15)
+            .map(|k| Station {
+                point: Vec3::new(30.0 * f64::from(k + 1) / 16.0, 0.0, 8.0),
+                tangent: Vec3::X,
+                faces: [(Vec3::Z, Vec3::Y), (-Vec3::Y, -Vec3::Z)],
+            })
+            .collect();
+        let edges = [stations];
+        let points = facing_out(&scan, &edges, 10.0, 1.0);
+        let m = measure(&points, &edges, 10.0, 0.0).unwrap();
+        assert!((m.fitted - 2.0).abs() < 0.02, "{m:?}");
+        assert!(m.station_low > 1.98 && m.station_high < 2.02, "{m:?}");
     }
 
     #[test]

@@ -705,7 +705,12 @@ mod tests {
         assert!(t0 >= 0.0 && t1 <= (n - 1) as f64);
         Body::from_record(record.clone()).unwrap();
         let saved = Saved { solid: record, metadata: metadata::encode(&body).unwrap(), runtime: Runtime { size: 0.0, coarse_missing: None } };
-        let refused = file::check(&saved).err().map(|e| e.to_string()).unwrap_or_default();
+        // Fork: a native design file carries what its decoder bounds, up to MAX_VALUES (20 M) items
+        // (`Brep::validate_read`), so a scan wrapped in tens of thousands of patches saves and opens
+        // again; designs have no size limit on the desktop (efec3b7293). Upstream refuses this record
+        // at its 4 M-item file budget, as a reader that bounds nothing itself still does.
+        file::check(&saved).unwrap();
+        let refused = saved.solid.validate_read(0).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(refused.contains("item budget"), "{refused}");
     }
 

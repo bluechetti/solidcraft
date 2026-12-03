@@ -1,5 +1,26 @@
 {
+  "ar": {
+    "ui.scan_unseen_unknown": "لا يمكن معرفة ما رآه الماسح من {scan}: أُعيد تشكيله بعد خطوات التنظيف (تحجيمه مثلًا). قد يُحسب السطح المملوء على أنه ممسوح"
+  },
+  "de": {
+    "ui.scan_unseen_unknown": "Nicht feststellbar, was der Scanner von {scan} gesehen hat: er wurde nach den Bereinigungsschritten umgeformt (etwa skaliert). Gefüllte Fläche kann als gescannt zählen"
+  },
   "en": {
     "ui.scan_unseen_unknown": "Cannot tell what of {scan} the scanner saw: it was reshaped after its clean steps (scaled, say). Filled surface may be counted as scanned"
+  },
+  "he": {
+    "ui.scan_unseen_unknown": "אי אפשר לדעת מה מתוך {scan} הסורק ראה: הוא שונה לאחר צעדי הניקוי (שינוי קנה מידה, למשל). משטח שמולא עלול להיספר כסרוק"
+  },
+  "ja": {
+    "ui.scan_unseen_unknown": "{scan} のどこをスキャナーが捉えたか判断できません: クリーンアップ後に形が変えられました（拡大縮小など）。埋めた面がスキャン済みとして数えられる場合があります"
+  },
+  "ko": {
+    "ui.scan_unseen_unknown": "{scan}에서 스캐너가 본 부분을 알 수 없음: 정리 단계 후 형태가 바뀌었습니다(예: 크기 조정). 채운 면이 스캔된 것으로 셀 수 있음"
+  },
+  "vi": {
+    "ui.scan_unseen_unknown": "Không thể biết máy quét đã thấy phần nào của {scan}: nó đã bị đổi hình sau các bước dọn (ví dụ co giãn). Bề mặt được lấp có thể bị tính là đã quét"
+  },
+  "zh": {
+    "ui.scan_unseen_unknown": "无法判断扫描仪看到了 {scan} 的哪些部分：清理步骤之后它被改变了形状（例如缩放）。填补的表面可能被算作已扫描"
   }
 }

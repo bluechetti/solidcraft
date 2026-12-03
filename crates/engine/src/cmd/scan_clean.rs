@@ -182,7 +182,7 @@ pub(super) struct Applied {
     /// What the step did, or with nothing to do, what it found.
     pub report: Report,
     /// The scan's triangles and points after it.
-    pub triangles: usize,
+    pub triangle_count: usize,
     pub vertices: usize,
     /// The feature that keeps the step; none when there was nothing to do.
     pub feature: Option<u64>,
@@ -227,14 +227,14 @@ pub(super) fn apply(s: &mut Session, p: &Value, body: &str, step: CleanStep, cmd
             Ok(done) => done,
             Err(Refused::Nothing(why, report)) => {
                 let (vertices, triangles) = scan.body.triangle_mesh().map_or((0, 0), |(p, t)| (p.len(), t.len()));
-                return Ok(Applied { report, triangles, vertices, feature: None, nothing: Some(why) });
+                return Ok(Applied { report, triangle_count: triangles, vertices, feature: None, nothing: Some(why) });
             }
             Err(e) => return Err(bad(cmd, e.why())),
         };
         (done, s.doc.model_body_component(scan))
     };
     let (vertices, count) = done.body.triangle_mesh().map_or((0, 0), |(p, t)| (p.len(), t.len()));
-    let applied = |feature: u64| Applied { report: done.report.clone(), triangles: count, vertices, feature: Some(feature), nothing: None };
+    let applied = |feature: u64| Applied { report: done.report.clone(), triangle_count: count, vertices, feature: Some(feature), nothing: None };
     if in_place(p) {
         let (positions, triangles) = done.body.triangle_mesh().ok_or_else(|| bad(cmd, "the cleaned scan has no triangles"))?;
         let (positions, triangles) = (positions.to_vec(), triangles.to_vec());
@@ -286,7 +286,7 @@ pub(super) fn remove_floating(s: &mut Session, p: &Value) -> Result<Value> {
         pieces,
         removed,
         removed_triangles,
-        triangles: done.triangles,
+        triangles: done.triangle_count,
         feature: done.feature,
         changed: done.changed(),
         note: done.nothing,
@@ -379,7 +379,7 @@ pub(super) fn remove_markers(s: &mut Session, p: &Value) -> Result<Value> {
     reply.removed_triangles = Some(removed_triangles);
     reply.filled = Some(filled);
     reply.failed = Some(failed);
-    reply.triangles = Some(done.triangles);
+    reply.triangles = Some(done.triangle_count);
     reply.feature = done.feature;
     reply.changed = done.changed();
     reply.note = done.nothing;
@@ -393,7 +393,7 @@ pub(super) fn remove_and_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let area = super::flatten::step_area(s, p, &name, cmd)?
         .ok_or_else(|| bad(cmd, "choose the part to take off: `point` with `grow` or `radius`, `saved`, `selected: true` or `area`"))?;
     let done = apply(s, p, &name, CleanStep::RemoveAndFill { area, fair }, cmd)?;
-    let triangles = done.triangles;
+    let triangles = done.triangle_count;
     // Taking a part off always changes the scan: there is no "nothing to do" for it.
     let feature = done.feature.ok_or_else(|| bad(cmd, "the step was not added"))?;
     let Report::RemoveAndFill { removed_triangles, filled, failed, added_triangles, open_to_edge } = done.report else {
@@ -444,7 +444,7 @@ pub(super) fn reduce(s: &mut Session, p: &Value) -> Result<Value> {
     let name = mesh_name(s, p, cmd)?;
     let area = super::flatten::step_area(s, p, &name, cmd)?;
     let done = apply(s, p, &name, CleanStep::Reduce { within, ratio, triangles, max_error, keep_rim, area }, cmd)?;
-    let count = done.triangles;
+    let count = done.triangle_count;
     let Report::Reduce { before, collapses, stopped, largest_error, measured } = done.report else {
         return Err(bad(cmd, "the step did something else"));
     };
@@ -490,7 +490,7 @@ pub(super) fn tidy_rim(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let name = mesh_name(s, p, cmd)?;
     let done = apply(s, p, &name, CleanStep::TidyRim { ears, rows, even, holes }, cmd)?;
-    let count = done.triangles;
+    let count = done.triangle_count;
     let Report::TidyRim { ears, trimmed, moved, farthest } = done.report else { return Err(bad(cmd, "the step did something else")) };
     let reply = crate::schema::scan::ScanTidyRimResult {
         body: name,
@@ -512,7 +512,7 @@ pub(super) fn repair(s: &mut Session, p: &Value) -> Result<Value> {
     let name = mesh_name(s, p, cmd)?;
     let crossings = crate::params::bool_(p, "crossings").unwrap_or(true);
     let done = apply(s, p, &name, CleanStep::Repair { crossings }, cmd)?;
-    let count = done.triangles;
+    let count = done.triangle_count;
     let Report::Repair { joined, duplicates, non_manifold, slivers, crossings, crossing_faces, refilled } = done.report else {
         return Err(bad(cmd, "the step did something else"));
     };

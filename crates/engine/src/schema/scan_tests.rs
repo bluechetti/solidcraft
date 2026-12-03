@@ -52,7 +52,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ScanSectionsAlongParams>(), &["body", "count", "curves", "every", "sketch", "tolerance"]);
     assert_keys(
         input_schema_for::<ScanReduceParams>(),
-        &["area", "body", "grow", "in_place", "keep_rim", "max_error", "point", "radius", "ratio", "saved", "selected", "triangles"],
+        &["area", "body", "grow", "in_place", "keep_rim", "max_error", "point", "radius", "ratio", "saved", "selected", "triangles", "within"],
     );
     assert_keys(input_schema_for::<ScanCurveParams>(), &["body", "closed", "points", "sketch", "tolerance"]);
     assert_keys(
