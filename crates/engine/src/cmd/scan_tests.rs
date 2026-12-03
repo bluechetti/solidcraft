@@ -856,6 +856,96 @@ fn scan_deviation_says_whether_a_scanned_thing_clears_a_solid() {
     assert!(buried["clearance"]["deepest"].as_f64().unwrap() > 2.5, "{buried}");
 }
 
+/// What measuring a scan against a model's exact faces would cost, the mesh only finding the faces
+/// near each point: a coarse mesh's size and time, how many points lie within its chord of a line
+/// the verdict draws (the tolerance, three tolerances, the surface itself), and the exact solve's
+/// time per point among the faces near it. Not a check: `SOLIDCRAFT_VERDICT_SC` a saved design,
+/// `SOLIDCRAFT_VERDICT_MODEL` its model (Wrap1), `SOLIDCRAFT_VERDICT_SCAN` its scan (Scan),
+/// `SOLIDCRAFT_VERDICT_TOL` the tolerance (0.1), `SOLIDCRAFT_VERDICT_SAMPLE` points solved (4000):
+/// `cargo test --release -p solidcraft-engine --lib verdict_exact_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing, run by hand"]
+fn verdict_exact_cost() {
+    let var = |k: &str| std::env::var(k).ok();
+    let Some(path) = var("SOLIDCRAFT_VERDICT_SC") else { return };
+    let tol: f64 = var("SOLIDCRAFT_VERDICT_TOL").and_then(|v| v.parse().ok()).unwrap_or(0.1);
+    let sample: usize = var("SOLIDCRAFT_VERDICT_SAMPLE").and_then(|v| v.parse().ok()).unwrap_or(4000);
+    let secs = |t: std::time::Instant| t.elapsed().as_secs_f64();
+    let mut s = Session::default();
+    let t = std::time::Instant::now();
+    run(&mut s, "doc.open", json!({ "path": path }));
+    println!("opened in {:.1} s", secs(t));
+    let state = s.model.state();
+    let model = &state.body(&var("SOLIDCRAFT_VERDICT_MODEL").unwrap_or_else(|| "Wrap1".into())).expect("the model").body;
+    let scan = state.body(&var("SOLIDCRAFT_VERDICT_SCAN").unwrap_or_else(|| "Scan".into())).expect("the scan");
+    let (positions, _) = scan.body.triangle_mesh().expect("a mesh");
+    let n = positions.len();
+    println!("model: {} faces, {:.0} mm across; scan: {n} points", model.face_count(), model.size());
+    for chord in [tol / 4.0, tol / 10.0, tol / 40.0] {
+        let t = std::time::Instant::now();
+        let mesh = std::sync::Arc::new(model.mesh(&solidcraft_kernel::MeshTolerance::chord(chord)).expect("meshed"));
+        let meshed = secs(t);
+        let t = std::time::Instant::now();
+        let d = solidcraft_scan::deviation::measure_over(positions, &mesh, tol, f64::INFINITY);
+        let near = |line: f64| d.values.iter().filter(|v| (f64::from(v.abs()) - line).abs() <= chord).count();
+        println!(
+            "chord {chord}: {} triangles ({:.2} GB as a mesh), meshed {meshed:.1} s, measured {:.1} s; points within the chord of the tolerance {}, of three tolerances {}, of the surface {}, past three tolerances {}",
+            mesh.triangles.len(),
+            (mesh.positions.len() * 48 + mesh.triangles.len() * 16) as f64 / 1e9,
+            secs(t),
+            near(tol),
+            near(3.0 * tol),
+            d.values.iter().filter(|v| f64::from(v.abs()) <= chord).count(),
+            d.values.iter().filter(|v| f64::from(v.abs()) > 3.0 * tol).count(),
+        );
+        if chord != tol / 4.0 {
+            continue;
+        }
+        // The exact solve among the faces within the mesh's distance and its chord, on an even sample.
+        let step = (n / sample.max(1)).max(1);
+        let picked: Vec<usize> = (0..n).step_by(step).filter(|&i| d.values[i].is_finite()).collect();
+        let t = std::time::Instant::now();
+        let (mut off, mut missed, mut slowest) = (0.0f64, 0usize, 0.0f64);
+        for &i in &picked {
+            let ts = std::time::Instant::now();
+            let bound = f64::from(d.values[i].abs()) + 2.0 * chord + 1e-6;
+            match model.nearest_face_within(positions[i], bound) {
+                Some((exact, _)) => off = off.max((exact - f64::from(d.values[i].abs())).abs()),
+                None => missed += 1,
+            }
+            let one = secs(ts);
+            slowest = slowest.max(one);
+        }
+        let each = secs(t) / picked.len().max(1) as f64;
+        println!(
+            "exact, one thread: {} points, {:.3} ms a point (slowest {:.1} ms), none within the bound {missed}; exact against the mesh at most {off:.5} mm apart",
+            picked.len(),
+            1e3 * each,
+            1e3 * slowest
+        );
+        let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+        let t = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for k in 0..threads {
+                let (picked, values, model) = (&picked, &d.values, model);
+                scope.spawn(move || {
+                    for &i in picked.iter().skip(k).step_by(threads) {
+                        let bound = f64::from(values[i].abs()) + 2.0 * chord + 1e-6;
+                        std::hint::black_box(model.nearest_face_within(positions[i], bound));
+                    }
+                });
+            }
+        });
+        let wall = secs(t) / picked.len().max(1) as f64;
+        println!(
+            "exact, {threads} threads: {:.3} ms a point; every point would take {:.0} s, those within the chord of the tolerance or three {:.1} s",
+            1e3 * wall,
+            wall * n as f64,
+            wall * (near(tol) + near(3.0 * tol)) as f64
+        );
+    }
+}
+
 /// A block 60 × 20 × 10 with a boss 20 × 30 on its middle, wider than the block: its outline seen
 /// from above (Section to Sketch with `outline`) is the plus of all it covers, one closed outline
 /// that a cut through the block alone would not draw, dimensioned, with no point of the scan
