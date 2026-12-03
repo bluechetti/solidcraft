@@ -1679,44 +1679,81 @@ fn model_read_in(
     let Ok(plan) = body.mesh_plan(&t) else {
         return body.mesh(&t).map(|m| whole(std::sync::Arc::new(m))).map_err(|e| e.to_string());
     };
-    // Runs of faces in the plan's order, so the pieces' triangles one after another are the whole
-    // mesh's in its order.
-    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
-    let (mut start, mut nodes) = (0, 0);
-    for (k, f) in plan.faces.iter().enumerate() {
-        nodes += f.uv.len();
+    // Each face's triangles as the mesh has them (those on its own nodes) and where they start in
+    // the whole mesh, faces one after another in the plan's order.
+    let counts: Vec<usize> = plan.faces.iter().map(|f| f.triangles.iter().filter(|t| t.iter().all(|&i| (i as usize) < f.uv.len())).count()).collect();
+    let starts: Vec<usize> = counts.iter().scan(0, |at, c| Some(std::mem::replace(at, *at + c))).collect();
+    let count: usize = counts.iter().sum();
+    let face_place: std::collections::HashMap<u32, usize> = plan.faces.iter().enumerate().map(|(k, f)| (f.face, k)).collect();
+    // The faces in pieces over one part of the model each, so a scan point measures the few near
+    // it: in the order of a curve through space (Morton's, by each face's middle), cut every
+    // `piece_nodes` nodes.
+    let middle = |f: &solidcraft_geom::tess::FacePlan| {
+        let n = f.fixed.len().max(1) as f64;
+        f.fixed.iter().fold(Vec3::ZERO, |s, p| s + *p) / n
+    };
+    let middles: Vec<Vec3> = plan.faces.iter().map(middle).collect();
+    let finite = middles.iter().filter(|p| p.is_finite());
+    let (lo, hi) = finite.fold(
+        (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let morton = |p: Vec3| {
+        let cell = |x: f64, a: f64, b: f64| if b > a && x.is_finite() { (((x - a) / (b - a)) * 1023.0).clamp(0.0, 1023.0) as u32 } else { 0 };
+        let (x, y, z) = (cell(p.x, lo.x, hi.x), cell(p.y, lo.y, hi.y), cell(p.z, lo.z, hi.z));
+        (0..10).fold(0u32, |m, b| m | (((x >> b) & 1) << (3 * b)) | (((y >> b) & 1) << (3 * b + 1)) | (((z >> b) & 1) << (3 * b + 2)))
+    };
+    let mut order: Vec<usize> = (0..plan.faces.len()).collect();
+    order.sort_by_key(|&k| (morton(middles[k]), k));
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    let (mut run, mut nodes) = (Vec::new(), 0);
+    for k in order {
+        nodes += plan.faces[k].uv.len();
+        run.push(k);
         if nodes >= piece_nodes {
-            runs.push(start..k + 1);
-            (start, nodes) = (k + 1, 0);
+            runs.push(std::mem::take(&mut run));
+            nodes = 0;
         }
     }
-    if start < plan.faces.len() {
-        runs.push(start..plan.faces.len());
+    if !run.is_empty() {
+        runs.push(run);
     }
-    let expected = plan.faces.iter().map(|f| f.triangles.iter().filter(|t| t.iter().all(|&i| (i as usize) < f.uv.len())).count()).sum();
     let piece = |k: usize| {
         let mut surfaces = Vec::new();
         let mut moved: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
         let mut faces = Vec::new();
-        for f in plan.faces.get(runs.get(k)?.clone())? {
-            let mut f = f.clone();
+        for &at in runs.get(k)? {
+            let mut f = plan.faces.get(at)?.clone();
             if let Some(i) = f.surface {
-                let at = match moved.get(&i) {
-                    Some(&at) => at,
+                let to = match moved.get(&i) {
+                    Some(&to) => to,
                     None => {
-                        let at = u32::try_from(surfaces.len()).ok()?;
+                        let to = u32::try_from(surfaces.len()).ok()?;
                         surfaces.push(plan.surfaces.get(i as usize)?.clone());
-                        moved.insert(i, at);
-                        at
+                        moved.insert(i, to);
+                        to
                     }
                 };
-                f.surface = Some(at);
+                f.surface = Some(to);
             }
             faces.push(f);
         }
-        Some(TessPlan { surfaces, faces, ..TessPlan::default() }.evaluate_mesh())
+        let mesh = TessPlan { surfaces, faces, ..TessPlan::default() }.evaluate_mesh();
+        // Each triangle's place in the whole mesh: its face's start and how many of that face's
+        // came before it (a face's triangles are together, in the plan's order).
+        let mut places = Vec::with_capacity(mesh.triangles.len());
+        let mut last: Option<(u32, usize)> = None;
+        for &face in &mesh.tri_face {
+            let k = match last {
+                Some((f, k)) if f == face => k + 1,
+                _ => 0,
+            };
+            last = Some((face, k));
+            places.push(face_place.get(&face).and_then(|&at| starts.get(at)).map_or(usize::MAX, |s| s + k));
+        }
+        Some(deviation::Piece { mesh, places })
     };
-    Ok(deviation::read_in_pieces(positions, triangles, runs.len(), &piece, Some(expected), tolerance, reach, most))
+    Ok(deviation::read_in_pieces(positions, triangles, runs.len(), &piece, count, tolerance, reach, most))
 }
 
 /// Whether the scan (`positions`, each with its distance from the model's mesh in `values`: below

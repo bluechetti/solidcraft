@@ -273,51 +273,55 @@ pub struct Read {
     pub places: Vec<(Vec3, f64)>,
 }
 
+/// A piece of a model's mesh for [`read_in_pieces`]: its triangles, and each one's place among the
+/// whole model's.
+pub struct Piece {
+    pub mesh: Mesh,
+    pub places: Vec<usize>,
+}
+
 /// [`measure`], [`facing`] and [`places`] of a model given a piece at a time: `piece(k)` for each
-/// `k` below `pieces` is the next piece of its mesh, the pieces' triangles one after another being
-/// the model's in its order (`expected` of them, if known). A model meshed fine for a verdict (a
-/// 4 m wrap within a micron) took 21 GB as one mesh and its trees; a piece is meshed, measured and
-/// dropped. Each point takes the nearest over the pieces, so the numbers are those of the whole
-/// mesh; only a point exactly as far from two triangles in different pieces may take its side from
-/// the other. `piece` is asked for each piece once, or twice when some of the scan lies beyond the
-/// tolerance (for [`facing`]) or `expected` was not the count.
+/// `k` below `pieces` is a piece of its mesh, the pieces together its `count` triangles, each
+/// triangle with its place among them. A model meshed fine for a verdict (a 4 m wrap within a
+/// micron) took 21 GB as one mesh and its trees; a piece is meshed, measured and dropped. Each
+/// point takes the nearest over the pieces, and of triangles exactly as near the first in the
+/// model, as [`measure`] does, so the numbers are those of the whole mesh however it is cut; pieces
+/// each over one part of the model are measured soonest, a point skipping a piece whose box is
+/// farther than what it has found. `piece` is asked for each piece once, or twice when some of the
+/// scan lies beyond the tolerance (for [`facing`]).
 #[allow(clippy::too_many_arguments)]
 pub fn read_in_pieces(
     positions: &[Vec3],
     triangles: &[[u32; 3]],
     pieces: usize,
-    piece: &dyn Fn(usize) -> Option<Mesh>,
-    expected: Option<usize>,
+    piece: &dyn Fn(usize) -> Option<Piece>,
+    count: usize,
     tolerance: f64,
     reach: f64,
     most: usize,
 ) -> Read {
     let n = positions.len();
     let most = most.max(1);
-    // Each point's nearest squared distance so far, that triangle's place in the model (of those
-    // exactly as near, the first, as [`measure`] takes it) and the point's side of it.
+    let stride = count.div_ceil(most).max(1);
+    // Each point's nearest squared distance so far, that triangle's place in the model and the
+    // point's side of it.
     let mut near: Vec<(f64, usize, f64)> = vec![(f64::INFINITY, usize::MAX, 1.0); n];
-    let mut kept: Vec<[Vec3; 3]> = Vec::new();
-    let guess = expected.map(|t| t.div_ceil(most).max(1));
-    let mut total = 0usize;
+    // Every `stride`th triangle of the model, by its place, for [`places`].
+    let mut kept: Vec<(usize, [Vec3; 3])> = Vec::new();
     for k in 0..pieces {
-        let Some(m) = piece(k) else { continue };
-        if let Some(stride) = guess {
-            kept_every(&m, total, stride, &mut kept);
-        }
-        total += m.triangles.len();
+        let Some(Piece { mesh: m, places: at }) = piece(k) else { continue };
+        kept.extend(m.triangles.iter().zip(&at).filter(|(_, a)| *a % stride == 0).filter_map(|(t, a)| Some((*a, m.tri(t)?))));
         let Some(bounds) = bounds_of(&m.positions) else { continue };
         let tree = TriangleTree::new(&m);
-        let from = total - m.triangles.len();
         crate::par::each_mut(&mut near, |i, (best2, first, side)| {
             let Some(&p) = positions.get(i) else { return };
             if !p.is_finite() || box_dist2(bounds, p) > *best2 {
                 return;
             }
-            if let Some((d2, t)) = tree.nearest2_first(p)
-                && (d2 < *best2 || (d2 == *best2 && from + (t as usize) < *first))
-            {
-                (*best2, *first, *side) = (d2, from + t as usize, side_of(&m, t, p));
+            let Some((d2, t)) = tree.nearest2_first(p) else { return };
+            let Some(&a) = at.get(t as usize) else { return };
+            if d2 < *best2 || (d2 == *best2 && a < *first) {
+                (*best2, *first, *side) = (d2, a, side_of(&m, t, p));
             }
         });
     }
@@ -329,15 +333,15 @@ pub fn read_in_pieces(
         })
         .collect();
     drop(near);
-    let stride = total.div_ceil(most).max(1);
-    let places_known = guess == Some(stride);
-    if !places_known {
-        kept.clear();
+    kept.sort_unstable_by_key(|(a, _)| *a);
+    let places = places_of(kept.into_iter().map(|(_, t)| t).collect(), most);
+    if !values.iter().any(|v| is_beyond(*v, tolerance)) {
+        let faced = values.clone();
+        return Read { deviation: summed(values, tolerance), faced, places };
     }
-    let any_beyond = values.iter().any(|v| is_beyond(*v, tolerance));
     // The ways each point faces, for the points [`facing`] may read: (point, way, the nearest face
-    // that way so far, its side from [`square_side`]).
-    let normals = if any_beyond { scan_normals(positions, triangles, n) } else { Vec::new() };
+    // that way so far, its place in the model, its side from [`square_side`]).
+    let normals = scan_normals(positions, triangles, n);
     let ways = ways();
     let mut slots: Vec<(u32, u8, f64, usize, f64)> = Vec::new();
     for (i, normal) in normals.iter().enumerate() {
@@ -352,74 +356,52 @@ pub fn read_in_pieces(
             }
         }
     }
-    if !places_known || !slots.is_empty() {
-        let mut at = 0usize;
-        for k in 0..pieces {
-            let Some(m) = piece(k) else { continue };
-            if !places_known {
-                kept_every(&m, at, stride, &mut kept);
+    drop(normals);
+    for k in 0..pieces {
+        let Some(Piece { mesh: m, places: at }) = piece(k) else { continue };
+        // Each way's triangles, in the piece's order, and each one's place in the model.
+        let mut sorted: Vec<Vec<[u32; 3]>> = vec![Vec::new(); ways.len()];
+        let mut place: Vec<Vec<usize>> = vec![Vec::new(); ways.len()];
+        for (t, &a) in m.triangles.iter().zip(&at) {
+            if let Some(w) = m.tri(t).and_then(|c| way_of(&ways, c)) {
+                sorted[w].push(*t);
+                place[w].push(a);
             }
-            let from = at;
-            at += m.triangles.len();
-            if slots.is_empty() {
-                continue;
-            }
-            // Each way's triangles, in the model's order, and each one's place in the piece.
-            let mut sorted: Vec<Vec<[u32; 3]>> = vec![Vec::new(); ways.len()];
-            let mut place: Vec<Vec<usize>> = vec![Vec::new(); ways.len()];
-            for (k, t) in m.triangles.iter().enumerate() {
-                if let Some(w) = m.tri(t).and_then(|c| way_of(&ways, c)) {
-                    sorted[w].push(*t);
-                    place[w].push(k);
-                }
-            }
-            let trees: Vec<Option<(TriangleTree, [Vec3; 2])>> = sorted
-                .iter()
-                .map(|tris| {
-                    let corners: Vec<Vec3> = tris.iter().filter_map(|t| m.tri(t)).flatten().collect();
-                    Some((TriangleTree::of(&m.positions, tris), bounds_of(&corners)?))
-                })
-                .collect();
-            crate::par::each_mut(&mut slots, |_, (point, way, best2, first, side)| {
-                let w = usize::from(*way);
-                let (Some(Some((tree, bounds))), Some(&p)) = (trees.get(w), positions.get(*point as usize)) else { return };
-                let gap = box_dist2(*bounds, p);
-                if gap > *best2 || gap.sqrt() > reach {
-                    return;
-                }
-                let Some((d2, t)) = tree.nearest2_first(p) else { return };
-                let Some(at) = place.get(w).and_then(|p| p.get(t as usize)).map(|k| from + k) else { return };
-                if d2 < *best2 || (d2 == *best2 && at < *first) {
-                    (*best2, *first) = (d2, at);
-                    *side = sorted.get(w).and_then(|tris| m.tri(tris.get(t as usize)?)).map_or(0.0, |c| square_side(p, c));
-                }
-            });
         }
+        let trees: Vec<Option<(TriangleTree, [Vec3; 2])>> = sorted
+            .iter()
+            .map(|tris| {
+                let corners: Vec<Vec3> = tris.iter().filter_map(|t| m.tri(t)).flatten().collect();
+                Some((TriangleTree::of(&m.positions, tris), bounds_of(&corners)?))
+            })
+            .collect();
+        crate::par::each_mut(&mut slots, |_, (point, way, best2, first, side)| {
+            let w = usize::from(*way);
+            let (Some(Some((tree, bounds))), Some(&p)) = (trees.get(w), positions.get(*point as usize)) else { return };
+            let gap = box_dist2(*bounds, p);
+            if gap > *best2 || gap.sqrt() > reach {
+                return;
+            }
+            let Some((d2, t)) = tree.nearest2_first(p) else { return };
+            let Some(&a) = place.get(w).and_then(|p| p.get(t as usize)) else { return };
+            if d2 < *best2 || (d2 == *best2 && a < *first) {
+                (*best2, *first) = (d2, a);
+                *side = sorted.get(w).and_then(|tris| m.tri(tris.get(t as usize)?)).map_or(0.0, |c| square_side(p, c));
+            }
+        });
     }
-    let places = places_of(kept, most);
-    let faced = if any_beyond {
-        let mut read = values.clone();
-        let mut k = 0;
-        while k < slots.len() {
-            let point = slots[k].0;
-            let end = k + slots[k..].iter().take_while(|s| s.0 == point).count();
-            let found = slots[k..end].iter().map(|&(_, _, d2, _, side)| d2.is_finite().then_some((d2.sqrt(), side)));
-            read[point as usize] = faced_from(values[point as usize], found, tolerance, reach);
-            k = end;
-        }
-        let n = n.min(values.len());
-        spread_out(&values, triangles, n, tolerance, |i| read[i])
-    } else {
-        values.clone()
-    };
+    let mut read = values.clone();
+    let mut k = 0;
+    while k < slots.len() {
+        let point = slots[k].0;
+        let end = k + slots[k..].iter().take_while(|s| s.0 == point).count();
+        let found = slots[k..end].iter().map(|&(_, _, d2, _, side)| d2.is_finite().then_some((d2.sqrt(), side)));
+        read[point as usize] = faced_from(values[point as usize], found, tolerance, reach);
+        k = end;
+    }
+    drop(slots);
+    let faced = spread_out(&values, triangles, n.min(values.len()), tolerance, |i| read[i]);
     Read { deviation: summed(values, tolerance), faced, places }
-}
-
-/// The corners of every `stride`th triangle of the model, counting from the first of `m`, whose
-/// place in the model is `from`.
-fn kept_every(m: &Mesh, from: usize, stride: usize, kept: &mut Vec<[Vec3; 3]>) {
-    let first = (stride - from % stride) % stride;
-    kept.extend(m.triangles.iter().skip(first).step_by(stride).filter_map(|t| m.tri(t)));
 }
 
 /// The box round the finite points (`None` with none).
@@ -956,25 +938,28 @@ mod tests {
         let d = measure(&positions, &whole, tolerance, reach);
         let want = Read { faced: facing(&positions, &triangles, &whole, &d.values, tolerance, reach), places: places(&whole, most), deviation: d };
         assert!(want.faced.iter().zip(&want.deviation.values).any(|(a, b)| a != b), "some points read by the face they face");
-        // Cut into runs of triangles, as a plan's faces are, each run its own mesh.
+        // Cut into pieces of triangles, each its own mesh: runs of the model's order, and the
+        // triangles dealt out in turn (each piece over all of the model), each piece's triangles
+        // given in reverse (the order within a piece is its own).
         let count = whole.triangles.len();
-        for size in [count, 997, 64, 1] {
-            let runs: Vec<std::ops::Range<usize>> = (0..count).step_by(size).map(|a| a..(a + size).min(count)).collect();
-            let piece = |k: usize| {
-                let run = runs.get(k)?.clone();
-                let mut m = Mesh::default();
-                for t in &whole.triangles[run] {
-                    let base = m.positions.len() as u32;
-                    m.positions.extend(t.map(|v| whole.positions[v as usize]));
-                    m.triangles.push([base, base + 1, base + 2]);
-                }
-                Some(m)
+        for (size, dealt) in [(count, false), (997, false), (64, false), (1, false), (500, true)] {
+            let pieces = count.div_ceil(size);
+            let of = |k: usize| -> Vec<usize> {
+                if dealt { (k..count).step_by(pieces).collect() } else { (k * size..((k + 1) * size).min(count)).collect() }
             };
-            for expected in [Some(count), None, Some(count + 7)] {
-                let got = read_in_pieces(&positions, &triangles, runs.len(), &piece, expected, tolerance, reach, most);
-                // Compared as written out: a point past the reach would be NaN, which equals nothing.
-                assert_eq!(format!("{got:?}"), format!("{want:?}"), "pieces of {size}, {expected:?} expected");
-            }
+            let piece = |k: usize| {
+                let which: Vec<usize> = of(k).into_iter().rev().collect();
+                let mut mesh = Mesh::default();
+                for &a in &which {
+                    let base = mesh.positions.len() as u32;
+                    mesh.positions.extend(whole.triangles[a].map(|v| whole.positions[v as usize]));
+                    mesh.triangles.push([base, base + 1, base + 2]);
+                }
+                Some(Piece { mesh, places: which })
+            };
+            let got = read_in_pieces(&positions, &triangles, pieces, &piece, count, tolerance, reach, most);
+            // Compared as written out: a point past the reach would be NaN, which equals nothing.
+            assert_eq!(format!("{got:?}"), format!("{want:?}"), "pieces of {size}, dealt {dealt}");
         }
     }
 
