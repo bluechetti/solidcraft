@@ -52,6 +52,17 @@ const START: f64 = 2.0;
 /// on the cap from the side over it a step at a time and five could stop just short).
 const FIT_TRIES: usize = 12;
 const NEAR_CAP: f64 = 0.85;
+/// A try over the cap whose budgets are [`STALL_SCALE`] times an earlier one's or more, and that
+/// still lays this share of its patches or more, shows no budget will bring the scan under the
+/// cap: something the budgets do not reach holds it (each hole in a scan keeps a ring of triangles
+/// round it, whatever the tolerance: a 4 m scan of 1,219 holes stopped at 30,665 patches under
+/// budgets of metres, for a cap of 12,000). The earlier try is then kept, over the cap, if it
+/// lays no more than [`MOST_HELD`] patches: reduced to the cap unheld, that scan lay 65 mm off
+/// itself in slivers that took a quarter of an hour to mesh.
+const STALL: f64 = 0.9;
+const STALL_SCALE: f64 = 2.0;
+/// The most patches a wrap held over its cap may have (the most a wrap may be asked for).
+pub const MOST_HELD: usize = 60_000;
 /// A coarse face below this shape ([`shape`]: about a 12° smallest angle) and longer than [`LONG`]
 /// tolerances is a needle to mend: its patches would be too thin for any tessellation to follow (a
 /// 24 × 0.7 mm face made a patch that needed more than 20,000 nodes on one edge).
@@ -255,10 +266,23 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
     let mut best: Option<(f64, reduce::Reduced)> = None;
     // The nearest tries under and over the cap: (scale, patches).
     let (mut under, mut over): (Option<(f64, usize)>, Option<(f64, usize)>) = (None, Some((1.0, wanted)));
+    // The last try over the cap, and the try kept when the next one showed the count had stopped
+    // falling ([`STALL`]).
+    let mut before: Option<(f64, usize, reduce::Reduced)> = None;
+    let mut stalled: Option<(f64, reduce::Reduced)> = None;
     for _ in 0..FIT_TRIES {
         reductions += 1;
         let (r, state) = tightest.1.loosened(scale / tightest.0);
         let n = count(&r);
+        if n > cap && under.is_none() {
+            match before.take() {
+                Some((s0, n0, r0)) if scale >= STALL_SCALE * s0 && n as f64 >= STALL * n0 as f64 => {
+                    stalled = Some((s0, r0));
+                    break;
+                }
+                _ => before = Some((scale, n, r.clone())),
+            }
+        }
         if n <= cap {
             let better = best.as_ref().is_none_or(|(_, b)| r.triangles.len() > b.triangles.len());
             if better {
@@ -288,11 +312,29 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
     }
     match best {
         Some((k, r)) => Ok((r, true, k, wanted, reductions)),
-        None => {
-            let to_cap = reduce::Settings { target: (cap / 3).max(4), max_error: 0.0, keep_rim: false };
-            Ok((reduce::reduce(scan, to_cap).ok_or(WrapError::Reduce)?, true, scale, wanted, reductions + 1))
-        }
+        None => match stalled {
+            Some((k, r)) if count(&r) <= MOST_HELD.max(cap) => Ok((r, true, k, wanted, reductions)),
+            _ => {
+                let to_cap = reduce::Settings { target: (cap / 3).max(4), max_error: 0.0, keep_rim: false };
+                Ok((reduce::reduce(scan, to_cap).ok_or(WrapError::Reduce)?, true, scale, wanted, reductions + 1))
+            }
+        },
     }
+}
+
+/// The scan with its small holes closed, for wrapping: each hole of open edge no wider than `size`
+/// (its ring no longer than a circle of that width) is patched, the patch carrying the surface
+/// across ([`crate::holes`]). The piece's own rim is no hole and stays open. A scan's pinholes
+/// (places the scanner did not see) each keep a ring of coarse triangles round them whatever the
+/// tolerance, so a scan of many cannot be brought under the most patches. `None` when no hole was
+/// closed.
+pub fn small_holes_filled(scan: &Scan, size: f64) -> Option<crate::holes::Filled> {
+    if !(size.is_finite() && size > 0.0) {
+        return None;
+    }
+    let survey = crate::holes::survey(scan);
+    let small: Vec<&crate::holes::Ring> = survey.rings.iter().filter(|r| !r.rim && r.perimeter <= std::f64::consts::PI * size).collect();
+    crate::holes::fill_rings(scan, &small, true)
 }
 
 /// About how many patches the layout lays on a coarse mesh: three to a triangle, four to each pair
@@ -2671,6 +2713,71 @@ mod tests {
         (p, t)
     }
 
+    /// A sheet 100 mm square, gently domed, 60 cells a side, with one cell in every fifth row and
+    /// column left out: 144 pinholes.
+    fn pinholed_sheet() -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let n = 60u32;
+        let step = 100.0 / f64::from(n);
+        let mut p = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, y) = (f64::from(i) * step, f64::from(j) * step);
+                p.push(Vec3::new(x, y, 4.0 * ((x - 50.0) / 50.0).powi(2) + 4.0 * ((y - 50.0) / 50.0).powi(2)));
+            }
+        }
+        let mut t = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                if i % 5 == 2 && j % 5 == 2 {
+                    continue;
+                }
+                let a = j * (n + 1) + i;
+                t.push([a, a + 1, a + n + 2]);
+                t.push([a, a + n + 2, a + n + 1]);
+            }
+        }
+        (p, t)
+    }
+
+    /// A scan's holes each keep a ring of triangles round them whatever the budgets, so a scan of
+    /// many cannot come under a small cap (scan audit, rank 39: a 4 m scan of 1,219 holes). The
+    /// tries stop once the count stops falling and the held mesh is kept, over the cap, every hole
+    /// still in it: not the unheld reduction to the cap, which lay 65 mm off that scan.
+    #[test]
+    fn a_scan_of_many_holes_keeps_its_held_reduction_over_the_cap() {
+        let (p, t) = pinholed_sheet();
+        let scan = Scan::new(&p, &t);
+        let tree = TriangleTree::of(&p, &t);
+        let cap = 300;
+        let budget = vec![START * 0.2; p.len()];
+        let (r, capped, _, _, reductions) = reduce_once(&scan, &tree, &budget, cap).expect("reduce");
+        assert!(capped && patches_laid(&r.positions, &r.triangles) > cap, "held over the cap: {} patches", patches_laid(&r.positions, &r.triangles));
+        assert!(reductions <= 4, "the tries stop when the count does: {reductions}");
+        let rings = crate::holes::survey(&Scan::new(&r.positions, &r.triangles)).rings;
+        assert_eq!(rings.iter().filter(|r| !r.rim).count(), 144, "every hole is still a hole");
+        assert!(r.triangles.len() < t.len() / 3, "and it is reduced: {} of {}", r.triangles.len(), t.len());
+    }
+
+    /// The small holes filled first, the same scan comes under the cap held, its own rim still open.
+    #[test]
+    fn a_scan_with_its_small_holes_filled_comes_under_the_cap() {
+        let (p, t) = pinholed_sheet();
+        let scan = Scan::new(&p, &t);
+        assert!(small_holes_filled(&scan, 1.0).is_none(), "none so small");
+        let filled = small_holes_filled(&scan, 12.0 * crate::handles::median_edge(&p, &t)).expect("filled");
+        assert_eq!((filled.filled, filled.failed), (144, 0));
+        let whole = Scan::new(&filled.positions, &filled.triangles);
+        let rings = crate::holes::survey(&whole).rings;
+        assert!(rings.len() == 1 && rings[0].rim, "the sheet's own rim stays open: {}", rings.len());
+        let tree = TriangleTree::of(&filled.positions, &filled.triangles);
+        let cap = 300;
+        let budget = vec![START * 0.2; filled.positions.len()];
+        let (r, _, _, _, _) = reduce_once(&whole, &tree, &budget, cap).expect("reduce");
+        assert!(patches_laid(&r.positions, &r.triangles) <= cap, "{} patches", patches_laid(&r.positions, &r.triangles));
+        let worst = r.positions.iter().map(|q| tree.nearest(*q).map_or(f64::INFINITY, |(d, _)| d)).fold(0.0, f64::max);
+        assert!(worst < 1.0, "held to the scan: {worst}");
+    }
+
     /// How many times a wrap reduces the scan and how long that takes (scan audit, rank 14: the
     /// sweep's timeouts). Not a check: a timing to compare builds on one machine, on a bumpy ball of
     /// 125,000 triangles (`SOLIDCRAFT_WRAP_BALL`: its cells a side, 250), or on the binary STL
@@ -2697,6 +2804,27 @@ mod tests {
                 (kept, t)
             }
             Err(_) => bumpy_ball(std::env::var("SOLIDCRAFT_WRAP_BALL").ok().and_then(|n| n.parse().ok()).unwrap_or(250)),
+        };
+        // With `SOLIDCRAFT_WRAP_HOLES` a width in median edges, the holes that small filled first.
+        let (p, t) = match std::env::var("SOLIDCRAFT_WRAP_HOLES").ok().and_then(|n| n.parse::<f64>().ok()) {
+            Some(edges) => {
+                let from = std::time::Instant::now();
+                let size = edges * crate::handles::median_edge(&p, &t);
+                match small_holes_filled(&Scan::new(&p, &t), size) {
+                    Some(f) => {
+                        println!(
+                            "holes up to {size:.2} mm across: {} filled, {} left, {} triangles added, {:.1} s",
+                            f.filled,
+                            f.failed,
+                            f.added_triangles,
+                            from.elapsed().as_secs_f64()
+                        );
+                        (f.positions, f.triangles)
+                    }
+                    None => (p, t),
+                }
+            }
+            None => (p, t),
         };
         let scan = Scan::new(&p, &t);
         // The most patches: the default, or what `SOLIDCRAFT_WRAP_PATCHES` says (the ball wants about
