@@ -150,6 +150,38 @@ The idea: a coarse mesh only finds the faces near each scan point, the kernel's 
   one tree with each node's ways marked in place of 26) give the same answers now that ties go to
   the first triangle (`nearest2_first`), and every scan tool's trees with them.
 
+### The 0.126 mm between the exact distances and the mesh: the mesh, at faces that hit the refinement's cap (2026-12-03, Pro)
+Measured with `crates/kernel/examples/chord_probe.rs` on the own scan's wrap as it is laid now
+(30,853 patches, 5,467 mm across; the patches from `wrap_bench`'s `WRAP_DUMP`, sewn as Wrap Scan
+sews them, meshed by `Body::mesh` as the verdict meshes its model). Every triangle's middle is
+measured to its own patch by the probe's own closest point (a grid, then Gauss-Newton), not the
+kernel's.
+
+| Chord asked | Triangles | Faces whose mesh lies past the chord | Worst | The plan's own `over_tolerance` |
+|---|---|---|---|---|
+| 0.025 | 10,959,882 | 92 (53 past two chords, 31 past five) | 2.13 mm | 106 faces, worst sag 2.95 mm |
+| 0.0025 | 39,833,129 | (158 past 0.0055 mm) | 2.13 mm | 197 faces, worst sag 2.94 mm |
+| 0.001 | 39,833,129 (the same mesh) | (158 past 0.0055 mm) | 2.13 mm | 197 faces |
+
+- **It is the mesh.** The faces past the chord each have 40,0xx triangles: the sag refinement
+  stopped at its cap (`MAX_REFINE`, 20,000 points a face, `Cap::Refine`). They are the wrap's
+  folded and wavy patches, 0.1 % of its area: 105 faces off by more than 0.025 mm, 43 by more than
+  0.1, 16 by more than 0.3, 3 by more than 1.
+- **The mesher says so and nothing reads it.** Each such face is in `PlanStats::over_tolerance`
+  with its measured sag. `Body::mesh` drops the stats; the verdict's "distances read are the
+  surface's to a thousandth of a millimetre" and `clearance_to`'s `chord` take the chord asked.
+- **The exact solve is right.** `Body::nearest_face_within` at 300 triangle middles (the 150 worst
+  faces and 150 across the rest), against the probe's own closest point: the same at 251, nearer
+  at 49 (another patch nearer than the triangle's own), never farther, never none (130 ms each).
+- **The chord has a floor.** Never finer than a millionth of the body
+  (`solidcore-tess/src/tolerance.rs`): on this 5.5 m wrap 0.0055 mm, so the verdict's 0.001 mm
+  and 0.0025 mm give one and the same mesh. Harmless against 0.1 mm, but not what the comment says.
+- **To do:** the mesh given with what it really holds (the chord used, and the faces over it with
+  their sag), and the verdict to read that: say the faces and how far, and give `clearance_to` the
+  bound that is true at the points it asks about. The share within the tolerance moves by 0.1 %
+  of the area at most; a deepest or nearest distance can be off by the worst sag.
+
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
