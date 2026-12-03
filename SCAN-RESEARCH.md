@@ -105,6 +105,24 @@ loops of open edge of the scan and of what is left.
 - **Left:** the reply's warning says "the most patches bounded the wrap" of a wrap that is over
   them (the engine's file, in the Pro's hands on `wrap-speed`); the 21.8 GB is the drawing check.
 
+### The wrap's 21.8 GB is the verdict's, not the drawing check's (measured, 2026-12-03)
+With the held reduction kept, the own scan's Wrap stays under 6.5 GB for its first 375 s and
+climbs to 21.8 GB in its last 15. `doc.open` of the saved wrap and `scan.verdict` alone
+(`runs/row39-2026-12-02/verdict/`): 22.4 s, peak 20.8 GB. The verdict meshes the model within
+`(tolerance / 4).min(FINE_CHORD)`, a thousandth of a millimetre whatever the model's size
+(`cmd/scan.rs`, `FINE_CHORD`), then `deviation::measure` and `deviation::facing` each built
+trees with their own copies of every triangle's corners (in the mesh's order and again in the
+tree's while building; `facing` 26 trees of them).
+- **Built (27f5840897):** the trees read the model's own triangles (`TriangleTree::over`, built
+  without the copies; `over_some` for `facing`'s 26). The same trees, so the same numbers: the
+  verdict's reply on the own scan's wrap is identical, 22.4 → 18.3 s, peak 20.8 → 17.3 GB.
+  Less than hoped: the mesh itself is most of it.
+- **Left:** the fine mesh measured against a batch of faces at a time and dropped (the plan kept,
+  `TessPlan::evaluate` by range; `measure`, `facing` and `places` each taking the least over the
+  batches). The same distances; the side of a point exactly as far from two faces may be read
+  from the other. Or the chord by the model's size (not the same numbers).
+- **Test:** `cargo test -p solidcraft-geom --lib a_tree_over_a_shared_mesh_finds_what_its_own_copy_finds`
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
