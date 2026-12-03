@@ -123,6 +123,33 @@ tree's while building; `facing` 26 trees of them).
   from the other. Or the chord by the model's size (not the same numbers).
 - **Test:** `cargo test -p solidcraft-geom --lib a_tree_over_a_shared_mesh_finds_what_its_own_copy_finds`
 
+### The verdict on exact faces: measured, not viable as the kernel is (2026-12-03)
+The idea: a coarse mesh only finds the faces near each scan point, the kernel's exact solve
+(`Body::nearest_face_within`) gives the distance. Timing `verdict_exact_cost` (branch
+`verdict-exact`, `crates/engine/src/cmd/scan_tests.rs`) on the own scan's saved wrap (29,769 faces,
+5.5 m across, 4,054,154 scan points, tolerance 0.1), release build on the Pro:
+
+| Chord | Triangles | As a mesh | Meshed | Measured | Points within the chord of the tolerance / of 3 tolerances / of the surface |
+|---|---|---|---|---|---|
+| 0.025 | 10.1 M | 0.42 GB | 4.0 s | 1.6 s | 296,837 / 131,953 / 681,111 |
+| 0.01 | 23.9 M | 0.98 GB | 4.3 s | 1.7 s | 117,203 / 52,781 / 369,581 |
+| 0.0025 | 40.3 M | 1.64 GB | 6.1 s | 2.8 s | 29,247 / 13,331 / 111,818 |
+
+- **The exact solve: 139 ms a point** among the faces within the chord-0.025 distance (slowest
+  1.1 s), and **124.5 ms a point on 14 threads**: the kernel's point queries do not run side by
+  side (a lock, likely; not found yet). Every point: 140 hours; the points near a line alone 15.
+  Not viable until the query is both faster and parallel.
+- **The exact distances lie up to 0.126 mm from the chord-0.025 mesh's** (4,003 points; 1 with no
+  face within the mesh's distance plus twice the chord). Either the mesh is farther than its chord
+  from the faces somewhere (wrap patches), or the exact solve stops at a face that is not the
+  nearest. `clearance_to` relies on the chord bound. To find before trusting either.
+- **The mesh is not most of the 22 GB.** At 0.0025 the mesh is 1.6 GB; at the verdict's 0.001,
+  likely 2.5 to 3 GB. The rest is the trees over it (a measure tree, 26 more for `facing`, each
+  node a 48-byte f64 box per two to four triangles), the copies made while building them, and the
+  plan evaluated beside the mesh it makes. Leaner trees (f32 boxes rounded outward, larger leaves,
+  one tree with each node's ways marked in place of 26) give the same answers now that ties go to
+  the first triangle (`nearest2_first`), and every scan tool's trees with them.
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
