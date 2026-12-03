@@ -168,6 +168,11 @@ pub struct Kept<'a> {
 }
 
 impl<'a> Kept<'a> {
+    /// The collapses refused so far, by rule (those of the reductions this one went on from too).
+    pub fn refused(&self) -> Refused {
+        self.reducer.refused
+    }
+
     /// The reduction taken further with every budget `factor` times as large (1 or more; less is
     /// taken as 1), and that reduction kept in turn. Every collapse already made was within the
     /// smaller budgets, so it is within the larger ones too, and every further one is held to the
@@ -206,6 +211,32 @@ const HELD_NEEDLE: f64 = 0.35;
 const HELD_FLOOR: f64 = 0.0873;
 const HELD_LONG: f64 = 16.0;
 const HELD_CURVED: f64 = 0.985;
+
+/// How many collapses tried were refused, by the rule that refused each (a collapse is counted
+/// once, at the first rule to refuse it): what holds a reduction that stops short of its target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refused {
+    /// The edge has no face, or more than two.
+    pub faces: usize,
+    /// Two rim points joined across the surface: collapsing would pinch it.
+    pub pinch: usize,
+    /// A point on an edge of three or more faces.
+    pub locked: usize,
+    /// The two points share a neighbour besides those opposite the edge.
+    pub link: usize,
+    /// A face would turn over or vanish.
+    pub turned: usize,
+    /// The new point, a face's middle or a side's midpoint is farther from the scan than the budget.
+    pub far: usize,
+    /// A face would shrink to a thousandth of its area.
+    pub sliver: usize,
+    /// A fair face would get a corner under 5°.
+    pub corner: usize,
+    /// A long needle where the surface curves.
+    pub needle: usize,
+    /// A point merged would be left uncovered by the faces kept.
+    pub uncovered: usize,
+}
 
 /// A reduction held to the scan: the scan's surface and each point's budget (see [`reduce_held`]).
 #[derive(Clone)]
@@ -301,6 +332,7 @@ struct Reducer<'a> {
     stamp2: u32,
     heap: Vec<Entry>,
     alive_count: usize,
+    refused: Refused,
 }
 
 fn key(x: u32, y: u32) -> u64 {
@@ -381,6 +413,7 @@ impl<'a> Reducer<'a> {
             stamp2: 0,
             heap: Vec::new(),
             alive_count: count,
+            refused: Refused::default(),
         }
     }
 
@@ -623,13 +656,18 @@ impl<'a> Reducer<'a> {
         let (ia, ib) = (a as usize, b as usize);
         let shared = self.incident[ia].iter().filter(|&&t| self.alive[t as usize] && has(self.tris[t as usize], b)).count();
         if !(1..=2).contains(&shared) {
+            self.refused.faces += 1;
             return false;
         }
         // Two rim points joined by an edge that is not the rim: collapsing it would pinch.
         if self.rim[ia] && self.rim[ib] && shared != 1 {
+            self.refused.pinch += 1;
             return false;
         }
-        let Some((_, _, p, keep)) = self.candidate(a, b) else { return false };
+        let Some((_, _, p, keep)) = self.candidate(a, b) else {
+            self.refused.locked += 1;
+            return false;
+        };
         let gone = if keep == a { b } else { a };
         let (ik, ig) = (keep as usize, gone as usize);
         // The link condition: the two may share no neighbours but those opposite the edge.
@@ -658,6 +696,7 @@ impl<'a> Reducer<'a> {
             }
         }
         if common != shared {
+            self.refused.link += 1;
             return false;
         }
         // No face may turn over, or become a sliver, at the new place.
@@ -676,9 +715,11 @@ impl<'a> Reducer<'a> {
                 let na = (after[1] - after[0]).cross(after[2] - after[0]);
                 let (lb, la) = (nb.len(), na.len());
                 if la == 0.0 || la <= 1e-14 * lb {
+                    self.refused.turned += 1;
                     return false;
                 }
                 if lb > 0.0 && (nb / lb).dot(na / la) < 0.2 {
+                    self.refused.turned += 1;
                     return false;
                 }
             }
@@ -691,6 +732,7 @@ impl<'a> Reducer<'a> {
                 // bound): nearly all of a held reduction's time is these questions.
                 let far = |q: Vec3| !reaches(h.tree, q, bound);
                 if far(p) {
+                    self.refused.far += 1;
                     return false;
                 }
                 let mut fan = Vec::new();
@@ -708,16 +750,19 @@ impl<'a> Reducer<'a> {
                         // a coarse mesh of slivers lays patches no tessellation can follow.
                         let (nb, na) = ((before[1] - before[0]).cross(before[2] - before[0]), (after[1] - after[0]).cross(after[2] - after[0]));
                         if na.len() < HELD_SLIVER * nb.len() {
+                            self.refused.sliver += 1;
                             return false;
                         }
                         // Nor may a fair face become one with a corner under HELD_FLOOR (a scan's own
                         // slivers may still be collapsed away): on a flat, collapses cost nothing and
                         // left fans of long needles that no flip or collapse mends afterwards.
                         if smallest_corner(&after) < HELD_FLOOR && smallest_corner(&before) >= HELD_FLOOR {
+                            self.refused.corner += 1;
                             return false;
                         }
                         let middle = (after[0] + after[1] + after[2]) / 3.0;
                         if far(middle) {
+                            self.refused.far += 1;
                             return false;
                         }
                         for (&v, q) in tri.iter().zip(&after) {
@@ -726,6 +771,7 @@ impl<'a> Reducer<'a> {
                             }
                             sides.push(v);
                             if far((*q + p) / 2.0) {
+                                self.refused.far += 1;
                                 return false;
                             }
                         }
@@ -748,8 +794,12 @@ impl<'a> Reducer<'a> {
                     if shape >= HELD_NEEDLE || long <= HELD_LONG * bound {
                         continue;
                     }
-                    let Some(n) = normal(t) else { return false };
+                    let Some(n) = normal(t) else {
+                        self.refused.needle += 1;
+                        return false;
+                    };
                     if fan.iter().filter_map(normal).any(|m| m.dot(n) < HELD_CURVED) {
+                        self.refused.needle += 1;
                         return false;
                     }
                 }
@@ -757,6 +807,7 @@ impl<'a> Reducer<'a> {
                 // the bound of the faces it leaves (d0's rule), so a thin rim is not cut off.
                 let covered = |q: Vec3| fan.iter().any(|t| solidcraft_geom::compare::closest_on_triangle(q, t[0], t[1], t[2]).dist(q) <= bound);
                 if !covered(self.pos[ia]) || !covered(self.pos[ib]) {
+                    self.refused.uncovered += 1;
                     return false;
                 }
                 Some(bound)
@@ -854,6 +905,7 @@ impl<'a> Reducer<'a> {
             weight: from.iter().map(|&v| self.weight[v]).collect(),
             alive: vec![true; tris.len()],
             alive_count: tris.len(),
+            refused: self.refused,
             tris,
             incident,
             version: vec![0; n],

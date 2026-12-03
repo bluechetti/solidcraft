@@ -2718,6 +2718,55 @@ mod tests {
         );
         let worst = par::map(r.positions.len(), |k| tree.nearest(r.positions[k]).map_or(f64::INFINITY, |(d, _)| d)).into_iter().fold(0.0, f64::max);
         println!("its points lie within {worst:.3} mm of the scan (budgets {:.3})", START * settings.tolerance * scale);
+        // What holds a reduction that will not come under the cap: with `SOLIDCRAFT_WRAP_REFUSED`
+        // a scale, the scan reduced with every budget that many times as large, the collapses
+        // each rule refused, and what the mesh left is made of.
+        if let Some(scale) = std::env::var("SOLIDCRAFT_WRAP_REFUSED").ok().and_then(|n| n.parse::<f64>().ok()) {
+            let from = std::time::Instant::now();
+            let loose = vec![START * settings.tolerance * scale; p.len()];
+            let held = reduce::Settings { target: 4, max_error: 0.0, keep_rim: true };
+            let (r, kept) = reduce::reduce_held_kept(&scan, held, &loose, &tree).expect("reduce");
+            println!(
+                "budgets × {scale}: {:.1} s, {} triangles left, {} patches; refused {:?}",
+                s(from),
+                r.triangles.len(),
+                patches_laid(&r.positions, &r.triangles),
+                kept.refused()
+            );
+            let mut sides = std::collections::HashMap::<(u32, u32), usize>::new();
+            for t in &r.triangles {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            let mut rim = vec![false; r.positions.len()];
+            let mut locked = vec![false; r.positions.len()];
+            for (&(a, b), &n) in &sides {
+                let mark = if n == 1 {
+                    &mut rim
+                } else if n > 2 {
+                    &mut locked
+                } else {
+                    continue;
+                };
+                mark[a as usize] = true;
+                mark[b as usize] = true;
+            }
+            let all = |m: &[bool], t: &[u32; 3]| t.iter().all(|&v| m[v as usize]);
+            let any = |m: &[bool], t: &[u32; 3]| t.iter().any(|&v| m[v as usize]);
+            println!(
+                "left: {} points, {} on the rim, {} on edges of three faces; sides open {}, of three faces {}; triangles with every point on the rim {}, with one or more {}, with one locked {}, with neither {}",
+                r.positions.len(),
+                rim.iter().filter(|x| **x).count(),
+                locked.iter().filter(|x| **x).count(),
+                sides.values().filter(|n| **n == 1).count(),
+                sides.values().filter(|n| **n > 2).count(),
+                r.triangles.iter().filter(|t| all(&rim, t)).count(),
+                r.triangles.iter().filter(|t| any(&rim, t)).count(),
+                r.triangles.iter().filter(|t| any(&locked, t)).count(),
+                r.triangles.iter().filter(|t| !any(&rim, t) && !any(&locked, t)).count(),
+            );
+        }
         if std::env::var("SOLIDCRAFT_WRAP_WHOLE").is_ok() {
             let from = std::time::Instant::now();
             let w = wrap(&scan, &settings).expect("a wrap");
