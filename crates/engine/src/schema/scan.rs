@@ -589,6 +589,19 @@ pub struct ScanMarkersResult {
     pub param_warnings: Vec<String>,
 }
 
+/// The model's faces whose mesh, which the scan is measured against, lies farther from the face
+/// than a quarter of the tolerance: a distance read on one of them can be that far out.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanDeviationMeshOff {
+    /// How many faces.
+    pub faces: usize,
+    /// The farthest any of their triangles lies from its face, mm.
+    pub worst: f64,
+    /// The share of the model's surface those faces are, 0 to 1 (the part of each that lies off
+    /// is usually far smaller).
+    pub share: f64,
+}
+
 /// Whether the scanned thing clears a solid, measured on the solid's exact faces.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanDeviationClearance {
@@ -784,6 +797,10 @@ pub struct ScanDeviationResult {
     /// off to be measured are still asked whether they are in its material.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearance: Option<ScanDeviationClearance>,
+    /// Set when some of the model's faces could not be meshed within a quarter of the tolerance
+    /// (a face folded or wavy enough to stop the mesher at its cap of points).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_mesh_off: Option<ScanDeviationMeshOff>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regions_found: Option<usize>,
     /// The colour steps on each side of within, 0 for a smooth scale.

@@ -50,7 +50,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("curvature_map")
         .contract(&VERDICT)
         .output(output_schema_for::<ScanVerdictResult>)
-        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, scan_within, model_within, issues [{code, detail}], places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
+        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, scan_within, model_within, issues [{code, detail}] (model_mesh_off among them does not fail the verdict: it says how far the measurement itself is out), places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
 ];
 
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value> {
@@ -461,6 +461,19 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
             v.met = false;
             v.issues.push(issue);
         }
+    }
+    // Faces of the model its mesh lies off: said, the verdict as measured.
+    if let Some(off) = read.get("model_mesh_off") {
+        let n = |k: &str| off.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        v.issues.push(solidcraft_scan::verdict::Issue {
+            code: "model_mesh_off",
+            detail: format!(
+                "{} of the model's faces could not be meshed closely: some of their triangles lie up to {:.2} mm off them, and distances read there are that far out (those faces are {:.1} % of the model's surface)",
+                n("faces"),
+                n("worst"),
+                100.0 * n("share")
+            ),
+        });
     }
     let mut next = Vec::new();
     for issue in &v.issues {

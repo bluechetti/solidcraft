@@ -4985,3 +4985,21 @@ fn fit_surface_kept_untrimmed_says_why_each_outline_was_refused() {
     assert!(!s.doc.features.iter().any(|f| f.name.contains("Outline")), "no refused outline's sketch is left");
     assert!(s.model.state().body(kept["surface"].as_str().unwrap()).is_some(), "the sheet is kept");
 }
+
+/// The model's faces meshed farther off than a quarter of the tolerance are named, with the
+/// worst of them and the share of the surface they are; none when every face is closer.
+#[test]
+fn faces_meshed_farther_off_than_a_quarter_of_the_tolerance_are_named() {
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let surface = solidcraft_geom::Mesh {
+        positions: vec![p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(3.0, 0.0), p(3.0, 2.0)],
+        triangles: vec![[0, 1, 2], [1, 3, 2], [1, 4, 5]],
+        tri_face: vec![0, 1, 2],
+        ..Default::default()
+    };
+    let off = |face: u32, sag: f64| solidcraft_kernel::MeshedOff { face, sag };
+    let named = super::mesh_off(&surface, &[off(0, 0.01), off(1, 0.5), off(2, 0.03)], 0.1).unwrap();
+    assert_eq!((named.faces, named.worst), (2, 0.5));
+    assert!((named.share - 2.5 / 3.0).abs() < 1e-12, "{}", named.share);
+    assert!(super::mesh_off(&surface, &[off(0, 0.01), off(2, 0.025)], 0.1).is_none());
+}

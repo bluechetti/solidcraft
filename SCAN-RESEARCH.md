@@ -225,6 +225,28 @@ every level (all the nodes copied again each time), and `facing` sorted the same
 - **Tests:** `cargo test -p solidcraft-geom --lib compare` (`a_tree_of_kinds_finds_what_a_tree_of_each_kinds_triangles_finds`,
   `of_triangles_exactly_as_near_the_first_in_the_mesh_is_taken`).
 
+### The verdict names the model's faces its mesh lies off; the chord by the tolerance, measured (2026-12-03, Pro)
+- **Built:** `Body::mesh_measured` gives the mesh with the faces the mesher measured past the
+  chord (`PlanStats::over_tolerance`, which `Body::mesh` drops). `scan.deviation` replies
+  `model_mesh_off {faces, worst, share}` for those farther off than a quarter of the tolerance
+  (the share is of the surface those faces are; the part of each that lies off is far less:
+  0.1 % of the area where 0.3 % of the faces were named, above), and `scan.verdict` says it as
+  the issue `model_mesh_off`, which does not fail the verdict. On the own scan's saved wrap:
+  295 faces, the worst 9.70 mm, those faces 11.6 % of the surface.
+- **The chord by the tolerance, not a micron (measured, not built):** same wrap, tolerance 0.1 mm.
+
+  | chord | footprint | `scan.verdict` | scan within | model within | worst place |
+  |---|---|---|---|---|---|
+  | 0.001 asked (0.0055, today) | 9.0 GB | 17.6 s | 30.10 % | 22.7 % | 128,393 mm² |
+  | tolerance / 10 (0.01) | 5.7 GB | 12.9 s | 30.12 % | 21.4 % | 128,576 mm² |
+  | tolerance / 4 (0.025) | 3.9 GB | 8.7 s | 30.21 % | 21.9 % | 129,612 mm² |
+
+  The scan's share moves 0.03 of a point at a tenth of the tolerance. The model's share moves
+  over a point and not one way: it is read at places sampled off the mesh's triangles, so
+  another mesh is another sample (`deviation::places`); that share carries about a point of
+  sampling noise today, whatever the chord. Runs: `runs/wrap-speed-2026-12-02/verdict/chord.sh`.
+- **Test:** `cmd::scan::tests::faces_meshed_farther_off_than_a_quarter_of_the_tolerance_are_named`.
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in

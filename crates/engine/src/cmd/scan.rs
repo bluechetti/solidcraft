@@ -23,8 +23,8 @@ use super::CommandSpec;
 use crate::params::{bad, str_};
 use crate::schema::scan::{
     ScanAddFaceParams, ScanAddFaceResult, ScanBase, ScanBasesParams, ScanBasesResult, ScanCloseSurfaceParams, ScanCloseSurfaceResult,
-    ScanCompleteParams, ScanCompleteResult, ScanCurveParams, ScanCurveResult, ScanDeviationClearance, ScanDeviationParams, ScanDeviationPin,
-    ScanDeviationPinParams, ScanDeviationPinResult, ScanDeviationRegion, ScanDeviationResult, ScanEditNetParams, ScanEditNetResult,
+    ScanCompleteParams, ScanCompleteResult, ScanCurveParams, ScanCurveResult, ScanDeviationClearance, ScanDeviationMeshOff, ScanDeviationParams,
+    ScanDeviationPin, ScanDeviationPinParams, ScanDeviationPinResult, ScanDeviationRegion, ScanDeviationResult, ScanEditNetParams, ScanEditNetResult,
     ScanEditSurfaceParams, ScanEditSurfaceResult, ScanFitMake, ScanFitParams, ScanFitResult, ScanFitSurfaceParams, ScanFitSurfaceResult,
     ScanFittedCone, ScanFittedCylinder, ScanFittedPlane, ScanFittedSphere, ScanFittedTorus, ScanFloatingParams, ScanFloatingResult,
     ScanFreeFormParams, ScanFreeFormResult, ScanHolesParams, ScanHolesResult, ScanMarkersParams, ScanMarkersResult, ScanMeasureLineParams,
@@ -313,7 +313,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .contract(&DEVIATION_CONTRACT)
         .output(output_schema_for::<ScanDeviationResult>)
-        .params("selected?: bool (true: `region` in the reply, the part of the scan selected read alone: its size, the shapes it lies on, the deviation on it); scan?: mesh body (default: the selected or only one); body?: the model: a solid or surface body, or a mesh body (a CAD model that came as an STL) (default: the selected or only solid or surface body, else with none the only other mesh body); tolerance?: length (default: the scan's, see scan.tolerance, else 0.1 mm); limit?: length (default 0.5 mm, at least five tolerances); auto_limit?: bool (default false: true reads the limit from the scan, the distance 99 % of its measured points lie within; not with limit); bands?: 0 | 2–12 (default 0, a smooth scale: the colours in that many steps each side of within); pins?: [[x, y, z]] (places labelled with their distance, each read at the scan point nearest it); show?: bool (false takes the map away): colours the scan by its distance from the model in the viewport, its largest distance above and below labelled, a view and not an undo step; the model is measured against the scan too, since material the scan does not have (a hole filled, a boss made up) shows only that way round → shown, scan, body, rms, mean, max_above, max_below, max_above_at, max_below_at, within (of the points within reach), within_all (of all the scan's points), measured, unmatched, model_within, model_covered, model_max, model_farthest_at, far (three tolerances, at most the limit), far_off, model_far_off (the shares farther apart than `far`), passes (both ways: 95 % within the tolerance, and no more than 0.1 % far off), why_not?, tolerance, limit, bands, pins"),
+        .params("selected?: bool (true: `region` in the reply, the part of the scan selected read alone: its size, the shapes it lies on, the deviation on it); scan?: mesh body (default: the selected or only one); body?: the model: a solid or surface body, or a mesh body (a CAD model that came as an STL) (default: the selected or only solid or surface body, else with none the only other mesh body); tolerance?: length (default: the scan's, see scan.tolerance, else 0.1 mm); limit?: length (default 0.5 mm, at least five tolerances); auto_limit?: bool (default false: true reads the limit from the scan, the distance 99 % of its measured points lie within; not with limit); bands?: 0 | 2–12 (default 0, a smooth scale: the colours in that many steps each side of within); pins?: [[x, y, z]] (places labelled with their distance, each read at the scan point nearest it); show?: bool (false takes the map away): colours the scan by its distance from the model in the viewport, its largest distance above and below labelled, a view and not an undo step; the model is measured against the scan too, since material the scan does not have (a hole filled, a boss made up) shows only that way round → shown, scan, body, rms, mean, max_above, max_below, max_above_at, max_below_at, within (of the points within reach), within_all (of all the scan's points), measured, unmatched, model_within, model_covered, model_max, model_farthest_at, far (three tolerances, at most the limit), far_off, model_far_off (the shares farther apart than `far`), passes (both ways: 95 % within the tolerance, and no more than 0.1 % far off), why_not?, model_mesh_off? {faces, worst, share} (the model's faces whose mesh lies farther off than a quarter of the tolerance: distances on them are that far out), tolerance, limit, bands, pins"),
     CommandSpec::new("scan.deviation_pin", "Pin Deviation", crate::checked!("scan.deviation_pin", deviation_pin))
         .at("SCAN", "CHECK")
         .icon("curvature_map")
@@ -1362,6 +1362,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         volume_above: None,
         regions: Vec::new(),
         clearance: None,
+        model_mesh_off: None,
         regions_found: None,
         bands: None,
         pins: Vec::new(),
@@ -1454,12 +1455,17 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     // the distances read are the surface's to that. A face whose refinement stopped at its cap of
     // points lies farther off (SCAN-RESEARCH: about 100 of a wrap's 30,853, up to 2 mm).
     let chord = (tolerance / 4.0).min(FINE_CHORD);
+    let mut meshed_off = Vec::new();
     let surface: std::sync::Arc<solidcraft_geom::Mesh> = match model.body.display_mesh().filter(|_| model.body.is_mesh()) {
         Some(triangles) => triangles,
-        None => std::sync::Arc::new(
-            model.body.mesh(&solidcraft_kernel::MeshTolerance::chord(chord)).map_err(|e| bad(cmd, format!("`{model_name}`: {e}")))?,
-        ),
+        None => {
+            let (made, off) =
+                model.body.mesh_measured(&solidcraft_kernel::MeshTolerance::chord(chord)).map_err(|e| bad(cmd, format!("`{model_name}`: {e}")))?;
+            meshed_off = off;
+            std::sync::Arc::new(made)
+        }
     };
+    let model_mesh_off = mesh_off(&surface, &meshed_off, tolerance);
     // One tree of the model, searched for the nearest surface and for the face each point faces.
     let against = solidcraft_scan::deviation::Model::new(surface.clone());
     let d = solidcraft_scan::deviation::measure_on(&mesh.positions, &against, tolerance, 4.0 * limit);
@@ -1579,6 +1585,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         regions_found: Some(beyond.regions.len()),
         regions,
         clearance,
+        model_mesh_off,
         bands: Some(bands),
         pins: shown_pins,
         unseen: unseen_share,
@@ -1647,6 +1654,27 @@ fn why_not(
 const CLEARANCE_EXACT: usize = 32;
 /// The most scan points too far off to be measured that are asked whether they are in the solid.
 const CLEARANCE_FAR: usize = 2_000;
+
+/// The faces of `off` whose mesh lies farther from the face than a quarter of `tolerance` (what the
+/// model is meshed within to be measured against), with their share of `surface`'s area.
+fn mesh_off(surface: &solidcraft_geom::Mesh, off: &[solidcraft_kernel::MeshedOff], tolerance: f64) -> Option<ScanDeviationMeshOff> {
+    let far: std::collections::HashMap<u32, f64> = off.iter().filter(|o| o.sag > tolerance / 4.0).map(|o| (o.face, o.sag)).collect();
+    if far.is_empty() {
+        return None;
+    }
+    let (mut on, mut all) = (0.0, 0.0);
+    for (t, face) in surface.triangles.iter().zip(&surface.tri_face) {
+        let Some([a, b, c]) = surface.tri(t) else { continue };
+        let area = (b - a).cross(c - a).len() / 2.0;
+        if area.is_finite() {
+            all += area;
+            if far.contains_key(face) {
+                on += area;
+            }
+        }
+    }
+    Some(ScanDeviationMeshOff { faces: far.len(), worst: far.values().copied().fold(0.0, f64::max), share: if all > 0.0 { on / all } else { 0.0 } })
+}
 
 /// Whether the scan (`positions`, each with its distance from the model's mesh in `values`: below
 /// 0 inside it, not a number when too far off to be measured) clears the solid `model`: the

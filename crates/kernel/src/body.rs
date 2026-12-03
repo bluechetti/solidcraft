@@ -614,6 +614,17 @@ pub struct FaceInfo {
 /// How closely [`Body::mesh`] follows the exact surfaces, and the facet angle a viewport draws
 /// at: the mesher's own (solidcore-tess).
 pub use solidcore_tess::{DISPLAY_ANGLE, MeshTolerance};
+
+/// A face of a mesh whose triangles lie farther from its surface than the chord asked for
+/// ([`Body::mesh_measured`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshedOff {
+    /// The face's index in the body.
+    pub face: u32,
+    /// The farthest its triangles lie from the surface, mm.
+    pub sag: f64,
+}
+
 /// How [`Body::export_mesh`] meshes (the mesh path's spec and its default smallest angle), and what it reports.
 pub use solidcore_tess::{MESH_MIN_ANGLE, MeshSpec, PlanStats, ShapeLimit, Unshaped};
 
@@ -2860,6 +2871,28 @@ impl Body {
     /// gives at the plan's tolerance.
     pub fn mesh_of(&self, plan: &solidcraft_geom::tess::TessPlan) -> Result<Mesh> {
         self.flagged(solidcraft_geom::tess::EvaluateMesh::evaluate_mesh(plan))
+    }
+
+    /// [`Body::mesh`], made anew, with the faces whose triangles the mesher measured farther from
+    /// the surface than the tolerance's chord (a face whose refinement stopped at its cap of
+    /// points, or that kept a displaced shared boundary): each with how far, in mm. For measuring
+    /// against the mesh, where a distance read on such a face is that far out. None are named of a
+    /// mesh body, a body another kernel holds or a placed copy.
+    pub fn mesh_measured(&self, t: &MeshTolerance) -> Result<(Mesh, Vec<MeshedOff>)> {
+        if self.is_mesh() || self.held_body().is_some() || self.display_of.is_some() {
+            return Ok((self.mesh(t)?, Vec::new()));
+        }
+        crate::profile::timed(crate::profile::Kind::Tessellate, "mesh_measured", || {
+            let size = self.size();
+            let (plan, stats) = guard("mesh", || solidcore_tess::plan(&self.record, t, size).map_err(KernelError::from))?;
+            let off = stats
+                .over_tolerance
+                .iter()
+                .filter(|o| !o.within && o.sag > o.tol)
+                .filter_map(|o| Some(MeshedOff { face: u32::try_from(o.face).ok()?, sag: o.sag }))
+                .collect();
+            Ok((self.mesh_of(&plan)?, off))
+        })
     }
 
     /// The body meshed on the mesh path (solidcore-tess's `mesh`) to `spec`, with what it reported

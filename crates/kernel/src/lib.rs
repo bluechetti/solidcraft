@@ -274,6 +274,7 @@ pub use body::FaceSource;
 pub use body::MESH_MIN_ANGLE;
 pub use body::MeshSpec;
 pub use body::MeshTolerance;
+pub use body::MeshedOff;
 pub use body::OUTLINE_TRIM_SAMPLES;
 pub use body::Paint;
 pub use body::PlanStats;
