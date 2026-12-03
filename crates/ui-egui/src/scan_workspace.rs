@@ -80,6 +80,44 @@ mod tests {
         assert!(!crate::workspace::visible_tabs(&h.app).contains(&"SCAN"), "SCAN is not a design tab");
     }
 
+    /// Wrap Scan and Furring Strips work through the whole scan with no dialog (scan audit #30:
+    /// both held the window): each is computed beside the window, the design as it was meanwhile.
+    #[test]
+    fn wrap_and_furring_are_computed_beside_the_window() {
+        for id in ["scan.wrap_scan", "scan.furring"] {
+            let mut h = crate::scenario::Harness::new();
+            // A box of 12 triangles, 20 mm a side.
+            let c = |k: usize| [20.0 * (k & 1) as f64, 20.0 * ((k >> 1) & 1) as f64, 20.0 * ((k >> 2) & 1) as f64];
+            let faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+            let mut stl = String::from("solid b\n");
+            for [p, q, r, s] in faces {
+                for tri in [[p, q, r], [p, r, s]] {
+                    stl += "facet normal 0 0 0\nouter loop\n";
+                    for [x, y, z] in tri.map(c) {
+                        stl += &format!("vertex {x} {y} {z}\n");
+                    }
+                    stl += "endloop\nendfacet\n";
+                }
+            }
+            let path = h.dir.join("box.stl");
+            std::fs::write(&path, stl + "endsolid b\n").unwrap();
+            h.app.run("file.insert_mesh", json!({"path": path, "units": "mm"})).unwrap();
+            let before = h.app.session.doc.clone();
+            h.app.apply_off_thread = Some(std::time::Duration::ZERO);
+            h.app.start(id);
+            assert_eq!(h.app.computing_command(), Some(id), "computing beside the window");
+            assert!(std::sync::Arc::ptr_eq(&before, &h.app.session.doc), "{id}: the design is as it was while it computes");
+            for _ in 0..3000 {
+                if h.app.computing_command().is_none() {
+                    break;
+                }
+                h.frames(1);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(h.app.computing_command().is_none(), "{id} comes to an end");
+        }
+    }
+
     /// A scan tool's reply that changed the body still has its note and warning said on the status
     /// line (they were said only when nothing changed), and Wrap Scan and Furring Strips say what
     /// they gave up (scan audit #30: `capped`, `tunnels_closed`, `warning` never reached the window).
