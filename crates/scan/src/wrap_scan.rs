@@ -52,6 +52,17 @@ const START: f64 = 2.0;
 /// on the cap from the side over it a step at a time and five could stop just short).
 const FIT_TRIES: usize = 12;
 const NEAR_CAP: f64 = 0.85;
+/// A try over the cap whose budgets are [`STALL_SCALE`] times an earlier one's or more, and that
+/// still lays this share of its patches or more, shows no budget will bring the scan under the
+/// cap: something the budgets do not reach holds it (each hole in a scan keeps a ring of triangles
+/// round it, whatever the tolerance: a 4 m scan of 1,219 holes stopped at 30,665 patches under
+/// budgets of metres, for a cap of 12,000). The earlier try is then kept, over the cap, if it
+/// lays no more than [`MOST_HELD`] patches: reduced to the cap unheld, that scan lay 65 mm off
+/// itself in slivers that took a quarter of an hour to mesh.
+const STALL: f64 = 0.9;
+const STALL_SCALE: f64 = 2.0;
+/// The most patches a wrap held over its cap may have (the most a wrap may be asked for).
+pub const MOST_HELD: usize = 60_000;
 /// A coarse face below this shape ([`shape`]: about a 12° smallest angle) and longer than [`LONG`]
 /// tolerances is a needle to mend: its patches would be too thin for any tessellation to follow (a
 /// 24 × 0.7 mm face made a patch that needed more than 20,000 nodes on one edge).
@@ -255,10 +266,23 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
     let mut best: Option<(f64, reduce::Reduced)> = None;
     // The nearest tries under and over the cap: (scale, patches).
     let (mut under, mut over): (Option<(f64, usize)>, Option<(f64, usize)>) = (None, Some((1.0, wanted)));
+    // The last try over the cap, and the try kept when the next one showed the count had stopped
+    // falling ([`STALL`]).
+    let mut before: Option<(f64, usize, reduce::Reduced)> = None;
+    let mut stalled: Option<(f64, reduce::Reduced)> = None;
     for _ in 0..FIT_TRIES {
         reductions += 1;
         let (r, state) = tightest.1.loosened(scale / tightest.0);
         let n = count(&r);
+        if n > cap && under.is_none() {
+            match before.take() {
+                Some((s0, n0, r0)) if scale >= STALL_SCALE * s0 && n as f64 >= STALL * n0 as f64 => {
+                    stalled = Some((s0, r0));
+                    break;
+                }
+                _ => before = Some((scale, n, r.clone())),
+            }
+        }
         if n <= cap {
             let better = best.as_ref().is_none_or(|(_, b)| r.triangles.len() > b.triangles.len());
             if better {
@@ -288,10 +312,13 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
     }
     match best {
         Some((k, r)) => Ok((r, true, k, wanted, reductions)),
-        None => {
-            let to_cap = reduce::Settings { target: (cap / 3).max(4), max_error: 0.0, keep_rim: false };
-            Ok((reduce::reduce(scan, to_cap).ok_or(WrapError::Reduce)?, true, scale, wanted, reductions + 1))
-        }
+        None => match stalled {
+            Some((k, r)) if count(&r) <= MOST_HELD.max(cap) => Ok((r, true, k, wanted, reductions)),
+            _ => {
+                let to_cap = reduce::Settings { target: (cap / 3).max(4), max_error: 0.0, keep_rim: false };
+                Ok((reduce::reduce(scan, to_cap).ok_or(WrapError::Reduce)?, true, scale, wanted, reductions + 1))
+            }
+        },
     }
 }
 
@@ -2671,6 +2698,51 @@ mod tests {
         (p, t)
     }
 
+    /// A sheet 100 mm square, gently domed, 60 cells a side, with one cell in every fifth row and
+    /// column left out: 144 pinholes.
+    fn pinholed_sheet() -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let n = 60u32;
+        let step = 100.0 / f64::from(n);
+        let mut p = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, y) = (f64::from(i) * step, f64::from(j) * step);
+                p.push(Vec3::new(x, y, 4.0 * ((x - 50.0) / 50.0).powi(2) + 4.0 * ((y - 50.0) / 50.0).powi(2)));
+            }
+        }
+        let mut t = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                if i % 5 == 2 && j % 5 == 2 {
+                    continue;
+                }
+                let a = j * (n + 1) + i;
+                t.push([a, a + 1, a + n + 2]);
+                t.push([a, a + n + 2, a + n + 1]);
+            }
+        }
+        (p, t)
+    }
+
+    /// A scan's holes each keep a ring of triangles round them whatever the budgets, so a scan of
+    /// many cannot come under a small cap (scan audit, rank 39: a 4 m scan of 1,219 holes). The
+    /// tries stop once the count stops falling and the held mesh is kept, over the cap, every hole
+    /// still in it: not the unheld reduction to the cap, which lay 65 mm off that scan.
+    #[test]
+    fn a_scan_of_many_holes_keeps_its_held_reduction_over_the_cap() {
+        let (p, t) = pinholed_sheet();
+        let scan = Scan::new(&p, &t);
+        let tree = TriangleTree::of(&p, &t);
+        let cap = 300;
+        let budget = vec![START * 0.2; p.len()];
+        let (r, capped, _, _, reductions) = reduce_once(&scan, &tree, &budget, cap).expect("reduce");
+        assert!(capped && patches_laid(&r.positions, &r.triangles) > cap, "held over the cap: {} patches", patches_laid(&r.positions, &r.triangles));
+        assert!(reductions <= 4, "the tries stop when the count does: {reductions}");
+        let rings = crate::holes::survey(&Scan::new(&r.positions, &r.triangles)).rings;
+        assert_eq!(rings.iter().filter(|r| !r.rim).count(), 144, "every hole is still a hole");
+        assert!(r.triangles.len() < t.len() / 3, "and it is reduced: {} of {}", r.triangles.len(), t.len());
+    }
+
     /// How many times a wrap reduces the scan and how long that takes (scan audit, rank 14: the
     /// sweep's timeouts). Not a check: a timing to compare builds on one machine, on a bumpy ball of
     /// 125,000 triangles (`SOLIDCRAFT_WRAP_BALL`: its cells a side, 250), or on the binary STL
@@ -2718,6 +2790,106 @@ mod tests {
         );
         let worst = par::map(r.positions.len(), |k| tree.nearest(r.positions[k]).map_or(f64::INFINITY, |(d, _)| d)).into_iter().fold(0.0, f64::max);
         println!("its points lie within {worst:.3} mm of the scan (budgets {:.3})", START * settings.tolerance * scale);
+        // What holds a reduction that will not come under the cap: with `SOLIDCRAFT_WRAP_REFUSED`
+        // a scale, the scan reduced with every budget that many times as large, the collapses
+        // each rule refused, and what the mesh left is made of.
+        if let Some(scale) = std::env::var("SOLIDCRAFT_WRAP_REFUSED").ok().and_then(|n| n.parse::<f64>().ok()) {
+            let from = std::time::Instant::now();
+            let loose = vec![START * settings.tolerance * scale; p.len()];
+            let held = reduce::Settings { target: 4, max_error: 0.0, keep_rim: true };
+            let (r, kept) = reduce::reduce_held_kept(&scan, held, &loose, &tree).expect("reduce");
+            println!(
+                "budgets × {scale}: {:.1} s, {} triangles left, {} patches; refused {:?}",
+                s(from),
+                r.triangles.len(),
+                patches_laid(&r.positions, &r.triangles),
+                kept.refused()
+            );
+            let mut sides = std::collections::HashMap::<(u32, u32), usize>::new();
+            for t in &r.triangles {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            let mut rim = vec![false; r.positions.len()];
+            let mut locked = vec![false; r.positions.len()];
+            for (&(a, b), &n) in &sides {
+                let mark = if n == 1 {
+                    &mut rim
+                } else if n > 2 {
+                    &mut locked
+                } else {
+                    continue;
+                };
+                mark[a as usize] = true;
+                mark[b as usize] = true;
+            }
+            let all = |m: &[bool], t: &[u32; 3]| t.iter().all(|&v| m[v as usize]);
+            let any = |m: &[bool], t: &[u32; 3]| t.iter().any(|&v| m[v as usize]);
+            println!(
+                "left: {} points, {} on the rim, {} on edges of three faces; sides open {}, of three faces {}; triangles with every point on the rim {}, with one or more {}, with one locked {}, with neither {}",
+                r.positions.len(),
+                rim.iter().filter(|x| **x).count(),
+                locked.iter().filter(|x| **x).count(),
+                sides.values().filter(|n| **n == 1).count(),
+                sides.values().filter(|n| **n > 2).count(),
+                r.triangles.iter().filter(|t| all(&rim, t)).count(),
+                r.triangles.iter().filter(|t| any(&rim, t)).count(),
+                r.triangles.iter().filter(|t| any(&locked, t)).count(),
+                r.triangles.iter().filter(|t| !any(&rim, t) && !any(&locked, t)).count(),
+            );
+            // The pieces of a mesh (joined by shared points): how many, and their triangles.
+            let pieces = |points: usize, triangles: &[[u32; 3]]| {
+                let mut root: Vec<u32> = (0..points as u32).collect();
+                fn find(root: &mut [u32], mut v: u32) -> u32 {
+                    while root[v as usize] != v {
+                        root[v as usize] = root[root[v as usize] as usize];
+                        v = root[v as usize];
+                    }
+                    v
+                }
+                for t in triangles {
+                    let a = find(&mut root, t[0]);
+                    for &v in &t[1..] {
+                        let b = find(&mut root, v);
+                        root[b as usize] = a;
+                    }
+                }
+                let mut sizes = std::collections::HashMap::<u32, usize>::new();
+                for t in triangles {
+                    *sizes.entry(find(&mut root, t[0])).or_default() += 1;
+                }
+                let mut sizes: Vec<usize> = sizes.into_values().collect();
+                sizes.sort_unstable_by(|a, b| b.cmp(a));
+                let upto = |n: usize| sizes.iter().filter(|s| **s <= n).count();
+                format!(
+                    "{} pieces: the largest {:?}; of 1 {}, of 3 or fewer {}, of 4 or fewer {}, of 8 or fewer {}, of 20 or fewer {}, of 100 or fewer {}",
+                    sizes.len(),
+                    &sizes[..sizes.len().min(5)],
+                    upto(1),
+                    upto(3),
+                    upto(4),
+                    upto(8),
+                    upto(20),
+                    upto(100)
+                )
+            };
+            println!("the scan: {}", pieces(p.len(), &t));
+            println!("left: {}", pieces(r.positions.len(), &r.triangles));
+            // The open edges as loops (rim points joined by open sides): how many, and their sides.
+            let loops = |points: usize, triangles: &[[u32; 3]]| {
+                let mut sides = std::collections::HashMap::<(u32, u32), usize>::new();
+                for t in triangles {
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                    }
+                }
+                let open: Vec<[u32; 3]> = sides.iter().filter(|(_, n)| **n == 1).map(|(&(a, b), _)| [a, b, b]).collect();
+                format!("{} open sides in {}", open.len(), pieces(points, &open))
+            };
+            println!("the scan's rim: {}", loops(p.len(), &t));
+            println!("the rim left: {}", loops(r.positions.len(), &r.triangles));
+        }
         if std::env::var("SOLIDCRAFT_WRAP_WHOLE").is_ok() {
             let from = std::time::Instant::now();
             let w = wrap(&scan, &settings).expect("a wrap");

@@ -66,6 +66,45 @@ before and after.
 - Not traced: the wrap goes to STEP text and is read back by the feature
   (`scan_wrap_scan.rs:174-177`, `eval.rs:2929`), then measured again by the verdict.
 
+### Rank 39, measured and built (2026-12-02): the holes hold it, not the rim's strips
+Runs: `~/Projects/scan-audit/runs/row39-2026-12-02/` on the Pro; jobs `row39-*`. The reducer now
+counts the collapses it refuses by rule (`reduce::Refused`, `Kept::refused`), and
+`wrap_reduction_times` prints them with `SOLIDCRAFT_WRAP_REFUSED=<scale>`, with the pieces and the
+loops of open edge of the scan and of what is left.
+- **The own scan** (8,019,682 triangles, 4 m): 19 pieces, one of 7.4 M triangles; 92,360 open
+  sides in **1,219 loops** (743 of 20 sides or fewer, 1,129 of 100 or fewer). The guess above
+  (rim strips one triangle wide) was wrong, and so was "the rule that holds them".
+- **Budgets × 100,000:** 14,313 triangles left, 36,830 patches. Refused: a corner under 5°
+  345,634, a face turned 139,190, the link condition 19,075, the pinch 10,855, slivers 112,
+  uncovered 45, **far from the scan 0**. Of the 1,219 loops 1,074 are down to three sides, which
+  nothing can collapse; 11,461 of the 14,313 triangles touch the rim. A hole keeps its ring of
+  triangles whatever the budget (a sphere with b triangular holes needs 5b − 4 triangles at the
+  least), so no rule can be loosened: the cap cannot be reached with every hole kept.
+- **Built:** the tries stop once budgets twice as large still lay nine tenths of the patches
+  (`STALL`), and that earlier held try is kept over the cap (up to `MOST_HELD` = 60,000 patches),
+  not the unheld reduction. One round's reducing on the own scan: 14 reductions → 4, its points
+  within 65.2 → 12.5 mm of the scan.
+- **End to end, release CLI** (the Pro, another session's `wrap-fast` running beside it):
+
+  | The own scan's Wrap, tolerance 0.1 | Recorded 2026-12-01 | 2026-12-02 |
+  |---|---|---|
+  | Time | 1,497 s | 379 s |
+  | Peak | 27.3 GB | 21.8 GB |
+  | Scan within 0.1 mm | 30.9 % | 40.1 % |
+  | p99, max | 52.9, 109.7 mm | 12.7, 61.9 mm |
+  | Patches | 25,944 | 29,769 |
+  | Validity check, failed tests | 398 (the Pro's run of 12-02) | 264 |
+
+  The pump's Wrap is the same to the last digit (11,806 patches, 0.5704103788467271 within, p99
+  2.8256530776807023; 362 s beside the other job, 243 s recorded alone).
+- **Tried and taken out: the small holes filled first** (`holes::fill_rings`, holes up to 12
+  median edges across: 959 filled in 3.9 s). The reduction then came under the cap, but only at
+  budgets × 3,003 (1.2 m): 5,208 triangles, its points 73.8 mm off the scan, and the wrap refused
+  ("joined the two sides of a wall"). The 260 larger holes still set a floor near the cap. A cap
+  of 12,000 is simply far too few for this scan; under it is worse than over it.
+- **Left:** the reply's warning says "the most patches bounded the wrap" of a wrap that is over
+  them (the engine's file, in the Pro's hands on `wrap-speed`); the 21.8 GB is the drawing check.
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
