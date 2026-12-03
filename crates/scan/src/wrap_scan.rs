@@ -2766,6 +2766,41 @@ mod tests {
                 r.triangles.iter().filter(|t| any(&locked, t)).count(),
                 r.triangles.iter().filter(|t| !any(&rim, t) && !any(&locked, t)).count(),
             );
+            // The pieces of a mesh (joined by shared points): how many, and their triangles.
+            let pieces = |points: usize, triangles: &[[u32; 3]]| {
+                let mut root: Vec<u32> = (0..points as u32).collect();
+                fn find(root: &mut [u32], mut v: u32) -> u32 {
+                    while root[v as usize] != v {
+                        root[v as usize] = root[root[v as usize] as usize];
+                        v = root[v as usize];
+                    }
+                    v
+                }
+                for t in triangles {
+                    let a = find(&mut root, t[0]);
+                    for &v in &t[1..] {
+                        let b = find(&mut root, v);
+                        root[b as usize] = a;
+                    }
+                }
+                let mut sizes = std::collections::HashMap::<u32, usize>::new();
+                for t in triangles {
+                    *sizes.entry(find(&mut root, t[0])).or_default() += 1;
+                }
+                let mut sizes: Vec<usize> = sizes.into_values().collect();
+                sizes.sort_unstable_by(|a, b| b.cmp(a));
+                let upto = |n: usize| sizes.iter().filter(|s| **s <= n).count();
+                format!(
+                    "{} pieces: the largest {:?}; of 1 triangle {}, of 4 or fewer {}, of 20 or fewer {}",
+                    sizes.len(),
+                    &sizes[..sizes.len().min(5)],
+                    upto(1),
+                    upto(4),
+                    upto(20)
+                )
+            };
+            println!("the scan: {}", pieces(p.len(), &t));
+            println!("left: {}", pieces(r.positions.len(), &r.triangles));
         }
         if std::env::var("SOLIDCRAFT_WRAP_WHOLE").is_ok() {
             let from = std::time::Instant::now();
