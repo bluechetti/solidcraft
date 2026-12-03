@@ -300,6 +300,25 @@ and rows off the open edges, the rim evened out within a distance).
 Already in hand outside this list: Stack It's lip on the rim and Find All's stage profile (Pro);
 the viewport frame rate on the Air, supersampling and mesh LOD (Air).
 
+### Ranks 39–46: faster with the same results (code read on the Air, 2026-12-02)
+
+Research only, nothing built or timed: SCAN-RESEARCH.md, "Speed with the same results". Every
+row but 39 and the last half of 41 must give the same reply or mesh bit for bit, held by an
+equality test before and after; 39 makes the wrap closer to the scan. Owners are proposals.
+
+| # | Finding | Who | Size | Done when |
+|---|---|---|---|---|
+| 39 | **The own scan's Wrap falls to the unheld reduction** (the held one sticks at 30,665 patches at any budget), whose slivers the drawing check then meshes for 15 minutes and 27 GB. Count the collapses each budget-free rule refuses; let that rule go within the budget; with no held try under the cap, keep the tightest held try | Pro | M | The own scan's Wrap inside 600 s and 8 GB, p99 within a few tolerances (53 mm now); the pump and the rim as now |
+| 40 | **The held reduction, same mesh, faster**: verdicts on threads taken in the heap's order; a witness triangle for `reaches`; the rules that need no tree first; the tree's query without an allocation, double box distances or 64-byte nodes. Before rank 37's blocks, and may make them unneeded. Rank 37's "skip the tree when the quadric is over the budget" is not exact: dropped | Pro | L | `Reduced` equal before and after on a fixed scan; `wrap_reduction_times` and the pump's Wrap at least 4× faster |
+| 41 | **Wrap builds the same things twice**: the scan's tree (`wrap_scan.rs:2089-2090`), the patch grids' tree three times a round, tries that go on after the count stops moving, a drawing check that holds the whole mesh to say yes or no. Then (mesh may move, budgets held): later rounds from one tight first reduction | Pro | M | The same wraps; the pump's peak under 15 GB; a reductions-per-wrap count in the reply's timings |
+| 42 | **Scan to CAD measures the same model against the same scan four or five times** (`scan_reconstruct_rest.rs:114`, `:429`, `:447`, `:459`/`:499`), and each build step samples the body before and after though the before is the last step's after (`scan_step_fit.rs:24`) | Pro | M | A test counts the verdicts in `to_cad`; replies equal; the rim's Scan to CAD timed before and after |
+| 43 | **Stack It welds the whole scan for every section** (`section.rs:126`) and cuts up to 240 slices one after another (`stack.rs:274`) | Pro | S–M | Weld once (`section_welded`), slices on `par::map`; `Stack` equal on the rim; Stack It's 123 s down |
+| 44 | **Find All's set-up is one thread** (`segment.rs:180`, `:400`, `:817`, `:1198-1200`; `smoothed` clones `across` up to 64 times) | Pro | M | Find All's reply identical; the spans "read: set up" and "read: seed order" before and after |
+| 45 | **The drag onto the scan refits 2,500 points on one thread every frame** (`surface_edit.rs:222-318`): 56.7 ms against a 50 ms budget | Air | S | The feet on `par::map`, control points equal to the serial ones; the onto-the-scan drag in the 50 ms budget test |
+| 46 | **Wrap and Furring still hold the window** (rank 30's other half) and say nothing while they work | Air (the move), Pro (stages and cancel in `reduce.rs`, `wrap_scan.rs`) | M | Both in `computed_whole` (`deferred.rs:176-205`), a stage per round and per reduction, Cancel ends a reduction; a test as in `apply_off_thread_tests.rs` |
+
+Suggested order: 39, 40, 42–43, 45, then 41, 44, 46.
+
 ## Who edits what: own tasks, not files
 
 Decided 2026-12-02 (the user): the Pro/Air file lists are replaced by task ownership. Each row in

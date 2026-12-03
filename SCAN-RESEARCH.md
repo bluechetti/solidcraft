@@ -27,6 +27,118 @@ literature for the fixes.
 
 ---
 
+## Speed with the same results: where the time goes and what to do (code read, 2026-12-02)
+
+Asked for by the user: the slowest parts of scan to CAD made faster with no loss of accuracy.
+Read in the code on the Air (scan-gaps 040105b637); **nothing built, run or timed**, so every
+gain is an estimate and each idea names the check that would prove it. Rows 39–46 in SCAN-PLAN.md.
+"Identical" means the reply or mesh is the same bit for bit, to be held by an equality test
+before and after.
+
+### Wrap on the own scan (1,497 s, 27 GB): the fallback is the cause, the meshing the symptom
+- The held reduction sticks at 30,665 patches at any budget (above, "Wrap under its cap"). At
+  those scales every rule that reads the budget passes (`reaches`, `covered`, the needle rule,
+  `reduce.rs:685-760`), so only the budget-free ones can still refuse: the rim pinch
+  (`reduce.rs:629`), rim to rim only to an end point (`:528`), the 5° corner floor `HELD_FLOOR`
+  (`:716`), the turn-over test (`:679`), the link condition (`:660`), points locked on
+  three-face edges (`:424`). A guess, not confirmed: rim strips one triangle wide, which can
+  never collapse.
+- Wrap then falls to the unheld reduction (`wrap_scan.rs:292`), which has no needle or sliver
+  guard; `wrap_scan.rs:2136` notes such slivers make the mesher split their long sides without
+  end. That is the likeliest reason `export_mesh` takes 15 minutes and 27 GB.
+- **Fix:** count the collapses each rule refuses on the own scan; let the rule that holds them
+  go within the budget; when no held try fits, keep the tightest held try, not the unheld one.
+  Accuracy rises (53 mm at p99 today). **Check:** the own scan's Wrap inside 600 s and 8 GB,
+  p99 within a few tolerances; the pump and the rim as now.
+- Identical, small:
+  - `FIT_TRIES` is 12 (`wrap_scan.rs:53`), not 5 as written above; two tries at a larger scale
+    with the same count mean no budget will help: stop there.
+  - The scan's tree is built twice (`wrap_scan.rs:2089`, `:2090`); `Under` can borrow the first.
+  - `feet` (`wrap_scan.rs:782-801`) and `distances` (`:2212-2231`, run twice a round) each build
+    a tree of the same patch grids: one tree a round.
+  - The drawing check (`scan_wrap_scan.rs:163`) builds the whole Standard mesh, holds plan and
+    mesh together (`body.rs:2875-2876`) and throws it away: mesh face by face and drop each, or
+    keep the plan for the view. The view's plan is lenient where export is strict, so the second
+    way needs the same refusals shown on the long-thin-face parts first.
+- Not identical (goldens may move, budgets still held): later rounds going on from one tight
+  first reduction, loosened per round, not from the scan each time (`wrap_scan.rs:2126`). Up to
+  six full reductions saved on a wrap under its cap.
+- Not traced: the wrap goes to STEP text and is read back by the feature
+  (`scan_wrap_scan.rs:174-177`, `eval.rs:2929`), then measured again by the verdict.
+
+### The held reduction (`Reducer::run`): four identical speed-ups before blocks
+1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
+   read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
+   order, an entry whose points an earlier apply touched judged again, the rest put back when
+   the heap's top now comes first. The same argument as Find All's seeds (9558ff69a0). Refusals
+   change nothing, so the late stage runs fully side by side. Guess 3–6× on the Pro.
+2. **A witness for `reaches`** (`reduce.rs:199`, `compare.rs:431`). The question is whether any
+   triangle lies within the bound, and mostly one does: keep for each point the triangle that
+   last said yes, try the witnesses of the two ends and the fan first, walk the tree on a miss.
+   Whichever triangle proves it, the answer is the same. Guess 2–4× on the guard.
+3. **The rules that need no tree first.** The guard asks the tree about the point, each face's
+   middle and each side's midpoint, and only then runs the needle (`reduce.rs:733-750`) and
+   `covered` (`:752-756`) tests. The same tests in another order: most gain where refusals rule
+   (the own scan, every `Kept::loosened` re-seed).
+4. **The tree's own costs** (`compare.rs:431-466`): a `Vec::with_capacity(64)` per query (`:438`)
+   to a fixed array; each child's box distance worked out at push and again at pop; a child over
+   the limit pushed anyway; `Node` (`:323`) near 64 bytes with f64 boxes (f32 boxes rounded
+   outward, triangles still judged in f64). Guess 1.3–2× together.
+5. Smaller: `fan` and `sides` are new `Vec`s per try (`reduce.rs:694-696`) and the turn-over loop
+   (`:663-683`) repeats the guard's cross products; `seed` (`:575`) pushes edges one at a time
+   where `purge` heapifies; `reduce_within_tolerance` (`:113`) welds and rebuilds on each of four
+   tries.
+- **Rank 37 as written, corrected.** "Skip the tree when the quadric alone is over the budget" is
+  not exact: the quadric is an area-weighted distance to the merged faces' planes, not a bound on
+  the distance to the scan. It would refuse collapses the guard allows. Dropped. Reducing in
+  blocks keeps the tolerance but changes the mesh; left until 1–4 are timed, which may reach 4×.
+- **Check:** `cargo test -p solidcraft-scan --lib wrap_reduction_times -- --ignored --nocapture`;
+  a new test in `reduce.rs` that `Reduced` is equal before and after on a fixed scan;
+  `sweep.py --timeouts-only`.
+
+### Scan to CAD, Stack It and Find All on the rim (243 s, 123 s, 14.7 s): work done twice
+All identical.
+- **The verdict four or five times.** `scan.verdict` meshes the model at a quarter of the
+  tolerance, builds its tree and measures every scan point (`cmd/scan.rs:1330`,
+  `deviation.rs:35`). `to_cad` runs it at the end of `reconstruct_rest`
+  (`scan_reconstruct_rest.rs:114`), again on the unchanged model (`:429`), on the wrap (`:447`),
+  then one of those again (`:459` or `:499`). `KeptVerdict::current` (`scan_plan.rs:378`) already
+  tests the design; it must match the model's name too. Guess 10–40 s on the rim.
+- **Each build step measures the body twice.** `with_fit` (`scan_step_fit.rs:24`) samples before
+  and after; the before of one step is the after of the last, and each sample meshes the solid,
+  builds its tree and works out the scan's `places` again (`:96-118`). Keep the last sample;
+  keep the scan's `places` beside `scan_tree` (`scan_select.rs:160`). Guess half the step-fit time.
+- **Stack It welds the whole scan for every section.** `section::section` welds on each call
+  (`section.rs:126`); Stack It calls it per slab and per step slice
+  (`scan_reconstruct_shapes.rs:253`, `:491`). Weld once, call `section_welded`. Guess 5–20 s.
+- **Up to 240 slices one after another** (`stack.rs:274`, `section.rs:151`), again per direction
+  in `stack::best` (`stack.rs:451`): `par::map` over the slices, the triangles sorted by their
+  span along the axis so a plane meets only those it crosses.
+- **Find All's set-up on one thread:** `Reading::new` (`segment.rs:180`), `geometry` (`:400`),
+  `coarse` (`:817`), `depths` and the seed sort (`:1198-1200`); `coarser`'s carry-back (`:785`);
+  on noisy scans `smoothed` (`:980`) calls `reading.on` up to 64 times, each cloning `across`.
+  The spans "read: set up" and "read: seed order" time it.
+- Not read: the rest rounds' `scan.select {unexplained}` (`scan_reconstruct_rest.rs:17`, `:61`,
+  `:75`), likely meshing the solid again; Stack It's sketch, dimension and extrude per slab.
+
+### In the window
+- **The drag onto the scan (56.7 ms):** the 39 ms over the free drag is `edit::refit`, each
+  frame, on one thread (`dialogs_scan_surface.rs:409`, `:1261-1288`; `surface_edit.rs:222-318`):
+  three rounds of 2,500 feet, each up to 12 Newton steps, `basis` allocating at each
+  (`:40-57`). The feet on `par::map` as `covered_facing` has them (`:176`), summed in order:
+  identical, guess near 25 ms. Then the feet of points no free control point reaches found once
+  a drag; `basis` on fixed arrays. **Check:** `edit_surface_drag_frame_times`, a test that the
+  refit's control points equal the serial ones, then the onto-the-scan drag joins the 50 ms
+  budget test.
+- **Wrap and Furring off the window thread (rank 30's other half):** add `scan.wrap_scan` and
+  `scan.furring` to `computed_whole` (`deferred.rs:176-205`); a test as in
+  `apply_off_thread_tests.rs`. They have no `progress::stage` and no cancel poll
+  (`wrap_scan.rs`, `reduce.rs`, `furring.rs`): a stage per round and per reduction, a poll in
+  `Reducer::run`.
+- Idle frames: the selection's highlight (`scan_selection.rs:49`) and Find All's colours
+  (`scan_shapes.rs:155`) are kept. Not checked: the deviation map, the scan's upload, whether
+  `Key`'s equality (`scan_shapes.rs:42`) compares pointers or the regions.
+
 ## The plan's unresearched items, researched on 2026-12-01 (ranks 5, 13, 14)
 
 SCAN-PLAN.md's open items that had no cause or fix written down. Research only: nothing here is
