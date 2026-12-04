@@ -952,27 +952,57 @@ mod tests {
     #[test]
     fn the_basis_at_an_unclamped_domains_ends_is_the_splines_own() {
         let unclamped: Vec<f64> = (0..8).map(f64::from).collect();
-        let k = super::KnotVector::new(&unclamped, 7).unwrap();
+        let k = KnotVector::new(&unclamped, 7).unwrap();
         let sixth = [1.0 / 6.0, 4.0 / 6.0, 1.0 / 6.0];
         for (u, side, span, want) in [
-            (3.0, super::Side::Right, 3, [sixth[0], sixth[1], sixth[2], 0.0]),
-            (3.0, super::Side::Left, 3, [sixth[0], sixth[1], sixth[2], 0.0]),
-            (4.0, super::Side::Left, 3, [0.0, sixth[0], sixth[1], sixth[2]]),
+            (
+                3.0,
+                Side::Right,
+                3,
+                [sixth[0], sixth[1], sixth[2], 0.0],
+            ),
+            (
+                3.0,
+                Side::Left,
+                3,
+                [sixth[0], sixth[1], sixth[2], 0.0],
+            ),
+            (
+                4.0,
+                Side::Left,
+                3,
+                [0.0, sixth[0], sixth[1], sixth[2]],
+            ),
         ] {
-            let mut n = [0.0; super::MAX_DEGREE + 2];
-            assert_eq!(k.basis_eval_into(3, u, side, &mut n).unwrap(), span, "u {u}");
+            let mut n = [0.0; MAX_DEGREE + 2];
+            assert_eq!(
+                k.basis_eval_into(3, u, side, &mut n).unwrap(),
+                span,
+                "u {u}"
+            );
             for (got, want) in n.iter().zip(want) {
-                assert!((got - want).abs() < 1e-15, "u {u}: {:?}, want {want:?}", &n[..4]);
+                assert!(
+                    (got - want).abs() < 1e-15,
+                    "u {u}: {:?}, want {want:?}",
+                    &n[..4]
+                );
             }
             for (i, want) in want.iter().enumerate() {
                 let got = k.basis_i_eval(i, 3, u, side).unwrap();
-                assert!((got - want).abs() < 1e-15, "u {u}, N{i}: {got}, want {want}");
+                assert!(
+                    (got - want).abs() < 1e-15,
+                    "u {u}, N{i}: {got}, want {want}"
+                );
             }
         }
         let clamped = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
-        let k = super::KnotVector::new(&clamped, 7).unwrap();
-        let mut n = [0.0; super::MAX_DEGREE + 2];
-        assert_eq!(k.basis_eval_into(3, 0.0, super::Side::Left, &mut n).unwrap(), 3);
+        let k = KnotVector::new(&clamped, 7).unwrap();
+        let mut n = [0.0; MAX_DEGREE + 2];
+        assert_eq!(
+            k.basis_eval_into(3, 0.0, Side::Left, &mut n)
+                .unwrap(),
+            3
+        );
         assert_eq!(&n[..4], &[1.0, 0.0, 0.0, 0.0]);
     }
 
