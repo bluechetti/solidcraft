@@ -1,0 +1,176 @@
+//! Wheel kernel cases (SCAN-PLAN, "Wheel route and (u, v) trims"): does the kernel build drafted
+//! and lofted pocket cuts on a turned wheel body, patterned five times round its axis?
+//!
+//! Each case runs its recipe as engine commands and grades the result as the kernel rig does
+//! (`apps/solidcraft-cli/src/kernel_cases.rs`): every feature evaluated without an error, one
+//! body, one closed shell, the record's structure and geometry checks, SMLib's `check(All)`
+//! (no verdict where SMLib cannot take the record is shown, not graded, as in the rig), and
+//! volumes within the rig's relative 1e-3.
+//!
+//! Every expected number is worked out here by hand: the bodies' volumes by Pappus, the blind
+//! pocket's by integrating its drafted cross-section. Where no number is known (lofts and
+//! spline pockets) the case grades invariants: the five-fold pattern removes five times what one
+//! pocket removes, so a pattern that drops or doubles a copy fails.
+//!
+//! Bodies: a profile on XZ (sketch x = world X, sketch y = world −Z) revolved about world Z.
+//! Flat wheel: rectangles [30,0]–[190,20] (the disc, z −20…0) and [190,−100]–[200,60] (the
+//! barrel, z −60…100). Cone wheel: the polyline [30,0] [190,30] [190,−100] [200,−100] [200,60]
+//! [190,60] [190,50] [30,20] (a disc 20 thick whose top falls from z 0 at r 30 to −30 at r 190).
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::f64::consts::PI;
+
+use serde_json::Value;
+use solidcraft_derive::json;
+
+use crate::Session;
+use crate::kernel::{SmlibCheck, measure, validity};
+
+/// The rig's relative tolerance on volumes (`oracle::REL_TOL`).
+const REL_TOL: f64 = 1e-3;
+
+fn run(s: &mut Session, id: &str, p: Value) -> Value {
+    match s.execute(id, &p) {
+        Ok(v) => v,
+        Err(e) => panic!("{id} {p}: {e}"),
+    }
+}
+
+/// What the rig grades of the design as it stands, and its one body's volume.
+struct Graded {
+    volume: f64,
+    bbox: ([f64; 3], [f64; 3]),
+    smlib: String,
+}
+
+/// Grades the design as the kernel rig does; panics, naming the check, on any failure.
+fn grade(s: &Session, stage: &str) -> Graded {
+    let errors: Vec<String> = s.model.results.iter().filter_map(|r| r.error.as_ref().map(|e| e.to_string())).collect();
+    assert!(errors.is_empty(), "{stage}: features failed: {errors:?}");
+    let world = s.world_state().unwrap();
+    assert_eq!(world.bodies.len(), 1, "{stage}: body count {}", world.bodies.len());
+    let b = &world.bodies[0];
+    let m = measure(&b.body).unwrap_or_else(|e| panic!("{stage}: measure: {e}"));
+    assert_eq!(m.shells, 1, "{stage}: shells {}", m.shells);
+    let v = validity(&b.body);
+    assert!(v.record.is_ok(), "{stage}: record check: {:?}", v.record);
+    let smlib = match &v.smlib {
+        Some(SmlibCheck::Valid) => "ok".to_string(),
+        Some(SmlibCheck::Invalid(e)) => panic!("{stage}: SMLib check: {e}"),
+        Some(SmlibCheck::NotSupported(e)) => format!("no verdict: {e}"),
+        None => "not run".to_string(),
+    };
+    eprintln!("{stage}: volume {:.3} mm³, smlib {smlib}", m.volume);
+    Graded { volume: m.volume, bbox: (m.bbox.min.into(), m.bbox.max.into()), smlib }
+}
+
+fn assert_rel(stage: &str, got: f64, want: f64, why: &str) {
+    let rel = (got - want).abs() / want.abs();
+    assert!(rel <= REL_TOL, "{stage}: {got:.3} against {want:.3} ({why}), off by {rel:.2e}");
+}
+
+/// A closed polyline's volume turned about the sketch's y axis, by Pappus: 2π ∫∫ x dA, with
+/// ∫∫ x dA = |Σ (x_i y_j − x_j y_i)(x_i + x_j)| / 6 over its edges (i, j).
+fn turned_volume(poly: &[[f64; 2]]) -> f64 {
+    let n = poly.len();
+    let s: f64 = (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            (a[0] * b[1] - b[0] * a[1]) * (a[0] + b[0])
+        })
+        .sum();
+    2.0 * PI * s.abs() / 6.0
+}
+
+const FLAT_DISC: [[f64; 2]; 2] = [[30.0, 0.0], [190.0, 20.0]];
+const FLAT_BARREL: [[f64; 2]; 2] = [[190.0, -100.0], [200.0, 60.0]];
+const CONE: [[f64; 2]; 8] =
+    [[30.0, 0.0], [190.0, 30.0], [190.0, -100.0], [200.0, -100.0], [200.0, 60.0], [190.0, 60.0], [190.0, 50.0], [30.0, 20.0]];
+
+fn rect(r: [[f64; 2]; 2]) -> [[f64; 2]; 4] {
+    [[r[0][0], r[0][1]], [r[1][0], r[0][1]], [r[1][0], r[1][1]], [r[0][0], r[1][1]]]
+}
+
+/// Revolves the sketch `Profile` about world Z into `Wheel`.
+fn revolve(s: &mut Session) {
+    run(s, "solid.revolve", json!({"sketch": "Profile", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "body_name": "Wheel", "name": "Turn"}));
+}
+
+/// The flat wheel. Its volume: the disc π(190² − 30²)·20 plus the barrel π(200² − 190²)·160.
+fn flat_wheel() -> (Session, f64) {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"name": "Profile", "plane": "XZ"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": FLAT_DISC[0], "p1": FLAT_DISC[1]}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": FLAT_BARREL[0], "p1": FLAT_BARREL[1]}));
+    run(&mut s, "sketch.finish", json!({}));
+    revolve(&mut s);
+    let want = PI * (190f64.powi(2) - 30f64.powi(2)) * 20.0 + PI * (200f64.powi(2) - 190f64.powi(2)) * 160.0;
+    // Pappus on the two rectangles agrees with the closed form: the check checks itself.
+    assert_rel("flat wheel by Pappus", turned_volume(&rect(FLAT_DISC)) + turned_volume(&rect(FLAT_BARREL)), want, "closed form");
+    (s, want)
+}
+
+/// The cone wheel, its profile drawn as eight lines. Its volume by Pappus on the polyline.
+fn cone_wheel() -> (Session, f64) {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"name": "Profile", "plane": "XZ"}));
+    for i in 0..CONE.len() {
+        run(&mut s, "sketch.line", json!({"points": [CONE[i], CONE[(i + 1) % CONE.len()]]}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    revolve(&mut s);
+    (s, turned_volume(&CONE))
+}
+
+/// Builds the body, checks it against its closed form, runs `cut` (which adds the features
+/// named in `features`), grades one pocket, patterns `features` `count` times round Z and grades
+/// again. Returns (body volume, removed by one, removed by `count`).
+fn pocketed(body: fn() -> (Session, f64), cut: impl FnOnce(&mut Session), features: &[&str], count: u32, case: &str) -> (f64, f64, f64) {
+    let (mut s, want_body) = body();
+    let whole = grade(&s, &format!("{case}: body"));
+    assert_rel(&format!("{case}: body"), whole.volume, want_body, "Pappus");
+    cut(&mut s);
+    let one = grade(&s, &format!("{case}: one pocket"));
+    run(&mut s, "solid.pattern.circular", json!({"features": features, "axis": "Z", "count": count, "name": "Round"}));
+    let all = grade(&s, &format!("{case}: {count} pockets"));
+    // The cuts stay inside the turned body: the box is the body's.
+    assert_eq!(format!("{:.3?}", all.bbox), format!("{:.3?}", whole.bbox), "{case}: the box moved");
+    let (r1, rn) = (want_body - one.volume, want_body - all.volume);
+    eprintln!("{case}: removed one {r1:.3} mm³, {count} {rn:.3} mm³ ({:.6}×); smlib {}", rn / r1, all.smlib);
+    assert!(r1 > 0.0, "{case}: one pocket removed nothing");
+    assert_rel(&format!("{case}: {count} pockets removed"), rn, f64::from(count) * r1, "count × one pocket");
+    (want_body, r1, rn)
+}
+
+/// The blind pocket's sketch and cut: a rounded rectangle [80,−25]–[165,25], radius 8, on XY,
+/// cut 12 down with a 12° inward taper.
+fn blind_pocket(s: &mut Session) {
+    run(s, "sketch.create", json!({"name": "Pocket sketch", "plane": "XY"}));
+    run(s, "sketch.rectangle.rounded", json!({"p0": [80, -25], "p1": [165, 25], "radius": 8}));
+    run(s, "sketch.finish", json!({}));
+    run(s, "solid.extrude", json!({"sketch": "Pocket sketch", "direction": "negative", "distance": 12, "taper": "-12 deg", "operation": "cut", "name": "Pocket"}));
+}
+
+/// The blind pocket's volume. At depth z every wall has moved in by t = z·tan 12°: the
+/// straight sides are planes, so the rectangle is (W − 2t) × (H − 2t); each corner arc is a cone
+/// about its own centre, so its radius is r − t. A rounded rectangle's area is
+/// WH − (4 − π)r², so A(t) = (W − 2t)(H − 2t) − (4 − π)(r − t)², and with k = tan 12°,
+/// T = kD:
+///   V = ∫₀ᴰ A(kz) dz = D·[WH − (W + H)T + 4T²/3] − (4 − π)·[r³ − (r − T)³] / (3k).
+/// W 85, H 50, r 8, D 12: T = 2.5507, V ≈ 46,500.6 mm³ (r − T > 0: no corner closes).
+fn blind_pocket_volume() -> f64 {
+    let (w, h, r, d) = (85.0f64, 50.0f64, 8.0f64, 12.0f64);
+    let k = 12f64.to_radians().tan();
+    let t = k * d;
+    assert!(r - t > 0.0);
+    d * (w * h - (w + h) * t + 4.0 * t * t / 3.0) - (4.0 - PI) * (r.powi(3) - (r - t).powi(3)) / (3.0 * k)
+}
+
+#[test]
+fn blind_drafted_pockets_on_a_flat_wheel_remove_their_frustum_five_times() {
+    let want = blind_pocket_volume();
+    let (_, r1, r5) = pocketed(flat_wheel, blind_pocket, &["Pocket"], 5, "blind-drafted-pocket");
+    assert_rel("blind-drafted-pocket: one pocket removed", r1, want, "the drafted frustum by hand");
+    assert_rel("blind-drafted-pocket: five pockets removed", r5, 5.0 * want, "five frustums by hand");
+}
