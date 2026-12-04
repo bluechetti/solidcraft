@@ -330,6 +330,7 @@ trimmed face be built from loops in the surface's own (u, v)? Report:
 |---|---|---|---|
 | A: wheel cases | Pro | `crates/engine/src/cmd/wheel_cases_tests.rs` (new), `crates/engine/src/cmd/mod.rs` (one line), `.config/nextest.toml`; corpus `cov-wheel-*` | done 2026-12-03: 8 cases pass (blind pocket and its round analytic to 7 digits, every pattern exact); the noisy-loops case misses 0.2 mm (0.32 worst, 99.94 % within); 9 cases in solidcore's corpus. **Test:** `cargo test -p solidcraft-engine --lib wheel_cases_tests::` |
 | B: `sheet_from_trimmed_surface` | Pro | `crates/kernel/src/trimmed_sheet.rs`, `trimmed_sheet_tests.rs` (new), `crates/kernel/src/lib.rs` (two lines) | steps 1–3 done 2026-12-03 (11 tests); the mesher refuses unclamped pcurves (recorded). Step 4 (`scan.fit_surface {trim: true}`) waits on the user. **Test:** `cargo test -p solidcraft-kernel --lib trimmed_sheet::` |
+| Fixes (2026-12-04): mesher, noisy loops, Section | Pro | `solidcore/crates/solidcore/src/nurbs/knots.rs`, `nurbs_crv.rs`; `crates/engine/src/cmd/wheel_cases_tests.rs`; `crates/scan/src/section.rs`, `crates/scan/Cargo.toml` | done: an unclamped pcurve meshes (the basis at a domain end, clamped knots only); Section closes a loop a scan's missing or folded triangles break (8–9 pieces → 1); noisy loops 0.32 → 0.129 mm, asserted at 0.2. **Test:** `cargo test -p solidcraft-scan --lib section::`; `cargo test -p solidcraft-kernel --lib trimmed_sheet::`; `cargo test -p solidcraft-engine --lib wheel_cases_tests::` |
 
 No hot file is touched.
 
