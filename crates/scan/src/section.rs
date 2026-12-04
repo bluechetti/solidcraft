@@ -159,9 +159,11 @@ fn cut(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<(Run, (u64, u64))> {
         let (pa, pb) = (scan.positions[a as usize], scan.positions[b as usize]);
         pa + (pb - pa) * (ha / (ha - hb))
     };
-    // Each crossed edge, where it is crossed, and the (at most two) edges joined to it by a triangle.
+    // Each crossed edge, where it is crossed; each crossing triangle is a segment between the two
+    // edges it crosses; each edge's segments, in the order its triangles come.
     let mut at: HashMap<u64, Vec3> = HashMap::new();
-    let mut joined: HashMap<u64, Vec<(u64, usize)>> = HashMap::new();
+    let mut segments: Vec<(u64, u64, usize)> = Vec::new();
+    let mut on: HashMap<u64, Vec<usize>> = HashMap::new();
     for t in 0..scan.triangle_count() {
         if scan.corners(t).is_none() {
             continue;
@@ -175,33 +177,79 @@ fn cut(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<(Run, (u64, u64))> {
         let (k1, k2) = (pair(p1, q1), pair(p2, q2));
         at.entry(k1).or_insert_with(|| crossing(p1.min(q1), p1.max(q1)));
         at.entry(k2).or_insert_with(|| crossing(p2.min(q2), p2.max(q2)));
-        joined.entry(k1).or_default().push((k2, t));
-        joined.entry(k2).or_default().push((k1, t));
+        on.entry(k1).or_default().push(segments.len());
+        on.entry(k2).or_default().push(segments.len());
+        segments.push((k1, k2, t));
     }
-    // Walk the joins: from an end (an edge with one join) first, so open runs come out whole,
-    // then round what is left, which closes.
-    let mut used: HashMap<u64, bool> = HashMap::new();
+    let other = |seg: usize, edge: u64| if segments[seg].0 == edge { segments[seg].1 } else { segments[seg].0 };
+    // Which segment a run goes on by, having come to an edge by another. An edge two triangles
+    // share: the one to the other. An edge three or more share (a triangle folded over, two
+    // sheets through one edge, two blocks standing wall to wall): the segments are paired
+    // straightest on first (the most opposite ways from the crossing), then the next straightest
+    // of what is left, so a run passes through as the surface does, an outline still turns its
+    // own corner there, and the odd one out (a folded flap) ends there by itself. Taking the
+    // first free segment instead sent a run up the flap and stranded the surface's own next
+    // piece on a sound edge, a loop left open where the scan has no hole.
+    let mut onward: HashMap<(u64, usize), usize> = HashMap::new();
+    for (&edge, segs) in &on {
+        match segs[..] {
+            [_] => {}
+            [a, b] => {
+                onward.insert((edge, a), b);
+                onward.insert((edge, b), a);
+            }
+            _ => {
+                let Some(&here) = at.get(&edge) else { continue };
+                let way = |seg: usize| at.get(&other(seg, edge)).and_then(|p| (*p - here).normalized());
+                let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+                for (i, &a) in segs.iter().enumerate() {
+                    for &b in &segs[i + 1..] {
+                        if let (Some(da), Some(db)) = (way(a), way(b)) {
+                            pairs.push((da.dot(db), a, b));
+                        }
+                    }
+                }
+                pairs.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+                for (_, a, b) in pairs {
+                    if !onward.contains_key(&(edge, a)) && !onward.contains_key(&(edge, b)) {
+                        onward.insert((edge, a), b);
+                        onward.insert((edge, b), a);
+                    }
+                }
+            }
+        }
+    }
+    // Walk the segments: from where a run ends (a segment nothing goes on from at its edge)
+    // first, so open runs come out whole, then round what is left, which closes.
+    let mut edges: Vec<u64> = on.keys().copied().collect();
+    edges.sort_unstable();
+    let mut starts: Vec<(u64, usize)> = Vec::new();
+    for &e in &edges {
+        starts.extend(on[&e].iter().filter(|&&g| !onward.contains_key(&(e, g))).map(|&g| (e, g)));
+    }
+    for &e in &edges {
+        starts.extend(on[&e].iter().map(|&g| (e, g)));
+    }
+    let mut used = vec![false; segments.len()];
     let mut runs = Vec::new();
-    let mut starts: Vec<u64> = joined.iter().filter(|(_, j)| j.len() == 1).map(|(k, _)| *k).collect();
-    starts.sort_unstable();
-    let mut rest: Vec<u64> = joined.keys().copied().collect();
-    rest.sort_unstable();
-    for first in starts.into_iter().chain(rest) {
-        if used.get(&first).copied().unwrap_or(false) {
+    for (first, first_segment) in starts {
+        if used[first_segment] {
             continue;
         }
-        let mut keys = vec![(first, joined.get(&first).and_then(|j| j.first()).map_or(0, |j| j.1))];
-        used.insert(first, true);
-        let mut current = first;
+        let mut keys = vec![(first, segments[first_segment].2)];
+        let (mut edge, mut segment) = (first, first_segment);
         let closed = loop {
-            let next = joined.get(&current).and_then(|j| j.iter().copied().find(|(k, _)| !used.get(k).copied().unwrap_or(false)));
-            match next {
-                Some((k, t)) => {
-                    used.insert(k, true);
-                    keys.push((k, t));
-                    current = k;
+            used[segment] = true;
+            edge = other(segment, edge);
+            keys.push((edge, segments[segment].2));
+            match onward.get(&(edge, segment)) {
+                Some(&next) if !used[next] => segment = next,
+                // Back where it began, to go on by the segment it left by: round once.
+                Some(&next) if next == first_segment && edge == first => {
+                    keys.pop();
+                    break keys.len() > 2;
                 }
-                None => break keys.len() > 2 && joined.get(&current).is_some_and(|j| j.iter().any(|(k, _)| *k == first)),
+                _ => break false,
             }
         };
         let (points, triangles): (Vec<Vec2>, Vec<usize>) = keys.iter().filter_map(|(k, t)| at.get(k).map(|p| (plane.to_local(*p), *t))).unzip();
@@ -255,6 +303,11 @@ fn joined_across_a_break(runs: Vec<(Run, (u64, u64))>, scan: &Scan, weld: &[u32]
     let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
     for a in 0..2 * open.len() {
         for b in a + 1..2 * open.len() {
+            // A piece's own two ends are joined (it closes) only where it is a loop all but for
+            // the break: a piece across one or two triangles is a folded flap's, not a loop.
+            if a / 2 == b / 2 && open[a / 2].0.points.len() < 4 {
+                continue;
+            }
             if near(end_key(a), end_key(b)) {
                 pairs.push((end_point(a).dist(end_point(b)), a, b));
             }
@@ -497,7 +550,7 @@ mod tests {
 
     /// A noisy scan of a sphere (1 mm triangles, σ 0.03 mm; 324 of its edges have one triangle
     /// and 304 three, where gathering points into cells folds triangles over): each plane cuts
-    /// it in one closed loop, as it cuts the sphere. Before the ends a triangle or two apart were joined
+    /// it in one closed loop, as it cuts the sphere, and the folded triangles' crossings beside it. Before the ends a triangle or two apart were joined
     /// the cut at z −12 came back as 8 or 9 open pieces and at z 17.5 as 3. The loop lies on the
     /// circle of radius √(30² − z²) within the noise and the triangles' chords.
     #[test]
@@ -510,7 +563,12 @@ mod tests {
                 let plane = Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
                 let runs = section(&scan, &plane);
                 let shape: Vec<(usize, bool)> = runs.iter().map(|r| (r.points.len(), r.closed)).collect();
-                assert!(runs.len() == 1 && runs[0].closed, "seed {seed} z {z}: {shape:?}");
+                // One closed loop round the sphere; what else there is are the folded triangles'
+                // own crossings (a flap's two points, two flaps' four closed on each other), each
+                // no longer than a triangle or two (under 3 mm), lying by the loop.
+                assert!(runs[0].closed && runs[0].points.len() > 300, "seed {seed} z {z}: {shape:?}");
+                let length = |r: &Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
+                assert!(runs[1..].iter().all(|r| length(r) < 3.0), "seed {seed} z {z}: {shape:?}");
                 // Noise σ along the normal moves a cut point σ / cos(latitude) in the plane; the
                 // triangles' chords sag e²/8R inside; the worst of a few hundred points within 5σ.
                 let rho = (900.0f64 - z * z).sqrt();
@@ -536,6 +594,76 @@ mod tests {
         assert!(!runs[0].closed);
         let (a, b) = (runs[0].points[0], *runs[0].points.last().unwrap());
         assert!(a.dist(b) > 4.0, "ends {} apart", a.dist(b));
+    }
+
+    /// A flat strip of triangles (x 0…10, two rows) with a flap folded up from one of its inner
+    /// edges, the edge three triangles then share, cut across by the plane y = 0.5: the cut goes
+    /// straight through the fold, one run from side to side of the strip (x 0 to 10), and the
+    /// flap's crossing is a piece by itself. Whichever order the scan lists the triangles in:
+    /// taking the first free triangle at that edge, one of the two orders sent the run up the
+    /// flap and left the strip's far half a second piece.
+    #[test]
+    fn a_cut_goes_straight_through_an_edge_three_triangles_share() {
+        use super::*;
+        let mut strip: Vec<[Vec3; 3]> = Vec::new();
+        for i in 0..10 {
+            let (x0, x1) = (f64::from(i), f64::from(i + 1));
+            strip.push([Vec3::new(x0, 0.0, 0.0), Vec3::new(x1, 0.0, 0.0), Vec3::new(x1, 1.0, 0.0)]);
+            strip.push([Vec3::new(x0, 0.0, 0.0), Vec3::new(x1, 1.0, 0.0), Vec3::new(x0, 1.0, 0.0)]);
+        }
+        // The flap: on the edge x = 5 between (5, 0) and (5, 1), leaning back over the strip.
+        let flap = [Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 1.0, 0.0), Vec3::new(4.2, 0.5, 0.6)];
+        for flap_first in [true, false] {
+            let mut all = strip.clone();
+            if flap_first {
+                all.insert(0, flap);
+            } else {
+                all.push(flap);
+            }
+            let positions: Vec<Vec3> = all.iter().flatten().copied().collect();
+            let triangles: Vec<[u32; 3]> = (0..all.len() as u32).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
+            let scan = Scan::new(&positions, &triangles);
+            let plane = Plane { origin: Vec3::new(0.0, 0.5, 0.0), x: Vec3::X, y: Vec3::Z };
+            let runs = section_welded(&scan, &crate::welded(scan.positions), &plane);
+            let spans: Vec<(f64, f64, usize)> = runs
+                .iter()
+                .map(|r| {
+                    let (lo, hi) = r.points.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)));
+                    (lo, hi, r.points.len())
+                })
+                .collect();
+            assert_eq!(runs.len(), 2, "flap first {flap_first}: {spans:?}");
+            assert!(spans[0].0.abs() < 1e-12 && (spans[0].1 - 10.0).abs() < 1e-12, "flap first {flap_first}: the strip's cut runs {spans:?}");
+            assert!(runs[0].points.iter().all(|p| p.y.abs() < 1e-12), "the strip's cut stays in the strip");
+            assert_eq!(spans[1].2, 2, "the flap's piece: {spans:?}");
+        }
+    }
+
+    /// Two flat sheets through one line (four triangles on each edge of it), cut across: two
+    /// straight runs that pass through each other, not two bent ones or four halves.
+    #[test]
+    fn a_cut_of_two_sheets_through_one_edge_is_two_straight_runs() {
+        use super::*;
+        let quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| [[a, b, c], [a, c, d]];
+        let mut all: Vec<[Vec3; 3]> = Vec::new();
+        // The line they share: x = 0, z = 0, y from 0 to 1. One sheet lies in z = 0, the other in x = 0.
+        for side in [-1.0, 1.0] {
+            all.extend(quad(Vec3::new(0.0, 0.0, 0.0), Vec3::new(side, 0.0, 0.0), Vec3::new(side, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)));
+            all.extend(quad(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, side), Vec3::new(0.0, 1.0, side), Vec3::new(0.0, 1.0, 0.0)));
+        }
+        let positions: Vec<Vec3> = all.iter().flatten().copied().collect();
+        let triangles: Vec<[u32; 3]> = (0..all.len() as u32).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
+        let scan = Scan::new(&positions, &triangles);
+        // Cut by y = 0.5, seen in (x, z).
+        let plane = Plane { origin: Vec3::new(0.0, 0.5, 0.0), x: Vec3::X, y: Vec3::Z };
+        let runs = section_welded(&scan, &crate::welded(scan.positions), &plane);
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        for r in &runs {
+            let (a, z) = (r.points[0], r.points[r.points.len() - 1]);
+            let along = Vec2::new(z.x - a.x, z.y - a.y);
+            assert!((a.dist(z) - 2.0).abs() < 1e-12, "each runs the whole of its sheet: {r:?}");
+            assert!(r.points.iter().all(|p| ((p.x - a.x) * along.y - (p.y - a.y) * along.x).abs() < 1e-12), "straight: {r:?}");
+        }
     }
 
     /// A cup's section through its axis (one loop round the thickness of its wall and bottom,

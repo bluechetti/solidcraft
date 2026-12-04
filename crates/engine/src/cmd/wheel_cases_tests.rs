@@ -379,8 +379,9 @@ fn scanned(s: &Session, sigma: f64, edge: f64) -> (Vec<solidcore_record::Vec3>, 
 /// `solidcraft_scan::section::section`), as pieces: every run lying wholly within 38 mm of the
 /// pocket's middle (130, 0). Nothing else the plane cuts comes that close: the disc's edges at
 /// that height are circles of radius about 65 and 171 (65 and 41 mm away), the barrel's 190 and
-/// 200. On the exact mesh this is one closed run; on a scan whose triangles leave edges with one
-/// or three triangles the run breaks there into open pieces, and they are taken as they come.
+/// 200. On the exact mesh this is one closed run; on a scan it is that loop (open only where the
+/// scan has a hole) and, beside it, the crossings of triangles the scan has folded over, a
+/// triangle or two long each: all are taken as they come.
 /// Also returns how many pieces and how many were closed.
 fn pocket_outline(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], z: f64) -> (Vec<Vec<[f64; 2]>>, usize, usize) {
     use solidcore_record::{Plane, Vec3};
@@ -487,8 +488,10 @@ fn rebuilt_from(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], at: &
     let mut missed = 0;
     for &z in at {
         let (pieces, count, closed) = pocket_outline(points, triangles, z);
-        if count != 1 || closed != 1 {
-            eprintln!("noisy-loops: at z {z:.3} the section gives {count} pieces round the pocket, {closed} closed");
+        // Beside the pocket's loop the section gives the scan's folded triangles' own crossings,
+        // pieces a triangle or two long: said only where the loop itself is not closed.
+        if closed == 0 {
+            eprintln!("noisy-loops: at z {z:.3} the section gives {count} pieces round the pocket, none closed");
         }
         for k in 0..RAYS {
             let th = 2.0 * PI * k as f64 / RAYS as f64;
