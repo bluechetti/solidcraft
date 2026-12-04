@@ -410,6 +410,149 @@ fn sizes(pos: &[Vec3], tris: &[[u32; 3]], least: f64) -> Vec<f64> {
     size
 }
 
+/// A triangle is degenerate with an angle under this (2°), or one over what is left of a
+/// straight angle after it: a patch laid on it has a corner the kernel's check calls flat.
+const DEGENERATE: f64 = 0.035;
+
+impl Mesh<'_> {
+    /// The side `a`–`b` collapsed whatever creases or rims its ends are on, onto the end on a rim
+    /// (else the one on more creases, else their middle), where that keeps the mesh a surface and
+    /// turns no triangle. For a side far shorter than those round it: the crease moves by its
+    /// length. Whether it was.
+    fn collapse_any(&mut self, a: u32, b: u32) -> bool {
+        let on = self.on_side(a, b);
+        if on.is_empty() || on.len() > 2 || (on.len() == 2 && self.rim(a) && self.rim(b)) {
+            return false;
+        }
+        let weight = |v: u32| if self.rim(v) { usize::MAX } else { self.sharp_at(v).len() };
+        let (wa, wb) = (weight(a), weight(b));
+        let (keep, gone, p) = match wa.cmp(&wb) {
+            std::cmp::Ordering::Greater => (a, b, self.pos[a as usize]),
+            std::cmp::Ordering::Less => (b, a, self.pos[b as usize]),
+            std::cmp::Ordering::Equal => (b, a, (self.pos[a as usize] + self.pos[b as usize]) / 2.0),
+        };
+        if self.at[gone as usize].iter().all(|t| on.contains(t)) || self.at[keep as usize].iter().all(|t| on.contains(t)) {
+            return false;
+        }
+        let (na, nb) = (self.neighbours(a), self.neighbours(b));
+        if na.iter().filter(|v| nb.contains(v)).count() != on.len() {
+            return false;
+        }
+        if self.turns(gone, p, &on) || self.turns(keep, p, &on) {
+            return false;
+        }
+        for &t in &on {
+            self.kill(t);
+        }
+        for t in self.at[gone as usize].clone() {
+            let tri = self.tris[t as usize].map(|v| if v == gone { keep } else { v });
+            self.kill(t);
+            self.add(tri);
+        }
+        self.pos[keep as usize] = p;
+        true
+    }
+
+    /// The side `a`–`b`, the long side of the flat triangle `flat`, flipped to join the corners
+    /// across it, where the two new triangles stand as the triangle beside `flat` does. Whether
+    /// it was.
+    fn flip_any(&mut self, a: u32, b: u32, flat: u32) -> bool {
+        let on = self.on_side(a, b);
+        let [s, t] = on.as_slice() else { return false };
+        let beside = if *s == flat { *t } else { *s };
+        let across = |t: u32| self.tris[t as usize].into_iter().find(|&v| v != a && v != b);
+        let (Some(c), Some(d)) = (across(*s), across(*t)) else { return false };
+        if c == d || !self.on_side(c, d).is_empty() {
+            return false;
+        }
+        let tri = self.tris[*s as usize];
+        let Some(i) = (0..3).find(|&i| tri[i] == c) else { return false };
+        let (x, y) = (tri[(i + 1) % 3], tri[(i + 2) % 3]);
+        let (new1, new2) = ([c, x, d], [c, d, y]);
+        let Some(normal) = self.normal(beside) else { return false };
+        let sound = |tri: [u32; 3]| {
+            let [p, q, r] = tri.map(|v| self.pos[v as usize]);
+            let n = (q - p).cross(r - p);
+            let longest = p.dist(q).max(q.dist(r)).max(r.dist(p));
+            n.normalized().is_some_and(|u| u.dot(normal) > TURNED) && n.len() > 2.0 * DEGENERATE * longest * longest
+        };
+        if !sound(new1) || !sound(new2) {
+            return false;
+        }
+        self.kill(*s);
+        self.kill(*t);
+        self.add(new1);
+        self.add(new2);
+        true
+    }
+}
+
+/// The degenerate triangles of `triangles` mended ([`DEGENERATE`]): a needle's short side
+/// collapsed, a flat triangle's long side flipped (the triangle taken away, on a rim), whatever
+/// creases or rims they are on. How many were. `facing` is the scan's normal nearest a point.
+///
+/// A few triangles of a coarse mesh stay a hundredth the size of those round them because their
+/// vertices are on a crease or a rim, which nothing else moves; the patches on them have corners
+/// under 2° or over 178° (about 50 of the own scan's 30,000 to 50,000), and the body fails the
+/// kernel's check for them.
+pub(crate) fn without_degenerate(positions: &mut Vec<Vec3>, triangles: &mut Vec<[u32; 3]>, facing: &(dyn Fn(Vec3) -> Option<Vec3> + Sync)) -> usize {
+    let sound = |t: &[u32; 3]| t.iter().all(|&v| (v as usize) < positions.len()) && t[0] != t[1] && t[1] != t[2] && t[2] != t[0];
+    if triangles.is_empty() || !triangles.iter().all(sound) {
+        return 0;
+    }
+    let size = sizes(positions, triangles, 0.0);
+    let mut at = vec![Vec::new(); positions.len()];
+    for (k, t) in triangles.iter().enumerate() {
+        for &v in t {
+            at[v as usize].push(k as u32);
+        }
+    }
+    let mut mesh =
+        Mesh { pos: positions, size, alive: vec![true; triangles.len()], tris: std::mem::take(triangles), at, facing, abrupt: Default::default() };
+    let mut mended = 0;
+    for _ in 0..3 {
+        let before = mended;
+        for t in 0..mesh.tris.len() as u32 {
+            if !mesh.alive[t as usize] {
+                continue;
+            }
+            let tri = mesh.tris[t as usize];
+            let p = mesh.corners(t);
+            let angle = |i: usize| {
+                let (u, w) = (p[(i + 1) % 3] - p[i], p[(i + 2) % 3] - p[i]);
+                u.normalized().zip(w.normalized()).map_or(0.0, |(u, w)| u.dot(w).clamp(-1.0, 1.0).acos())
+            };
+            let angles = [angle(0), angle(1), angle(2)];
+            let Some(widest) = (0..3).max_by(|&i, &j| angles[i].total_cmp(&angles[j])) else { continue };
+            let Some(least) = (0..3).min_by(|&i, &j| angles[i].total_cmp(&angles[j])) else { continue };
+            let done = if angles[widest] > std::f64::consts::PI - 2.0 * DEGENERATE {
+                // Flat: the side across its widest corner.
+                let (a, b) = (tri[(widest + 1) % 3], tri[(widest + 2) % 3]);
+                match mesh.on_side(a, b).len() {
+                    2 => mesh.flip_any(a, b, t),
+                    // On a rim: the triangle goes, unless its third corner is on the rim too.
+                    1 if !mesh.rim(tri[widest]) && mesh.at[tri[widest] as usize].len() > 1 => {
+                        mesh.kill(t);
+                        true
+                    }
+                    _ => false,
+                }
+            } else if angles[least] < DEGENERATE {
+                // A needle: the side across its sharpest corner.
+                mesh.collapse_any(tri[(least + 1) % 3], tri[(least + 2) % 3])
+            } else {
+                false
+            };
+            mended += usize::from(done);
+        }
+        if mended == before {
+            break;
+        }
+    }
+    *triangles = mesh.tris.iter().zip(&mesh.alive).filter(|(_, live)| **live).map(|(t, _)| *t).collect();
+    mended
+}
+
 /// `positions` and `triangles` (a surface: no side of more than two triangles) made even over
 /// `rounds`, no triangle asked smaller than a side of `least`, into about `most` triangles: the
 /// sizes the mesh has are all scaled to ask for that many.
@@ -636,6 +779,25 @@ mod tests {
         let poor = triangles.iter().filter(|t| smallest_angle(t.map(|v| positions[v as usize])) < 0.35).count();
         assert!(poor * 20 < triangles.len(), "{poor} of {} triangles with an angle under 20°", triangles.len());
         assert!(triangles.iter().all(|t| t.map(|v| positions[v as usize]).iter().all(|p| p.z == 0.0)));
+    }
+
+    /// A square with a needle in it (two vertices a hundredth of a side apart, one on a crease
+    /// the test says is there) and a flat triangle: both are mended, the square still whole.
+    #[test]
+    fn a_needle_and_a_flat_triangle_are_mended() {
+        let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        // A fan round the middle, with an extra vertex 0.01 from it and one almost on a side.
+        let mut positions = vec![p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0), p(5.0, 5.0), p(5.0, 5.01), p(7.5, 2.501)];
+        let mut triangles = vec![[0, 1, 4], [1, 6, 4], [1, 2, 6], [6, 2, 4], [2, 5, 4], [2, 3, 5], [3, 4, 5], [3, 0, 4]];
+        let area = |positions: &[Vec3], triangles: &[[u32; 3]]| -> f64 {
+            triangles.iter().map(|t| t.map(|v| positions[v as usize])).map(|[a, b, c]| (b - a).cross(c - a).z / 2.0).sum()
+        };
+        assert!((area(&positions, &triangles) - 100.0).abs() < 1e-9);
+        let mended = without_degenerate(&mut positions, &mut triangles, &|_| Some(Vec3::new(0.0, 0.0, 1.0)));
+        assert!(mended >= 2, "{mended}");
+        assert!((area(&positions, &triangles) - 100.0).abs() < 1e-9, "the square whole");
+        assert!(triangles.iter().all(|t| smallest_angle(t.map(|v| positions[v as usize])) > 0.035), "{triangles:?}");
+        assert!(sides_by_count(&triangles).values().all(|c| *c <= 2));
     }
 
     /// A sheet with a small hole and a large one: the small one is closed, the large one and the

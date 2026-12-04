@@ -21,7 +21,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("scan.wrap_scan", "Wrap
     .icon("scan_free_form")
     .contract(&WRAP_CONTRACT)
     .output(output_schema_for::<ScanWrapScanResult>)
-    .params("body?: the scan (default: what is selected on a scan, else the only one); tolerance?: length (default the scan's, see scan.tolerance: how far the patches may lie from the scan; the verdict reads the scan's whatever is given); max_patches?: 300–60000 (default 12000; a scan that needs more is wrapped with this many, short of the tolerance); planes?: bool (default true: where Find All reads a plane over half a percent of the scan, fitting as well as the scan's noise lets a plane, one plane face in place of the patches there, bounded by the sides of the patches round it); close_tunnels?: bool (default true: the scan's small tunnels and bridges, a scanner's through thin walls, closed on the copy wrapped); tunnel_size?: length (default 12 median edges: the widest patch a tunnel is closed in): the whole scan reduced as far as the tolerance allows (checked both ways, detail kept where it misses), three patches laid on each triangle left (four on two laid as one quad), each side and each patch fitted to the scan by least squares (so noise averages out), sewn into one body: a solid when the scan is closed, else a surface; refused when that body cannot be drawn (faces too thin for the tessellator, as across a CAD export's long rounded edges: Reconstruct is for those); kept as a surface body `Wrap1`, … (one undo step); position only across the patches' sides (G0) → body, surface, solid, patches, coarse_triangles, plane_faces, tunnels_closed, tunnel_parts, holes_closed (a capped wrap's: holes smaller than its patches, closed so the patches need not go round them), rounds, goal {share, reached} (the wrap's own aim, one way: that share of the scan within the tolerance of the patches; whether the model is done is the verdict's), capped, within, p99, max (the scan's points to the patches), tolerance, scan_tolerance, patches_wanted?, warning?, verdict, feature, checks {validity: pass|fail|unknown (the kernel's full check of the body kept), validity_detail?, self_intersection: unknown (nothing checks whether patches pass through each other)}")];
+    .params("body?: the scan (default: what is selected on a scan, else the only one); tolerance?: length (default the scan's, see scan.tolerance: how far the patches may lie from the scan; the verdict reads the scan's whatever is given); max_patches?: 300–60000 (default 12000, or 60000 where the tolerance asks for far more than any wrap may have; a scan that needs more is wrapped with this many, short of the tolerance, its holes smaller than the patches closed first); planes?: bool (default true: where Find All reads a plane over half a percent of the scan, fitting as well as the scan's noise lets a plane, one plane face in place of the patches there, bounded by the sides of the patches round it); close_tunnels?: bool (default true: the scan's small tunnels and bridges, a scanner's through thin walls, closed on the copy wrapped); tunnel_size?: length (default 12 median edges: the widest patch a tunnel is closed in): the whole scan reduced as far as the tolerance allows (checked both ways, detail kept where it misses), three patches laid on each triangle left (four on two laid as one quad), each side and each patch fitted to the scan by least squares (so noise averages out), sewn into one body: a solid when the scan is closed, else a surface; refused when that body cannot be drawn (faces too thin for the tessellator, as across a CAD export's long rounded edges: Reconstruct is for those); kept as a surface body `Wrap1`, … (one undo step); position only across the patches' sides (G0) → body, surface, solid, patches, coarse_triangles, plane_faces, tunnels_closed, tunnel_parts, holes_closed (a capped wrap's: holes smaller than its patches, closed before the scan is reduced so the patches need not go round them), rounds, goal {share, reached} (the wrap's own aim, one way: that share of the scan within the tolerance of the patches; whether the model is done is the verdict's), capped, within, p99, max (the scan's points to the patches), tolerance, scan_tolerance, patches_wanted?, warning?, verdict, feature, checks {validity: pass|fail|unknown (the kernel's full check of the body kept), validity_detail?, self_intersection: unknown (nothing checks whether patches pass through each other)}")];
 
 /// A plane, in place of the patches on it, needs this share of the scan's area (Find All's
 /// smaller planes are a few patches' worth: no face worth having).
@@ -91,6 +91,11 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
             as usize,
     };
     let settings = Settings { tolerance, max_patches, ..Settings::default() };
+    // A tolerance far out of any wrap's reach is wrapped with the most patches a wrap may have,
+    // unless a number was asked for: fewer only hold less of the scan (the own scan: 17 % of it
+    // at 12,000, 70 % at 30,000, 91 % at 60,000).
+    let asked_patches = p.get("max_patches").is_some_and(|v| !v.is_null());
+    let out_of_reach = if asked_patches { settings } else { Settings { max_patches: MOST_PATCHES as usize, ..settings } };
     let with_planes =
         p.get("planes").filter(|v| !v.is_null()).map_or(Ok(true), |v| v.as_bool().ok_or_else(|| bad(cmd, "`planes` must be true or false")))?;
     let scan = on.scan();
@@ -156,7 +161,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         let reduced = snapped.as_deref().map_or(reduced, |positions| solidcraft_scan::Scan::new(positions, &thin.triangles));
         let c = close(&reduced);
         let c_scan = c.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
-        if let Some(w) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), &scan, &settings, thin.wanted).map_err(unwrapped)? {
+        if let Some(w) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), &scan, &out_of_reach, thin.wanted).map_err(unwrapped)? {
             (wrapped, closed, regions) = (Some(w), c, found);
         }
     }
@@ -177,7 +182,9 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 let reduced = solidcraft_scan::Scan::new(&thin.positions, &thin.triangles);
                 let c = close(&reduced);
                 let c_scan = c.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
-                if let Some(fitted) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), base, &settings, thin.wanted).map_err(unwrapped)? {
+                if let Some(fitted) =
+                    wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), base, &out_of_reach, thin.wanted).map_err(unwrapped)?
+                {
                     (w, closed) = (Some(fitted), c);
                 }
             }
@@ -269,6 +276,9 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 None => String::new(),
             }
         ));
+    }
+    if w.coarse.holes_closed > 0 {
+        notes.push(format!("{} holes smaller than the patches were closed (the scan itself is unchanged)", w.coarse.holes_closed));
     }
     // Built looser than the scan's tolerance, it is still judged at the scan's: done is the plan's.
     if tolerance > scan_tolerance * (1.0 + 1e-9) {

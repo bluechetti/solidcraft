@@ -415,6 +415,28 @@ Measured on the own scan with `wrap_bench` (experiments not kept in the code;
   round it even at a crease or rim (it moves the crease by less than a tenth of the size), for
   the degenerate corners. Not researched: wraps that meet their tolerance.
 
+### Built: holes closed before the reduction, the most patches when the tolerance is out of reach (2026-12-03 night, Pro)
+The four steps recommended above, built (`wrap_scan::without_small_holes`, `wrap_core`;
+`even::without_degenerate`; `scan_wrap_scan.rs`). Own scan, Wrap Scan as a command:
+
+| | default (takes 60,000) | `max_patches` 30,000 |
+|---|---|---|
+| patches, holes closed | 48,647, 1,034 | 25,907, 1,077 |
+| scan within 0.1 mm of the patches | 91.4 % | 69.7 % |
+| 99 % of the scan within / farthest | 0.39 / 6.0 mm | 2.26 / 11.0 mm |
+| verdict, scan / model within | 71.1 / 70.3 % | 57.9 / 57.2 % |
+| faces meshed past a quarter of the tolerance | 11, 0.26 mm | 9, 0.35 mm |
+| validity tests failed | 12 | 8 |
+| Wrap Scan, peak footprint | 216 s, 5.7 GB | 186 s, 4.8 GB |
+
+(Times with other sessions' jobs running beside them.) The day began at 43.5 % within, 99 %
+within 8.8 mm, 301 validity failures.
+- **Not mended: the validity failures.** 12 at the default: 5 flat corners and 7 nets that
+  double back. `without_degenerate` (triangles with an angle under 2° or over 176°) did not
+  take them away; which patches fail and why is not yet found.
+- **Checked:** scan tests 555 of 555; the engine's wrap, scan and schema tests 1,356 of 1,357
+  (`edit_surface_command_stays_within_its_budget`, a timing that fails without this).
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
