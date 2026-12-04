@@ -208,6 +208,7 @@ mod thread_tests;
 mod tolerance_heal;
 mod topo;
 pub mod topology;
+pub mod trimmed_sheet;
 mod tspline;
 #[cfg(test)]
 mod untouched_faces_tests;
@@ -864,6 +865,7 @@ pub use validation::validating;
 pub use validity::SmlibCheck;
 pub use validity::Validity;
 pub use validity::smlib_dump_dir;
+pub use trimmed_sheet::sheet_from_trimmed_surface;
 pub use validity::validity;
 pub use vertex_chamfer::chamfer_vertices;
 
