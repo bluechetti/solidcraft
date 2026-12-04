@@ -341,13 +341,30 @@ a body that fails validity. Researched on the own scan (`runs/wrap-speed-2026-12
   its triangles slivers, no rim) held 99.5 % of its scan and, evened, 99.47 %
   (`the_whole_network_fitted_at_once_holds_the_scan_at_a_capped_patch_count`): its sizes follow
   the scan's detail more closely than even ones do. The own scan's is 47 % slivers.
-- **What it costs at the default:** the tail. With as many patches as before, 99 % of the scan
-  lies within 11.5 mm, not 8.7, and the farthest point is 109 mm off: narrow strips at the
-  scan's ragged rim, which slivers held and even triangles of that size do not. At 60,000
-  patches both are far better than anything before.
-- **Left, in order:** (1) the sizes follow the reduction's; they should follow the fit's own
-  error (finer where the patches miss, coarser where they lie well within), which is what
-  would mend the tail at a given number of patches; (2) the holes are closed after the
+- **The tail at the default, found and mended:** as first built, 99 % of the scan lay within
+  11.5 mm, not 8.7, and the farthest point 109 mm off. Every 20th scan point measured
+  (`wrap_bench`'s `WRAP_FAR`): 93 % of the points more than 5 mm off, and all of those more than
+  20 mm off, are where the coarse mesh has no surface at all, in the old wrap as in the new;
+  the new one had more of them beyond 20 mm (0.29 % of the scan, not 0.16 %), on the small pieces
+  that lie apart and within 15 mm of the rim. Two causes in `even`: a small piece's last
+  triangles could be collapsed away, and a rim's vertex gave way wherever both its sides were
+  under half the size asked (up to 20 mm). Now a piece's last triangles stay and a rim gives
+  way by no more than 0.15 of the size (`RIM_OFF`). Wrap Scan as a command after it:
+
+  | | fit kept | evened, default | evened, `max_patches` 60,000 |
+  |---|---|---|---|
+  | patches | 30,670 | 30,800 | 52,541 |
+  | scan within 0.1 mm | 57.3 % | 66.9 % | 86.1 % |
+  | 99 % of the scan within / farthest | 8.66 / 73 mm | 8.30 / 73 mm | 1.21 / 12.5 mm |
+  | verdict, scan / model within | 46.5 / 44.3 % | 52.7 / 51.6 % | 64.9 / 64.2 % |
+  | faces meshed past a quarter of the tolerance | 24, 0.69 mm | 8, 0.80 mm | 5, 0.13 mm |
+  | validity tests failed | 30 | 9 | 2 |
+  | time, peak footprint | 204 s, 6.8 GB | 142 s, 5.7 GB | 184 s, 7.1 GB |
+
+  The table above this one is the first build's.
+- **Left, in order:** (1) the scan's parts the coarse mesh has no surface for (2 % of it more
+  than 5 mm off, old and new): the reduction's; and sizes by the fit's own error, finer where
+  the patches miss; (2) the holes are closed after the
   reduction has spent its triangles on their rims; closed before it, the triangles go to the
   surface; (3) a wrap that meets its tolerance is not evened: its patches' corners are as they
   were (39 % with one under 30°); (4) the 12 validity failures left.

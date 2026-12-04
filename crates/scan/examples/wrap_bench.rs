@@ -52,6 +52,38 @@ fn main() {
                 std::fs::write(&path, text).expect("write the dump");
             }
             let c = &w.coarse;
+            // WRAP_FAR=path: every 20th scan point with its distance to the patches (each a 6 × 6
+            // grid of triangles) and to the coarse mesh, `x y z patches coarse` a line.
+            if let Ok(path) = std::env::var("WRAP_FAR") {
+                use solidcraft_geom::compare::TriangleTree;
+                const G: usize = 6;
+                let (mut grid, mut cells) = (Vec::new(), Vec::new());
+                for f in &w.faces {
+                    let base = grid.len() as u32;
+                    for j in 0..=G {
+                        for i in 0..=G {
+                            grid.push(f.eval(i as f64 / G as f64, j as f64 / G as f64).unwrap_or(Vec3::ZERO));
+                        }
+                    }
+                    let at = |i: usize, j: usize| base + (j * (G + 1) + i) as u32;
+                    for j in 0..G {
+                        for i in 0..G {
+                            cells.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                            cells.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+                        }
+                    }
+                }
+                let (patches, coarse) = (TriangleTree::of(&grid, &cells), TriangleTree::of(&c.positions, &c.triangles));
+                let text: String = positions
+                    .iter()
+                    .step_by(20)
+                    .map(|p| {
+                        let d = |tree: &TriangleTree| tree.nearest(*p).map_or(f64::NAN, |(d, _)| d);
+                        format!("{:.3} {:.3} {:.3} {:.4} {:.4}\n", p.x, p.y, p.z, d(&patches), d(&coarse))
+                    })
+                    .collect();
+                std::fs::write(&path, text).expect("write the far points");
+            }
             // WRAP_COARSE=path: the coarse mesh as OBJ.
             if let Ok(path) = std::env::var("WRAP_COARSE") {
                 let mut text: String = c.positions.iter().map(|p| format!("v {:.17e} {:.17e} {:.17e}\n", p.x, p.y, p.z)).collect();

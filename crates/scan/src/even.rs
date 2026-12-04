@@ -35,6 +35,9 @@ const GRADE: f64 = 0.35;
 const BEND: f64 = 0.906;
 /// The same for a rim's vertex (a cosine: 45°).
 const RIM_BEND: f64 = 0.707;
+/// A rim's vertex this share of its size or less off the line between its neighbours along the
+/// rim is a jag of the scan's ragged rim, not a bend.
+const RIM_OFF: f64 = 0.15;
 /// How far a vertex moves toward the middle of those round it each round.
 const STEP: f64 = 0.5;
 
@@ -119,17 +122,26 @@ impl Mesh<'_> {
 
     /// Whether `v`, with the two sharp sides to `own`, stands at a bend of its crease or rim: the
     /// two turn from a straight line by more than [`BEND`] (a rim's by more than [`RIM_BEND`]: a
-    /// sheet's corner). Not where both are shorter than [`SMALL`] of the size asked there: a jag
-    /// far smaller than the triangles the mesh may have, which a scan's ragged rim is full of.
+    /// sheet's corner). Not on a crease where both are shorter than [`SMALL`] of the size asked
+    /// there, nor on a rim where the vertex is within [`RIM_OFF`] of the line between them.
     fn bends(&self, v: u32, own: &[u32]) -> bool {
         let [x, y] = own else { return true };
         let (p, size) = (self.pos[v as usize], self.size[v as usize]);
         let (u, w) = (self.pos[*x as usize] - p, self.pos[*y as usize] - p);
-        if u.len() < SMALL * size && w.len() < SMALL * size {
+        let rim = self.rim(v);
+        if rim {
+            // A rim gives way by no more than [`RIM_OFF`] of the size asked there: a jag that far
+            // off the line between its neighbours goes; a spike or a strip's end stays, or the
+            // scan under it would be left bare.
+            let off = (w - u).normalized().map_or(u.len(), |along| (u - along * u.dot(along)).len());
+            if off <= RIM_OFF * size {
+                return false;
+            }
+        } else if u.len() < SMALL * size && w.len() < SMALL * size {
             return false;
         }
         let (Some(u), Some(w)) = (u.normalized(), w.normalized()) else { return true };
-        -u.dot(w) < if self.rim(v) { RIM_BEND } else { BEND }
+        -u.dot(w) < if rim { RIM_BEND } else { BEND }
     }
 
     fn rim(&self, v: u32) -> bool {
@@ -243,6 +255,10 @@ impl Mesh<'_> {
         };
         // A rim's side goes only as a rim's side: an inner side between two rims would pinch.
         if on.len() == 2 && self.rim(a) && self.rim(b) {
+            return false;
+        }
+        // A piece's last triangles stay: a small piece lying apart is still part of the scan.
+        if self.at[gone as usize].iter().all(|t| on.contains(t)) || self.at[keep as usize].iter().all(|t| on.contains(t)) {
             return false;
         }
         // The two ends share only the corners across the side, or the surface would pinch.
