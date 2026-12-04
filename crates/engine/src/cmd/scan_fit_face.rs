@@ -462,7 +462,6 @@ fn revolve(s: &mut Session, sketch: u64, ids: Vec<Value>, sweep: f64) -> Result<
 
 /// A fitted surface trimmed in its own (u, v) ([`trimmed_in_uv`]).
 pub(super) struct UvTrim {
-    pub body: solidcraft_kernel::Body,
     /// Which try made it (from 1), how its outline was thinned (times the tolerance), and whether
     /// its loops are smooth curves or keep the outline's corners.
     pub attempt: usize,
@@ -477,7 +476,7 @@ pub(super) struct UvTrim {
     /// across in mm ([`untangled`]).
     pub loops_cut: usize,
     pub largest_cut: f64,
-    /// How far the trimmed sheet's edges lie from the surface: the record's tolerance, measured.
+    /// The record's tolerance: 2.001 times how far the trimmed sheet's edges lie from the surface.
     pub gap: f64,
     pub area: f64,
 }
@@ -603,7 +602,8 @@ fn untangled(mut ring: Vec<[f64; 2]>, least: f64) -> (Vec<[f64; 2]>, usize, f64)
 /// (`solidcraft_kernel::sheet_from_trimmed_surface`), which refuses a loop that crosses itself or
 /// another. No sketch, no plane the outline is seen square to, no cut of the sheet. A hole
 /// smaller than [`LEAST_HOLE`] of the outline's area is the scan's and left filled, as the
-/// outline route leaves it, and a loop the outline makes over itself holding no more than that
+/// outline route leaves it; `keep` keeps a sheet in the design (a try it cannot keep is refused
+/// like any other); a loop the outline makes over itself holding no more than that
 /// is cut off ([`untangled`]). Tried as [`UV_TRIES`] says; each try refused comes back with the
 /// kernel's own words, a try that worked with those before it.
 pub(super) fn trimmed_in_uv(
@@ -611,6 +611,7 @@ pub(super) fn trimmed_in_uv(
     triangles: &[usize],
     surface: &solidcraft_geom::bspline::NurbsSurface,
     tolerance: f64,
+    mut keep: impl FnMut(&solidcraft_kernel::Body) -> std::result::Result<(), String>,
 ) -> (Option<UvTrim>, Vec<(usize, f64, bool, String)>) {
     let mut refusals = Vec::new();
     let refuse_all = |why: String| (None, vec![(1usize, 1.0, true, why)]);
@@ -731,8 +732,13 @@ pub(super) fn trimmed_in_uv(
                 continue;
             }
         };
+        // Kept in the design, and read back from it: a sheet the design cannot keep is no trim.
+        if let Err(e) = keep(&body) {
+            refuse(format!("the trimmed sheet could not be kept: {e}"));
+            continue;
+        }
         let gap = solidcraft_kernel::brep_record(&body).map(|r| r.tolerance).unwrap_or(f64::NAN);
-        let made = UvTrim { body, attempt: k + 1, thinned, smooth, corners, holes: loops.len() - 1, holes_filled, loops_cut, largest_cut, gap, area };
+        let made = UvTrim { attempt: k + 1, thinned, smooth, corners, holes: loops.len() - 1, holes_filled, loops_cut, largest_cut, gap, area };
         return (Some(made), refusals);
     }
     (None, refusals)

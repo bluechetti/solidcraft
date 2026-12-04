@@ -1835,7 +1835,11 @@ fn fit_surface(s: &mut Session, p: &Value) -> Result<Value> {
     let mut in_uv = None;
     let mut kept = None;
     if trim && trim_in_uv {
-        let (made, refused) = fit_face::trimmed_in_uv(&mesh, &fitted.region, &fitted.surface, within);
+        let (made, refused) = fit_face::trimmed_in_uv(&mesh, &fitted.region, &fitted.surface, within, |body| {
+            let step = solidcraft_kernel::step_export(&[body], "SolidCraft").map_err(|e| e.to_string())?;
+            kept = Some(surface::keep_step(s, step, "Surface", "Fit Surface", &file, None).map_err(|e| e.to_string())?);
+            Ok(())
+        });
         trim_refusals = refused
             .into_iter()
             .map(|(attempt, thinned, smooth, why)| ScanTrimRefusal {
@@ -1847,9 +1851,6 @@ fn fit_surface(s: &mut Session, p: &Value) -> Result<Value> {
             .collect();
         match made {
             Some(t) => {
-                let step = solidcraft_kernel::step_export(&[&t.body], "SolidCraft")
-                    .map_err(|e| refusal::refused(cmd, "the trimmed surface could not be kept", &e.to_string()))?;
-                kept = Some(surface::keep_step(s, step, "Surface", "Fit Surface", &file, None)?);
                 trim_outline = Some(ScanTrimOutline { attempt: t.attempt, looser: t.thinned, inlets_filled: 0.0 });
                 in_uv = Some(json!({
                     "route": "uv", "smooth": t.smooth, "corners": t.corners, "holes": t.holes, "holes_filled": t.holes_filled,
