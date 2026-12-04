@@ -290,3 +290,51 @@ fn a_rounded_rim_on_the_blind_pocket_patterns_five_times() {
     assert_rel("rounded-blind-pocket: one removed", r1, want, "frustum + round by hand");
     assert_rel("rounded-blind-pocket: five removed", r5, 5.0 * want, "five by hand");
 }
+
+/// A circular segment on the chord `a`–`b` bulging `h` to the chord's left (from a to b): its
+/// area and the x of its centroid. R = (c²/4 + h²) / 2h, half angle α = asin(c / 2R), area
+/// R²(α − sin α cos α), centroid (2/3)·R·sin³α / (α − sin α cos α) from the centre towards the
+/// bulge. Also the arc's middle point.
+fn segment(a: [f64; 2], b: [f64; 2], h: f64) -> (f64, f64, [f64; 2]) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let c = (dx * dx + dy * dy).sqrt();
+    let left = [-dy / c, dx / c];
+    let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    let r = (c * c / 4.0 + h * h) / (2.0 * h);
+    let alpha = (c / (2.0 * r)).asin();
+    let k = alpha - alpha.sin() * alpha.cos();
+    let area = r * r * k;
+    let centre = [mid[0] - (r - h) * left[0], mid[1] - (r - h) * left[1]];
+    let dist = 2.0 / 3.0 * r * alpha.sin().powi(3) / k;
+    (area, centre[0] + dist * left[0], [mid[0] + h * left[0], mid[1] + h * left[1]])
+}
+
+/// The crown's rise: each disc line bows 4 mm up (sketch −y, world +Z) at its middle.
+const CROWN: f64 = 4.0;
+
+/// The cone wheel with its two disc lines made arcs bowing up by [`CROWN`]: the top arc adds a
+/// segment to the profile, the bottom one takes one away. Volume by Pappus: the polyline's, plus
+/// 2π·area·x̄ of the top segment, less that of the bottom one.
+fn crowned_wheel() -> (Session, f64) {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"name": "Profile", "plane": "XZ"}));
+    // Up (sketch −y) is the left going from x 190 to x 30 along either line.
+    let (top_area, top_x, top_mid) = segment(CONE[1], CONE[0], CROWN);
+    let (bot_area, bot_x, bot_mid) = segment(CONE[6], CONE[7], CROWN);
+    assert!(top_mid[1] < 15.0 && bot_mid[1] < 35.0, "both bulge up: {top_mid:?} {bot_mid:?}");
+    run(&mut s, "sketch.arc.three_point", json!({"start": CONE[0], "end": CONE[1], "through": top_mid}));
+    for i in 1..6 {
+        run(&mut s, "sketch.line", json!({"points": [CONE[i], CONE[i + 1]]}));
+    }
+    run(&mut s, "sketch.arc.three_point", json!({"start": CONE[6], "end": CONE[7], "through": bot_mid}));
+    run(&mut s, "sketch.line", json!({"points": [CONE[7], CONE[0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    revolve(&mut s);
+    let want = turned_volume(&CONE) + 2.0 * PI * (top_area * top_x - bot_area * bot_x);
+    (s, want)
+}
+
+#[test]
+fn a_lofted_pocket_through_a_crowned_disc_patterns_five_times() {
+    pocketed(crowned_wheel, lofted_pocket, &["Loft"], 5, "crowned-disc-lofted-pocket");
+}
