@@ -386,8 +386,8 @@ fn pocket_outline(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], z: 
 }
 
 /// Where a ray from `o` at angle `a` leaves the outline made of `pieces` (polylines; the
-/// farthest crossing).
-fn ray_exit(pieces: &[Vec<[f64; 2]>], o: [f64; 2], a: f64) -> [f64; 2] {
+/// farthest crossing), if it crosses it.
+fn ray_exit(pieces: &[Vec<[f64; 2]>], o: [f64; 2], a: f64) -> Option<[f64; 2]> {
     let d = [a.cos(), a.sin()];
     let mut far: Option<f64> = None;
     for (p, q) in pieces.iter().flat_map(|l| l.windows(2).map(|w| (w[0], w[1]))) {
@@ -403,40 +403,123 @@ fn ray_exit(pieces: &[Vec<[f64; 2]>], o: [f64; 2], a: f64) -> [f64; 2] {
             far = Some(t);
         }
     }
-    let t = far.unwrap_or_else(|| panic!("no piece of the outline at {:.1}°", a.to_degrees()));
-    [o[0] + t * d[0], o[1] + t * d[1]]
+    far.map(|t| [o[0] + t * d[0], o[1] + t * d[1]])
 }
 
-/// The two heights the loops are read at. The loft's own sections (z 0 and −60) lie above and
-/// below the disc, where the scan has nothing to cut; a plane cuts the pocket's wall all the way
-/// round, inside the disc's material, only between about z −26 and −32.5: there the near side
+/// The band the loops are read in. The loft's own sections (z 0 and −60) lie above and below
+/// the disc, where the scan has nothing to cut; a plane cuts the pocket's wall all the way round,
+/// inside the disc's material, only between about z −26 and −32.5: there the near side
 /// (x ≥ 85 + 25t, t = −z/60) is outside the disc bottom's radius 30 + 160(−z − 20)/30 and the far
-/// side (x ≤ 172 − 24t) inside the disc top's 30 + 160(−z)/30.
-const READ_AT: [f64; 2] = [-26.5, -32.0];
-/// Points on each loop, by angle about its middle; fitted through by a periodic spline.
-const LOOP_POINTS: usize = 32;
+/// side (x ≤ 172 − 24t) inside the disc top's 30 + 160(−z)/30. Kept 0.2 mm in from the top and
+/// 0.5 mm from the bottom, where the pocket comes within 3 mm of the disc's edge circle.
+const BAND: [f64; 2] = [-26.2, -32.0];
 
-/// The loft cut rebuilt from the scan: each loop read at [`READ_AT`], sampled at the same
-/// [`LOOP_POINTS`] angles about the pocket's middle (130, 0), each pair of points carried on its
-/// straight line to z 0 and z −60 (the two-section loft is ruled), a periodic fit-point spline
-/// through each, lofted and cut, patterned five times. Returns the rebuilt session.
-fn rebuilt_from(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]]) -> Session {
-    let loops = READ_AT.map(|z| {
-        let (pieces, n, closed) = pocket_outline(points, triangles, z);
-        eprintln!("noisy-loops: at z {z} the section gives {n} pieces round the pocket, {closed} closed");
-        pieces
-    });
-    let at = |l: &[Vec<[f64; 2]>]| -> Vec<[f64; 2]> {
-        (0..LOOP_POINTS).map(|k| ray_exit(l, [130.0, 0.0], 2.0 * PI * k as f64 / LOOP_POINTS as f64)).collect()
+/// Heights the pocket is read at through [`BAND`], angles sampled at each, harmonics of the
+/// wall's model, points of each fitted section.
+const HEIGHTS: usize = 40;
+const RAYS: usize = 256;
+const HARMONICS: usize = 12;
+const LOOP_POINTS: usize = 48;
+
+/// `n` heights evenly through [`BAND`], ends included.
+fn heights(n: usize) -> Vec<f64> {
+    (0..n).map(|i| BAND[0] + (BAND[1] - BAND[0]) * i as f64 / (n - 1) as f64).collect()
+}
+
+/// Solves the symmetric positive definite system `a x = b` (Cholesky).
+fn solve_spd(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
+    let n = b.len();
+    for j in 0..n {
+        let d = (a[j][j] - (0..j).map(|k| a[j][k] * a[j][k]).sum::<f64>()).sqrt();
+        a[j][j] = d;
+        for i in j + 1..n {
+            a[i][j] = (a[i][j] - (0..j).map(|k| a[i][k] * a[j][k]).sum::<f64>()) / d;
+        }
+    }
+    for i in 0..n {
+        b[i] = (b[i] - (0..i).map(|k| a[i][k] * b[k]).sum::<f64>()) / a[i][i];
+    }
+    for i in (0..n).rev() {
+        b[i] = (b[i] - (i + 1..n).map(|k| a[k][i] * b[k]).sum::<f64>()) / a[i][i];
+    }
+    b
+}
+
+/// The loft cut rebuilt from the scan. The pocket's outline is read at each of `at` (Section's
+/// own tool) and sampled at [`RAYS`] angles θ about its middle (130, 0), as a distance r. The
+/// wall is modelled as r(θ, z) = Σ (a_k + b_k z)·φ_k(θ), φ the Fourier terms up to `harmonics`:
+/// at each angle a straight line in z (a two-section loft is ruled), smooth round the loop. The
+/// a_k, b_k are fitted by least squares over every sample, so each is an average of thousands of
+/// noisy ones. The model at z 0 and z −60 gives [`LOOP_POINTS`] points each, a periodic
+/// fit-point spline through them, lofted and cut, patterned five times.
+fn rebuilt_from(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], at: &[f64], harmonics: usize) -> Session {
+    let middle = [130.0, 0.0];
+    let terms = |th: f64| -> Vec<f64> {
+        let mut f = vec![1.0];
+        for k in 1..=harmonics {
+            f.push((k as f64 * th).cos());
+            f.push((k as f64 * th).sin());
+        }
+        f
     };
-    let (a, b) = (at(&loops[0]), at(&loops[1]));
-    let carry = |z: f64| -> Vec<[f64; 2]> {
-        let f = (z - READ_AT[0]) / (READ_AT[1] - READ_AT[0]);
-        a.iter().zip(&b).map(|(p, q)| [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]).collect()
+    let zbar = at.iter().sum::<f64>() / at.len() as f64;
+    let m = 2 * (2 * harmonics + 1);
+    // Each sample's row of the model and its distance; a ray through a gap in the outline gives
+    // none.
+    let mut rows: Vec<(Vec<f64>, f64)> = Vec::new();
+    let mut missed = 0;
+    for &z in at {
+        let (pieces, count, closed) = pocket_outline(points, triangles, z);
+        if count != 1 || closed != 1 {
+            eprintln!("noisy-loops: at z {z:.3} the section gives {count} pieces round the pocket, {closed} closed");
+        }
+        for k in 0..RAYS {
+            let th = 2.0 * PI * k as f64 / RAYS as f64;
+            let Some(q) = ray_exit(&pieces, middle, th) else {
+                missed += 1;
+                continue;
+            };
+            let f = terms(th);
+            rows.push((f.iter().copied().chain(f.iter().map(|x| x * (z - zbar))).collect(), (q[0] - middle[0]).hypot(q[1] - middle[1])));
+        }
+    }
+    let fit = |rows: &[&(Vec<f64>, f64)]| -> Vec<f64> {
+        let (mut ata, mut atb) = (vec![vec![0.0; m]; m], vec![0.0; m]);
+        for (row, r) in rows {
+            for i in 0..m {
+                atb[i] += row[i] * r;
+                for j in 0..m {
+                    ata[i][j] += row[i] * row[j];
+                }
+            }
+        }
+        solve_spd(ata, atb)
+    };
+    let residual = |c: &[f64], (row, r): &(Vec<f64>, f64)| (row.iter().zip(c).map(|(x, y)| x * y).sum::<f64>() - r).abs();
+    let all: Vec<&(Vec<f64>, f64)> = rows.iter().collect();
+    let first = fit(&all);
+    let rms = (rows.iter().map(|s| residual(&first, s).powi(2)).sum::<f64>() / rows.len() as f64).sqrt();
+    // Samples more than 5 rms off the wall (a folded flap's crossing beyond it) are left out once.
+    let kept: Vec<&(Vec<f64>, f64)> = rows.iter().filter(|s| residual(&first, s) <= 5.0 * rms).collect();
+    let c = fit(&kept);
+    eprintln!(
+        "noisy-loops: {} samples ({missed} rays through a gap), rms {rms:.4} mm, {} more than 5 rms off left out",
+        rows.len(),
+        rows.len() - kept.len()
+    );
+    let section = |z: f64| -> Vec<[f64; 2]> {
+        (0..LOOP_POINTS)
+            .map(|k| {
+                let th = 2.0 * PI * k as f64 / LOOP_POINTS as f64;
+                let f = terms(th);
+                let r: f64 = f.iter().enumerate().map(|(i, x)| x * (c[i] + c[i + f.len()] * (z - zbar))).sum();
+                [middle[0] + r * th.cos(), middle[1] + r * th.sin()]
+            })
+            .collect()
     };
     let (mut s, _) = cone_wheel();
-    spline_sketch(&mut s, "Loft top", 0.0, &carry(0.0));
-    spline_sketch(&mut s, "Loft bottom", -60.0, &carry(-60.0));
+    spline_sketch(&mut s, "Loft top", 0.0, &section(0.0));
+    spline_sketch(&mut s, "Loft bottom", -60.0, &section(-60.0));
     run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Loft top"}, {"sketch": "Loft bottom"}], "operation": "cut", "name": "Loft"}));
     run(&mut s, "solid.pattern.circular", json!({"features": ["Loft"], "axis": "Z", "count": 5, "name": "Round"}));
     s
@@ -454,11 +537,14 @@ fn both_ways(truth: &Session, rebuilt: &Session) -> (f64, f64, f64, f64) {
 }
 
 /// The wheel route from a scan: the cone wheel with the lofted pocket patterned five times is
-/// meshed, degraded as a scanner would (triangles 1 mm, noise 0.03 mm, seed fixed), its pocket's
-/// loops read back at two heights, and a fresh cone wheel loft-cut with them. The same is done on
-/// the exact mesh first, so the method's own error is told apart from the noise's. Target:
-/// within 0.2 mm both ways. The numbers are printed whatever they are; the test asserts only that
-/// both rebuilt parts are valid solids and says plainly whether the target is met.
+/// meshed, degraded as a scanner would (triangles 1 mm, noise 0.03 mm, seed fixed), its pocket
+/// read back by Section at 40 heights through the band the plane cuts it all round, the wall
+/// fitted as a ruled, smooth model (see [`rebuilt_from`]), and a fresh cone wheel loft-cut with the
+/// model's sections at the loft's own heights. The same is done on the exact mesh, so the
+/// method's own error is told apart from the noise's. Target: within 0.2 mm both ways, asserted.
+/// Measured 2026-12-04: exact mesh 0.095 / 0.081 mm, scan 0.129 / 0.129 mm. Two sections read
+/// straight off two heights and carried out were 0.32 mm on the scan (2026-12-03); 14 heights,
+/// a line at each angle, 0.248.
 #[test]
 fn a_lofted_pocket_read_back_off_a_noisy_scan_rebuilds_the_wheel() {
     let (mut truth, _) = cone_wheel();
@@ -466,18 +552,25 @@ fn a_lofted_pocket_read_back_off_a_noisy_scan_rebuilds_the_wheel() {
     run(&mut truth, "solid.pattern.circular", json!({"features": ["Loft"], "axis": "Z", "count": 5, "name": "Round"}));
     grade(&truth, "noisy-loops: true part");
     let mut met = Vec::new();
+    let variants = [(HEIGHTS, HARMONICS)];
     for (what, sigma, edge) in [("exact mesh", 0.0, 0.0), ("scan 1 mm, σ 0.03 mm", 0.03, 1.0)] {
         let (p, t) = scanned(&truth, sigma, edge);
-        let rebuilt = rebuilt_from(&p, &t);
-        grade(&rebuilt, &format!("noisy-loops: rebuilt from the {what}"));
-        let (ab, ba, wa, wb) = both_ways(&truth, &rebuilt);
-        eprintln!(
-            "noisy-loops, {what}: {} triangles; true → rebuilt max {ab:.3} mm ({:.2} % within 0.2), rebuilt → true max {ba:.3} mm ({:.2} % within 0.2)",
-            t.len(),
-            100.0 * wa,
-            100.0 * wb
-        );
-        met.push((what, ab.max(ba) <= 0.2));
+        for &(nh, np) in &variants {
+            let rebuilt = rebuilt_from(&p, &t, &heights(nh), np);
+            let np = format!("{np} harmonics");
+            grade(&rebuilt, &format!("noisy-loops: rebuilt from the {what}"));
+            let (ab, ba, wa, wb) = both_ways(&truth, &rebuilt);
+            eprintln!(
+                "noisy-loops, {what}, {nh} heights, {np}: {} triangles; true → rebuilt max {ab:.3} mm ({:.2} % within 0.2), rebuilt → true max {ba:.3} mm ({:.2} % within 0.2)",
+                t.len(),
+                100.0 * wa,
+                100.0 * wb
+            );
+            met.push((what, nh, np, ab.max(ba)));
+        }
     }
-    eprintln!("noisy-loops: within 0.2 mm both ways: {met:?}");
+    eprintln!("noisy-loops: worst both ways: {met:?}");
+    for (what, _, _, worst) in &met {
+        assert!(*worst <= 0.2, "{what}: {worst} mm, the target 0.2 both ways");
+    }
 }
