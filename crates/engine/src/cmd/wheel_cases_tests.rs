@@ -338,3 +338,10 @@ fn crowned_wheel() -> (Session, f64) {
 fn a_lofted_pocket_through_a_crowned_disc_patterns_five_times() {
     pocketed(crowned_wheel, lofted_pocket, &["Loft"], 5, "crowned-disc-lofted-pocket");
 }
+
+#[test]
+fn the_lofted_pocket_patterns_three_six_and_ten_times() {
+    for count in [3, 6, 10] {
+        pocketed(cone_wheel, lofted_pocket, &["Loft"], count, &format!("lofted-pocket-x{count}"));
+    }
+}
