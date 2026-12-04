@@ -122,19 +122,33 @@ fn pair(a: u32, b: u32) -> u64 {
     (u64::from(a.min(b)) << 32) | u64::from(a.max(b))
 }
 
-/// The runs where `plane` cuts the scan, longest first.
+/// The runs where `plane` cuts the scan, longest first: Section's loops to sketch from, joined
+/// where a missing or folded triangle of the scan breaks them ([`joined_across_a_break`]).
 pub fn section(scan: &Scan, plane: &Plane) -> Vec<Run> {
-    cut(scan, &welded(scan.positions), plane)
+    let weld = welded(scan.positions);
+    by_length(joined_across_a_break(cut(scan, &weld, plane), scan, &weld))
 }
 
-/// [`section`] with the scan's points already welded (`weld`, as [`crate::welded`] gives them),
-/// for many planes through one scan.
+/// The cut of `plane` through the scan as its triangles have it, with the scan's points already
+/// welded (`weld`, as [`crate::welded`] gives them), for many planes through one scan: a run
+/// ends wherever the scan's triangles stop or fold, a hole of one triangle included. For the
+/// tools that follow the scan's own topology (Stack It's slices, a line on the surface, which
+/// drapes across a hole); [`section`] joins the breaks.
 pub(crate) fn section_welded(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<Run> {
-    cut(scan, weld, plane)
+    by_length(cut(scan, weld, plane).into_iter().map(|(r, _)| r).collect())
+}
+
+/// Longest first.
+fn by_length(mut runs: Vec<Run>) -> Vec<Run> {
+    let length = |r: &Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
+    runs.sort_by(|a, b| length(b).total_cmp(&length(a)));
+    runs
 }
 
 /// [`section`] with the scan's points already welded.
-fn cut(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<Run> {
+/// The runs where `plane` cuts the scan, each with the keys of the crossed edges its first and
+/// last points are on, unsorted.
+fn cut(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<(Run, (u64, u64))> {
     let height = |v: u32| {
         let h = plane.height(scan.positions[v as usize]);
         // A point on the plane counts as just above it, so each crossing is on an edge between sides.
@@ -192,12 +206,104 @@ fn cut(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<Run> {
         };
         let (points, triangles): (Vec<Vec2>, Vec<usize>) = keys.iter().filter_map(|(k, t)| at.get(k).map(|p| (plane.to_local(*p), *t))).unzip();
         if points.len() >= 2 {
-            runs.push(Run { points, triangles, closed });
+            let ends = (keys.first().map_or(0, |k| k.0), keys.last().map_or(0, |k| k.0));
+            runs.push((Run { points, triangles, closed }, ends));
         }
     }
-    let length = |r: &Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
-    runs.sort_by(|a, b| length(b).total_cmp(&length(a)));
     runs
+}
+
+/// The open runs of a cut joined where a scan's triangles break them: an edge with one triangle
+/// (a triangle the scanner missed) or with three (a triangle folded over, as gathering a scan's
+/// points into cells leaves some) stops the walk, and the loop comes back in pieces whose ends
+/// are a triangle or two apart. Two ends are joined when their crossed edges are one edge, share
+/// a vertex, or have vertices one mesh edge apart, nearest first, each end once; a chain of
+/// pieces that comes back round is closed. A gap wider than that (a real hole in the scan, more
+/// than two triangles across) stays open. Each run comes with the keys of the edges its first
+/// and last points are on.
+fn joined_across_a_break(runs: Vec<(Run, (u64, u64))>, scan: &Scan, weld: &[u32]) -> Vec<Run> {
+    let (mut out, open): (Vec<Run>, Vec<(Run, (u64, u64))>) = {
+        let (closed, open): (Vec<_>, Vec<_>) = runs.into_iter().partition(|(r, _)| r.closed);
+        (closed.into_iter().map(|(r, _)| r).collect(), open)
+    };
+    if open.is_empty() {
+        return out;
+    }
+    let verts = |k: u64| [(k >> 32) as u32, k as u32];
+    // The open ends' vertices, each with the vertices one mesh edge from it (and itself).
+    let mut ring: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (_, (a, b)) in &open {
+        for v in verts(*a).into_iter().chain(verts(*b)) {
+            ring.entry(v).or_insert_with(|| vec![v]);
+        }
+    }
+    for t in &scan.triangles[..] {
+        let c = t.map(|i| weld[i as usize]);
+        for v in c {
+            if let Some(r) = ring.get_mut(&v) {
+                r.extend(c.iter().copied().filter(|w| *w != v));
+            }
+        }
+    }
+    let near = |a: u64, b: u64| {
+        a == b || verts(a).iter().any(|v| ring.get(v).is_some_and(|r| verts(b).iter().any(|w| r.contains(w))))
+    };
+    // End e = 2·run + side (0 its first point, 1 its last).
+    let end_key = |e: usize| if e % 2 == 0 { open[e / 2].1.0 } else { open[e / 2].1.1 };
+    let end_point = |e: usize| {
+        let r = &open[e / 2].0;
+        if e % 2 == 0 { r.points[0] } else { r.points[r.points.len() - 1] }
+    };
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for a in 0..2 * open.len() {
+        for b in a + 1..2 * open.len() {
+            if near(end_key(a), end_key(b)) {
+                pairs.push((end_point(a).dist(end_point(b)), a, b));
+            }
+        }
+    }
+    pairs.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+    let mut mate: Vec<Option<usize>> = vec![None; 2 * open.len()];
+    for (_, a, b) in pairs {
+        if mate[a].is_none() && mate[b].is_none() {
+            mate[a] = Some(b);
+            mate[b] = Some(a);
+        }
+    }
+    // Follow the joins: from a run end no join reaches first, so chains come out whole, then
+    // round what is left, which closes.
+    let mut done = vec![false; open.len()];
+    let firsts: Vec<usize> = (0..2 * open.len()).filter(|&e| mate[e].is_none()).chain(0..2 * open.len()).collect();
+    for start in firsts {
+        if done[start / 2] {
+            continue;
+        }
+        let mut run = Run { points: Vec::new(), triangles: Vec::new(), closed: false };
+        let mut e = start;
+        loop {
+            let (r, _) = &open[e / 2];
+            done[e / 2] = true;
+            // Enter at end e, leave at the other end of the same run.
+            let forward = e % 2 == 0;
+            let n = r.points.len();
+            for i in 0..n {
+                let j = if forward { i } else { n - 1 - i };
+                run.points.push(r.points[j]);
+                run.triangles.push(r.triangles[j]);
+            }
+            let leave = e ^ 1;
+            match mate[leave] {
+                Some(next) if next == start => {
+                    run.closed = true;
+                    break;
+                }
+                Some(next) if !done[next / 2] => e = next,
+                _ => break,
+            }
+        }
+        out.push(run);
+    }
+    out
 }
 
 /// A place along a path where a section is cut: the plane square to the path there, its origin
@@ -350,7 +456,7 @@ pub fn along(scan: &Scan, path: &[Vec3], count: usize, every: bool, reach: f64) 
     let weld = welded(scan.positions);
     par::map(stations.len(), |i| {
         let station = stations[i];
-        let mut runs = cut(scan, &weld, &station.plane);
+        let mut runs = by_length(joined_across_a_break(cut(scan, &weld, &station.plane), scan, &weld));
         if !every {
             runs = nearest(runs, reach);
         }
@@ -360,6 +466,83 @@ pub fn along(scan: &Scan, path: &[Vec3], count: usize, every: bool, reach: f64) 
 
 #[cfg(test)]
 mod tests {
+    /// A sphere of radius `r` as a UV mesh, made into a scan by `degraded` (triangles `edge` long,
+    /// noise `sigma`, seed fixed): its points and triangles.
+    fn scanned_sphere(r: f64, edge: f64, sigma: f64, seed: u64) -> (Vec<solidcore_record::Vec3>, Vec<[u32; 3]>) {
+        use solidcraft_testkit::scan_degrade::{Degrade, Scan, degraded};
+        let (nu, nv) = (240usize, 120usize);
+        let mut points = vec![[0.0, 0.0, -r]];
+        for j in 1..nv {
+            let lat = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * j as f64 / nv as f64;
+            for i in 0..nu {
+                let lon = 2.0 * std::f64::consts::PI * i as f64 / nu as f64;
+                points.push([r * lat.cos() * lon.cos(), r * lat.cos() * lon.sin(), r * lat.sin()]);
+            }
+        }
+        points.push([0.0, 0.0, r]);
+        let ring = |j: usize, i: usize| (1 + (j - 1) * nu + i % nu) as u32;
+        let top = (points.len() - 1) as u32;
+        let mut triangles = Vec::new();
+        for i in 0..nu {
+            triangles.push([0, ring(1, i + 1), ring(1, i)]);
+            triangles.push([top, ring(nv - 1, i), ring(nv - 1, i + 1)]);
+        }
+        for j in 1..nv - 1 {
+            for i in 0..nu {
+                triangles.push([ring(j, i), ring(j, i + 1), ring(j + 1, i + 1)]);
+                triangles.push([ring(j, i), ring(j + 1, i + 1), ring(j + 1, i)]);
+            }
+        }
+        let scan = degraded(&Scan { points, triangles }, &Degrade { seed, edge, sigma, ..Degrade::default() });
+        (scan.points.iter().map(|p| solidcore_record::Vec3::new(p[0], p[1], p[2])).collect(), scan.triangles)
+    }
+
+    /// A noisy scan of a sphere (1 mm triangles, σ 0.03 mm; 324 of its edges have one triangle
+    /// and 304 three, where gathering points into cells folds triangles over): each plane cuts
+    /// it in one closed loop, as it cuts the sphere. Before the ends a triangle or two apart were joined
+    /// the cut at z −12 came back as 8 or 9 open pieces and at z 17.5 as 3. The loop lies on the
+    /// circle of radius √(30² − z²) within the noise and the triangles' chords.
+    #[test]
+    fn a_noisy_scans_section_is_one_closed_loop_where_the_part_is_cut_once() {
+        use super::*;
+        for seed in [1u64, 2, 3] {
+            let (p, t) = scanned_sphere(30.0, 1.0, 0.03, seed);
+            let scan = Scan::new(&p, &t);
+            for z in [-12.0, 3.0, 17.5] {
+                let plane = Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
+                let runs = section(&scan, &plane);
+                let shape: Vec<(usize, bool)> = runs.iter().map(|r| (r.points.len(), r.closed)).collect();
+                assert!(runs.len() == 1 && runs[0].closed, "seed {seed} z {z}: {shape:?}");
+                // Noise σ along the normal moves a cut point σ / cos(latitude) in the plane; the
+                // triangles' chords sag e²/8R inside; the worst of a few hundred points within 5σ.
+                let rho = (900.0f64 - z * z).sqrt();
+                let bound = 5.0 * 0.03 / (rho / 30.0) + 1.0 / (8.0 * 30.0);
+                let worst = runs[0].points.iter().map(|q| (q.x.hypot(q.y) - rho).abs()).fold(0.0f64, f64::max);
+                assert!(worst < bound, "seed {seed} z {z}: {worst} mm off the circle, bound {bound}");
+            }
+        }
+    }
+
+    /// A hole wider than one triangle (a band of the sphere 6 mm wide taken away where the plane
+    /// cuts it) is a real gap: the cut stays one open run, its ends the band's width apart.
+    #[test]
+    fn a_hole_wider_than_a_triangle_leaves_the_section_open() {
+        use super::*;
+        let (p, t) = scanned_sphere(30.0, 1.0, 0.0, 1);
+        let kept: Vec<[u32; 3]> = t
+            .iter()
+            .copied()
+            .filter(|tri| !tri.iter().all(|&i| p[i as usize].x > 0.0 && p[i as usize].y.abs() < 3.0))
+            .collect();
+        let scan = Scan::new(&p, &kept);
+        let plane = Plane { origin: Vec3::new(0.0, 0.0, 3.0), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
+        let runs = section(&scan, &plane);
+        assert_eq!(runs.len(), 1, "{:?}", runs.iter().map(|r| (r.points.len(), r.closed)).collect::<Vec<_>>());
+        assert!(!runs[0].closed);
+        let (a, b) = (runs[0].points[0], *runs[0].points.last().unwrap());
+        assert!(a.dist(b) > 4.0, "ends {} apart", a.dist(b));
+    }
+
     /// A cup's section through its axis (one loop round the thickness of its wall and bottom,
     /// crossing the axis twice): one side of it is the wall's half, closed along the axis through
     /// the bottom's thickness. A ring's section (two loops, neither on the axis) keeps the loop on
