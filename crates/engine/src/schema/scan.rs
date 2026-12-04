@@ -913,6 +913,8 @@ pub struct ScanFitSurfaceResult {
     #[schemars(with = "FeatureResult")]
     pub feature: Value,
     /// With `trim`: the Trim that cut it to the area's outline, as `surface.trim` replies.
+    /// With `trim_in_uv`: how it was trimmed in its own (u, v), `{route: "uv", smooth, corners,
+    /// holes, holes_filled, loops_cut, largest_cut_mm, gap_mm, area_mm2}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trimmed: Option<Value>,
     /// With `trim`: the outline it was trimmed along (absent when it is kept untrimmed). Any but

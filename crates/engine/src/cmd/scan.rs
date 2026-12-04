@@ -213,7 +213,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("surface")
         .contract(&SURFACE_CONTRACT)
         .output(output_schema_for::<ScanFitSurfaceResult>)
-        .params("body?: mesh body (default: the picked scan's, else the selected or only mesh body); point?: [x,y,z] on the scan, the middle of the area (default: what is selected on the scan, else the point picked on it); or a region chosen by hand, fitted as it is: triangles?: [indices] | saved?: a kept selection; radius?: length (default a tenth of the scan's size); controls?: 4…30 control points each way (default 8, or with tolerance as many as bring it within half of it); smoothing?: 0…1 (default 0.1); tolerance?: length (how close it must come: with no controls, they are chosen for it); trim?: bool (default false: the surface spans the area's bounding rectangle; true: trimmed to the area's outline, the piece under the point kept); whole_face?: bool (default false: the area within `radius`; true: no radius, the area grows until the surface turns away): a smooth B-spline surface over the area, fitted in all three directions (each point moved to its foot on it between rounds), kept as a surface body (one undo step); an area that wraps round is refused; a surface that folds, pinches or passes through itself is kept and said so (warning) → body, surface, rms, max, points, controls, folds, pinches, crossings, warning?, feature, trimmed?, trim_outline? {attempt, looser, inlets_filled} (the outline it was trimmed along: attempt 1 is the area's outline as read; a later one has inlets filled or is thinned looser, and `warning` says so), trim_refusals? [{attempt, looser, inlets_filled, why}] (each outline the kernel refused first, in its own words)"),
+        .params("body?: mesh body (default: the picked scan's, else the selected or only mesh body); point?: [x,y,z] on the scan, the middle of the area (default: what is selected on the scan, else the point picked on it); or a region chosen by hand, fitted as it is: triangles?: [indices] | saved?: a kept selection; radius?: length (default a tenth of the scan's size); controls?: 4…30 control points each way (default 8, or with tolerance as many as bring it within half of it); smoothing?: 0…1 (default 0.1); tolerance?: length (how close it must come: with no controls, they are chosen for it); trim?: bool (default false: the surface spans the area's bounding rectangle; true: trimmed to the area's outline, the piece under the point kept); trim_in_uv?: bool (default false; with trim: the area's edge is carried to the surface's own (u, v) and given to the kernel as the face's trim loops, the sheet kept already trimmed, no sketch and no Trim feature; `trimmed` is then {route: \"uv\", smooth, corners, holes, holes_filled, loops_cut, largest_cut_mm (small loops the outline made over itself, cut off, and the largest one's size), gap_mm, area_mm2}, `trim_outline.looser` the tolerances the outline was thinned within and `trim_refusals` each try refused; refused every way, the sheet is kept untrimmed and `warning` says why); whole_face?: bool (default false: the area within `radius`; true: no radius, the area grows until the surface turns away): a smooth B-spline surface over the area, fitted in all three directions (each point moved to its foot on it between rounds), kept as a surface body (one undo step); an area that wraps round is refused; a surface that folds, pinches or passes through itself is kept and said so (warning) → body, surface, rms, max, points, controls, folds, pinches, crossings, warning?, feature, trimmed?, trim_outline? {attempt, looser, inlets_filled} (the outline it was trimmed along: attempt 1 is the area's outline as read; a later one has inlets filled or is thinned looser, and `warning` says so), trim_refusals? [{attempt, looser, inlets_filled, why}] (each outline the kernel refused first, in its own words)"),
     CommandSpec::new("scan.edit_surface", "Edit Surface", crate::checked!("scan.edit_surface", surface::edit_surface))
         .at("SCAN", "FREEFORM")
         .icon("scan_edit_surface")
@@ -1790,6 +1790,7 @@ fn fit_surface(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let trim = crate::params::bool_(p, "trim").unwrap_or(false);
     let whole_face = crate::params::bool_(p, "whole_face").unwrap_or(false);
+    let trim_in_uv = crate::params::bool_(p, "trim_in_uv").unwrap_or(false);
     let smoothing = match p.get("smoothing").filter(|v| !v.is_null()) {
         Some(v) => v.as_f64().filter(|x| (0.0..=1.0).contains(x)).ok_or_else(|| bad(cmd, "`smoothing` must be a number from 0 to 1"))?,
         None => 0.1,
@@ -1823,14 +1824,58 @@ fn fit_surface(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     .map_err(|e| bad(cmd, e.to_string()))?;
-    // The surface as a sheet, kept as STEP in a Scan Surface feature: the design reopens anywhere.
-    let (name, feature) = surface::keep_surface(s, &fitted.surface, "Surface", "Fit Surface", &format!("{} (fitted surface)", mesh.body), None, cmd)?;
-    // Trimmed to the area: its outline, seen square to the way the area faces, cuts the sheet,
-    // and the piece under the point picked is kept.
+    let within = tolerance.unwrap_or_else(|| fit::tolerance(scan.extent()));
+    let file = format!("{} (fitted surface)", mesh.body);
+    // `trim_in_uv`: the area's edge carried to the surface's own (u, v) and given to the kernel
+    // as the face's trim loops, the sheet kept already trimmed. Refused every way it is tried,
+    // the sheet is kept untrimmed and the warning says why (the outline route is not then tried:
+    // the two are measured side by side).
     let mut untrimmed = None;
     let (mut trim_outline, mut trim_refusals) = (None, Vec::new());
-    let trimmed = if trim {
-        let within = tolerance.unwrap_or_else(|| fit::tolerance(scan.extent()));
+    let mut in_uv = None;
+    let mut kept = None;
+    if trim && trim_in_uv {
+        let (made, refused) = fit_face::trimmed_in_uv(&mesh, &fitted.region, &fitted.surface, within);
+        trim_refusals = refused
+            .into_iter()
+            .map(|(attempt, thinned, smooth, why)| ScanTrimRefusal {
+                attempt,
+                looser: thinned,
+                inlets_filled: 0.0,
+                why: format!("in (u, v), {}: {why}", if smooth { "smooth loops" } else { "corners kept" }),
+            })
+            .collect();
+        match made {
+            Some(t) => {
+                let step = solidcraft_kernel::step_export(&[&t.body], "SolidCraft")
+                    .map_err(|e| refusal::refused(cmd, "the trimmed surface could not be kept", &e.to_string()))?;
+                kept = Some(surface::keep_step(s, step, "Surface", "Fit Surface", &file, None)?);
+                trim_outline = Some(ScanTrimOutline { attempt: t.attempt, looser: t.thinned, inlets_filled: 0.0 });
+                in_uv = Some(json!({
+                    "route": "uv", "smooth": t.smooth, "corners": t.corners, "holes": t.holes, "holes_filled": t.holes_filled,
+                    "loops_cut": t.loops_cut, "largest_cut_mm": t.largest_cut,
+                    "gap_mm": t.gap, "area_mm2": t.area,
+                }));
+            }
+            None => {
+                let first = trim_refusals.first().map(|r| r.why.clone()).unwrap_or_default();
+                untrimmed = Some(format!(
+                    "kept untrimmed: it could not be trimmed to the area in (u, v) (the first of {} tries: {first})",
+                    trim_refusals.len()
+                ));
+            }
+        }
+    }
+    // The surface as a sheet, kept as STEP in a Scan Surface feature: the design reopens anywhere.
+    let (name, feature) = match kept {
+        Some(k) => k,
+        None => surface::keep_surface(s, &fitted.surface, "Surface", "Fit Surface", &file, None, cmd)?,
+    };
+    // Trimmed to the area: its outline, seen square to the way the area faces, cuts the sheet,
+    // and the piece under the point picked is kept.
+    let trimmed = if trim_in_uv && trim {
+        in_uv
+    } else if trim {
         // Under the point; for a region chosen by hand, its triangle nearest its middle (on the
         // region even where the region is a ring).
         let mids: Vec<Vec3> = fitted.region.iter().filter_map(|&t| scan.corners(t)).map(|[a, b, c]| (a + b + c) / 3.0).collect();

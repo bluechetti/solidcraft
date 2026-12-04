@@ -1175,6 +1175,93 @@ fn fit_surface_chooses_its_detail_and_trims_to_the_area() {
     assert!(face["rms"].as_f64().unwrap() < 0.05, "still the flat top, not round the boss: {face}");
 }
 
+/// `trim_in_uv`: a fitted surface trimmed in its own (u, v). The scan is a dome
+/// z = 20 − r²/80 on a 1 mm grid; the area chosen is its triangles whose middles lie within
+/// 20 mm of the axis and more than 5 mm from (6, 0): a round area with a round hole. The trimmed
+/// sheet's area is held to the dome's own over that region, in closed form for the disc,
+/// (2π a²/3)[(1 + R²/a²)^{3/2} − 1] with a = 40, less the hole's ∬ √(1 + r²/a²) dA by
+/// quadrature, within the width of the triangles' steps (one grid step, 1 mm) along both edges
+/// (2π·20 + 2π·5 mm). The outline route (`trim` alone) is held to the same number, the sheet is
+/// one feature and one undo step, and the reply says how it was trimmed.
+#[test]
+fn fit_surface_trims_in_the_surfaces_own_uv() {
+    use std::f64::consts::PI;
+    let height = |x: f64, y: f64| 20.0 - (x * x + y * y) / 80.0;
+    let n = 60;
+    let at = |i: i32, j: i32| {
+        let (x, y) = (f64::from(i) - 30.0, f64::from(j) - 30.0);
+        Vec3::new(x, y, height(x, y))
+    };
+    let mut triangles = Vec::new();
+    for i in 0..n {
+        for j in 0..n {
+            triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+            triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    let (mut s, body) = session_with_triangles("fit-surface-uv", &triangles);
+    let mesh = super::shown_mesh(&s, &body).unwrap();
+    let mut region_area = 0.0;
+    let region: Vec<usize> = mesh
+        .triangles
+        .iter()
+        .enumerate()
+        .filter_map(|(t, c)| {
+            let [a, b, c] = c.map(|v| mesh.positions[v as usize]);
+            let m = (a + b + c) / 3.0;
+            let inside = m.x.hypot(m.y) < 20.0 && (m.x - 6.0).hypot(m.y) > 5.0;
+            if inside {
+                region_area += 0.5 * (b - a).cross(c - a).len();
+            }
+            inside.then_some(t)
+        })
+        .collect();
+    let a = 40.0f64;
+    let disc = 2.0 * PI * a * a / 3.0 * ((1.0 + 400.0 / (a * a)).powf(1.5) - 1.0);
+    let hole: f64 = (0..400)
+        .flat_map(|i| (0..400).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            let (r, th) = (5.0 * (f64::from(i) + 0.5) / 400.0, 2.0 * PI * (f64::from(j) + 0.5) / 400.0);
+            let (x, y) = (6.0 + r * th.cos(), r * th.sin());
+            (1.0 + (x * x + y * y) / (a * a)).sqrt() * r * (5.0 / 400.0) * (2.0 * PI / 400.0)
+        })
+        .sum();
+    let want = disc - hole;
+    let bound = 1.0 * (2.0 * PI * 20.0 + 2.0 * PI * 5.0);
+    println!(
+        "dome region: {} triangles, their area {region_area:.3} mm²; the dome's own over the round area {want:.3} (disc {disc:.3}, hole {hole:.3}); bound {bound:.1}",
+        region.len()
+    );
+    let features = s.doc.features.len();
+    let uv = run(&mut s, "scan.fit_surface", json!({"body": body, "triangles": region, "tolerance": "0.1 mm", "trim": true, "trim_in_uv": true}));
+    println!("in (u, v): {}", serde_json::to_string(&json!({"trimmed": uv["trimmed"], "trim_outline": uv["trim_outline"], "trim_refusals": uv["trim_refusals"], "warning": uv["warning"], "rms": uv["rms"]})).unwrap());
+    assert_eq!(uv["trimmed"]["route"], "uv", "{uv}");
+    assert_eq!(uv["trimmed"]["holes"], 1, "{uv}");
+    assert!(uv["trimmed"]["gap_mm"].as_f64().unwrap() <= 0.1, "{uv}");
+    assert_eq!(s.doc.features.len(), features + 1, "one feature, no sketch and no Trim");
+    let kept = area_of(&s, uv["surface"].as_str().unwrap());
+    let built = uv["trimmed"]["area_mm2"].as_f64().unwrap();
+    println!("in (u, v): area as built {built:.3}, as the design keeps it {kept:.3}, off the dome's {:.3}", kept - want);
+    assert!((kept - built).abs() < 1e-3 * built, "kept {kept}, built {built}");
+    assert!((kept - want).abs() <= bound, "{kept} against {want}");
+    let v = solidcraft_kernel::validity(&s.world_state().unwrap().body(uv["surface"].as_str().unwrap()).unwrap().body);
+    assert!(v.ok(), "{v:?}");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(s.model.state().bodies.iter().all(|b| b.body.is_mesh()), "one undo step");
+    // The outline route on the same area, for the same number.
+    let old = run(&mut s, "scan.fit_surface", json!({"body": body, "triangles": region, "tolerance": "0.1 mm", "trim": true}));
+    let old_area = area_of(&s, old["surface"].as_str().unwrap());
+    println!(
+        "outline route: {}; area {old_area:.3}, off the dome's {:.3}",
+        serde_json::to_string(&json!({"trim_outline": old["trim_outline"], "trim_refusals": old["trim_refusals"], "warning": old["warning"]}))
+            .unwrap(),
+        old_area - want
+    );
+    assert!((old_area - want).abs() <= bound, "{old_area} against {want}");
+    // Off by default: `trim` alone is the outline route.
+    assert!(old["trimmed"].get("route").is_none(), "{old}");
+}
+
 /// A surface fitted to an area of the plate's top, 8 mm round a point 12 mm in from two of its
 /// sides, is extended for trimming: Extend Surface pushes its four edges out 5 mm, so it is larger
 /// by a 5 mm margin all round (a rectangle w × h becomes (w + 10) × (h + 10), at least
@@ -4902,62 +4989,80 @@ fn the_helmets_fit_surface_trims_click_by_click() {
             clicks.push(("top".to_owned(), at, radius));
         }
     }
-    let (mut first, mut later, mut untrimmed, mut refused) = (0, 0, 0, 0);
-    let mut whys: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    let mut winners: std::collections::BTreeMap<u64, usize> = std::collections::BTreeMap::new();
-    for (k, (name, at, radius)) in clicks.iter().enumerate() {
-        let mark = s.checkpoint();
-        let started = std::time::Instant::now();
-        let done = s.execute("scan.fit_surface", &json!({"body": body, "point": [at.x, at.y, at.z], "radius": format!("{radius} mm"), "trim": true}));
-        let seconds = started.elapsed().as_secs_f64();
-        match &done {
-            Ok(r) => {
-                let attempt = r["trim_outline"]["attempt"].as_u64();
-                match attempt {
-                    Some(1) => first += 1,
-                    Some(_) => later += 1,
-                    None => untrimmed += 1,
+    for in_uv in [false, true] {
+        println!("==== route: {}", if in_uv { "in (u, v) (trim_in_uv)" } else { "the outline (trim alone)" });
+        let (mut first, mut later, mut untrimmed, mut refused) = (0, 0, 0, 0);
+        let mut whys: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut winners: std::collections::BTreeMap<u64, usize> = std::collections::BTreeMap::new();
+        for (k, (name, at, radius)) in clicks.iter().enumerate() {
+            let mark = s.checkpoint();
+            let started = std::time::Instant::now();
+            let done = s.execute(
+                "scan.fit_surface",
+                &json!({"body": body, "point": [at.x, at.y, at.z], "radius": format!("{radius} mm"), "trim": true, "trim_in_uv": in_uv}),
+            );
+            let seconds = started.elapsed().as_secs_f64();
+            match &done {
+                Ok(r) => {
+                    let attempt = r["trim_outline"]["attempt"].as_u64();
+                    match attempt {
+                        Some(1) => first += 1,
+                        Some(_) => later += 1,
+                        None => untrimmed += 1,
+                    }
+                    if let Some(n) = attempt {
+                        *winners.entry(n).or_default() += 1;
+                    }
+                    let area = r["surface"].as_str().map(|n| area_of(&s, n));
+                    if in_uv {
+                        println!("     in (u, v): {}", r["trimmed"]);
+                    }
+                    println!(
+                        "click {} ({name}, [{:.1}, {:.1}, {:.1}], r {radius}): rms {:.3} max {:.3}, {} points; outline {}; sheet {:.0} mm² (a disc of r {radius}: {:.0}); {seconds:.1} s",
+                        k + 1,
+                        at.x,
+                        at.y,
+                        at.z,
+                        r["rms"].as_f64().unwrap_or(f64::NAN),
+                        r["max"].as_f64().unwrap_or(f64::NAN),
+                        r["points"],
+                        r["trim_outline"],
+                        area.unwrap_or(f64::NAN),
+                        std::f64::consts::PI * radius * radius
+                    );
+                    for refusal in r["trim_refusals"].as_array().into_iter().flatten() {
+                        let why = refusal["why"].as_str().unwrap_or("").to_owned();
+                        println!(
+                            "     refused try {} (looser {}, inlets {}): {why}",
+                            refusal["attempt"], refusal["looser"], refusal["inlets_filled"]
+                        );
+                        *whys.entry(why).or_default() += 1;
+                    }
+                    if let Some(w) = r["warning"].as_str() {
+                        println!("     warning: {w}");
+                    }
                 }
-                if let Some(n) = attempt {
-                    *winners.entry(n).or_default() += 1;
-                }
-                let area = r["surface"].as_str().map(|n| area_of(&s, n));
-                println!(
-                    "click {} ({name}, [{:.1}, {:.1}, {:.1}], r {radius}): rms {:.3} max {:.3}, {} points; outline {}; sheet {:.0} mm² (a disc of r {radius}: {:.0}); {seconds:.1} s",
-                    k + 1,
-                    at.x,
-                    at.y,
-                    at.z,
-                    r["rms"].as_f64().unwrap_or(f64::NAN),
-                    r["max"].as_f64().unwrap_or(f64::NAN),
-                    r["points"],
-                    r["trim_outline"],
-                    area.unwrap_or(f64::NAN),
-                    std::f64::consts::PI * radius * radius
-                );
-                for refusal in r["trim_refusals"].as_array().into_iter().flatten() {
-                    let why = refusal["why"].as_str().unwrap_or("").to_owned();
-                    println!("     refused try {} (looser {}, inlets {}): {why}", refusal["attempt"], refusal["looser"], refusal["inlets_filled"]);
-                    *whys.entry(why).or_default() += 1;
-                }
-                if let Some(w) = r["warning"].as_str() {
-                    println!("     warning: {w}");
+                Err(e) => {
+                    refused += 1;
+                    println!(
+                        "click {} ({name}, [{:.1}, {:.1}, {:.1}], r {radius}): the fit was refused: {e}; {seconds:.1} s",
+                        k + 1,
+                        at.x,
+                        at.y,
+                        at.z
+                    );
                 }
             }
-            Err(e) => {
-                refused += 1;
-                println!("click {} ({name}, [{:.1}, {:.1}, {:.1}], r {radius}): the fit was refused: {e}; {seconds:.1} s", k + 1, at.x, at.y, at.z);
-            }
+            s.restore_checkpoint(mark).unwrap();
         }
-        s.restore_checkpoint(mark).unwrap();
-    }
-    println!(
-        "{} clicks: {first} trimmed along the outline as read, {later} along a later try (by try: {winners:?}), {untrimmed} kept untrimmed, {refused} fits refused",
-        clicks.len()
-    );
-    println!("refusals of single tries, by the words given:");
-    for (why, n) in whys {
-        println!("  {n} × {why}");
+        println!(
+            "{} clicks: {first} trimmed along the outline as read, {later} along a later try (by try: {winners:?}), {untrimmed} kept untrimmed, {refused} fits refused",
+            clicks.len()
+        );
+        println!("refusals of single tries, by the words given:");
+        for (why, n) in whys {
+            println!("  {n} × {why}");
+        }
     }
 }
 

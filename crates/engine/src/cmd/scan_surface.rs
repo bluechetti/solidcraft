@@ -213,7 +213,18 @@ pub fn keep_surface(
     recipe: Option<solidcraft_doc::scan_recipe::ScanRecipe>,
     cmd: &str,
 ) -> Result<(String, Value)> {
-    let step = surface_step(surface, cmd)?;
+    keep_step(s, surface_step(surface, cmd)?, base, feature, file, recipe)
+}
+
+/// [`keep_surface`] for a surface body already written as STEP text (a trimmed sheet).
+pub fn keep_step(
+    s: &mut Session,
+    step: String,
+    base: &str,
+    feature: &str,
+    file: &str,
+    recipe: Option<solidcraft_doc::scan_recipe::ScanRecipe>,
+) -> Result<(String, Value)> {
     let taken: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
     let name = (1..).map(|i| format!("{base}{i}")).find(|n| !taken.contains(n)).unwrap_or_else(|| base.into());
     let kind = solidcraft_doc::FeatureKind::ScanSurface { file: file.into(), step: step.into(), recipe };

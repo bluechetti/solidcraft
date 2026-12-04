@@ -459,3 +459,281 @@ fn revolve(s: &mut Session, sketch: u64, ids: Vec<Value>, sweep: f64) -> Result<
     let surface = made_body(&feature).unwrap_or_default();
     Ok(ScanFitFace { surface, sketch, feature, sweep: Some(sweep.to_degrees().min(360.0)) })
 }
+
+/// A fitted surface trimmed in its own (u, v) ([`trimmed_in_uv`]).
+pub(super) struct UvTrim {
+    pub body: solidcraft_kernel::Body,
+    /// Which try made it (from 1), how its outline was thinned (times the tolerance), and whether
+    /// its loops are smooth curves or keep the outline's corners.
+    pub attempt: usize,
+    pub thinned: f64,
+    pub smooth: bool,
+    /// The outline's corners over all loops, its holes kept, and the holes too small to be the
+    /// part's that were left filled.
+    pub corners: usize,
+    pub holes: usize,
+    pub holes_filled: usize,
+    /// The small loops the outline made over itself that were cut off, and the largest one's size
+    /// across in mm ([`untangled`]).
+    pub loops_cut: usize,
+    pub largest_cut: f64,
+    /// How far the trimmed sheet's edges lie from the surface: the record's tolerance, measured.
+    pub gap: f64,
+    pub area: f64,
+}
+
+/// How [`trimmed_in_uv`] draws the outline, try after try: thinned within this many tolerances
+/// (0: every point of the scan's edge), as one smooth curve a loop or with its corners kept.
+const UV_TRIES: [(f64, bool); 5] = [(1.0, true), (1.0, false), (0.25, true), (0.25, false), (0.0, false)];
+/// The most corners a try's outline may have (the scan's edge unthinned can have thousands).
+const UV_MOST: usize = 4 * OUTLINE_MOST;
+
+/// `surface` as the record holds a NURBS surface (a plain B-spline where every weight is 1).
+fn surface_record(n: &solidcraft_geom::bspline::NurbsSurface) -> solidcore_record::brep::Surface {
+    use solidcore_record::brep::Surface;
+    let [nu, nv] = n.count();
+    let [u_knots, v_knots] = n.knots().clone();
+    let all = || (0..nu).map(move |i| (0..nv).map(move |j| n.point(i, j)));
+    if all().flatten().all(|h| h.w == 1.0) {
+        return Surface::Spline { u_knots, v_knots, points: all().map(|row| row.map(|h| [h.x, h.y, h.z]).collect()).collect() };
+    }
+    Surface::RationalSpline { u_knots, v_knots, homogeneous: all().map(|row| row.map(|h| [h.x, h.y, h.z, h.w]).collect()).collect() }
+}
+
+/// A closed cubic through `ring`, C1: at each point the tangent is half the step between its
+/// neighbours (Catmull and Rom), a Bézier span between each two points.
+fn smooth_loop(ring: &[[f64; 2]]) -> solidcore_record::brep::Curve2 {
+    let n = ring.len();
+    let at = |i: usize| ring[i % n];
+    let tangent = |i: usize| {
+        let (a, b) = (at(i + n - 1), at(i + 1));
+        [(b[0] - a[0]) / 2.0, (b[1] - a[1]) / 2.0]
+    };
+    let mut knots = vec![0.0; 4];
+    let mut points = vec![at(0)];
+    for i in 0..n {
+        let (p, q, tp, tq) = (at(i), at(i + 1), tangent(i), tangent(i + 1));
+        points.push([p[0] + tp[0] / 3.0, p[1] + tp[1] / 3.0]);
+        points.push([q[0] - tq[0] / 3.0, q[1] - tq[1] / 3.0]);
+        points.push(q);
+        knots.extend(std::iter::repeat_n((i + 1) as f64, if i + 1 == n { 4 } else { 3 }));
+    }
+    solidcore_record::brep::Curve2::Spline { knots, points }
+}
+
+/// `ring` with its corners kept: a straight piece between each two points.
+fn cornered_loop(ring: &[[f64; 2]]) -> Vec<solidcore_record::brep::Curve2> {
+    (0..ring.len())
+        .map(|i| solidcore_record::brep::Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![ring[i], ring[(i + 1) % ring.len()]] })
+        .collect()
+}
+
+/// `ring` with the small loops it makes over itself cut off: where two of its segments cross or
+/// touch (a scan's jagged edge, carried to a smooth surface, folds over itself by a fraction of
+/// a triangle, and an area's edge that pinches at one point passes it twice), the ring is in two
+/// lobes; the smaller is dropped where it holds no more than `least` (mm²), and the ring goes on
+/// through the crossing. A crossing whose lobes are both larger is left (the kernel refuses it).
+/// Returns the ring, how many loops were cut and the largest one's size across (mm).
+fn untangled(mut ring: Vec<[f64; 2]>, least: f64) -> (Vec<[f64; 2]>, usize, f64) {
+    let side = |p: [f64; 2], q: [f64; 2], x: [f64; 2]| (q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0]);
+    let (mut cut, mut largest) = (0, 0.0f64);
+    let mut left: std::collections::HashSet<(u64, u64, u64, u64)> = std::collections::HashSet::new();
+    let key = |p: [f64; 2], q: [f64; 2]| (p[0].to_bits(), p[1].to_bits(), q[0].to_bits(), q[1].to_bits());
+    'again: loop {
+        let n = ring.len();
+        if n < 4 {
+            break;
+        }
+        // Boxes first: a ring of a thousand points has half a million pairs.
+        let boxes: Vec<[f64; 4]> = (0..n)
+            .map(|i| {
+                let (p, q) = (ring[i], ring[(i + 1) % n]);
+                [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])]
+            })
+            .collect();
+        for i in 0..n {
+            for j in i + 2..n {
+                if i == 0 && j == n - 1 {
+                    continue;
+                }
+                let (x, y) = (boxes[i], boxes[j]);
+                if x[0] > y[2] || y[0] > x[2] || x[1] > y[3] || y[1] > x[3] {
+                    continue;
+                }
+                let (a, b, c, d) = (ring[i], ring[i + 1], ring[j], ring[(j + 1) % n]);
+                let (s1, s2, s3, s4) = (side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b));
+                if !(s1 * s2 <= 0.0 && s3 * s4 <= 0.0) || (s1 == 0.0 && s2 == 0.0) || left.contains(&key(a, c)) {
+                    continue;
+                }
+                // Where they meet, and the two lobes: i+1 ..= j, and the rest.
+                let t = if s3 == s4 { 0.5 } else { s3 / (s3 - s4) };
+                let x = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                let mut inner: Vec<[f64; 2]> = ring[i + 1..=j].to_vec();
+                inner.push(x);
+                let mut outer: Vec<[f64; 2]> = ring[..=i].to_vec();
+                outer.push(x);
+                outer.extend_from_slice(&ring[j + 1..]);
+                let (small, keep) = if area(&inner).abs() <= area(&outer).abs() { (inner, outer) } else { (outer, inner) };
+                if area(&small).abs() > least {
+                    left.insert(key(a, c));
+                    continue;
+                }
+                let (lo, hi) = small
+                    .iter()
+                    .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+                largest = largest.max((hi[0] - lo[0]).hypot(hi[1] - lo[1]));
+                cut += 1;
+                ring = keep;
+                ring.dedup();
+                if ring.len() > 1 && ring.first() == ring.last() {
+                    ring.pop();
+                }
+                continue 'again;
+            }
+        }
+        break;
+    }
+    (ring, cut, largest)
+}
+
+/// The fitted `surface` trimmed to the scan's `triangles` in the surface's own (u, v): the
+/// region's edge loops (its outline and the holes in it), each point carried to its foot on the
+/// surface, thinned there within `tolerance` (measured in mm: u and v scaled by how far the
+/// surface runs along each), and given to the kernel as the face's own trim loops
+/// (`solidcraft_kernel::sheet_from_trimmed_surface`), which refuses a loop that crosses itself or
+/// another. No sketch, no plane the outline is seen square to, no cut of the sheet. A hole
+/// smaller than [`LEAST_HOLE`] of the outline's area is the scan's and left filled, as the
+/// outline route leaves it, and a loop the outline makes over itself holding no more than that
+/// is cut off ([`untangled`]). Tried as [`UV_TRIES`] says; each try refused comes back with the
+/// kernel's own words, a try that worked with those before it.
+pub(super) fn trimmed_in_uv(
+    mesh: &Mesh,
+    triangles: &[usize],
+    surface: &solidcraft_geom::bspline::NurbsSurface,
+    tolerance: f64,
+) -> (Option<UvTrim>, Vec<(usize, f64, bool, String)>) {
+    let mut refusals = Vec::new();
+    let refuse_all = |why: String| (None, vec![(1usize, 1.0, true, why)]);
+    let Ok(surface) = surface.clamped() else { return refuse_all("the surface's knots could not be clamped".into()) };
+    let [[u0, u1], [v0, v1]] = surface.domain();
+    // How far the surface runs for a unit of u and of v, on average: (u, v) scaled by these is in mm.
+    let (mut su, mut sv, mut count) = (0.0, 0.0, 0usize);
+    for i in 0..5 {
+        for j in 0..5 {
+            let uv = [u0 + (u1 - u0) * (i as f64 + 0.5) / 5.0, v0 + (v1 - v0) * (j as f64 + 0.5) / 5.0];
+            if let Some((_, du, dv)) = surface.derivs(uv) {
+                su += du.len();
+                sv += dv.len();
+                count += 1;
+            }
+        }
+    }
+    if count == 0 || !(su > 0.0 && sv > 0.0) {
+        return refuse_all("the surface has no size along u or v".into());
+    }
+    let scale = [su / count as f64, sv / count as f64];
+    // Each loop of the region's edge at its points' feet, in mm-scaled (u, v), largest first.
+    let mut rings: Vec<Vec<[f64; 2]>> = Vec::new();
+    for ring in boundary_loops(mesh, triangles) {
+        let feet: Option<Vec<[f64; 2]>> = ring
+            .iter()
+            .map(|&v| {
+                let p = mesh.positions.get(v as usize)?;
+                let f = solidcraft_scan::surface_edit::foot(&surface, *p)?;
+                Some([f.u * scale[0], f.v * scale[1]])
+            })
+            .collect();
+        let Some(feet) = feet else { return refuse_all("a point of the area's edge has no foot on the surface".into()) };
+        // The surface spans the area's bounding rectangle, so where the outline reaches the
+        // surface's own edge the feet are held to it: a run of them along one edge steps back and
+        // forth over itself (the scan's edge is jagged). There the outline is the surface's edge:
+        // only the run's two ends are kept.
+        let slack = 1e-9 * ((u1 - u0) * scale[0] + (v1 - v0) * scale[1]);
+        let edges = |p: &[f64; 2]| {
+            [
+                (p[0] - u0 * scale[0]).abs() <= slack,
+                (p[0] - u1 * scale[0]).abs() <= slack,
+                (p[1] - v0 * scale[1]).abs() <= slack,
+                (p[1] - v1 * scale[1]).abs() <= slack,
+            ]
+        };
+        let n = feet.len();
+        let kept: Vec<[f64; 2]> = (0..n)
+            .filter(|&i| {
+                let (a, b, c) = (edges(&feet[(i + n - 1) % n]), edges(&feet[i]), edges(&feet[(i + 1) % n]));
+                !(0..4).any(|e| a[e] && b[e] && c[e])
+            })
+            .map(|i| feet[i])
+            .collect();
+        rings.push(kept);
+    }
+    rings.sort_by(|a, b| area(b).abs().total_cmp(&area(a).abs()));
+    let Some(whole) = rings.first().map(|r| area(r).abs()).filter(|a| *a > 0.0) else {
+        return refuse_all("the area has no outline to trim to".into());
+    };
+    let holes_filled = rings.iter().skip(1).filter(|r| area(r).abs() <= LEAST_HOLE * whole).count();
+    let (mut loops_cut, mut largest_cut) = (0, 0.0f64);
+    let kept: Vec<Vec<[f64; 2]>> = rings
+        .into_iter()
+        .enumerate()
+        .filter(|(k, r)| *k == 0 || area(r).abs() > LEAST_HOLE * whole)
+        .map(|(_, r)| {
+            let (r, cut, largest) = untangled(r, LEAST_HOLE * whole);
+            loops_cut += cut;
+            largest_cut = largest_cut.max(largest);
+            r
+        })
+        .collect();
+    let record = surface_record(&surface);
+    for (k, (thinned, smooth)) in UV_TRIES.into_iter().enumerate() {
+        let mut refuse = |why: String| refusals.push((k + 1, thinned, smooth, why));
+        let loops: Vec<Vec<[f64; 2]>> = kept
+            .iter()
+            .map(|r| if thinned > 0.0 { untangled(thin_ring(r, thinned * tolerance), LEAST_HOLE * whole).0 } else { r.clone() })
+            .map(|r| r.iter().map(|p| [(p[0] / scale[0]).clamp(u0, u1), (p[1] / scale[1]).clamp(v0, v1)]).collect())
+            .collect();
+        if loops.iter().any(|r: &Vec<[f64; 2]>| r.len() < 3) {
+            refuse("a loop of the outline thins to fewer than three corners".into());
+            continue;
+        }
+        let corners: usize = loops.iter().map(Vec::len).sum();
+        if corners > UV_MOST {
+            refuse(format!("the outline has {corners} corners, more than the {UV_MOST} a trim takes"));
+            continue;
+        }
+        let curves: Vec<Vec<solidcore_record::brep::Curve2>> =
+            loops.iter().map(|r| if smooth { vec![smooth_loop(r)] } else { cornered_loop(r) }).collect();
+        let body = match solidcraft_kernel::sheet_from_trimmed_surface(&record, &curves, tolerance) {
+            Ok(b) => b,
+            Err(e) => {
+                refuse(e.to_string());
+                continue;
+            }
+        };
+        // The sheet must be a valid body that draws and measures, as the rig asks of any.
+        let validity = solidcraft_kernel::validity(&body);
+        if let Err(e) = &validity.record {
+            refuse(format!("the trimmed sheet fails the record's check: {e}"));
+            continue;
+        }
+        if let Some(solidcraft_kernel::SmlibCheck::Invalid(e)) = &validity.smlib {
+            refuse(format!("the trimmed sheet fails the kernel's check: {e}"));
+            continue;
+        }
+        if let Err(e) = body.mesh(&solidcraft_kernel::MeshTolerance::chord(tolerance.max(0.01))) {
+            refuse(format!("the trimmed sheet cannot be drawn: {e}"));
+            continue;
+        }
+        let area = match solidcraft_kernel::measure(&body) {
+            Ok(m) => m.area,
+            Err(e) => {
+                refuse(format!("the trimmed sheet cannot be measured: {e}"));
+                continue;
+            }
+        };
+        let gap = solidcraft_kernel::brep_record(&body).map(|r| r.tolerance).unwrap_or(f64::NAN);
+        let made = UvTrim { body, attempt: k + 1, thinned, smooth, corners, holes: loops.len() - 1, holes_filled, loops_cut, largest_cut, gap, area };
+        return (Some(made), refusals);
+    }
+    (None, refusals)
+}
