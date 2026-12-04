@@ -328,7 +328,7 @@ trimmed face be built from loops in the surface's own (u, v)? Report:
 
 | Part | Who | Files | Status |
 |---|---|---|---|
-| A: wheel cases | Pro | `crates/engine/src/cmd/wheel_cases_tests.rs` (new), `crates/engine/src/cmd/mod.rs` (one line), `.config/nextest.toml` | in hand |
+| A: wheel cases | Pro | `crates/engine/src/cmd/wheel_cases_tests.rs` (new), `crates/engine/src/cmd/mod.rs` (one line), `.config/nextest.toml` | four base cases pass (2026-12-03, 2.9 s together): blind pocket 46,500.59 mm³ against the closed form, every pattern 5.000000× one. Extensions 1–4 and the export to solidcore wait on the user. **Test:** `cargo test -p solidcraft-engine --lib wheel_cases_tests::` |
 | B: `sheet_from_trimmed_surface` | Pro | `crates/kernel/src/trimmed_sheet.rs` (new), `crates/kernel/src/lib.rs` (one line), its tests | waits on A's stop |
 
 No hot file is touched.
