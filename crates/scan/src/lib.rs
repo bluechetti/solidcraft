@@ -68,6 +68,7 @@ pub mod cut_back;
 pub mod defeature;
 pub mod denoise;
 pub mod deviation;
+mod even;
 pub mod face_options;
 pub mod fillet;
 pub mod fit;

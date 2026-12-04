@@ -298,6 +298,62 @@ patches (`wrap_bench`'s `WRAP_DUMP`, `WRAP_COARSE`; `runs/wrap-speed-2026-12-02/
   fit; the layout by features (creases kept as patch sides) is what would address it.
 - **Checked:** `cargo xtask fast -p solidcraft-scan`.
 
+### A capped wrap's coarse mesh: its small holes closed and its triangles made even (2026-12-03, Pro)
+What is left after the fit is kept (above): patches that curl, faces the mesher cannot follow,
+a body that fails validity. Researched on the own scan (`runs/wrap-speed-2026-12-02/folds/`).
+- **Tried and dropped, each measured:** choosing each scan point's patch by which way it faces
+  (no change: the scan has one side); stiffening and then flattening a net that turns past 80°
+  as one that folds is (more faces meshed off, 28 → 47, and 54.9 % within, not 57.6); the
+  coarse mesh from Remesh's even grid (66–75 % within but 99 % of the scan only within 29–39 mm,
+  and a body that would not sew: vertices where two sheets touch).
+- **What the coarse mesh is:** 12,273 triangles, 5,347 of its 7,012 vertices on a rim. 1,219
+  rims; 1,117 of them of four vertices or fewer, 1,154 shorter than 200 mm. 84 % of the
+  triangles touch a rim, 47 % have an angle under 20°, and 88 % of those touch a rim. The
+  reduction keeps every hole's rim, so cut to the most patches it is rings of slivers round a
+  thousand small holes; what is left of it follows the scan's features in crumples.
+- **Built (`scan/src/even.rs`, `wrap_scan::evened`: a capped wrap's coarse mesh, when a quarter
+  or more of its triangles have an angle under 20°):**
+  1. Holes no wider than a side of its triangles are closed (`close_small_holes`: a rim round a
+     hole, not round the outside of a small piece). The command replies `holes_closed`.
+  2. The mesh is made even (`even`): sizes from the mesh itself, graded; long sides split,
+     short ones collapsed, sides flipped to even the corners, vertices relaxed along the surface
+     and put back on the scan; into about as many patches as the reduction would have laid.
+     A crease is where the scan's own normal jumps between two triangles' middles, not where a
+     coarse mesh merely turns (it turns as much on any rounded part); creases and rims keep
+     their line and their corners; a jag or a crumple smaller than half the size asked is
+     passed over, and a triangle may turn if it then faces as the scan under it does.
+- **Own scan, Wrap Scan as a command, same day's build each:**
+
+  | | before today | fit kept | evened, default | evened, `max_patches` 60,000 |
+  |---|---|---|---|---|
+  | patches | 30,670 | 30,670 | 30,834 | 52,215 |
+  | scan within 0.1 mm of the patches | 43.5 % | 57.3 % | 66.5 % | 85.8 % |
+  | 99 % of the scan within | 8.80 mm | 8.66 mm | 11.50 mm | 1.23 mm |
+  | farthest | | 73 mm | 109 mm | 12.3 mm |
+  | verdict, scan / model within | 42.9 / 39.7 % | 46.5 / 44.3 % | 52.5 / 51.5 % | 64.3 / 63.5 % |
+  | faces meshed past a quarter of the tolerance | 141, 7.08 mm | 24, 0.69 mm | 11, 0.31 mm | 3, 0.05 mm |
+  | validity tests failed | 301 | 30 | 13 | 12 |
+  | holes closed | | | 1,093 | 1,054 |
+  | time, peak footprint | 209 s, 7.8 GB | 204 s, 6.8 GB | 144 s, 5.6 GB | 166 s, 6.5 GB |
+
+  (Times against each other only: another session's builds ran beside the first two.)
+- **Only a reduction that is mostly slivers:** a closed blob's capped reduction (6 to 12 % of
+  its triangles slivers, no rim) held 99.5 % of its scan and, evened, 99.47 %
+  (`the_whole_network_fitted_at_once_holds_the_scan_at_a_capped_patch_count`): its sizes follow
+  the scan's detail more closely than even ones do. The own scan's is 47 % slivers.
+- **What it costs at the default:** the tail. With as many patches as before, 99 % of the scan
+  lies within 11.5 mm, not 8.7, and the farthest point is 109 mm off: narrow strips at the
+  scan's ragged rim, which slivers held and even triangles of that size do not. At 60,000
+  patches both are far better than anything before.
+- **Left, in order:** (1) the sizes follow the reduction's; they should follow the fit's own
+  error (finer where the patches miss, coarser where they lie well within), which is what
+  would mend the tail at a given number of patches; (2) the holes are closed after the
+  reduction has spent its triangles on their rims; closed before it, the triangles go to the
+  surface; (3) a wrap that meets its tolerance is not evened: its patches' corners are as they
+  were (39 % with one under 30°); (4) the 12 validity failures left.
+- **Tests:** `even::tests` (needles made even; a ridge kept; only holes smaller than asked
+  closed). `cargo xtask fast -p solidcraft-scan`, the engine's wrap and scan tests.
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in

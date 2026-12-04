@@ -52,6 +52,9 @@ pub struct ScanWrapScanResult {
     /// filled for them (the scan itself is unchanged; the model is measured against it as it is).
     pub tunnels_closed: usize,
     pub tunnel_parts: usize,
+    /// Holes closed in a capped wrap because they were smaller than the patches that would have
+    /// had to go round them (the scan itself is unchanged).
+    pub holes_closed: usize,
     /// Rounds of reduction.
     pub rounds: usize,
     /// The wrap's own aim, which its rounds work toward: measured one way, the scan to the patches.

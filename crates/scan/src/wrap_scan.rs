@@ -183,6 +183,9 @@ pub struct Coarse {
     /// fitting within the most patches (a try goes on from an earlier one's mesh, so it costs far
     /// less than the round's first).
     pub reductions: usize,
+    /// Holes of the coarse mesh closed because they were smaller than its triangles (a capped
+    /// wrap's: [`evened`]).
+    pub holes_closed: usize,
 }
 
 impl Coarse {
@@ -324,6 +327,71 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
 
 /// About how many patches the layout lays on a coarse mesh: three to a triangle, four to each pair
 /// laid as one quad (a little margin, as the tidy pass may pair a few triangles differently).
+/// A triangle is a sliver with an angle under this (20°), and a capped mesh is made even when
+/// this share of its triangles are.
+const SLIVER: f64 = 0.349;
+const SLIVERS: f64 = 0.25;
+/// Tries at making a capped mesh even with as many patches as it had.
+const EVEN_TRIES: usize = 4;
+/// Rounds of splitting, collapsing, flipping and relaxing in each.
+const EVEN_ROUNDS: usize = 6;
+
+/// A capped coarse mesh that is mostly slivers made fit to lay patches on, with about as many
+/// patches as it would have laid: its holes no wider than a side of its triangles (were they all alike) closed
+/// ([`even::close_small_holes`]) and its triangles made even ([`even::even`]). How many holes
+/// were closed.
+///
+/// A reduction cut to the most patches keeps what costs most to lose, so on a scan of many small
+/// holes and features it is rings of slivers round the holes and crumples round the features
+/// (of the own scan's 12,273 triangles 84 % touched a rim, 1,117 of its 1,219 rims had four
+/// vertices or fewer, and 47 % had an angle under 20°). Patches laid on those curl and fold, and
+/// the mesher cannot follow them. Even triangles of the same number, with the holes the
+/// triangles cannot go round closed: 66 % of that scan within the tolerance, not 58; half the
+/// patches that turn past a right angle.
+fn evened(r: &mut reduce::Reduced, under: &Under) -> usize {
+    let had = patches_laid(&r.positions, &r.triangles);
+    // Only a reduction that is mostly slivers: one of well-shaped triangles lays the scan as
+    // well as its number allows (a closed blob's, 6 to 12 % of them slivers, held 99.5 % of it
+    // and evened 99.47), and its sizes follow the scan's detail more closely than even ones do.
+    let corners = |t: &[u32; 3]| Some([*r.positions.get(t[0] as usize)?, *r.positions.get(t[1] as usize)?, *r.positions.get(t[2] as usize)?]);
+    let slivers = r.triangles.iter().filter(|t| corners(t).is_none_or(|c| smallest_angle(c) < SLIVER)).count();
+    if (slivers as f64) < SLIVERS * r.triangles.len() as f64 {
+        return 0;
+    }
+    let whole: f64 = r
+        .triangles
+        .iter()
+        .filter_map(|t| Some([*r.positions.get(t[0] as usize)?, *r.positions.get(t[1] as usize)?, *r.positions.get(t[2] as usize)?]))
+        .map(|[a, b, c]| (b - a).cross(c - a).len() / 2.0)
+        .sum();
+    if r.triangles.is_empty() || !(whole > 0.0) {
+        return 0;
+    }
+    // The side of the triangles were they all alike and equal-sided.
+    let side = (whole / r.triangles.len() as f64 * 4.0 / 3f64.sqrt()).sqrt();
+    let closed = crate::even::close_small_holes(&mut r.positions, &mut r.triangles, side);
+    let nearest = |p: Vec3| {
+        let (_, t) = under.tree.nearest(p)?;
+        let [a, b, c] = under.scan.corners(t as usize)?;
+        Some(((b - a).cross(c - a).normalized()?, closest_on_triangle(p, a, b, c)))
+    };
+    let project = |p: Vec3, n: Vec3| nearest(p).filter(|(m, _)| m.dot(n) >= FACING).map(|(_, q)| q);
+    let facing = |p: Vec3| nearest(p).map(|(m, _)| m);
+    let (positions, triangles) = (r.positions.clone(), r.triangles.clone());
+    let mut most = r.triangles.len();
+    for _ in 0..EVEN_TRIES {
+        (r.positions, r.triangles) = (positions.clone(), triangles.clone());
+        crate::even::even(&mut r.positions, &mut r.triangles, 0.0, most, EVEN_ROUNDS, &project, &facing);
+        let laid = patches_laid(&r.positions, &r.triangles);
+        // Within a fourteenth under what it had: near enough.
+        if laid <= had && laid * 14 >= had * 13 {
+            break;
+        }
+        most = ((most as f64) * (had as f64) * 0.97 / (laid.max(1) as f64)) as usize;
+    }
+    closed
+}
+
 fn patches_laid(positions: &[Vec3], triangles: &[[u32; 3]]) -> usize {
     let paired = pairs(positions, triangles).iter().filter(|p| p.is_some()).count();
     (3 * triangles.len()).saturating_sub(paired) + triangles.len() / 32
@@ -2245,6 +2313,9 @@ fn wrap_on(scan: &Scan, fit: &Scan, settings: &Settings, wanted_at_least: usize)
         if r.triangles.is_empty() {
             return Err(WrapError::Reduce);
         }
+        // A capped mesh has triangles far larger than the scan's detail: the holes smaller than
+        // they are closed and the triangles made even before anything is laid on them.
+        let holes_closed = if capped { evened(&mut r, &under) } else { 0 };
         // A capped mesh lies off the scan by the scaled budgets: its tidying is held to them too,
         // or every repair of a sliver would look like leaving the scan and none would be made.
         tidy(&mut r.positions, &mut r.triangles, &under, tol * scale.max(1.0), false);
@@ -2299,6 +2370,7 @@ fn wrap_on(scan: &Scan, fit: &Scan, settings: &Settings, wanted_at_least: usize)
             wanted: wanted.max(wanted_at_least),
             unfair,
             reductions,
+            holes_closed,
         };
         if better {
             best = Some(Wrap { faces, coarse, scan_to_patches: spread, worst });
