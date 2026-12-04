@@ -186,3 +186,28 @@ fn a_drafted_window_through_the_floor_of_a_drafted_pocket_patterns_five_times() 
     };
     pocketed(flat_wheel, window, &["Pocket", "Window"], 5, "pocket-down-to-window");
 }
+
+/// A periodic fit-point spline on its own XY sketch at `offset`.
+fn spline_sketch(s: &mut Session, name: &str, offset: f64, points: &[[f64; 2]]) {
+    run(s, "sketch.create", json!({"name": name, "plane": "XY", "offset": offset}));
+    run(s, "sketch.spline.fit_point", json!({"points": points, "periodic": true}));
+    run(s, "sketch.finish", json!({}));
+}
+
+const LOFT_TOP: [[f64; 2]; 8] =
+    [[85.0, 0.0], [95.0, 28.0], [130.0, 36.0], [168.0, 30.0], [172.0, 0.0], [168.0, -30.0], [130.0, -36.0], [95.0, -28.0]];
+const LOFT_BOTTOM: [[f64; 2]; 8] =
+    [[110.0, 0.0], [115.0, 10.0], [130.0, 13.0], [145.0, 10.0], [148.0, 0.0], [145.0, -10.0], [130.0, -13.0], [115.0, -10.0]];
+
+/// The lofted pocket: a loft cut from the top spline at z 0 to the bottom one at z −60, through
+/// the whole disc (whose top is at z −10.3 … −26.6 under it and bottom at −30.3 … −46.6).
+fn lofted_pocket(s: &mut Session) {
+    spline_sketch(s, "Loft top", 0.0, &LOFT_TOP);
+    spline_sketch(s, "Loft bottom", -60.0, &LOFT_BOTTOM);
+    run(s, "solid.loft", json!({"sections": [{"sketch": "Loft top"}, {"sketch": "Loft bottom"}], "operation": "cut", "name": "Loft"}));
+}
+
+#[test]
+fn a_lofted_spline_pocket_through_a_cone_wheel_patterns_five_times() {
+    pocketed(cone_wheel, lofted_pocket, &["Loft"], 5, "lofted-spline-pocket");
+}
