@@ -345,3 +345,139 @@ fn the_lofted_pocket_patterns_three_six_and_ten_times() {
         pocketed(cone_wheel, lofted_pocket, &["Loft"], count, &format!("lofted-pocket-x{count}"));
     }
 }
+
+/// The scanned wheel's mesh, its triangles about `edge` long with noise `sigma` along the
+/// normals (fixed seed), from `degraded` (`crates/testkit/src/scan_degrade.rs`); `sigma` 0 and
+/// `edge` 0 give the exact body's own display mesh.
+fn scanned(s: &Session, sigma: f64, edge: f64) -> (Vec<solidcore_record::Vec3>, Vec<[u32; 3]>) {
+    use solidcraft_testkit::scan_degrade::{Degrade, Scan, degraded};
+    let world = s.world_state().unwrap();
+    let mesh = world.bodies[0].body.mesh(&crate::kernel::MeshTolerance { chord: 0.005, angle: None }).unwrap();
+    let clean = Scan { points: mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(), triangles: mesh.triangles.clone() };
+    let scan = degraded(&clean, &Degrade { seed: 20_261_203, edge, sigma, ..Degrade::default() });
+    (scan.points.iter().map(|p| solidcore_record::Vec3::new(p[0], p[1], p[2])).collect(), scan.triangles)
+}
+
+/// The pocket's outline where the plane z = `z` cuts the scan (Section's own tool,
+/// `solidcraft_scan::section::section`), as pieces: every run lying wholly within 38 mm of the
+/// pocket's middle (130, 0). Nothing else the plane cuts comes that close: the disc's edges at
+/// that height are circles of radius about 65 and 171 (65 and 41 mm away), the barrel's 190 and
+/// 200. On the exact mesh this is one closed run; on a scan whose triangles leave edges with one
+/// or three triangles the run breaks there into open pieces, and they are taken as they come.
+/// Also returns how many pieces and how many were closed.
+fn pocket_outline(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], z: f64) -> (Vec<Vec<[f64; 2]>>, usize, usize) {
+    use solidcore_record::{Plane, Vec3};
+    let plane = Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
+    let runs = solidcraft_scan::section::section(&solidcraft_scan::Scan::new(points, triangles), &plane);
+    let near: Vec<_> = runs.iter().filter(|r| r.points.iter().all(|p| (p.x - 130.0).hypot(p.y) < 38.0)).collect();
+    assert!(!near.is_empty(), "nothing cut round the pocket at z {z}");
+    let closed = near.iter().filter(|r| r.closed).count();
+    let pieces = near
+        .iter()
+        .map(|r| {
+            let mut v: Vec<[f64; 2]> = r.points.iter().map(|p| [p.x, p.y]).collect();
+            if r.closed {
+                v.push(v[0]);
+            }
+            v
+        })
+        .collect();
+    (pieces, near.len(), closed)
+}
+
+/// Where a ray from `o` at angle `a` leaves the outline made of `pieces` (polylines; the
+/// farthest crossing).
+fn ray_exit(pieces: &[Vec<[f64; 2]>], o: [f64; 2], a: f64) -> [f64; 2] {
+    let d = [a.cos(), a.sin()];
+    let mut far: Option<f64> = None;
+    for (p, q) in pieces.iter().flat_map(|l| l.windows(2).map(|w| (w[0], w[1]))) {
+        let e = [q[0] - p[0], q[1] - p[1]];
+        let den = d[0] * e[1] - d[1] * e[0];
+        if den.abs() < 1e-15 {
+            continue;
+        }
+        let w = [p[0] - o[0], p[1] - o[1]];
+        let t = (w[0] * e[1] - w[1] * e[0]) / den;
+        let u = (w[0] * d[1] - w[1] * d[0]) / den;
+        if t > 0.0 && (0.0..=1.0).contains(&u) && far.is_none_or(|f| t > f) {
+            far = Some(t);
+        }
+    }
+    let t = far.unwrap_or_else(|| panic!("no piece of the outline at {:.1}°", a.to_degrees()));
+    [o[0] + t * d[0], o[1] + t * d[1]]
+}
+
+/// The two heights the loops are read at. The loft's own sections (z 0 and −60) lie above and
+/// below the disc, where the scan has nothing to cut; a plane cuts the pocket's wall all the way
+/// round, inside the disc's material, only between about z −26 and −32.5: there the near side
+/// (x ≥ 85 + 25t, t = −z/60) is outside the disc bottom's radius 30 + 160(−z − 20)/30 and the far
+/// side (x ≤ 172 − 24t) inside the disc top's 30 + 160(−z)/30.
+const READ_AT: [f64; 2] = [-26.5, -32.0];
+/// Points on each loop, by angle about its middle; fitted through by a periodic spline.
+const LOOP_POINTS: usize = 32;
+
+/// The loft cut rebuilt from the scan: each loop read at [`READ_AT`], sampled at the same
+/// [`LOOP_POINTS`] angles about the pocket's middle (130, 0), each pair of points carried on its
+/// straight line to z 0 and z −60 (the two-section loft is ruled), a periodic fit-point spline
+/// through each, lofted and cut, patterned five times. Returns the rebuilt session.
+fn rebuilt_from(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]]) -> Session {
+    let loops = READ_AT.map(|z| {
+        let (pieces, n, closed) = pocket_outline(points, triangles, z);
+        eprintln!("noisy-loops: at z {z} the section gives {n} pieces round the pocket, {closed} closed");
+        pieces
+    });
+    let at = |l: &[Vec<[f64; 2]>]| -> Vec<[f64; 2]> {
+        (0..LOOP_POINTS).map(|k| ray_exit(l, [130.0, 0.0], 2.0 * PI * k as f64 / LOOP_POINTS as f64)).collect()
+    };
+    let (a, b) = (at(&loops[0]), at(&loops[1]));
+    let carry = |z: f64| -> Vec<[f64; 2]> {
+        let f = (z - READ_AT[0]) / (READ_AT[1] - READ_AT[0]);
+        a.iter().zip(&b).map(|(p, q)| [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]).collect()
+    };
+    let (mut s, _) = cone_wheel();
+    spline_sketch(&mut s, "Loft top", 0.0, &carry(0.0));
+    spline_sketch(&mut s, "Loft bottom", -60.0, &carry(-60.0));
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Loft top"}, {"sketch": "Loft bottom"}], "operation": "cut", "name": "Loft"}));
+    run(&mut s, "solid.pattern.circular", json!({"features": ["Loft"], "axis": "Z", "count": 5, "name": "Round"}));
+    s
+}
+
+/// How far the rebuilt part's surface lies from the true part's, both ways: (true → rebuilt max,
+/// rebuilt → true max, share of the true part's surface within 0.2 mm, the same of the rebuilt).
+fn both_ways(truth: &Session, rebuilt: &Session) -> (f64, f64, f64, f64) {
+    use solidcraft_geom::compare::{CompareOptions, compare, serial};
+    let mesh = |s: &Session| s.world_state().unwrap().bodies[0].body.mesh(&crate::kernel::MeshTolerance { chord: 0.005, angle: None }).unwrap();
+    let (a, b) = (mesh(truth), mesh(rebuilt));
+    let c = compare(&a, &b, &CompareOptions { tolerance: 0.2, spacing: 1.0, max_regions: 0, ..CompareOptions::default() }, &serial);
+    let within = |d: &solidcraft_geom::compare::Deviation| 1.0 - d.beyond_area / d.area;
+    (c.a_to_b.max, c.b_to_a.max, within(&c.a_to_b), within(&c.b_to_a))
+}
+
+/// The wheel route from a scan: the cone wheel with the lofted pocket patterned five times is
+/// meshed, degraded as a scanner would (triangles 1 mm, noise 0.03 mm, seed fixed), its pocket's
+/// loops read back at two heights, and a fresh cone wheel loft-cut with them. The same is done on
+/// the exact mesh first, so the method's own error is told apart from the noise's. Target:
+/// within 0.2 mm both ways. The numbers are printed whatever they are; the test asserts only that
+/// both rebuilt parts are valid solids and says plainly whether the target is met.
+#[test]
+fn a_lofted_pocket_read_back_off_a_noisy_scan_rebuilds_the_wheel() {
+    let (mut truth, _) = cone_wheel();
+    lofted_pocket(&mut truth);
+    run(&mut truth, "solid.pattern.circular", json!({"features": ["Loft"], "axis": "Z", "count": 5, "name": "Round"}));
+    grade(&truth, "noisy-loops: true part");
+    let mut met = Vec::new();
+    for (what, sigma, edge) in [("exact mesh", 0.0, 0.0), ("scan 1 mm, σ 0.03 mm", 0.03, 1.0)] {
+        let (p, t) = scanned(&truth, sigma, edge);
+        let rebuilt = rebuilt_from(&p, &t);
+        grade(&rebuilt, &format!("noisy-loops: rebuilt from the {what}"));
+        let (ab, ba, wa, wb) = both_ways(&truth, &rebuilt);
+        eprintln!(
+            "noisy-loops, {what}: {} triangles; true → rebuilt max {ab:.3} mm ({:.2} % within 0.2), rebuilt → true max {ba:.3} mm ({:.2} % within 0.2)",
+            t.len(),
+            100.0 * wa,
+            100.0 * wb
+        );
+        met.push((what, ab.max(ba) <= 0.2));
+    }
+    eprintln!("noisy-loops: within 0.2 mm both ways: {met:?}");
+}
