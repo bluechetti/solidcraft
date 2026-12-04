@@ -319,6 +319,21 @@ equality test before and after; 39 makes the wrap closer to the scan. Owners are
 
 Suggested order: 39, 40, 42–43, 45, then 41, 44, 46.
 
+### Wheel route and (u, v) trims, proved by tests (Pro, branch `wheel-trim-tests`, 2026-12-03)
+
+Decides the size of #5 (the rim) and #11 (the trim). Q1: does the kernel build drafted and lofted
+pocket cuts on a wheel body, patterned round the axis (v0.54.0, noisy loops, rounds)? Q2: can a
+trimmed face be built from loops in the surface's own (u, v)? Report:
+`~/Projects/scan-audit/WHEEL-TRIM-REPORT.md`.
+
+| Part | Who | Files | Status |
+|---|---|---|---|
+| A: wheel cases | Pro | `crates/engine/src/cmd/wheel_cases_tests.rs` (new), `crates/engine/src/cmd/mod.rs` (one line), `.config/nextest.toml`; corpus `cov-wheel-*` | done 2026-12-03: 8 cases pass (blind pocket and its round analytic to 7 digits, every pattern exact); the noisy-loops case misses 0.2 mm (0.32 worst, 99.94 % within); 9 cases in solidcore's corpus. **Test:** `cargo test -p solidcraft-engine --lib wheel_cases_tests::` |
+| B: `sheet_from_trimmed_surface`, `trim_in_uv` | Pro | `crates/kernel/src/trimmed_sheet.rs`, `trimmed_sheet_tests.rs`, `crates/kernel/src/lib.rs`; `crates/engine/src/cmd/scan.rs`, `scan_fit_face.rs`, `scan_surface.rs`, `scan_tests.rs`, `schema/scan.rs` | done 2026-12-04: the entry (11 tests); `scan.fit_surface {trim, trim_in_uv}` off by default: dome 1,251.05 of 1,252.46 mm² (outline route 1,265.34); helmet 43 of 43 fitted clicks trimmed either way, 32 s against 48 s. The record's tolerance is 2.001 × the gap measured (the kernel's check holds an edge within half its record tolerance): no gap refusals left (were 6); dome 1,253.09. **Test:** `cargo test -p solidcraft-kernel --lib trimmed_sheet::`; `cargo test -p solidcraft-engine --lib fit_surface_trims_in_the_surfaces_own_uv` |
+| Fixes (2026-12-04): mesher, noisy loops, Section | Pro | `solidcore/crates/solidcore/src/nurbs/knots.rs`, `nurbs_crv.rs`; `crates/engine/src/cmd/wheel_cases_tests.rs`; `crates/scan/src/section.rs`, `crates/scan/Cargo.toml` | done: an unclamped pcurve meshes (the basis at a domain end, clamped knots only); Section closes a loop a scan's missing or folded triangles break (8–9 pieces → 1) and its walk goes straight through an edge three triangles share (the wheel scan's 40 sections all close; **`cargo xtask scan-jobs` not re-run on it**); noisy loops 0.32 → 0.129 mm, asserted at 0.2. **Test:** `cargo test -p solidcraft-scan --lib section::`; `cargo test -p solidcraft-kernel --lib trimmed_sheet::`; `cargo test -p solidcraft-engine --lib wheel_cases_tests::` |
+
+No hot file is touched.
+
 ## Who edits what: own tasks, not files
 
 Decided 2026-12-02 (the user): the Pro/Air file lists are replaced by task ownership. Each row in

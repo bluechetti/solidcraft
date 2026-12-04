@@ -4,7 +4,8 @@
 # Those shards also cover the progressive UI render when they run; otherwise it stays in the native job.
 
 # In the default filter, the engine's cmd::scan::align and ::reconstruct tests and
-# wrap_scan_sews_a_wall_thinner_than_its_tolerance are Scan to CAD's slowest, each over a minute on a
+# wrap_scan_sews_a_wall_thinner_than_its_tolerance are Scan to CAD's slowest (and the wheel case
+# read back off a noisy scan, 68 s on the Pro), each over a minute on a
 # MacBook Air (65 % of the 273 cmd::scan:: tests' time): left to the merge queue so a local run of
 # the scan tests stays short.
 [profile.ci]
@@ -35,6 +36,7 @@ not (
         | test(=cmd::scan::reconstruct::tests::scan_to_cad_rebuilds_the_known_parts_to_their_volume)
         | test(=cmd::scan::reconstruct::tests::scan_to_cad_reports_no_losses_on_a_clean_rebuild_and_a_coarse_tolerance_on_a_lossy_one)
         | test(=cmd::scan::tests::wrap_scan_sews_a_wall_thinner_than_its_tolerance)
+        | test(=cmd::wheel_cases_tests::a_lofted_pocket_read_back_off_a_noisy_scan_rebuilds_the_wheel)
     ))
     | (package(solidcraft-kernel) & test(=tests::boolean_identity_on_tangent_primitives))
     | (package(solidcraft-kernel) & test(=tspline::tests::hostile_tsplines_never_panic))

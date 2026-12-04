@@ -208,6 +208,7 @@ mod thread_tests;
 mod tolerance_heal;
 mod topo;
 pub mod topology;
+pub mod trimmed_sheet;
 mod tspline;
 #[cfg(test)]
 mod untouched_faces_tests;
@@ -847,6 +848,7 @@ pub use topo::merged_topology;
 pub use topo::running_on_vertices;
 pub use topo::seam_flags;
 pub use topo::whole_edge;
+pub use trimmed_sheet::sheet_from_trimmed_surface;
 pub use tspline::fitted_nurbs_region_sheet;
 pub use tspline::fitted_nurbs_sheet;
 pub use tspline::nurbs_region_sheet;

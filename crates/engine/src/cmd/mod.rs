@@ -252,6 +252,8 @@ pub mod section;
 mod selection;
 pub mod settings;
 mod shaft_spline;
+#[cfg(test)]
+mod wheel_cases_tests;
 pub(crate) use clipboard::component_path_form;
 pub(crate) use clipboard::copy_keys;
 pub(crate) use component::base_transform;

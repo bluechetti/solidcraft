@@ -1,0 +1,575 @@
+{
+  "area": "booleans",
+  "bodies": {
+    "b15": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b8": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "revolve",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "angle": 6.283185307179586,
+        "cap": true,
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "profile": [
+          {
+            "line": {
+              "end": [
+                190.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                30.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                190.0,
+                0.0,
+                100.0
+              ],
+              "start": [
+                190.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                200.0,
+                0.0,
+                100.0
+              ],
+              "start": [
+                190.0,
+                0.0,
+                100.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                200.0,
+                0.0,
+                -60.0
+              ],
+              "start": [
+                200.0,
+                0.0,
+                100.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                190.0,
+                0.0,
+                -60.0
+              ],
+              "start": [
+                200.0,
+                0.0,
+                -60.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                190.0,
+                0.0,
+                -20.0
+              ],
+              "start": [
+                190.0,
+                0.0,
+                -60.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                30.0,
+                0.0,
+                -20.0
+              ],
+              "start": [
+                190.0,
+                0.0,
+                -20.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                30.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                30.0,
+                0.0,
+                -20.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          -0.0,
+          -0.0,
+          -1.0
+        ],
+        "distance": 12.0,
+        "draft": 0.20943951023931956,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                157.0,
+                -25.0,
+                0.0
+              ],
+              "start": [
+                88.0,
+                -25.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                157.0,
+                -17.0,
+                0.0
+              ],
+              "end": 0.0,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": -1.5707963267948966
+            }
+          },
+          {
+            "line": {
+              "end": [
+                165.0,
+                17.0,
+                0.0
+              ],
+              "start": [
+                165.0,
+                -17.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                157.0,
+                17.0,
+                0.0
+              ],
+              "end": 1.5707963267948966,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.0
+            }
+          },
+          {
+            "line": {
+              "end": [
+                88.0,
+                25.0,
+                0.0
+              ],
+              "start": [
+                157.0,
+                25.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                88.0,
+                17.0,
+                0.0
+              ],
+              "end": 3.141592653589793,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 1.5707963267948966
+            }
+          },
+          {
+            "line": {
+              "end": [
+                80.0,
+                -17.0,
+                0.0
+              ],
+              "start": [
+                80.0,
+                17.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                88.0,
+                -17.0,
+                0.0
+              ],
+              "end": 4.71238898038469,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 3.141592653589793
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b10"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          -0.0,
+          -0.0,
+          -1.0
+        ],
+        "distance": 12.0,
+        "draft": 0.20943951023931956,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                157.0,
+                -25.0,
+                0.0
+              ],
+              "start": [
+                88.0,
+                -25.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                157.0,
+                -17.0,
+                0.0
+              ],
+              "end": 0.0,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": -1.5707963267948966
+            }
+          },
+          {
+            "line": {
+              "end": [
+                165.0,
+                17.0,
+                0.0
+              ],
+              "start": [
+                165.0,
+                -17.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                157.0,
+                17.0,
+                0.0
+              ],
+              "end": 1.5707963267948966,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.0
+            }
+          },
+          {
+            "line": {
+              "end": [
+                88.0,
+                25.0,
+                0.0
+              ],
+              "start": [
+                157.0,
+                25.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                88.0,
+                17.0,
+                0.0
+              ],
+              "end": 3.141592653589793,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 1.5707963267948966
+            }
+          },
+          {
+            "line": {
+              "end": [
+                80.0,
+                -17.0,
+                0.0
+              ],
+              "start": [
+                80.0,
+                17.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                88.0,
+                -17.0,
+                0.0
+              ],
+              "end": 4.71238898038469,
+              "radius": 8.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 3.141592653589793
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b8",
+        "b15"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b16"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    }
+  ],
+  "case": "cov-wheel-blind-drafted-pocket",
+  "expected": {
+    "bbox": {
+      "max": [
+        200,
+        200,
+        100
+      ],
+      "min": [
+        -200,
+        -200,
+        -60
+      ]
+    },
+    "body_count": 1,
+    "method": "body pi(190^2-30^2)*20 + pi(200^2-190^2)*160 = 4172035.0440. Pocket: at depth z the walls have moved in by t = z tan 12 (sides planes, corner arcs cones about their own centres), A(t) = (W-2t)(H-2t) - (4-pi)(r-t)^2, V = D[WH - (W+H)T + 4T^2/3] - (4-pi)[r^3-(r-T)^3]/(3k), k = tan 12, T = 12k, W 85 H 50 r 8 D 12: 46500.5940. Five pockets 72 deg apart (each spans < 35 deg) do not meet: V = 4172035.0440 - 5*46500.5940 = 3939532.0741",
+    "source": "analytic",
+    "sources": [],
+    "volume_mm3": 3939532.0741,
+    "what": "a flat wheel: profile on XZ (sketch y = world -Z), rectangles [30,0]-[190,20] (disc z -20..0) and [190,-100]-[200,60] (barrel z -60..100) revolved about Z, with a rounded-rectangle pocket [80,-25]-[165,25] r 8 on XY cut 12 down with a -12 deg taper, patterned 5 round Z"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true,
+    "raw_counts": {
+      "edges": 132,
+      "faces": 53,
+      "vertices": 88
+    }
+  },
+  "records": "cov-wheel-blind-drafted-pocket.bodies.json.gz",
+  "result": [
+    {
+      "body": "Wheel",
+      "made": "b16"
+    }
+  ],
+  "rig": {
+    "error": null,
+    "known_failing": null,
+    "measured": {
+      "area_mm2": 629698.9600794236,
+      "body_count": 1,
+      "edges": 132,
+      "faces": 53,
+      "vertices": 88,
+      "volume_mm3": 3939532.074064107
+    },
+    "refused_with": null,
+    "status": "pass"
+  },
+  "sources": [],
+  "traced_ops": [
+    "revolve",
+    "extrude",
+    "boolean_tagged",
+    "extrude",
+    "boolean_tagged"
+  ],
+  "ungraded": [],
+  "what": "a flat wheel: profile on XZ (sketch y = world -Z), rectangles [30,0]-[190,20] (disc z -20..0) and [190,-100]-[200,60] (barrel z -60..100) revolved about Z, with a rounded-rectangle pocket [80,-25]-[165,25] r 8 on XY cut 12 down with a -12 deg taper, patterned 5 round Z",
+  "why_not": []
+}
