@@ -371,6 +371,50 @@ a body that fails validity. Researched on the own scan (`runs/wrap-speed-2026-12
 - **Tests:** `even::tests` (needles made even; a ridge kept; only holes smaller than asked
   closed). `cargo xtask fast -p solidcraft-scan`, the engine's wrap and scan tests.
 
+### What is left of the capped wrap, researched: close the holes before reducing; the cap, not the fit, sets the result (2026-12-03 night, Pro)
+Measured on the own scan with `wrap_bench` (experiments not kept in the code;
+`runs/wrap-speed-2026-12-02/folds/cover*.sh`, `first.sh`).
+- **Where the scan is left bare:** the held reduction, not the fit. Scan points farther than
+  5 mm from the coarse mesh: 24.4 % at `max_patches` 12,000 (budgets scaled 196 times, 19.6 mm),
+  0.05 % at 60,000 (scaled 20 times). The patches' fit brings most back; the 2 % it cannot are
+  what was reported as the tail.
+- **The cap does not do what it says, because of the rims.** Asked 12,000 it lays 30,853 (the
+  holes' rims cannot be reduced), 99 % within 8.2 mm; asked 30,000 it lays 28,866 by the unheld
+  cut, 99 % within 51 mm; asked 60,000 it lays 53,317, 89.6 % within the tolerance, 99 % within
+  0.55 mm. The rims take about 30,000 patches whatever is asked.
+- **Holes closed before the reduction** (`close_small_holes` on the working scan, 40 mm: 1,074
+  closed in 0.1 s), nothing else changed, no evening:
+
+  | `max_patches` | patches laid | within 0.1 mm | 99 % within | farthest |
+  |---|---|---|---|---|
+  | 12,000 | 12,495 | 17.1 % | 148 mm | 320 mm |
+  | 30,000 | 26,402 | 70.5 % | 2.14 mm | 10.3 mm |
+  | 60,000 | 48,544 | 91.1 % | 0.41 mm | 5.5 mm |
+
+  The cap is then kept, and 26,000 patches do more than 31,000 did (66.9 %, 8.3 mm). 12,000
+  cannot hold this scan at all; they only seemed to because 30,853 were laid.
+- **Evening costs accuracy wherever the reduction is sound.** On top of holes closed first:
+  64.5 % not 70.5 at 30,000, 88.1 % not 91.1 at 60,000; without them at 60,000, 85.5 % not 89.6.
+  It mends shape (triangles under 0.35: 843 not 1,511) and was a gain only on the reduction the
+  rims had wrecked. A reduction by error puts its triangles where the error is; even ones of the
+  same number do not.
+- **The validity failures:** 9 at the default: 5 corners where a patch's two sides are
+  parallel, 2 nets that double back, a gap of 0.0034 against 0.0027, a face with sides that
+  partly coincide. About 50 patches have a corner under 2° or over 178°, whatever the cap or
+  the evening (49 to 74); their shortest side is about 1.3 mm where patches are 4 to 8: the
+  coarse mesh's few triangles far smaller than their neighbours, which nothing collapses
+  because a crease or a rim holds their vertices.
+- **The sharp sides left are real:** 92.5 % of the coarse mesh's sides that turn past 40° lie
+  in chains longer than five triangle sizes (the wall's ribs), and 93 % of its slivers lie
+  along them: the narrow bands between two bend lines, which are thin whatever lays them.
+- **Recommended, in order:** (1) close the holes smaller than the triangles the cap affords
+  before the reduction, in place of after it; (2) a wrap that cannot reach its tolerance takes
+  the most patches a wrap may have, and says what a smaller number would have held; (3) keep
+  the evening for a reduction that is still mostly slivers after (1), expected rare, and check
+  it is not worse before keeping its result; (4) collapse a triangle far smaller than those
+  round it even at a crease or rim (it moves the crease by less than a tenth of the size), for
+  the degenerate corners. Not researched: wraps that meet their tolerance.
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in
