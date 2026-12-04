@@ -211,3 +211,17 @@ fn lofted_pocket(s: &mut Session) {
 fn a_lofted_spline_pocket_through_a_cone_wheel_patterns_five_times() {
     pocketed(cone_wheel, lofted_pocket, &["Loft"], 5, "lofted-spline-pocket");
 }
+
+#[test]
+fn a_drafted_spline_pocket_grazing_the_barrel_patterns_five_times() {
+    let cut = |s: &mut Session| {
+        spline_sketch(
+            s,
+            "Graze sketch",
+            0.0,
+            &[[85.0, 0.0], [95.0, 28.0], [130.0, 40.0], [180.0, 38.0], [194.0, 0.0], [180.0, -38.0], [130.0, -40.0], [95.0, -28.0]],
+        );
+        run(s, "solid.extrude", json!({"sketch": "Graze sketch", "direction": "negative", "distance": 38, "taper": "-15 deg", "operation": "cut", "name": "Graze"}));
+    };
+    pocketed(cone_wheel, cut, &["Graze"], 5, "drafted-pocket-grazing-barrel");
+}
