@@ -225,3 +225,68 @@ fn a_drafted_spline_pocket_grazing_the_barrel_patterns_five_times() {
     };
     pocketed(cone_wheel, cut, &["Graze"], 5, "drafted-pocket-grazing-barrel");
 }
+
+// Extensions.
+
+/// The section of a 3 mm round on the blind pocket's top rim, square to the rim. The rim is the
+/// edge between the flat top and a wall drafted 12° in going down, so the material's angle there
+/// is θ = 90° + 12° = 102°. In that section, with the rim at the origin, u along the top into the
+/// material and w up: the round's circle is tangent to the top at T1 = (a, 0) and to the wall at
+/// T2 = a·(−sin 12°, −cos 12°), a = r / tan(θ/2), its centre C on the bisector r / sin(θ/2) from
+/// the rim. The material it takes is the kite O T1 C T2 (area r·a) less the circle's sector
+/// T1 C T2 (angle π − θ, centroid 4r·sin((π−θ)/2) / (3(π−θ)) from C towards O).
+/// Returns (area, u of its centroid).
+fn rim_round_section(r: f64) -> (f64, f64) {
+    let theta = 102f64.to_radians();
+    let a = r / (theta / 2.0).tan();
+    let d = r / (theta / 2.0).sin();
+    let wall = [-(12f64.to_radians().sin()), -(12f64.to_radians().cos())];
+    let bis = {
+        let b = [1.0 + wall[0], wall[1]];
+        let n = (b[0] * b[0] + b[1] * b[1]).sqrt();
+        [b[0] / n, b[1] / n]
+    };
+    let (o, t1, c, t2) = ([0.0, 0.0], [a, 0.0], [d * bis[0], d * bis[1]], [a * wall[0], a * wall[1]]);
+    let tri = |p: [f64; 2], q: [f64; 2], s: [f64; 2]| {
+        let area = 0.5 * ((q[0] - p[0]) * (s[1] - p[1]) - (s[0] - p[0]) * (q[1] - p[1])).abs();
+        (area, (p[0] + q[0] + s[0]) / 3.0)
+    };
+    let (k1, u1) = tri(o, t1, c);
+    let (k2, u2) = tri(o, c, t2);
+    let phi = PI - theta;
+    let sector = 0.5 * r * r * phi;
+    let along = 4.0 * r * (phi / 2.0).sin() / (3.0 * phi);
+    let us = c[0] - along * bis[0];
+    let area = k1 + k2 - sector;
+    assert!((k1 + k2 - r * a).abs() < 1e-9);
+    (area, (k1 * u1 + k2 * u2 - sector * us) / area)
+}
+
+/// The volume the 3 mm round takes off the blind pocket's rim, by Pappus on its section: along
+/// the four straight sides (2·(85 − 16) + 2·(50 − 16) = 206 mm) and round the four corner arcs,
+/// one turn in all about the corners' centres at the section's centroid radius 8 + u.
+fn rim_round_volume() -> f64 {
+    let (area, u) = rim_round_section(3.0);
+    area * (206.0 + 2.0 * PI * (8.0 + u))
+}
+
+/// The blind pocket, then a 3 mm round on its top rim, picked by a point on each of its eight
+/// edges (the four sides' middles, the four arcs' middles).
+fn rounded_blind_pocket(s: &mut Session) {
+    blind_pocket(s);
+    let k = 8.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let edges = json!([
+        [122.5, 25, 0], [122.5, -25, 0], [80, 0, 0], [165, 0, 0],
+        [88.0 - k, 17.0 + k, 0], [157.0 + k, 17.0 + k, 0], [157.0 + k, -17.0 - k, 0], [88.0 - k, -17.0 - k, 0]
+    ]);
+    run(s, "solid.fillet", json!({"edges": edges, "radius": 3, "name": "Rim round"}));
+}
+
+#[test]
+fn a_rounded_rim_on_the_blind_pocket_patterns_five_times() {
+    let want = blind_pocket_volume() + rim_round_volume();
+    eprintln!("rounded-blind-pocket: round takes {:.4} mm³ by hand", rim_round_volume());
+    let (_, r1, r5) = pocketed(flat_wheel, rounded_blind_pocket, &["Pocket", "Rim round"], 5, "rounded-blind-pocket");
+    assert_rel("rounded-blind-pocket: one removed", r1, want, "frustum + round by hand");
+    assert_rel("rounded-blind-pocket: five removed", r5, 5.0 * want, "five by hand");
+}
