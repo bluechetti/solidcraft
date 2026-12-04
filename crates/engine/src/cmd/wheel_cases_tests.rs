@@ -174,3 +174,15 @@ fn blind_drafted_pockets_on_a_flat_wheel_remove_their_frustum_five_times() {
     assert_rel("blind-drafted-pocket: one pocket removed", r1, want, "the drafted frustum by hand");
     assert_rel("blind-drafted-pocket: five pockets removed", r5, 5.0 * want, "five frustums by hand");
 }
+
+#[test]
+fn a_drafted_window_through_the_floor_of_a_drafted_pocket_patterns_five_times() {
+    let window = |s: &mut Session| {
+        blind_pocket(s);
+        run(s, "sketch.create", json!({"name": "Window sketch", "plane": "XY", "offset": -12}));
+        run(s, "sketch.rectangle.rounded", json!({"p0": [100, -12], "p1": [145, 12], "radius": 5}));
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.extrude", json!({"sketch": "Window sketch", "direction": "negative", "through_all": true, "taper": "-5 deg", "operation": "cut", "name": "Window"}));
+    };
+    pocketed(flat_wheel, window, &["Pocket", "Window"], 5, "pocket-down-to-window");
+}
