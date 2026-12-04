@@ -431,9 +431,16 @@ The four steps recommended above, built (`wrap_scan::without_small_holes`, `wrap
 
 (Times with other sessions' jobs running beside them.) The day began at 43.5 % within, 99 %
 within 8.8 mm, 301 validity failures.
-- **Not mended: the validity failures.** 12 at the default: 5 flat corners and 7 nets that
-  double back. `without_degenerate` (triangles with an angle under 2° or over 176°) did not
-  take them away; which patches fail and why is not yet found.
+- **The validity failures, found and mended: the body passes the kernel's check.** Each patch
+  asked alone (`kernel/examples/net_validity.rs`, 48,480 in 78 s): the check refuses a net for
+  two things a fitted net does. Its control points double back: two successive steps of a row
+  or column lean more than about 170° against each other (the twelve refused were the twelve
+  past 170°, cosine under -0.985, and no other net was). Or a corner is flat: its two sides
+  within half a degree of one line (six). Both are the fit's bending of the sides, not the
+  coarse mesh's triangles, so `without_degenerate` had not touched them. `refit` now mends a
+  net that fails either (`checks_out`, at 160° and 2°) as it does one that folds: stiffer, then
+  its sides straight, then as it was laid. After it no patch is refused for either, the whole
+  body's check passes, and the wrap holds as much (91.4 %, 99 % within 0.40 mm).
 - **Checked:** scan tests 555 of 555; the engine's wrap, scan and schema tests 1,356 of 1,357
   (`edit_surface_command_stays_within_its_budget`, a timing that fails without this).
 

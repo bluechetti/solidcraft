@@ -1080,8 +1080,9 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
         if round < REFIT_ROUNDS {
             data = feet(scan, &current, sampled, REFIT_REACH * tolerance);
         } else {
-            // The places are kept; the nets that fold, and those round them, are made stiffer.
-            let folded: Vec<usize> = regular_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
+            // The places are kept; the nets that fold or that the kernel's check would refuse, and
+            // those round them, are made stiffer.
+            let folded: Vec<usize> = sound_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
             if folded.is_empty() {
                 break;
             }
@@ -1101,7 +1102,7 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
     // its sides made straight (they are shared: the nets beside them are checked again).
     let mut laid_coons = vec![false; nets.len()];
     for _ in 0..=MEND_ROUNDS {
-        let folded: Vec<usize> = regular_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
+        let folded: Vec<usize> = sound_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
         if folded.is_empty() {
             return Some(current);
         }
@@ -1129,11 +1130,17 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
     // A net that folds even so is laid as it was before the fit, its sides with it: the nets
     // beside it share them and are checked again. The few that will not fit do not cost the rest
     // their fit (two of a wrap's 30,853 folded still, and all of it was laid unfitted).
+    let mut before: Vec<usize> = Vec::new();
     for _ in 0..UNFIT_ROUNDS {
-        let folded: Vec<usize> = regular_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
+        let folded: Vec<usize> = sound_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
         if folded.is_empty() {
             return Some(current);
         }
+        // The same nets as last round: they are as they were laid, and no better for it.
+        if folded == before {
+            break;
+        }
+        before.clone_from(&folded);
         for k in folded {
             let Some(id) = ids.get(k) else { continue };
             for &point in id {
@@ -1190,6 +1197,42 @@ fn regular_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
         solidcraft_kernel::services::surface::regular_within(&surfaces, REGULAR_BUDGET).unwrap_or_else(|_| vec![true; part.len()])
     });
     answers.into_iter().flatten().collect()
+}
+
+/// Two successive steps of a net's row or column of control points double back when they lean
+/// more than this against each other (a cosine: 160°). The kernel's check refuses a net as
+/// doubling back on itself past about 170° (of a wrap's 48,480 nets the twelve it refused were
+/// the twelve past 170°, and no other); the margin is the fit's.
+const BACK: f64 = -0.94;
+/// A net's corner is flat when its two sides there lean within this of one line (a cosine: 2°,
+/// of the angle or of what is left of a straight one). The kernel's check refuses one within half
+/// a degree.
+const FLAT_CORNER: f64 = 0.99939;
+
+/// Whether a net is one the kernel's validity check takes, by the two tests a fitted net fails:
+/// no row or column of its control points doubles back ([`BACK`]), and no corner is flat
+/// ([`FLAT_CORNER`]).
+fn checks_out(net: &[Vec3; 16]) -> bool {
+    let lines = (0..4).flat_map(|k| [[4 * k, 4 * k + 1, 4 * k + 2, 4 * k + 3], [k, k + 4, k + 8, k + 12]]);
+    for line in lines {
+        let steps: Vec<Option<Vec3>> = line.windows(2).map(|w| (net[w[1]] - net[w[0]]).normalized()).collect();
+        if steps.windows(2).any(|w| matches!((w[0], w[1]), (Some(a), Some(b)) if a.dot(b) < BACK)) {
+            return false;
+        }
+    }
+    // Each corner with the control points next to it along its two sides.
+    [(0, 1, 4), (3, 2, 7), (12, 13, 8), (15, 14, 11)].into_iter().all(|(corner, along, up)| {
+        match ((net[along] - net[corner]).normalized(), (net[up] - net[corner]).normalized()) {
+            (Some(a), Some(b)) => a.dot(b).abs() < FLAT_CORNER,
+            _ => false,
+        }
+    })
+}
+
+/// Whether each net is one the fit keeps as it is: regular ([`regular_nets`]) and taken by the
+/// kernel's check ([`checks_out`]).
+fn sound_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
+    regular_nets(nets).into_iter().zip(nets).map(|(regular, net)| regular && checks_out(net)).collect()
 }
 
 /// A bicubic net (u fastest) as the record's surface: one Bézier patch on [0, 1]².
