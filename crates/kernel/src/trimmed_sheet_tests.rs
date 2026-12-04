@@ -20,9 +20,10 @@
 //! most the edges' gap times their length, so the bound stated is the record's tolerance (the
 //! gap measured) times the loops' length, plus the integral's own error.
 //!
-//! The assembly sets each edge's own tolerance to 3 times the gap it measures between the edge
-//! and the face (`SURFACE_GAP_MARGIN`): the record's edge tolerances are that, the record's
-//! tolerance the gap measured here.
+//! The record's tolerance is 2.001 times the gap the entry measures, as this kernel's check needs
+//! (it holds an edge within half its record tolerance of its face): the bounds below, the
+//! record's tolerance times the loops' length, are twice as loose as the gap alone would give.
+//! The gap itself was checked against 20,000 points an edge: the same to five digits.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -362,4 +363,48 @@ fn clamp(c: &Curve2) -> Curve2 {
     let knots: Vec<f64> = k[first..=last].to_vec();
     let points: Vec<[f64; 2]> = p[first..first + knots.len() - deg - 1].to_vec();
     Curve2::Spline { knots, points }
+}
+
+/// A loop of more control points than a body's curve holds (4,096) is refused, naming the loop:
+/// built, the sheet could not be read back from a saved design.
+#[test]
+fn a_loop_of_more_control_points_than_a_body_holds_is_refused() {
+    let n = 5000;
+    let ring: Vec<[f64; 2]> =
+        (0..=n).map(|k| 2.0 * PI * f64::from(k % n) / f64::from(n)).map(|a| [0.5 + 0.3 * a.cos(), 0.5 + 0.3 * a.sin()]).collect();
+    let e = refusal(&[vec![uv_polyline(&ring)]]);
+    assert!(e.contains("the outer loop: piece 1 has 5001 control points, more than the 4096 a body's curve holds"), "{e}");
+}
+
+/// The record's tolerance is 2.001 times the gap measured, never more than the tolerance asked,
+/// and SMLib's check passes at every fit: it holds an edge within half its record tolerance of
+/// its face, and a record that carried the gap itself failed it ("Bad Gap: Edge/Surface gap
+/// across Edgeuse larger than tol"). The gap is measured again here, on 2,000 points an edge.
+#[test]
+fn the_records_tolerance_is_twice_the_gap_measured_and_the_kernels_check_passes() {
+    for asked in [0.5, 0.1, 0.03, 0.01, 0.001] {
+        let body = sheet_from_trimmed_surface(&sphere_patch(), &[vec![wavy_loop()], vec![round_hole()]], asked).unwrap();
+        let r = crate::brep_record(&body).unwrap();
+        let mut gap: f64 = 0.0;
+        for l in &r.faces[0].loops {
+            let solidcore_record::brep::Loop::Edges { edges } = l else { continue };
+            for u in edges {
+                let e = &r.edges[u.edge as usize];
+                let ev = solidcore_ops::pcurve::EdgePointEval::new(&e.curve).unwrap();
+                let ts: Vec<f64> = (0..=2000).map(|k| e.interval[0] + (e.interval[1] - e.interval[0]) * f64::from(k) / 2000.0).collect();
+                let uv: Vec<[f64; 2]> = ts.iter().map(|&t| solidcore_ops::pcurve::eval(&u.pcurve, t).unwrap()).collect();
+                let on = solidcore_ops::pcurve::surface_points(&sphere_patch(), &uv).unwrap();
+                for (t, q) in ts.iter().zip(&on) {
+                    let p = ev.point(*t).unwrap();
+                    gap = gap.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt());
+                }
+            }
+        }
+        eprintln!("asked {asked}: record tolerance {:.3e}, gap measured again {gap:.3e}, ratio {:.4}", r.tolerance, r.tolerance / gap);
+        assert!(r.tolerance <= asked, "{} over {asked}", r.tolerance);
+        // No more than half the record's tolerance (the kernel's check), and the entry's own
+        // measure (the record's over 2.001) is this one within a thousandth.
+        assert!(gap <= r.tolerance / 2.0 && (gap - r.tolerance / 2.001).abs() <= 1e-3 * gap, "gap {gap}, record {}", r.tolerance);
+        assert!(matches!(validity(&body).smlib, Some(SmlibCheck::Valid)), "{:?}", validity(&body).smlib);
+    }
 }

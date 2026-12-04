@@ -13,8 +13,10 @@
 //! Each piece becomes an edge whose 3D curve is the surface along the piece, S(c(t)), on the
 //! piece's own parameter t: a cubic Hermite spline through S(c(t)) and its derivative at
 //! breakpoints (the piece's knots, then halves of any span that is not yet within `tolerance`),
-//! a Bézier span each. The gap between the edge and S(c(t)) is measured on 32 points inside every
-//! span; the largest is the body's tolerance, nothing added to it. The piece itself is the use's
+//! a Bézier span each, each within half of `tolerance`. The gap between the edge and S(c(t)) is
+//! measured on 32 points inside every span and at the peak found between them; the body's tolerance is [`RECORD_OVER_GAP`] times the
+//! largest (a record tolerance in this kernel is twice the gap it covers), so never more than
+//! `tolerance`. The piece itself is the use's
 //! pcurve, so the face's trim is the (u, v) loop as given, and the body is built through
 //! [`crate::exact::assemble`] (solidcore's assembly stage), with no STEP on the way.
 //!
@@ -34,6 +36,16 @@ use crate::{KernelError, Result};
 const CHECK_PER_SPAN: usize = 64;
 /// Points inside each span of a 3D edge at which its gap to the surface is measured.
 const GAP_SAMPLES: usize = 32;
+/// A record tolerance over the gap it covers. The kernel takes half a record tolerance as its
+/// working (zone) tolerance and its check holds an edge to that off its face
+/// (`SmBrep::UpdateAndValidateTolerances` "checks against tol/2, so have to double the gap (plus
+/// a little)": solidcore `geom/tol.rs`). A record that carried the gap itself failed that check
+/// wherever the edge was more than half of it off the surface ("Bad Gap: Edge/Surface gap across
+/// Edgeuse larger than tol (offset=0.0628, tolerance=0.0357)", the record's 0.0714 halved).
+const RECORD_OVER_GAP: f64 = 2.001;
+/// The most control points a spline of the record holds (`solidcore_record::brep`: a larger one is
+/// refused when the body is read back, "spline degree or size").
+const MOST_POINTS: usize = 4096;
 /// The most times a span of an edge is halved to bring it within the tolerance.
 const MOST_HALVINGS: usize = 24;
 
@@ -48,11 +60,11 @@ fn name(i: usize) -> String {
 
 /// A sheet of one face: `surface` (a B-spline or NURBS surface) trimmed by `loops`, each a closed
 /// chain of pieces in the surface's (u, v), the first the outer bound, the rest holes. The 3D
-/// edges are fitted to within `tolerance` (mm) of the surface along the loops; the body's
-/// tolerance is the gap measured. Refuses, naming the loop, a loop that crosses itself or another,
+/// edges are fitted to within half of `tolerance` (mm) of the surface along the loops; the body's
+/// tolerance is [`RECORD_OVER_GAP`] times the gap measured, at most `tolerance`. Refuses, naming the loop, a loop that crosses itself or another,
 /// a hole outside the outer loop or inside another hole, a loop off the surface's domain, a loop
-/// that encloses no area, a chain of pieces that is not closed, or an edge that cannot be brought
-/// within `tolerance`.
+/// that encloses no area, a chain of pieces that is not closed, a piece or an edge of more control
+/// points than a body's curve holds, or an edge that cannot be brought within `tolerance`.
 pub fn sheet_from_trimmed_surface(surface: &Surface, loops: &[Vec<Curve2>], tolerance: f64) -> Result<Body> {
     if !(tolerance.is_finite() && tolerance > 0.0) {
         return Err(refused(format!("the tolerance must be a positive length, not {tolerance}")));
@@ -75,6 +87,17 @@ pub fn sheet_from_trimmed_surface(surface: &Surface, loops: &[Vec<Curve2>], tole
         let mut first_start = None;
         for (k, c) in l.iter().enumerate() {
             let [a, b] = c.interval().filter(|[a, b]| a < b).ok_or_else(|| refused(format!("{}: piece {} is not a 2D B-spline", name(i), k + 1)))?;
+            let held = match c {
+                Curve2::Spline { points, .. } => points.len(),
+                Curve2::RationalSpline { homogeneous, .. } => homogeneous.len(),
+            };
+            if held > MOST_POINTS {
+                return Err(refused(format!(
+                    "{}: piece {} has {held} control points, more than the {MOST_POINTS} a body's curve holds",
+                    name(i),
+                    k + 1
+                )));
+            }
             let ts = check_params(c, a, b);
             let pts: Vec<[f64; 2]> = ts
                 .iter()
@@ -157,7 +180,18 @@ pub fn sheet_from_trimmed_surface(surface: &Surface, loops: &[Vec<Curve2>], tole
         let mut uses = Vec::with_capacity(chain.len());
         for (k, c) in chain.iter().enumerate() {
             let [a, b] = c.interval().ok_or_else(|| refused(format!("{}: piece {} has no interval", name(i), k + 1)))?;
-            let (curve, g) = edge_along(surface, c, a, b, tolerance).map_err(|e| refused(format!("{}: piece {}: {e}", name(i), k + 1)))?;
+            let (curve, g) =
+                edge_along(surface, c, a, b, tolerance / RECORD_OVER_GAP).map_err(|e| refused(format!("{}: piece {}: {e}", name(i), k + 1)))?;
+            if let Curve::Spline { points, .. } = &curve
+                && points.len() > MOST_POINTS
+            {
+                return Err(refused(format!(
+                    "{}: piece {}: its edge needs {} control points to come within {tolerance} mm, more than the {MOST_POINTS} a body's curve holds",
+                    name(i),
+                    k + 1,
+                    points.len()
+                )));
+            }
             gap = gap.max(g);
             let start =
                 solidcore_ops::pcurve::surface_points(surface, &[solidcore_ops::pcurve::eval(c, a).ok_or_else(|| refused("a piece's start"))?])
@@ -172,7 +206,7 @@ pub fn sheet_from_trimmed_surface(surface: &Surface, loops: &[Vec<Curve2>], tole
         bounds.push(ExactBound::Edges { uses });
     }
     let exact = ExactBody {
-        tolerance: gap,
+        tolerance: RECORD_OVER_GAP * gap,
         vertices,
         edges,
         faces: vec![ExactFace { id: 0, surface: surface.clone(), forward: true, bounds, outer: Some(0) }],
@@ -263,15 +297,36 @@ fn edge_along(surface: &Surface, c: &Curve2, a: f64, b: f64, tolerance: f64) -> 
         let bez = [ends[0], std::array::from_fn(|k| ends[0][k] + dt / 3.0 * d0[k]), std::array::from_fn(|k| ends[1][k] - dt / 3.0 * d1[k]), ends[1]];
         let ts: Vec<f64> = (1..=GAP_SAMPLES).map(|j| t0 + dt * j as f64 / (GAP_SAMPLES + 1) as f64).collect();
         let truth = point(&ts)?;
-        let g = ts
-            .iter()
-            .zip(&truth)
-            .map(|(&t, p)| {
-                let s = (t - t0) / dt;
-                let q = bezier(&bez, s);
-                ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
-            })
-            .fold(0.0f64, f64::max);
+        let off = |t: f64, p: &[f64; 3]| {
+            let q = bezier(&bez, (t - t0) / dt);
+            ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
+        };
+        let gaps: Vec<f64> = ts.iter().zip(&truth).map(|(&t, p)| off(t, p)).collect();
+        let (mut g, mut at) = (0.0f64, 0usize);
+        for (k, &x) in gaps.iter().enumerate() {
+            if x > g {
+                (g, at) = (x, k);
+            }
+        }
+        // The samples straddle the peak (a Hermite span's error peaks near its middle): it is
+        // found between them, by the parabola through the largest sample and its neighbours,
+        // twice, and measured there.
+        let step = dt / (GAP_SAMPLES + 1) as f64;
+        let (mut tm, mut h) = (ts[at], step);
+        for _ in 0..2 {
+            let three = [tm - h, tm, tm + h].map(|t| t.clamp(t0, t1));
+            let p = point(&three)?;
+            let y = [off(three[0], &p[0]), off(three[1], &p[1]), off(three[2], &p[2])];
+            g = g.max(y[0]).max(y[1]).max(y[2]);
+            let bend = y[0] - 2.0 * y[1] + y[2];
+            if !(bend < 0.0) {
+                break;
+            }
+            tm = (tm + 0.5 * h * (y[0] - y[2]) / bend).clamp(t0, t1);
+            h *= 0.25;
+            let p = point(&[tm])?;
+            g = g.max(off(tm, &p[0]));
+        }
         if g > tolerance {
             halvings += 1;
             if halvings > MOST_HALVINGS * 64 || dt < 1e-9 * (b - a) {
