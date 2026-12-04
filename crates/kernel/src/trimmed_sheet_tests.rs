@@ -158,6 +158,7 @@ fn wavy_loop_unclamped() -> Curve2 {
 }
 
 /// [`wavy_loop_unclamped`] clamped by knot insertion: the same curve on the same interval.
+/// Unclamped and clamped are both tested: the sphere cap's main test takes the clamped form.
 fn wavy_loop() -> Curve2 {
     clamp(&wavy_loop_unclamped())
 }
@@ -234,19 +235,21 @@ fn a_sphere_cap_trimmed_by_a_wavy_loop_and_a_round_hole_in_uv_has_its_regions_ar
     assert!((got - a2).abs() <= bound, "area {got} against {a2}, bound {bound}");
 }
 
-/// The kernel's mesher does not take an unclamped pcurve yet: the same wavy loop given on its
-/// own knots (unclamped) builds a sheet that passes the record's and SMLib's checks, but meshing
-/// it is refused in the kernel's words. A kernel case, recorded as it is (WHEEL-TRIM-REPORT.md);
-/// when the mesher takes it, this test fails and the loop no longer needs clamping above.
+/// An unclamped loop (the wavy loop on its own knots, interval [3, 27]) is the same sheet as
+/// its clamped form: it meshes, and its area is the clamped one's. Before the fix in
+/// `solidcore/src/nurbs/knots.rs` (the basis at a domain's end taken as a lone 1, true on clamped
+/// knots only) the mesher refused it: "its pcurve is 7.165999006162912 mm off the edge at t = 3".
 #[test]
-fn an_unclamped_loop_builds_but_the_kernels_mesher_refuses_it() {
-    let body = sheet_from_trimmed_surface(&sphere_patch(), &[vec![wavy_loop_unclamped()], vec![round_hole()]], 1e-3).unwrap();
-    let v = validity(&body);
+fn an_unclamped_loop_meshes_and_is_the_same_sheet_as_its_clamped_form() {
+    let make = |outer: Curve2| sheet_from_trimmed_surface(&sphere_patch(), &[vec![outer], vec![round_hole()]], 1e-3).unwrap();
+    let (free, clamped) = (make(wavy_loop_unclamped()), make(wavy_loop()));
+    let v = validity(&free);
     assert!(v.record.is_ok(), "record: {:?}", v.record);
     assert!(!matches!(v.smlib, Some(SmlibCheck::Invalid(_))), "SMLib: {:?}", v.smlib);
-    let e = body.mesh(&crate::MeshTolerance::chord(0.01)).map(|m| m.triangles.len()).unwrap_err().to_string();
-    eprintln!("unclamped loop, mesh: {e}");
-    assert!(e.contains("its pcurve is") && e.contains("off the edge"), "{e}");
+    let mesh = free.mesh(&crate::MeshTolerance::chord(0.01)).unwrap();
+    let (a, b) = (measure(&free).unwrap().area, measure(&clamped).unwrap().area);
+    eprintln!("unclamped loop: {} triangles, area {a:.9} against the clamped form's {b:.9}", mesh.triangles.len());
+    assert!((a - b).abs() <= 1e-9 * b, "{a} against {b}");
 }
 
 /// The record keeps the loops given as the face's pcurves.
