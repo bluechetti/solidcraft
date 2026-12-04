@@ -237,7 +237,7 @@ fn joined_across_a_break(runs: Vec<(Run, (u64, u64))>, scan: &Scan, weld: &[u32]
             ring.entry(v).or_insert_with(|| vec![v]);
         }
     }
-    for t in &scan.triangles[..] {
+    for t in scan.triangles {
         let c = t.map(|i| weld[i as usize]);
         for v in c {
             if let Some(r) = ring.get_mut(&v) {
@@ -245,14 +245,12 @@ fn joined_across_a_break(runs: Vec<(Run, (u64, u64))>, scan: &Scan, weld: &[u32]
             }
         }
     }
-    let near = |a: u64, b: u64| {
-        a == b || verts(a).iter().any(|v| ring.get(v).is_some_and(|r| verts(b).iter().any(|w| r.contains(w))))
-    };
+    let near = |a: u64, b: u64| a == b || verts(a).iter().any(|v| ring.get(v).is_some_and(|r| verts(b).iter().any(|w| r.contains(w))));
     // End e = 2·run + side (0 its first point, 1 its last).
-    let end_key = |e: usize| if e % 2 == 0 { open[e / 2].1.0 } else { open[e / 2].1.1 };
+    let end_key = |e: usize| if e.is_multiple_of(2) { open[e / 2].1.0 } else { open[e / 2].1.1 };
     let end_point = |e: usize| {
         let r = &open[e / 2].0;
-        if e % 2 == 0 { r.points[0] } else { r.points[r.points.len() - 1] }
+        if e.is_multiple_of(2) { r.points[0] } else { r.points[r.points.len() - 1] }
     };
     let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
     for a in 0..2 * open.len() {
@@ -284,7 +282,7 @@ fn joined_across_a_break(runs: Vec<(Run, (u64, u64))>, scan: &Scan, weld: &[u32]
             let (r, _) = &open[e / 2];
             done[e / 2] = true;
             // Enter at end e, leave at the other end of the same run.
-            let forward = e % 2 == 0;
+            let forward = e.is_multiple_of(2);
             let n = r.points.len();
             for i in 0..n {
                 let j = if forward { i } else { n - 1 - i };
@@ -529,11 +527,8 @@ mod tests {
     fn a_hole_wider_than_a_triangle_leaves_the_section_open() {
         use super::*;
         let (p, t) = scanned_sphere(30.0, 1.0, 0.0, 1);
-        let kept: Vec<[u32; 3]> = t
-            .iter()
-            .copied()
-            .filter(|tri| !tri.iter().all(|&i| p[i as usize].x > 0.0 && p[i as usize].y.abs() < 3.0))
-            .collect();
+        let kept: Vec<[u32; 3]> =
+            t.iter().copied().filter(|tri| !tri.iter().all(|&i| p[i as usize].x > 0.0 && p[i as usize].y.abs() < 3.0)).collect();
         let scan = Scan::new(&p, &kept);
         let plane = Plane { origin: Vec3::new(0.0, 0.0, 3.0), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
         let runs = section(&scan, &plane);

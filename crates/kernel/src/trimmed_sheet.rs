@@ -81,25 +81,26 @@ pub fn sheet_from_trimmed_surface(surface: &Surface, loops: &[Vec<Curve2>], tole
                 .map(|&t| solidcore_ops::pcurve::eval(c, t))
                 .collect::<Option<_>>()
                 .ok_or_else(|| refused(format!("{}: piece {} cannot be evaluated", name(i), k + 1)))?;
-            if let Some(e) = prev_end {
-                if dist2(e, pts[0]) > close {
-                    return Err(refused(format!("{}: piece {} does not start where piece {} ends", name(i), k + 1, k)));
-                }
+            if let Some(e) = prev_end
+                && dist2(e, pts[0]) > close
+            {
+                return Err(refused(format!("{}: piece {} does not start where piece {} ends", name(i), k + 1, k)));
             }
             first_start.get_or_insert(pts[0]);
             prev_end = pts.last().copied();
             poly.extend_from_slice(&pts[..pts.len() - 1]);
         }
-        if let (Some(s), Some(e)) = (first_start, prev_end) {
-            if dist2(s, e) > close {
-                return Err(refused(format!("{} is not closed: it ends {:.3e} from where it starts", name(i), dist2(s, e))));
-            }
+        if let (Some(s), Some(e)) = (first_start, prev_end)
+            && dist2(s, e) > close
+        {
+            return Err(refused(format!("{} is not closed: it ends {:.3e} from where it starts", name(i), dist2(s, e))));
         }
         // Off the surface's domain.
         let slack = 1e-12 * size.max(1.0);
-        if let Some(p) = poly.iter().find(|p| {
-            p[0] < domain[0][0] - slack || p[0] > domain[1][0] + slack || p[1] < domain[0][1] - slack || p[1] > domain[1][1] + slack
-        }) {
+        if let Some(p) = poly
+            .iter()
+            .find(|p| p[0] < domain[0][0] - slack || p[0] > domain[1][0] + slack || p[1] < domain[0][1] - slack || p[1] > domain[1][1] + slack)
+        {
             return Err(refused(format!(
                 "{} leaves the surface's domain [{}, {}] × [{}, {}] at ({:.6}, {:.6})",
                 name(i),
@@ -158,9 +159,10 @@ pub fn sheet_from_trimmed_surface(surface: &Surface, loops: &[Vec<Curve2>], tole
             let [a, b] = c.interval().ok_or_else(|| refused(format!("{}: piece {} has no interval", name(i), k + 1)))?;
             let (curve, g) = edge_along(surface, c, a, b, tolerance).map_err(|e| refused(format!("{}: piece {}: {e}", name(i), k + 1)))?;
             gap = gap.max(g);
-            let start = solidcore_ops::pcurve::surface_points(surface, &[solidcore_ops::pcurve::eval(c, a).ok_or_else(|| refused("a piece's start"))?])
-                .and_then(|p| p.first().copied())
-                .ok_or_else(|| refused(format!("{}: piece {} starts off the surface", name(i), k + 1)))?;
+            let start =
+                solidcore_ops::pcurve::surface_points(surface, &[solidcore_ops::pcurve::eval(c, a).ok_or_else(|| refused("a piece's start"))?])
+                    .and_then(|p| p.first().copied())
+                    .ok_or_else(|| refused(format!("{}: piece {} starts off the surface", name(i), k + 1)))?;
             vertices.push(start);
             let v0 = first_vertex + k as u32;
             let v1 = if k + 1 == chain.len() { first_vertex } else { v0 + 1 };
@@ -211,13 +213,17 @@ fn breaks(c: &Curve2, a: f64, b: f64) -> Vec<f64> {
     out
 }
 
-/// Parameters to check a piece at: [`CHECK_PER_SPAN`] to each knot span, both ends included.
+/// Parameters to check a piece at: [`CHECK_PER_SPAN`] to each knot span (a straight span: its
+/// start), both ends included.
 fn check_params(c: &Curve2, a: f64, b: f64) -> Vec<f64> {
     let br = breaks(c, a, b);
+    // A span of a degree-1 polynomial piece is a straight segment: its ends say all of it.
+    let straight = matches!(c, Curve2::Spline { knots, points } if knots.len() == points.len() + 2);
+    let per = if straight { 1 } else { CHECK_PER_SPAN };
     let mut ts = Vec::new();
     for w in br.windows(2) {
-        for j in 0..CHECK_PER_SPAN {
-            ts.push(w[0] + (w[1] - w[0]) * j as f64 / CHECK_PER_SPAN as f64);
+        for j in 0..per {
+            ts.push(w[0] + (w[1] - w[0]) * j as f64 / per as f64);
         }
     }
     ts.push(b);
@@ -254,12 +260,7 @@ fn edge_along(surface: &Surface, c: &Curve2, a: f64, b: f64, tolerance: f64) -> 
         let ends = point(&[t0, t1])?;
         let (d0, d1) = (derivative(t0)?, derivative(t1)?);
         let dt = t1 - t0;
-        let bez = [
-            ends[0],
-            std::array::from_fn(|k| ends[0][k] + dt / 3.0 * d0[k]),
-            std::array::from_fn(|k| ends[1][k] - dt / 3.0 * d1[k]),
-            ends[1],
-        ];
+        let bez = [ends[0], std::array::from_fn(|k| ends[0][k] + dt / 3.0 * d0[k]), std::array::from_fn(|k| ends[1][k] - dt / 3.0 * d1[k]), ends[1]];
         let ts: Vec<f64> = (1..=GAP_SAMPLES).map(|j| t0 + dt * j as f64 / (GAP_SAMPLES + 1) as f64).collect();
         let truth = point(&ts)?;
         let g = ts
@@ -338,45 +339,60 @@ fn segments_meet(p: [f64; 2], q: [f64; 2], r: [f64; 2], s: [f64; 2]) -> Option<[
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| [p[0] + t * d1[0], p[1] + t * d1[1]])
 }
 
-/// A crossing of a closed polyline with itself (segments that are not neighbours), by boxes then
-/// the segments themselves.
-fn self_crossing(p: &[[f64; 2]]) -> Option<[f64; 2]> {
-    let n = p.len();
-    let seg = |i: usize| (p[i], p[(i + 1) % n]);
-    let boxes: Vec<[f64; 4]> = (0..n).map(|i| bbox(seg(i))).collect();
-    for i in 0..n {
-        for j in i + 2..n {
-            if i == 0 && j == n - 1 {
-                continue;
-            }
-            if !overlap(&boxes[i], &boxes[j]) {
-                continue;
-            }
-            let ((a, b), (c, d)) = (seg(i), seg(j));
-            if let Some(at) = segments_meet(a, b, c, d) {
-                return Some(at);
-            }
+/// Pairs of segments (one of `a`, one of `b`) whose boxes share a cell of a grid about as fine as
+/// the segments are many, each pair once: the pairs worth testing, in near linear time.
+fn near_pairs(a: &[([f64; 2], [f64; 2])], b: &[([f64; 2], [f64; 2])]) -> Vec<(usize, usize)> {
+    let all = a.iter().chain(b).map(|s| bbox(*s));
+    let (lo, hi) = all.fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), x| ([lo[0].min(x[0]), lo[1].min(x[1])], [hi[0].max(x[2]), hi[1].max(x[3])]));
+    let n = (((a.len() + b.len()) as f64).sqrt().ceil() as usize).clamp(1, 1024);
+    let cell = [((hi[0] - lo[0]) / n as f64).max(f64::MIN_POSITIVE), ((hi[1] - lo[1]) / n as f64).max(f64::MIN_POSITIVE)];
+    let cells = |s: ([f64; 2], [f64; 2])| {
+        let x = bbox(s);
+        let at = |v: f64, d: usize| (((v - lo[d]) / cell[d]) as usize).min(n - 1);
+        (at(x[0], 0)..=at(x[2], 0)).flat_map(move |i| (at(x[1], 1)..=at(x[3], 1)).map(move |j| i * n + j))
+    };
+    let mut grid: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for (k, s) in b.iter().enumerate() {
+        for c in cells(*s) {
+            grid.entry(c).or_default().push(k);
         }
     }
-    None
+    let mut pairs = Vec::new();
+    for (i, s) in a.iter().enumerate() {
+        let from = pairs.len();
+        for c in cells(*s) {
+            if let Some(ks) = grid.get(&c) {
+                pairs.extend(ks.iter().map(|&k| (i, k)));
+            }
+        }
+        pairs[from..].sort_unstable();
+        let mut tail: Vec<(usize, usize)> = pairs.split_off(from);
+        tail.dedup();
+        pairs.append(&mut tail);
+    }
+    pairs
+}
+
+fn segments(p: &[[f64; 2]]) -> Vec<([f64; 2], [f64; 2])> {
+    (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).collect()
+}
+
+/// A crossing of a closed polyline with itself (segments that are not neighbours).
+fn self_crossing(p: &[[f64; 2]]) -> Option<[f64; 2]> {
+    let n = p.len();
+    let segs = segments(p);
+    near_pairs(&segs, &segs).into_iter().filter(|&(i, j)| j > i + 1 && !(i == 0 && j == n - 1)).find_map(|(i, j)| {
+        let ((a, b), (c, d)) = (segs[i], segs[j]);
+        overlap(&bbox(segs[i]), &bbox(segs[j])).then(|| segments_meet(a, b, c, d)).flatten()
+    })
 }
 
 /// A crossing of two closed polylines.
 fn crossing(p: &[[f64; 2]], q: &[[f64; 2]]) -> Option<[f64; 2]> {
-    let segs = |p: &[[f64; 2]]| -> Vec<([f64; 2], [f64; 2])> { (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).collect() };
-    let (a, b) = (segs(p), segs(q));
-    let bb: Vec<[f64; 4]> = b.iter().map(|s| bbox(*s)).collect();
-    for s in &a {
-        let sb = bbox(*s);
-        for (t, tb) in b.iter().zip(&bb) {
-            if overlap(&sb, tb) {
-                if let Some(at) = segments_meet(s.0, s.1, t.0, t.1) {
-                    return Some(at);
-                }
-            }
-        }
-    }
-    None
+    let (a, b) = (segments(p), segments(q));
+    near_pairs(&a, &b)
+        .into_iter()
+        .find_map(|(i, j)| overlap(&bbox(a[i]), &bbox(b[j])).then(|| segments_meet(a[i].0, a[i].1, b[j].0, b[j].1)).flatten())
 }
 
 fn bbox(s: ([f64; 2], [f64; 2])) -> [f64; 4] {

@@ -85,8 +85,7 @@ fn turned_volume(poly: &[[f64; 2]]) -> f64 {
 
 const FLAT_DISC: [[f64; 2]; 2] = [[30.0, 0.0], [190.0, 20.0]];
 const FLAT_BARREL: [[f64; 2]; 2] = [[190.0, -100.0], [200.0, 60.0]];
-const CONE: [[f64; 2]; 8] =
-    [[30.0, 0.0], [190.0, 30.0], [190.0, -100.0], [200.0, -100.0], [200.0, 60.0], [190.0, 60.0], [190.0, 50.0], [30.0, 20.0]];
+const CONE: [[f64; 2]; 8] = [[30.0, 0.0], [190.0, 30.0], [190.0, -100.0], [200.0, -100.0], [200.0, 60.0], [190.0, 60.0], [190.0, 50.0], [30.0, 20.0]];
 
 fn rect(r: [[f64; 2]; 2]) -> [[f64; 2]; 4] {
     [[r[0][0], r[0][1]], [r[1][0], r[0][1]], [r[1][0], r[1][1]], [r[0][0], r[1][1]]]
@@ -149,7 +148,11 @@ fn blind_pocket(s: &mut Session) {
     run(s, "sketch.create", json!({"name": "Pocket sketch", "plane": "XY"}));
     run(s, "sketch.rectangle.rounded", json!({"p0": [80, -25], "p1": [165, 25], "radius": 8}));
     run(s, "sketch.finish", json!({}));
-    run(s, "solid.extrude", json!({"sketch": "Pocket sketch", "direction": "negative", "distance": 12, "taper": "-12 deg", "operation": "cut", "name": "Pocket"}));
+    run(
+        s,
+        "solid.extrude",
+        json!({"sketch": "Pocket sketch", "direction": "negative", "distance": 12, "taper": "-12 deg", "operation": "cut", "name": "Pocket"}),
+    );
 }
 
 /// The blind pocket's volume. At depth z every wall has moved in by t = z·tan 12°: the
@@ -182,7 +185,11 @@ fn a_drafted_window_through_the_floor_of_a_drafted_pocket_patterns_five_times() 
         run(s, "sketch.create", json!({"name": "Window sketch", "plane": "XY", "offset": -12}));
         run(s, "sketch.rectangle.rounded", json!({"p0": [100, -12], "p1": [145, 12], "radius": 5}));
         run(s, "sketch.finish", json!({}));
-        run(s, "solid.extrude", json!({"sketch": "Window sketch", "direction": "negative", "through_all": true, "taper": "-5 deg", "operation": "cut", "name": "Window"}));
+        run(
+            s,
+            "solid.extrude",
+            json!({"sketch": "Window sketch", "direction": "negative", "through_all": true, "taper": "-5 deg", "operation": "cut", "name": "Window"}),
+        );
     };
     pocketed(flat_wheel, window, &["Pocket", "Window"], 5, "pocket-down-to-window");
 }
@@ -221,7 +228,11 @@ fn a_drafted_spline_pocket_grazing_the_barrel_patterns_five_times() {
             0.0,
             &[[85.0, 0.0], [95.0, 28.0], [130.0, 40.0], [180.0, 38.0], [194.0, 0.0], [180.0, -38.0], [130.0, -40.0], [95.0, -28.0]],
         );
-        run(s, "solid.extrude", json!({"sketch": "Graze sketch", "direction": "negative", "distance": 38, "taper": "-15 deg", "operation": "cut", "name": "Graze"}));
+        run(
+            s,
+            "solid.extrude",
+            json!({"sketch": "Graze sketch", "direction": "negative", "distance": 38, "taper": "-15 deg", "operation": "cut", "name": "Graze"}),
+        );
     };
     pocketed(cone_wheel, cut, &["Graze"], 5, "drafted-pocket-grazing-barrel");
 }
@@ -276,8 +287,14 @@ fn rounded_blind_pocket(s: &mut Session) {
     blind_pocket(s);
     let k = 8.0 * std::f64::consts::FRAC_1_SQRT_2;
     let edges = json!([
-        [122.5, 25, 0], [122.5, -25, 0], [80, 0, 0], [165, 0, 0],
-        [88.0 - k, 17.0 + k, 0], [157.0 + k, 17.0 + k, 0], [157.0 + k, -17.0 - k, 0], [88.0 - k, -17.0 - k, 0]
+        [122.5, 25, 0],
+        [122.5, -25, 0],
+        [80, 0, 0],
+        [165, 0, 0],
+        [88.0 - k, 17.0 + k, 0],
+        [157.0 + k, 17.0 + k, 0],
+        [157.0 + k, -17.0 - k, 0],
+        [88.0 - k, -17.0 - k, 0]
     ]);
     run(s, "solid.fillet", json!({"edges": edges, "radius": 3, "name": "Rim round"}));
 }

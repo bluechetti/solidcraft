@@ -85,7 +85,11 @@ fn a_plane_patch_trimmed_by_a_circle_in_uv_has_the_circles_area() {
         let m = measure(&body).unwrap();
         let want = PI * 36.0;
         let bound = gap * 2.0 * PI * 6.0;
-        eprintln!("plane circle, fit {tolerance:e}: area {:.9} mm², πr² {want:.9}, off {:.3e}, bound {bound:.3e} (gap {gap:.3e})", m.area, (m.area - want).abs());
+        eprintln!(
+            "plane circle, fit {tolerance:e}: area {:.9} mm², πr² {want:.9}, off {:.3e}, bound {bound:.3e} (gap {gap:.3e})",
+            m.area,
+            (m.area - want).abs()
+        );
         assert!(gap <= tolerance, "gap {gap} over the tolerance asked {tolerance}");
         assert!((m.area - want).abs() <= bound, "area {} against πr² {want}, bound {bound}", m.area);
         let v = validity(&body);
@@ -331,7 +335,7 @@ fn clamp(c: &Curve2) -> Curve2 {
     for t in [a, b] {
         loop {
             let mult = k.iter().filter(|&&x| x == t).count();
-            if mult >= deg + 1 {
+            if mult > deg {
                 break;
             }
             // Insert t once (Boehm, t already `mult` times a knot): s is t's span, its last occurrence.

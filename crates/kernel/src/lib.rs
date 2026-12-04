@@ -847,6 +847,7 @@ pub use topo::merged_topology;
 pub use topo::running_on_vertices;
 pub use topo::seam_flags;
 pub use topo::whole_edge;
+pub use trimmed_sheet::sheet_from_trimmed_surface;
 pub use tspline::fitted_nurbs_region_sheet;
 pub use tspline::fitted_nurbs_sheet;
 pub use tspline::nurbs_region_sheet;
@@ -865,7 +866,6 @@ pub use validation::validating;
 pub use validity::SmlibCheck;
 pub use validity::Validity;
 pub use validity::smlib_dump_dir;
-pub use trimmed_sheet::sheet_from_trimmed_surface;
 pub use validity::validity;
 pub use vertex_chamfer::chamfer_vertices;
 

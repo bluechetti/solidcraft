@@ -244,8 +244,6 @@ mod point_cloud_deviation;
 mod pulleys;
 #[cfg(test)]
 mod pulleys_tests;
-#[cfg(test)]
-mod wheel_cases_tests;
 pub mod scan;
 pub(crate) mod scan_align;
 mod scan_commands;
@@ -254,6 +252,8 @@ pub mod section;
 mod selection;
 pub mod settings;
 mod shaft_spline;
+#[cfg(test)]
+mod wheel_cases_tests;
 pub(crate) use clipboard::component_path_form;
 pub(crate) use clipboard::copy_keys;
 pub(crate) use component::base_transform;
