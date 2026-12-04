@@ -319,6 +319,20 @@ equality test before and after; 39 makes the wrap closer to the scan. Owners are
 
 Suggested order: 39, 40, 42–43, 45, then 41, 44, 46.
 
+### Wheel route and (u, v) trims, proved by tests (Pro, branch `wheel-trim-tests`, 2026-12-03)
+
+Decides the size of #5 (the rim) and #11 (the trim). Q1: does the kernel build drafted and lofted
+pocket cuts on a wheel body, patterned round the axis (v0.54.0, noisy loops, rounds)? Q2: can a
+trimmed face be built from loops in the surface's own (u, v)? Report:
+`~/Projects/scan-audit/WHEEL-TRIM-REPORT.md`.
+
+| Part | Who | Files | Status |
+|---|---|---|---|
+| A: wheel cases | Pro | `crates/engine/src/cmd/wheel_cases_tests.rs` (new), `crates/engine/src/cmd/mod.rs` (one line), `.config/nextest.toml` | in hand |
+| B: `sheet_from_trimmed_surface` | Pro | `crates/kernel/src/trimmed_sheet.rs` (new), `crates/kernel/src/lib.rs` (one line), its tests | waits on A's stop |
+
+No hot file is touched.
+
 ## Who edits what: own tasks, not files
 
 Decided 2026-12-02 (the user): the Pro/Air file lists are replaced by task ownership. Each row in
