@@ -261,6 +261,43 @@ every level (all the nodes copied again each time), and `facing` sorted the same
   `deviation::tests::places_on_a_fine_mesh_stand_for_all_of_its_surface`. Engine and scan tests of scan,
   deviation, verdict and places: 461 of 462 (the same timing test).
 
+### The wrap's faces that mesh off: the whole fit was thrown away for two patches that folded (2026-12-03, Pro)
+Why a few hundred of the own scan's wrap's faces cannot be meshed closely, researched on its
+patches (`wrap_bench`'s `WRAP_DUMP`, `WRAP_COARSE`; `runs/wrap-speed-2026-12-02/folds/`).
+- **What the patches are like:** of 30,853, in 3,161 the normal turns more than 90° from the
+  patch's own mean, in 9,851 more than 60°; a third rise more than a fifth of their size off
+  their corners. The faces that mesh off are among these (78 % of them turn past 60°).
+- **Not thin walls, not the wrong side:** 98.2 % of the coarse mesh's area faces as the scan
+  nearest it does; 2 % of the scan has its other side within 7 mm. Choosing each scan point's
+  patch by which way it faces (tried in the fit) changed nothing here.
+- **The folds in the coarse mesh are the scan's:** at 86 % of its edges folded past 135° (1,162,
+  7.4 % of them, 1 % of the area, median 5.7 mm long) the scan's normals within reach point all
+  ways. Features a few millimetres across, far smaller than a patch on a scan that asks
+  1,097,497 patches of the 60,000 a wrap may have.
+- **The cause of most of it:** the fit of the whole network (`refit`: least squares with a
+  bending weight, which is what smooths the patches laid one by one) returned nothing when any
+  net still folded after mending. Two of 30,853 did, so every patch stayed as laid, and the
+  25 s the fit took bought nothing.
+- **Built:** a net that still folds is laid as it was before the fit, its sides with it, and
+  the nets beside it checked again (`UNFIT_ROUNDS`); the rest keep their fit. Same build, one
+  run each:
+
+  | | fit thrown away | fit kept |
+  |---|---|---|
+  | scan within 0.1 mm of the patches (Wrap's own) | 43.5 % | 57.3 % |
+  | verdict: scan within / model within | 42.9 % / 39.7 % | 46.5 % / 44.3 % |
+  | faces meshed past a quarter of the tolerance | 141, up to 7.08 mm | 24, up to 0.69 mm |
+  | validity tests failed | 301 | 30 |
+  | triangles at chord 0.01 | 24.1 M | 13.6 M |
+  | patches turning past 90° / 60° | 3,161 / 9,851 | 2,165 / 5,190 |
+  | Wrap Scan, peak footprint | 209 s, 7.8 GB | 204 s, 6.8 GB |
+
+  (Times with another session compiling on the machine, load 70: against each other only.)
+- **Left:** 2,165 patches still turn past 90°: the scan's small features under patches too
+  large for them. That is the cap (18 times more patches asked than a wrap may have), not the
+  fit; the layout by features (creases kept as patch sides) is what would address it.
+- **Checked:** `cargo xtask fast -p solidcraft-scan`.
+
 ### The held reduction (`Reducer::run`): four identical speed-ups before blocks
 1. **Verdicts on threads, taken in the heap's order.** `collapse` (`reduce.rs:621`) split into a
    read-only verdict and an apply; a batch of live entries judged with `par::map`, applied in

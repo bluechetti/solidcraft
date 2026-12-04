@@ -1049,8 +1049,27 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
         }
         current = ids.iter().map(|id| std::array::from_fn(|k| x[id[k]])).collect();
     }
+    // A net that folds even so is laid as it was before the fit, its sides with it: the nets
+    // beside it share them and are checked again. The few that will not fit do not cost the rest
+    // their fit (two of a wrap's 30,853 folded still, and all of it was laid unfitted).
+    for _ in 0..UNFIT_ROUNDS {
+        let folded: Vec<usize> = regular_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
+        if folded.is_empty() {
+            return Some(current);
+        }
+        for k in folded {
+            let Some(id) = ids.get(k) else { continue };
+            for &point in id {
+                x[point] = start[point];
+            }
+        }
+        current = ids.iter().map(|id| std::array::from_fn(|k| x[id[k]])).collect();
+    }
     regular_nets(&current).iter().all(|ok| *ok).then_some(current)
 }
+
+/// Rounds of laying a net that still folds, and then those beside it that fold for it, as before the fit.
+const UNFIT_ROUNDS: usize = 12;
 
 /// Rounds of mending folded patches: their sides, then their inner points, with room to spare.
 const MEND_ROUNDS: usize = 4;
