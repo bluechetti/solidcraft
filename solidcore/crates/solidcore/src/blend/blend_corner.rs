@@ -1687,10 +1687,10 @@ fn gn_mitre_by_depth(
         if h <= 0.0 {
             return Ok(0.0);
         }
-        let target = h.cbrt();
-        let f = |lambda: f64| -> Result<f64> { Ok(depth(section, lambda)?.cbrt() - target) };
+        let target = det::cbrt(h);
+        let f = |lambda: f64| -> Result<f64> { Ok(det::cbrt(depth(section, lambda)?) - target) };
         let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
-        let (mut f_lo, mut f_hi) = (-target, top.cbrt() - target);
+        let (mut f_lo, mut f_hi) = (-target, det::cbrt(top) - target);
         let mut side = 0_i8;
         for _ in 0..100 {
             let mid = (lo * f_hi - hi * f_lo) / (f_hi - f_lo);

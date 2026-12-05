@@ -222,7 +222,7 @@ struct Picked<'a> {
 
 impl Triangles for Picked<'_> {
     fn corners(&self, i: usize) -> Option<[Vec3; 3]> {
-        self.mesh.tri(self.mesh.triangles.get(*self.ids.get(i)? as usize)?)
+        self.mesh.tri(self.mesh.triangle_indices().get(*self.ids.get(i)? as usize)?)
     }
 }
 
@@ -485,7 +485,7 @@ impl TriangleTree {
     /// than a copy of its own: a scan's copy was 72 bytes a triangle (2 GB for 28 million), held
     /// as long as the tree. The same tree, found the same way.
     pub fn over(mesh: std::sync::Arc<Mesh>) -> TriangleTree {
-        let all = 0..u32::try_from(mesh.triangles.len()).unwrap_or(u32::MAX);
+        let all = 0..u32::try_from(mesh.triangle_count()).unwrap_or(u32::MAX);
         TriangleTree::shared(mesh, all, &[])
     }
 
@@ -501,7 +501,7 @@ impl TriangleTree {
     /// [`Self::nearest_of`] finds the nearest triangle of some kinds, as a tree of those alone
     /// would, each node knowing which kinds lie under it.
     pub fn over_kinds(mesh: std::sync::Arc<Mesh>, kinds: &[u8]) -> TriangleTree {
-        let all = 0..u32::try_from(mesh.triangles.len()).unwrap_or(u32::MAX);
+        let all = 0..u32::try_from(mesh.triangle_count()).unwrap_or(u32::MAX);
         let none = [KINDS];
         TriangleTree::shared(mesh, all, if kinds.is_empty() { &none } else { kinds })
     }
@@ -513,7 +513,7 @@ impl TriangleTree {
     fn shared(mesh: std::sync::Arc<Mesh>, which: impl Iterator<Item = u32>, kinds: &[u8]) -> TriangleTree {
         let (mut ids, mut centres, mut kind) = (Vec::new(), Vec::new(), Vec::new());
         for i in which {
-            if let Some(t) = mesh.triangles.get(i as usize).and_then(|t| mesh.tri(t))
+            if let Some(t) = mesh.triangle_indices().get(i as usize).and_then(|t| mesh.tri(t))
                 && t.iter().all(|p| p.is_finite())
             {
                 ids.push(i);
@@ -535,7 +535,7 @@ impl TriangleTree {
     fn tri(&self, k: usize) -> Option<[Vec3; 3]> {
         match &self.tris {
             Corners::Own(tris) => tris.get(k).copied(),
-            Corners::Shared(mesh) => mesh.tri(mesh.triangles.get(*self.ids.get(k)? as usize)?),
+            Corners::Shared(mesh) => mesh.tri(mesh.triangle_indices().get(*self.ids.get(k)? as usize)?),
         }
     }
 

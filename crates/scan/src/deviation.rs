@@ -623,6 +623,22 @@ pub fn banded(s: f64, bands: u32) -> f64 {
     s.signum() * ((s.abs() * n).ceil() / n).min(1.0)
 }
 
+/// The share of `surface`'s area on the faces `on` holds (0 for a mesh of no area).
+pub fn share_on_faces(surface: &solidcraft_geom::Mesh, on: impl Fn(u32) -> bool) -> f64 {
+    let (mut held, mut all) = (0.0, 0.0);
+    for (t, face) in surface.triangles.iter().zip(&surface.tri_face) {
+        let Some([a, b, c]) = surface.tri(t) else { continue };
+        let area = (b - a).cross(c - a).len() / 2.0;
+        if area.is_finite() {
+            all += area;
+            if on(*face) {
+                held += area;
+            }
+        }
+    }
+    if all > 0.0 { held / all } else { 0.0 }
+}
+
 #[cfg(test)]
 mod tests {
     /// A plate of two triangles beside a fan of a hundred tiny ones the same area all told, the

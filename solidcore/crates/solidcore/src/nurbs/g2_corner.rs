@@ -53,6 +53,7 @@
 //! not imposed, as in `SurfaceCraft`.
 
 use crate::error::{Result, SolidError};
+use crate::math::det;
 use crate::math::Point3;
 
 const OP: &str = "nurbs::g2_corner";
@@ -297,7 +298,7 @@ fn spline(t: f64, r: usize) -> [f64; 4] {
 
 /// The cosine of the angle between two spokes of a corner of `n` faces.
 fn cosine(n: usize) -> f64 {
-    (2.0 * std::f64::consts::PI / n as f64).cos()
+    det::cos(2.0 * std::f64::consts::PI / n as f64)
 }
 
 /// The Bézier points of the x coordinate of `psi_n`, degree 4 in u by 3 in v (the paper's
@@ -420,7 +421,7 @@ fn ring_derivative(
 /// Where along an edge each condition is held: [`PLACES`] of them, spread toward the ends.
 fn places() -> Vec<f64> {
     (0..PLACES)
-        .map(|k| 0.5 - 0.5 * (std::f64::consts::PI * (k as f64 + 0.5) / PLACES as f64).cos())
+        .map(|k| 0.5 - 0.5 * det::cos(std::f64::consts::PI * (k as f64 + 0.5) / PLACES as f64))
         .collect()
 }
 
@@ -1015,7 +1016,7 @@ mod tests {
                     (1, 2) => (2.2, 0.7),
                     _ => (2.8, 0.5),
                 };
-                let (x, y) = (r * angle(turn).cos(), r * angle(turn).sin());
+                let (x, y) = (r * det::cos(angle(turn)), r * det::sin(angle(turn)));
                 ring.push(Point3::new(x, y, f(x, y)));
             }
         }
@@ -1027,7 +1028,7 @@ mod tests {
     #[test]
     fn four_faces_give_back_the_bicubic_b_spline() {
         let basis = basis(4);
-        let ring = ring_on(4, |x, y| 0.3 * (x * 1.3).sin() + 0.2 * x * y);
+        let ring = ring_on(4, |x, y| 0.3 * det::sin(x * 1.3) + 0.2 * x * y);
         let patches = basis.patches(&ring).unwrap();
         for i in 0..4 {
             // The undefined corner of H_i, at four faces, is sector i + 2's far corner.
@@ -1050,7 +1051,9 @@ mod tests {
     fn the_patches_meet_each_other_and_the_ring_in_curvature() {
         for n in [3, 5, 6, 8] {
             let basis = basis(n);
-            let ring = ring_on(n, |x, y| 0.3 * (x * 1.3).sin() + 0.2 * x * y - 0.1 * y * y);
+            let ring = ring_on(n, |x, y| {
+                0.3 * det::sin(x * 1.3) + 0.2 * x * y - 0.1 * y * y
+            });
             let patches = basis.patches(&ring).unwrap();
             let patch = |i: usize| &patches[(i % n) * POINTS..(i % n + 1) * POINTS];
             let mut worst = (0.0_f64, 0.0_f64);

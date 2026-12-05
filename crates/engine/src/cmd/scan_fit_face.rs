@@ -473,7 +473,7 @@ pub(super) struct UvTrim {
     pub holes: usize,
     pub holes_filled: usize,
     /// The small loops the outline made over itself that were cut off, and the largest one's size
-    /// across in mm ([`untangled`]).
+    /// across in mm ([`solidcraft_scan::uv_ring::untangled`]).
     pub loops_cut: usize,
     pub largest_cut: f64,
     /// The record's tolerance: 2.001 times how far the trimmed sheet's edges lie from the surface.
@@ -527,74 +527,6 @@ fn cornered_loop(ring: &[[f64; 2]]) -> Vec<solidcore_record::brep::Curve2> {
         .collect()
 }
 
-/// `ring` with the small loops it makes over itself cut off: where two of its segments cross or
-/// touch (a scan's jagged edge, carried to a smooth surface, folds over itself by a fraction of
-/// a triangle, and an area's edge that pinches at one point passes it twice), the ring is in two
-/// lobes; the smaller is dropped where it holds no more than `least` (mm²), and the ring goes on
-/// through the crossing. A crossing whose lobes are both larger is left (the kernel refuses it).
-/// Returns the ring, how many loops were cut and the largest one's size across (mm).
-fn untangled(mut ring: Vec<[f64; 2]>, least: f64) -> (Vec<[f64; 2]>, usize, f64) {
-    let side = |p: [f64; 2], q: [f64; 2], x: [f64; 2]| (q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0]);
-    let (mut cut, mut largest) = (0, 0.0f64);
-    let mut left: std::collections::HashSet<(u64, u64, u64, u64)> = std::collections::HashSet::new();
-    let key = |p: [f64; 2], q: [f64; 2]| (p[0].to_bits(), p[1].to_bits(), q[0].to_bits(), q[1].to_bits());
-    'again: loop {
-        let n = ring.len();
-        if n < 4 {
-            break;
-        }
-        // Boxes first: a ring of a thousand points has half a million pairs.
-        let boxes: Vec<[f64; 4]> = (0..n)
-            .map(|i| {
-                let (p, q) = (ring[i], ring[(i + 1) % n]);
-                [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])]
-            })
-            .collect();
-        for i in 0..n {
-            for j in i + 2..n {
-                if i == 0 && j == n - 1 {
-                    continue;
-                }
-                let (x, y) = (boxes[i], boxes[j]);
-                if x[0] > y[2] || y[0] > x[2] || x[1] > y[3] || y[1] > x[3] {
-                    continue;
-                }
-                let (a, b, c, d) = (ring[i], ring[i + 1], ring[j], ring[(j + 1) % n]);
-                let (s1, s2, s3, s4) = (side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b));
-                if !(s1 * s2 <= 0.0 && s3 * s4 <= 0.0) || (s1 == 0.0 && s2 == 0.0) || left.contains(&key(a, c)) {
-                    continue;
-                }
-                // Where they meet, and the two lobes: i+1 ..= j, and the rest.
-                let t = if s3 == s4 { 0.5 } else { s3 / (s3 - s4) };
-                let x = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-                let mut inner: Vec<[f64; 2]> = ring[i + 1..=j].to_vec();
-                inner.push(x);
-                let mut outer: Vec<[f64; 2]> = ring[..=i].to_vec();
-                outer.push(x);
-                outer.extend_from_slice(&ring[j + 1..]);
-                let (small, keep) = if area(&inner).abs() <= area(&outer).abs() { (inner, outer) } else { (outer, inner) };
-                if area(&small).abs() > least {
-                    left.insert(key(a, c));
-                    continue;
-                }
-                let (lo, hi) = small
-                    .iter()
-                    .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
-                largest = largest.max((hi[0] - lo[0]).hypot(hi[1] - lo[1]));
-                cut += 1;
-                ring = keep;
-                ring.dedup();
-                if ring.len() > 1 && ring.first() == ring.last() {
-                    ring.pop();
-                }
-                continue 'again;
-            }
-        }
-        break;
-    }
-    (ring, cut, largest)
-}
-
 /// The fitted `surface` trimmed to the scan's `triangles` in the surface's own (u, v): the
 /// region's edge loops (its outline and the holes in it), each point carried to its foot on the
 /// surface, thinned there within `tolerance` (measured in mm: u and v scaled by how far the
@@ -604,7 +536,7 @@ fn untangled(mut ring: Vec<[f64; 2]>, least: f64) -> (Vec<[f64; 2]>, usize, f64)
 /// smaller than [`LEAST_HOLE`] of the outline's area is the scan's and left filled, as the
 /// outline route leaves it; `keep` keeps a sheet in the design (a try it cannot keep is refused
 /// like any other); a loop the outline makes over itself holding no more than that
-/// is cut off ([`untangled`]). Tried as [`UV_TRIES`] says; each try refused comes back with the
+/// is cut off ([`solidcraft_scan::uv_ring::untangled`]). Tried as [`UV_TRIES`] says; each try refused comes back with the
 /// kernel's own words, a try that worked with those before it.
 pub(super) fn trimmed_in_uv(
     mesh: &Mesh,
@@ -679,7 +611,7 @@ pub(super) fn trimmed_in_uv(
         .enumerate()
         .filter(|(k, r)| *k == 0 || area(r).abs() > LEAST_HOLE * whole)
         .map(|(_, r)| {
-            let (r, cut, largest) = untangled(r, LEAST_HOLE * whole);
+            let (r, cut, largest) = solidcraft_scan::uv_ring::untangled(r, LEAST_HOLE * whole);
             loops_cut += cut;
             largest_cut = largest_cut.max(largest);
             r
@@ -688,11 +620,17 @@ pub(super) fn trimmed_in_uv(
     let record = surface_record(&surface);
     for (k, (thinned, smooth)) in UV_TRIES.into_iter().enumerate() {
         let mut refuse = |why: String| refusals.push((k + 1, thinned, smooth, why));
-        let loops: Vec<Vec<[f64; 2]>> = kept
-            .iter()
-            .map(|r| if thinned > 0.0 { untangled(thin_ring(r, thinned * tolerance), LEAST_HOLE * whole).0 } else { r.clone() })
-            .map(|r| r.iter().map(|p| [(p[0] / scale[0]).clamp(u0, u1), (p[1] / scale[1]).clamp(v0, v1)]).collect())
-            .collect();
+        let loops: Vec<Vec<[f64; 2]>> =
+            kept.iter()
+                .map(|r| {
+                    if thinned > 0.0 {
+                        solidcraft_scan::uv_ring::untangled(thin_ring(r, thinned * tolerance), LEAST_HOLE * whole).0
+                    } else {
+                        r.clone()
+                    }
+                })
+                .map(|r| r.iter().map(|p| [(p[0] / scale[0]).clamp(u0, u1), (p[1] / scale[1]).clamp(v0, v1)]).collect())
+                .collect();
         if loops.iter().any(|r: &Vec<[f64; 2]>| r.len() < 3) {
             refuse("a loop of the outline thins to fewer than three corners".into());
             continue;

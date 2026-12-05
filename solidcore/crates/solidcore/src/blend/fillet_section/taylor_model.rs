@@ -518,8 +518,12 @@ mod tests {
             let bits = next();
             let e = i32::try_from(next() % 640).unwrap_or(0) - 320;
             ends.push(f64::from_bits(bits));
-            ends.push((bits >> 11) as f64 / (1_u64 << 53) as f64 * 10f64.powi(e));
-            ends.push(-((bits >> 12) as f64) / (1_u64 << 52) as f64 * 10f64.powi(e));
+            ends.push(
+                (bits >> 11) as f64 / (1_u64 << 53) as f64 * crate::math::det::powi(10f64, e),
+            );
+            ends.push(
+                -((bits >> 12) as f64) / (1_u64 << 52) as f64 * crate::math::det::powi(10f64, e),
+            );
         }
         let bits = |v: Ivl| (v.lo.to_bits(), v.hi.to_bits());
         let mut pairs: Vec<Ivl> = Vec::new();

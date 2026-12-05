@@ -93,6 +93,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Result, SolidError};
 use crate::math::Point3;
+use crate::math::det;
 
 const OP: &str = "nurbs::quad_cage";
 
@@ -152,7 +153,7 @@ fn wrap(i: usize, n: usize) -> usize {
 /// Catmull-Clark's numbers at a point of `n` quads, as the paper's step 2 has them: `cos(2 pi /
 /// n)`, the subdominant eigenvalue `lambda` and `omega = 16 lambda - 4`.
 fn ring(n: usize) -> (f64, f64, f64) {
-    let c = (std::f64::consts::TAU / n as f64).cos();
+    let c = det::cos(std::f64::consts::TAU / n as f64);
     let lam = (c + 5.0 + ((c + 9.0) * (c + 1.0)).sqrt()) / 16.0;
     (c, lam, 16.0 * lam - 4.0)
 }
@@ -181,7 +182,7 @@ fn sigma(n: usize) -> f64 {
 
 /// `2 cos(2 pi / n)`: the paper's `lambda_0` at a corner of `n` quads (nothing at four).
 fn lambda(n: usize) -> f64 {
-    2.0 * (std::f64::consts::TAU / n as f64).cos()
+    2.0 * det::cos(std::f64::consts::TAU / n as f64)
 }
 
 // ---- the cage -----------------------------------------------------------------------------------
@@ -457,8 +458,8 @@ impl Hub {
                 for l in 0..n {
                     let a = turn * (l as f64 - k as f64);
                     let b = turn * (l as f64 + 1.0 - k as f64);
-                    terms.push((scale * omega * a.cos(), spoke(l)?));
-                    terms.push((scale * (a.cos() + b.cos()), diagonal(l)?));
+                    terms.push((scale * omega * det::cos(a), spoke(l)?));
+                    terms.push((scale * (det::cos(a) + det::cos(b)), diagonal(l)?));
                 }
                 tangent.push(lin(&terms));
             }
@@ -1091,7 +1092,7 @@ impl<'c> Layout<'c> {
                 let nc = (cell.0 + du, cell.1 + dv);
                 match (at.get(&nc), seen.get(&g)) {
                     _ if self.border.contains(&between) && !open.contains(&between) => {
-                        return Ok(None)
+                        return Ok(None);
                     }
                     (None, None) => {
                         at.insert(nc, (g, rg));

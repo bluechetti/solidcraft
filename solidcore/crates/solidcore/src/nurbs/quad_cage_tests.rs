@@ -5,6 +5,7 @@
 //! pole counts worked out by hand from the layout rule and the knots.
 
 use super::*;
+use crate::math::det;
 
 type P = Point3;
 
@@ -166,11 +167,11 @@ fn torus(nu: usize, nv: usize) -> (Vec<P>, Vec<[u32; 4]>) {
         for j in 0..nv {
             let a = std::f64::consts::TAU * i as f64 / nu as f64;
             let b = std::f64::consts::TAU * j as f64 / nv as f64;
-            let r = 10.0 + 1.5 * (3.0 * a + 2.0 * b).sin();
+            let r = 10.0 + 1.5 * det::sin(3.0 * a + 2.0 * b);
             v.push(p(
-                (40.0 + r * b.cos()) * a.cos(),
-                (40.0 + r * b.cos()) * a.sin(),
-                r * b.sin() + (2.0 * a).sin(),
+                (40.0 + r * det::cos(b)) * det::cos(a),
+                (40.0 + r * det::cos(b)) * det::sin(a),
+                r * det::sin(b) + det::sin(2.0 * a),
             ));
         }
     }
@@ -191,9 +192,9 @@ fn grid(n: usize) -> (Vec<P>, Vec<[u32; 4]>) {
         for j in 0..=n {
             let (x, y) = (6.0 * i as f64, 6.0 * j as f64);
             v.push(p(
-                x + 0.4 * (0.7 * j as f64).sin(),
+                x + 0.4 * det::sin(0.7 * j as f64),
                 y,
-                5.0 * (0.21 * x).sin() * (0.13 * y).cos(),
+                5.0 * det::sin(0.21 * x) * det::cos(0.13 * y),
             ));
         }
     }
@@ -277,9 +278,9 @@ fn split(v: &[P], f: &[[u32; 4]], nudge: f64) -> (Vec<P>, Vec<[u32; 4]>) {
     let off = |i: usize| {
         let a = i as f64;
         p(
-            (1.7 * a).sin(),
-            (2.3 * a + 0.4).sin(),
-            (3.1 * a + 1.1).sin(),
+            det::sin(1.7 * a),
+            det::sin(2.3 * a + 0.4),
+            det::sin(3.1 * a + 1.1),
         ) * nudge
     };
     let mut out = v.to_vec();
@@ -315,7 +316,7 @@ fn fan(n: usize, k: usize) -> (Vec<P>, Vec<[u32; 4]>) {
     let mut id: BTreeMap<(usize, usize, usize), u32> = BTreeMap::new();
     let dir = |i: usize| {
         let a = std::f64::consts::TAU * (i % n) as f64 / n as f64;
-        (a.cos(), a.sin())
+        (det::cos(a), det::sin(a))
     };
     let mut get = |v: &mut Vec<P>, i: usize, a: usize, b: usize| -> u32 {
         if a == 0 && b == 0 {
@@ -335,7 +336,7 @@ fn fan(n: usize, k: usize) -> (Vec<P>, Vec<[u32; 4]>) {
             v.push(p(
                 x,
                 y,
-                4.0 * (0.11 * x + 0.3).sin() * (0.09 * y - 0.2).cos() + 0.004 * x * y,
+                4.0 * det::sin(0.11 * x + 0.3) * det::cos(0.09 * y - 0.2) + 0.004 * x * y,
             ));
             (v.len() - 1) as u32
         })
@@ -727,7 +728,7 @@ fn at_an_irregular_point_the_surface_has_its_point_tangents_and_twist() {
         for l in 0..n {
             b00 += spoke(l) * (4.0 / (nf * (nf + 5.0))) + diagonal(l) * (1.0 / (nf * (nf + 5.0)));
         }
-        let c = turn.cos();
+        let c = det::cos(turn);
         let lambda = (c + 5.0 + ((c + 9.0) * (c + 1.0)).sqrt()) / 16.0;
         let omega = 16.0 * lambda - 4.0;
         let sigma = if n == 3 {
@@ -738,13 +739,13 @@ fn at_an_irregular_point_the_surface_has_its_point_tangents_and_twist() {
         let (mut e1, mut e2) = (p(0.0, 0.0, 0.0), p(0.0, 0.0, 0.0));
         for l in 0..n {
             let (a, b) = (turn * l as f64, turn * (l as f64 + 1.0));
-            e1 += spoke(l) * (omega * a.cos()) + diagonal(l) * (a.cos() + b.cos());
-            e2 += spoke(l) * (omega * a.sin()) + diagonal(l) * (a.sin() + b.sin());
+            e1 += spoke(l) * (omega * det::cos(a)) + diagonal(l) * (det::cos(a) + det::cos(b));
+            e2 += spoke(l) * (omega * det::sin(a)) + diagonal(l) * (det::sin(a) + det::sin(b));
         }
         let scale = sigma / (3.0 * (2.0 + omega));
         let b10 = |l: usize| {
             let a = turn * l as f64;
-            b00 + (e1 * a.cos() + e2 * a.sin()) * (scale / 3.0)
+            b00 + (e1 * det::cos(a) + e2 * det::sin(a)) * (scale / 3.0)
         };
         for l in 0..n {
             let got = laid.at(l * k * k, 0.0, 0.0);
@@ -773,7 +774,7 @@ fn at_an_irregular_point_the_surface_has_its_point_tangents_and_twist() {
 
 /// Catmull-Clark's subdominant eigenvalue at a point of `n` quads and `cos(2 pi / n)`.
 fn eigen(n: usize) -> (f64, f64) {
-    let c = (std::f64::consts::TAU / n as f64).cos();
+    let c = det::cos(std::f64::consts::TAU / n as f64);
     ((c + 5.0 + ((c + 9.0) * (c + 1.0)).sqrt()) / 16.0, c)
 }
 
@@ -807,7 +808,7 @@ fn from_five_quads_on_the_tangent_is_as_many_steps_of_the_cage_as_at_five() {
         let step = 7.0;
         let d = |l: usize| {
             let a = turn * l as f64;
-            p(step * a.cos(), step * a.sin(), 0.0)
+            p(step * det::cos(a), step * det::sin(a), 0.0)
         };
         for pt in &mut v {
             *pt = p(pt.x, pt.y, 0.0);

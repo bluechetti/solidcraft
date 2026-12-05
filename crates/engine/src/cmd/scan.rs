@@ -1663,18 +1663,8 @@ fn mesh_off(surface: &solidcraft_geom::Mesh, off: &[solidcraft_kernel::MeshedOff
     if far.is_empty() {
         return None;
     }
-    let (mut on, mut all) = (0.0, 0.0);
-    for (t, face) in surface.triangles.iter().zip(&surface.tri_face) {
-        let Some([a, b, c]) = surface.tri(t) else { continue };
-        let area = (b - a).cross(c - a).len() / 2.0;
-        if area.is_finite() {
-            all += area;
-            if far.contains_key(face) {
-                on += area;
-            }
-        }
-    }
-    Some(ScanDeviationMeshOff { faces: far.len(), worst: far.values().copied().fold(0.0, f64::max), share: if all > 0.0 { on / all } else { 0.0 } })
+    let share = solidcraft_scan::deviation::share_on_faces(surface, |face| far.contains_key(&face));
+    Some(ScanDeviationMeshOff { faces: far.len(), worst: far.values().copied().fold(0.0, f64::max), share })
 }
 
 /// Whether the scan (`positions`, each with its distance from the model's mesh in `values`: below

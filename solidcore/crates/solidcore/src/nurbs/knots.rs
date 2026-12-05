@@ -955,24 +955,9 @@ mod tests {
         let k = KnotVector::new(&unclamped, 7).unwrap();
         let sixth = [1.0 / 6.0, 4.0 / 6.0, 1.0 / 6.0];
         for (u, side, span, want) in [
-            (
-                3.0,
-                Side::Right,
-                3,
-                [sixth[0], sixth[1], sixth[2], 0.0],
-            ),
-            (
-                3.0,
-                Side::Left,
-                3,
-                [sixth[0], sixth[1], sixth[2], 0.0],
-            ),
-            (
-                4.0,
-                Side::Left,
-                3,
-                [0.0, sixth[0], sixth[1], sixth[2]],
-            ),
+            (3.0, Side::Right, 3, [sixth[0], sixth[1], sixth[2], 0.0]),
+            (3.0, Side::Left, 3, [sixth[0], sixth[1], sixth[2], 0.0]),
+            (4.0, Side::Left, 3, [0.0, sixth[0], sixth[1], sixth[2]]),
         ] {
             let mut n = [0.0; MAX_DEGREE + 2];
             assert_eq!(
@@ -998,11 +983,7 @@ mod tests {
         let clamped = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
         let k = KnotVector::new(&clamped, 7).unwrap();
         let mut n = [0.0; MAX_DEGREE + 2];
-        assert_eq!(
-            k.basis_eval_into(3, 0.0, Side::Left, &mut n)
-                .unwrap(),
-            3
-        );
+        assert_eq!(k.basis_eval_into(3, 0.0, Side::Left, &mut n).unwrap(), 3);
         assert_eq!(&n[..4], &[1.0, 0.0, 0.0, 0.0]);
     }
 

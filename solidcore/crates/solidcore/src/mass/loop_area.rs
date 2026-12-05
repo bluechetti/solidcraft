@@ -777,7 +777,7 @@ mod tests {
         // the 0.0047 step between their starts: the crescent, counted with its winding (the
         // region inside the small circle and outside the big one counts against it).
         let area = |uses: &[(&Curve2, bool)]| pcurve_loop_area_sign(uses).unwrap();
-        let exact = std::f64::consts::PI * (16.0 - 3.99914_f64.powi(2));
+        let exact = std::f64::consts::PI * (16.0 - crate::math::det::powi(3.99914_f64, 2));
         assert!(exact > 0.02 && exact < 0.03, "{exact}");
         match area(&[(&big, true), (&small, false)]) {
             LoopAreaSign::Positive(a) => assert!(

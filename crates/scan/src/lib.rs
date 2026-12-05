@@ -124,6 +124,7 @@ pub mod symmetric;
 pub mod symmetry;
 pub mod template;
 pub mod tubes;
+pub mod uv_ring;
 pub mod unseen;
 pub mod verdict;
 pub mod wall_outline;

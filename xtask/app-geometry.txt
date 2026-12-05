@@ -167,7 +167,6 @@ crates/doc/src/eval_more.rs:surface_sheet_join cross,dot
 crates/doc/src/eval_more.rs:surface_thin_layer_refused cross,dot
 crates/doc/src/eval_more.rs:tag_panels dot
 crates/doc/src/eval_surface.rs:boundary_frames dot,normalized
-crates/doc/src/eval_thread.rs:cut_with_flanks cross,normalized
 crates/doc/src/eval_thread.rs:taper_envelope cross,normalized
 crates/doc/src/eval_thread.rs:thread_grooves cross,normalized
 crates/doc/src/eval_thread.rs:thread_on_in dot
@@ -465,7 +464,6 @@ crates/engine/src/cmd/features.rs:auto_operation_in dot
 crates/engine/src/cmd/features.rs:axis_dir_form normalized
 crates/engine/src/cmd/features.rs:axis_line_exprs normalized
 crates/engine/src/cmd/features.rs:axis_line_object normalized
-crates/engine/src/cmd/features.rs:beyond_coarse_sizes dot
 crates/engine/src/cmd/features.rs:edge_points dot
 crates/engine/src/cmd/features.rs:extrude_reach dot
 crates/engine/src/cmd/features.rs:leaving normalized
@@ -683,8 +681,8 @@ crates/geom/src/brep/form.rs:turned cross
 crates/geom/src/brep/normal_section.rs:normal_section cross,dot
 crates/geom/src/bvh.rs:MeshIndex::triangles_only triangles
 crates/geom/src/chain.rs:Ring::area_vector cross
-crates/geom/src/compare.rs:TriangleTree::nearest closest_on_triangle
 crates/geom/src/compare.rs:TriangleTree::new triangles
+crates/geom/src/compare.rs:TriangleTree::search closest_on_triangle
 crates/geom/src/compare.rs:closest_on_triangle dot
 crates/geom/src/compare.rs:deviate triangles
 crates/geom/src/compare.rs:for_each_sample cross
@@ -1138,6 +1136,7 @@ crates/kernel/src/topo.rs:cylinder_extent dot,triangles
 crates/kernel/src/topo.rs:cylinder_face_at closest_on_triangle,dot,triangles
 crates/kernel/src/topo.rs:polygon_area cross
 crates/kernel/src/topo.rs:runs_on dot
+crates/kernel/src/trimmed_sheet.rs:dist2 hypot
 crates/ui-egui/src/body_gizmo.rs:View::project dot
 crates/ui-egui/src/body_gizmo.rs:drag_origin distance
 crates/ui-egui/src/body_gizmo.rs:raster cross,dot,normalized,triangles
@@ -1406,7 +1405,6 @@ crates/ui-egui/src/tools.rs:midpoint_of distance
 crates/ui-egui/src/tools.rs:polygon_outline normalized
 crates/ui-egui/src/tools.rs:preview_curve cross,dot,normalized
 crates/ui-egui/src/tools.rs:run_shape cross,dot,normalized
-crates/ui-egui/src/tools.rs:sketch_axis_of dot
 crates/ui-egui/src/view_gizmo.rs:Shape::face_normal cross,dot,normalized,triangles
 crates/ui-egui/src/view_gizmo.rs:Shape::from_json cross,normalized,triangles
 crates/ui-egui/src/view_gizmo.rs:refusal triangles
