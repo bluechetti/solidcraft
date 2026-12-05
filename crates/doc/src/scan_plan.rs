@@ -85,6 +85,17 @@ pub enum Purpose {
     Copy,
 }
 
+/// The kind of model wanted of a scan, when the user said (not said: the best of the two, the
+/// model with features where it holds the scan as the plan asks, else whichever holds more).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Want {
+    /// Features to edit, whatever share of the scan they hold.
+    Editable,
+    /// The closest copy of the scan's surface: a wrap, unless the features hold as much.
+    Exact,
+}
+
 /// A region of the part: a name, a point on the scan inside it, where it stands, and, when the
 /// user marked it, what it is for and the kept selection that is its extent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +140,9 @@ pub struct ScanPlan {
     /// What the model is for, when the user said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<Purpose>,
+    /// The kind of model wanted, when the user said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub want: Option<Want>,
 }
 
 impl ScanPlan {
@@ -190,7 +204,7 @@ mod tests {
     use super::*;
 
     fn plan(target: Option<f64>, regions: Vec<Region>) -> BTreeMap<String, ScanPlan> {
-        BTreeMap::from([("Scan".to_owned(), ScanPlan { process: Process::Machined, target, regions, purpose: None })])
+        BTreeMap::from([("Scan".to_owned(), ScanPlan { process: Process::Machined, target, regions, purpose: None, want: None })])
     }
 
     fn region(name: &str, at: [f64; 3], state: RegionState) -> Region {

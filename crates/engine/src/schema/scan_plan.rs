@@ -34,6 +34,12 @@ pub struct ScanPlanParams {
     /// copy (the part as scanned) | none (not said).
     #[serde(default)]
     pub purpose: Option<String>,
+    /// The kind of model wanted, which Scan to CAD builds when it is not told: editable (features
+    /// to edit, whatever they hold of the scan) | exact (the closest copy: a wrap, unless the
+    /// features hold as much) | best (not said: the features where they hold the scan as the
+    /// plan asks, else whichever holds more).
+    #[serde(default)]
+    pub want: Option<String>,
     /// True takes the plan away (the tolerance stays). Alone.
     #[serde(default)]
     pub reset: Option<bool>,
@@ -81,6 +87,9 @@ pub struct ScanPlanResult {
     /// What the model is for (replacement or copy), when said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    /// The kind of model wanted (editable or exact), when said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub want: Option<String>,
     /// Whether this call changed the design.
     pub changed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -206,7 +215,7 @@ mod tests {
 
     #[test]
     fn scan_plan_commands_take_these_keys() {
-        assert_keys(input_schema_for::<ScanPlanParams>(), &["body", "process", "purpose", "reset", "scan", "target", "tolerance"]);
+        assert_keys(input_schema_for::<ScanPlanParams>(), &["body", "process", "purpose", "reset", "scan", "target", "tolerance", "want"]);
         assert_keys(
             input_schema_for::<ScanPlanRegionParams>(),
             &["at", "body", "feature", "hold", "hold_at", "name", "reason", "role", "scan", "selected", "state"],

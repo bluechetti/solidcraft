@@ -4,7 +4,7 @@
 //! clicked, so neither a person nor an agent hands over part of a part as finished.
 
 use serde_json::{Value, json};
-use solidcraft_doc::scan_plan::{MAX_REGIONS, MAX_SCANS, MAX_TEXT, Process, Purpose, Region, RegionState, Role, ScanPlan, valid_target};
+use solidcraft_doc::scan_plan::{MAX_REGIONS, MAX_SCANS, MAX_TEXT, Process, Purpose, Region, RegionState, Role, ScanPlan, Want, valid_target};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::verdict::{Place, Reading, judge};
 
@@ -35,7 +35,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("curvature_map")
         .contract(&PLAN)
         .output(output_schema_for::<ScanPlanResult>)
-        .params("scan? (or body?): mesh body (default: the selected or only one); process?: machined|moulded_or_die_cast|sand_cast_forged_or_printed|sheet|worn|freeform|unknown (sets the target when none is given: 0.90 machined, sheet, unknown; 0.85 castings, prints, worn; 0.75 freeform); target?: 0.5…1, the share of the scan and of the model that must be within the tolerance of the other; tolerance?: length (as scan.tolerance); reset?: true takes the plan away (the tolerance stays): what the scan is being turned into, kept in the design and read by scan.verdict; one undo step when it changes → scan, planned, process, target, tolerance, regions, changed"),
+        .params("scan? (or body?): mesh body (default: the selected or only one); process?: machined|moulded_or_die_cast|sand_cast_forged_or_printed|sheet|worn|freeform|unknown (sets the target when none is given: 0.90 machined, sheet, unknown; 0.85 castings, prints, worn; 0.75 freeform); target?: 0.5…1, the share of the scan and of the model that must be within the tolerance of the other; want?: editable|exact|best, the kind of model scan.to_cad builds when it is not told (editable: features, whatever they hold; exact: the closest copy, a wrap unless the features hold as much; best: features where they hold the scan as the plan asks, else whichever holds more); tolerance?: length (as scan.tolerance); reset?: true takes the plan away (the tolerance stays): what the scan is being turned into, kept in the design and read by scan.verdict; one undo step when it changes → scan, planned, process, target, tolerance, regions, changed"),
     CommandSpec::new("scan.plan_region", "Plan Region", crate::checked!("scan.plan_region", plan_region))
         .icon("curvature_map")
         .contract(&REGION)
@@ -128,6 +128,25 @@ fn purpose_name(p: Purpose) -> &'static str {
     }
 }
 
+pub(crate) fn want_name(w: Want) -> &'static str {
+    match w {
+        Want::Editable => "editable",
+        Want::Exact => "exact",
+    }
+}
+
+/// The kind of model asked for in `p.want`: `Some(None)` for "best" (none said), `None` when the
+/// key is not given.
+pub(crate) fn want_given(p: &Value, cmd: &str) -> Result<Option<Option<Want>>> {
+    Ok(match str_(p, "want").map(str::trim) {
+        None => None,
+        Some("editable") => Some(Some(Want::Editable)),
+        Some("exact") => Some(Some(Want::Exact)),
+        Some("best" | "none") => Some(None),
+        Some(_) => return Err(bad(cmd, "`want` is editable, exact or best")),
+    })
+}
+
 fn plan_reply(s: &Session, scan: String, changed: bool) -> Result<Value> {
     let kept = s.doc.scan_plans.get(&scan);
     let plan = kept.cloned().unwrap_or_default();
@@ -138,6 +157,7 @@ fn plan_reply(s: &Session, scan: String, changed: bool) -> Result<Value> {
         tolerance: tolerance::of(s, &scan),
         regions: plan.regions.iter().map(view).collect(),
         purpose: plan.purpose.map(|x| purpose_name(x).to_owned()),
+        want: plan.want.map(|x| want_name(x).to_owned()),
         scan,
         changed,
         param_warnings: Vec::new(),
@@ -175,8 +195,9 @@ fn plan(s: &mut Session, p: &Value) -> Result<Value> {
         Some("none") => Some(None),
         Some(_) => return Err(bad(cmd, "`purpose` is replacement, copy or none")),
     };
+    let want = want_given(p, cmd)?;
     let given_tolerance = crate::params::expr(p, "tolerance");
-    if reset && (process.is_some() || target.is_some() || given_tolerance.is_some() || purpose.is_some()) {
+    if reset && (process.is_some() || target.is_some() || given_tolerance.is_some() || purpose.is_some() || want.is_some()) {
         return Err(bad(cmd, "`reset` is given alone"));
     }
     let mut changed = false;
@@ -200,7 +221,7 @@ fn plan(s: &mut Session, p: &Value) -> Result<Value> {
             s.doc_mut().scan_plans.remove(&scan);
             changed = true;
         }
-    } else if process.is_some() || target.is_some() || purpose.is_some() {
+    } else if process.is_some() || target.is_some() || purpose.is_some() || want.is_some() {
         room(s, &scan, cmd)?;
         let mut next = s.doc.scan_plans.get(&scan).cloned().unwrap_or_default();
         let was = s.doc.scan_plans.get(&scan).cloned();
@@ -212,6 +233,9 @@ fn plan(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(purpose) = purpose {
             next.purpose = purpose;
+        }
+        if let Some(want) = want {
+            next.want = want;
         }
         if was.as_ref() != Some(&next) {
             s.doc_mut().scan_plans.insert(scan.clone(), next);

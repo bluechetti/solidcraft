@@ -2757,6 +2757,53 @@ fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
     assert!(s.execute("scan.to_cad", &json!({"second_try": "yes"})).is_err_and(|e| e.to_string().contains("`second_try`")));
 }
 
+/// The kind of model wanted, on a part the route builds well (a block with a boss): asked for
+/// nothing, or for features to edit, Scan to CAD keeps the route's model and wraps nothing; asked
+/// for the closest copy (`want: exact`, here or kept in the plan) the scan is wrapped as well,
+/// whatever the route holds, and the one that holds more is shown with the other hidden beside
+/// it, `second_try` saying which. Exact with `second_try` false is refused, as is a kind there is not.
+#[test]
+fn scan_to_cad_builds_the_kind_of_model_asked_for_or_the_plans() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 10, "body_name": "Part"}));
+    run(&mut part, "solid.cylinder", json!({"radius": 8, "height": 6, "center": [30, 20, 10], "operation": "join", "targets": ["Part"]}));
+    let (mut s, scan) = scanned(&part, "Part", 1, "to-cad-want");
+    let route_body = format!("{scan} Reconstructed");
+    let wrapped = |r: &Value| r["steps"].as_array().unwrap().iter().any(|st| st["command"] == "scan.wrap_scan");
+
+    for params in [json!({"clean": false}), json!({"clean": false, "want": "best"}), json!({"clean": false, "want": "editable"})] {
+        let done = run(&mut s, "scan.to_cad", params.clone());
+        assert!(!wrapped(&done) && done.get("second_try").is_none() && done["solid"] == json!(route_body), "{params}: {done}");
+        assert_eq!(done["verdict"]["verdict"], "met", "{params}: {done}");
+        run(&mut s, "edit.undo", json!({}));
+    }
+
+    let exact = run(&mut s, "scan.to_cad", json!({"clean": false, "want": "exact"}));
+    let second = &exact["second_try"];
+    assert!(wrapped(&exact) && second["route_body"] == json!(route_body), "{exact}");
+    let (route, wrap) = (second["route"].as_f64().unwrap(), second["wrap"].as_f64().unwrap());
+    let wrap_body = second["wrap_body"].as_str().expect("the wrap is kept, shown or hidden").to_owned();
+    assert_eq!(second["kept"], if wrap >= route { "wrap" } else { "route" }, "the one that holds more: {exact}");
+    let shown = if wrap >= route { &wrap_body } else { &route_body };
+    let hidden = if wrap >= route { &route_body } else { &wrap_body };
+    assert!(exact["solid"] == json!(shown) && s.body_visible(shown) && !s.body_visible(hidden), "{exact}");
+    run(&mut s, "edit.undo", json!({}));
+
+    // Kept in the plan, it is what Scan to CAD builds when it is not told; told, it builds that.
+    let plan = run(&mut s, "scan.plan", json!({"want": "exact"}));
+    assert!(plan["want"] == "exact" && plan["changed"] == true, "{plan}");
+    assert!(wrapped(&run(&mut s, "scan.to_cad", json!({"clean": false}))));
+    run(&mut s, "edit.undo", json!({}));
+    assert!(!wrapped(&run(&mut s, "scan.to_cad", json!({"clean": false, "want": "editable"}))));
+    run(&mut s, "edit.undo", json!({}));
+    let plan = run(&mut s, "scan.plan", json!({"want": "best"}));
+    assert!(plan.get("want").is_none() && plan["changed"] == true, "{plan}");
+
+    assert!(s.execute("scan.to_cad", &json!({"want": "exact", "second_try": false})).is_err_and(|e| e.to_string().contains("give one")));
+    assert!(s.execute("scan.to_cad", &json!({"want": "pretty"})).is_err_and(|e| e.to_string().contains("`want`")));
+    assert!(s.execute("scan.plan", &json!({"want": "pretty"})).is_err_and(|e| e.to_string().contains("`want`")));
+}
+
 // Measurements on real scans. Each prints and asserts nothing, is `#[ignore]`d, and needs the
 // scans folder of `cargo xtask scan-jobs` in `SOLIDCRAFT_SCANS`:
 // `SOLIDCRAFT_SCANS=DIR cargo test -p solidcraft-engine --lib <name> -- --ignored --nocapture`.

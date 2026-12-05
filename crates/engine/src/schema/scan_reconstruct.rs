@@ -672,6 +672,13 @@ pub struct ScanToCadParams {
     /// keeps the route's own model, whatever it holds: features to edit, not a freeform body.
     #[serde(default)]
     pub second_try: Option<bool>,
+    /// The kind of model wanted: editable (the route's features, whatever they hold of the scan:
+    /// as `second_try: false`) | exact (the closest copy: the scan is wrapped as well, and the
+    /// wrap kept unless the features hold as much; the other stays hidden beside it) | best (the
+    /// features where they hold the scan as the plan asks, else as `second_try` says). Default:
+    /// the plan's (`scan.plan {want}`), else best.
+    #[serde(default)]
+    pub want: Option<String>,
 }
 
 /// One step Scan to CAD ran: the command, whether it is in the design, and for a build step its

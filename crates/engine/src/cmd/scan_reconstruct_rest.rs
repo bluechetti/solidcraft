@@ -325,9 +325,21 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
     };
     let second = match p.get("second_try").filter(|v| !v.is_null()) {
-        Some(v) => v.as_bool().ok_or_else(|| bad(cmd, "`second_try` is true or false"))?,
-        None => true,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad(cmd, "`second_try` is true or false"))?),
+        None => None,
     };
+    // The kind of model wanted: as asked here, else as the plan keeps it, else the best of the two.
+    use solidcraft_doc::scan_plan::Want;
+    let want = match super::super::plan::want_given(p, cmd)? {
+        Some(asked) => asked,
+        None => s.doc.scan_plans.get(&scan).and_then(|plan| plan.want),
+    };
+    if want == Some(Want::Exact) && second == Some(false) {
+        return Err(bad(cmd, "`want: exact` wraps the scan and `second_try: false` forbids the wrap: give one"));
+    }
+    // Editable is the route's model alone; `second_try: false` says the same.
+    let exact = want == Some(Want::Exact);
+    let second = second.unwrap_or(true) && want != Some(Want::Editable);
     let mut steps: Vec<ScanToCadStep> = Vec::new();
     let survey = run(s, "scan.survey", json!({"body": scan}))?;
     // Two scans the route must not build on: one in the wrong unit (a part a thousand times too
@@ -511,14 +523,17 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let wrapped_already = steps.iter().any(|st| st.command == "scan.wrap_scan");
     let mut model = built.then(|| solid.clone());
     let mut second_try = None;
-    if second && short && !wrapped_already {
+    // Asked for the closest copy, the wrap is tried whatever the route's model holds.
+    if second && (short || exact) && !wrapped_already {
         let mark = s.checkpoint();
         let wrap = run(s, "scan.wrap_scan", json!({"body": scan}));
         steps.push(record("scan.wrap_scan", wrap.is_ok(), wrap.as_ref().err().map(|e| e.to_string())));
         let wrap_body = wrap.as_ref().ok().and_then(|w| w.get("surface")).and_then(Value::as_str).map(str::to_owned);
         let wrap_verdict = wrap_body.as_ref().and_then(|body| run(s, "scan.verdict", json!({"body": scan, "model": body})).ok());
         let wrap_share = wrap_verdict.as_ref().and_then(fit_of).map(|f| f.holds());
-        let takes = wrap_share.is_some_and(|w| w > route_share + SECOND_TRY_MARGIN);
+        // The wrap takes the route's place when it holds clearly more; asked for the closest
+        // copy, when it holds no less.
+        let takes = wrap_share.is_some_and(|w| if exact { w >= route_share } else { w > route_share + SECOND_TRY_MARGIN });
         // Both kept, the one that holds less of the scan hidden: the route's features stay to edit
         // (they were taken out unseen; scan audit, rank 21).
         let hide = |s: &mut Session, body: &str| run(s, "browser.visibility", json!({"visible": false, "items": [body]})).is_ok();

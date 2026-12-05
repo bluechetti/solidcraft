@@ -18,7 +18,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ScanStackItParams>(), &["body", "direction", "into", "selected"]);
     assert_keys(input_schema_for::<super::ScanCutBackItParams>(), &["body", "into"]);
     assert_keys(input_schema_for::<ScanRestParams>(), &["body", "rounds"]);
-    assert_keys(input_schema_for::<ScanToCadParams>(), &["body", "clean", "rest", "scan", "second_try", "tolerance"]);
+    assert_keys(input_schema_for::<ScanToCadParams>(), &["body", "clean", "rest", "scan", "second_try", "tolerance", "want"]);
     assert_keys(input_schema_for::<ScanHoleItParams>(), &["body", "hole", "into", "selected", "thread"]);
     assert_keys(input_schema_for::<ScanNestParams>(), &["allowance", "body", "clearance", "deep", "margin", "prism", "selected", "turned"]);
     assert_keys(input_schema_for::<ScanPatternItParams>(), &["body", "feature", "hole", "prism", "selected"]);
