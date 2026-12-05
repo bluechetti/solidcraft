@@ -92,8 +92,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Result, SolidError};
-use crate::math::Point3;
 use crate::math::det;
+use crate::math::Point3;
 
 const OP: &str = "nurbs::quad_cage";
 
