@@ -436,6 +436,91 @@ pub struct Borne {
     /// The place farthest from the scan: one with no scan within reach when there is any, else
     /// the one at `max`.
     pub farthest_at: Option<Vec3>,
+    /// The share of the model's surface the scan cannot bear out or deny: beyond the tolerance
+    /// of the scan, with the scan's nearest place on its open rim (a hole, a side the scanner did
+    /// not see). It is left out of what `within` is a share of, and of `beyond`, `max` and `rms`.
+    pub unchecked: f64,
+}
+
+/// The open rim of a scan: the sides of its triangles that no other triangle shares, and their
+/// ends. What lies past it the scanner did not see, so a model's surface there is not shown to be
+/// right or wrong by the scan.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rim {
+    /// Per triangle, a bit for each open side (side k runs from corner k to corner k + 1).
+    sides: Vec<u8>,
+    /// Per position, whether an open side ends there.
+    ends: Vec<bool>,
+}
+
+impl Rim {
+    /// The rim of the scan `positions`, `triangles`; positions at the same place are one point.
+    pub fn of(positions: &[Vec3], triangles: &[[u32; 3]]) -> Rim {
+        let one = crate::welded(positions);
+        let at = |i: u32| one.get(i as usize).copied();
+        // Each side by its two points, with the triangle and side it is: a side alone in its run is open.
+        let mut all: Vec<(u64, u32)> = Vec::with_capacity(3 * triangles.len());
+        for (t, tri) in triangles.iter().enumerate() {
+            for k in 0..3 {
+                if let (Some(a), Some(b)) = (at(tri[k]), at(tri[(k + 1) % 3]))
+                    && a != b
+                {
+                    all.push(((u64::from(a.min(b)) << 32) | u64::from(a.max(b)), (t as u32) << 2 | k as u32));
+                }
+            }
+        }
+        all.sort_unstable();
+        let mut sides = vec![0u8; triangles.len()];
+        let mut open_at = vec![false; positions.len()];
+        for run in all.chunk_by(|x, y| x.0 == y.0) {
+            if let [(key, side)] = run {
+                if let Some(bits) = sides.get_mut((side >> 2) as usize) {
+                    *bits |= 1 << (side & 3);
+                }
+                for end in [(key >> 32) as usize, (key & 0xffff_ffff) as usize] {
+                    if let Some(open) = open_at.get_mut(end) {
+                        *open = true;
+                    }
+                }
+            }
+        }
+        let ends = one.iter().map(|&i| open_at.get(i as usize).copied().unwrap_or(false)).collect();
+        Rim { sides, ends }
+    }
+
+    /// Whether the scan has an open rim at all.
+    pub fn any(&self) -> bool {
+        self.sides.iter().any(|bits| *bits != 0)
+    }
+
+    /// Whether the place of triangle `t` (`tri`, of `positions`) nearest `p` lies on the rim: on
+    /// an open side of it, or at a corner an open side ends at.
+    fn holds(&self, positions: &[Vec3], tri: [u32; 3], t: usize, p: Vec3) -> bool {
+        let corner = |k: usize| positions.get(tri[k] as usize).copied();
+        let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else { return false };
+        let q = closest_on_triangle(p, a, b, c);
+        // On a side or a corner the nearest place is there to rounding; inside, it is not.
+        let near = 1e-9 * (1.0 + (b - a).len().max((c - a).len()));
+        let at = [a, b, c];
+        if let Some(k) = (0..3).find(|&k| q.dist(at[k]) <= near) {
+            return self.ends.get(tri[k] as usize).copied().unwrap_or(false);
+        }
+        let bits = self.sides.get(t).copied().unwrap_or(0);
+        (0..3).any(|k| {
+            let (from, along) = (at[k], at[(k + 1) % 3] - at[k]);
+            let share = ((q - from).dot(along) / along.dot(along)).clamp(0.0, 1.0);
+            bits & (1 << k) != 0 && q.dist(from + along * share) <= near
+        })
+    }
+}
+
+/// A scan a model is measured against: its triangles, the tree over them and its open rim.
+#[derive(Clone, Copy)]
+pub struct Against<'a> {
+    pub positions: &'a [Vec3],
+    pub triangles: &'a [[u32; 3]],
+    pub tree: &'a TriangleTree,
+    pub rim: &'a Rim,
 }
 
 /// The most places a model is measured at.
@@ -579,12 +664,28 @@ pub fn places(model: &Mesh, most: usize) -> Vec<(Vec3, f64)> {
 const MOST_ACROSS: usize = 1024;
 
 /// `places` on the model (each with its area) measured to the scan `scan`: see [`Borne`].
-pub fn borne_out(places: &[(Vec3, f64)], scan: &TriangleTree, tolerance: f64, limit: f64, reach: f64) -> Borne {
-    let distances: Vec<f64> = crate::par::map(places.len(), |i| places.get(i).and_then(|(p, _)| scan.nearest(*p)).map_or(f64::INFINITY, |(d, _)| d));
-    let (mut all, mut within, mut covered, mut beyond, mut squares, mut max) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0_f64);
+pub fn borne_out(places: &[(Vec3, f64)], scan: Against, tolerance: f64, limit: f64, reach: f64) -> Borne {
+    // Each place's distance to the scan, and whether the scan cannot speak for it: beyond the
+    // tolerance, with the scan's nearest place on its open rim.
+    let open = scan.rim.any();
+    let read: Vec<(f64, bool)> = crate::par::map(places.len(), |i| {
+        let Some((d, t)) = places.get(i).and_then(|(p, _)| scan.tree.nearest(*p)) else { return (f64::INFINITY, false) };
+        let past = open
+            && d > tolerance
+            && places.get(i).zip(scan.triangles.get(t as usize)).is_some_and(|((p, _), tri)| scan.rim.holds(scan.positions, *tri, t as usize, *p));
+        (d, past)
+    });
+    let (mut all, mut within, mut covered, mut beyond, mut squares, mut max, mut unchecked) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0_f64, 0.0);
     let (mut farthest, mut uncovered): (Option<usize>, Option<usize>) = (None, None);
-    for (i, ((_, area), d)) in places.iter().zip(&distances).enumerate() {
+    for (i, ((_, area), (d, past))) in places.iter().zip(&read).enumerate() {
         all += area;
+        if *past {
+            unchecked += area;
+            if *d <= reach {
+                covered += area;
+            }
+            continue;
+        }
         if !(*d <= limit) {
             beyond += area;
         }
@@ -601,15 +702,18 @@ pub fn borne_out(places: &[(Vec3, f64)], scan: &TriangleTree, tolerance: f64, li
             (max, farthest) = (*d, Some(i));
         }
     }
-    let share = |part: f64| if all > 0.0 { part / all } else { 0.0 };
+    let share = |part: f64, of: f64| if of > 0.0 { part / of } else { 0.0 };
+    let checked = all - unchecked;
+    let measured = covered - places.iter().zip(&read).filter(|(_, (d, past))| *past && *d <= reach).map(|((_, a), _)| a).sum::<f64>();
     Borne {
-        within: share(within),
-        covered: share(covered),
-        beyond: share(beyond),
+        within: share(within, checked),
+        covered: share(covered, all),
+        beyond: share(beyond, all),
         max,
-        rms: if covered > 0.0 { (squares / covered).sqrt() } else { 0.0 },
+        rms: if measured > 0.0 { (squares / measured).sqrt() } else { 0.0 },
         places: places.len(),
         farthest_at: uncovered.or(farthest).and_then(|i| places.get(i)).map(|(p, _)| *p),
+        unchecked: share(unchecked, all),
     }
 }
 
@@ -885,34 +989,48 @@ mod tests {
         assert_eq!((d.max_above_at, d.max_below_at), (Some(0), Some(1)), "the 0.2 above and the 0.05 below");
     }
 
-    /// A box against a scan of all of it but its top: five sixths of the model has the scan on it,
-    /// the top has none within reach, and the place farthest from the scan is on the top. Against
-    /// a scan of the whole box every place has the scan on it.
+    /// A box against a scan of all of it but its top: the top lies past the scan's open rim, so
+    /// the scan cannot say whether it is there (unchecked) and all it can check is within. Against
+    /// a scan of the whole box every place has the scan on it, and a top the whole scan does not
+    /// have is not borne out.
     #[test]
-    fn a_model_face_the_scan_does_not_have_is_not_borne_out() {
+    fn a_model_face_past_the_scans_rim_is_unchecked_and_one_the_scan_denies_is_not_borne_out() {
         let model = box_mesh(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
         let spread = places(&model, 6000);
         let area: f64 = spread.iter().map(|(_, a)| a).sum();
         assert!((area - 600.0).abs() < 1e-9, "the places stand for the whole surface: {area}");
         assert!(spread.len() >= 6000 && spread.len() < 7000, "{}", spread.len());
         assert_eq!(places(&model, 6000), spread, "the same places each time");
-        let whole = borne_out(&spread, &TriangleTree::new(&model), 0.1, 0.5, 2.0);
-        assert!((whole.within - 1.0).abs() < 1e-12 && (whole.covered - 1.0).abs() < 1e-12 && whole.max < 1e-9, "{whole:?}");
-        // The scan: the box's bottom and four sides, a tray standing 0.05 above where the model's top is not.
+        fn against(mesh: &Mesh, places: &[(Vec3, f64)]) -> Borne {
+            let (tree, rim) = (TriangleTree::new(mesh), Rim::of(&mesh.positions, &mesh.triangles));
+            borne_out(places, Against { positions: &mesh.positions, triangles: &mesh.triangles, tree: &tree, rim: &rim }, 0.1, 0.5, 2.0)
+        }
+        let whole = against(&model, &spread);
+        assert!((whole.within - 1.0).abs() < 1e-12 && (whole.covered - 1.0).abs() < 1e-12 && whole.max < 1e-9 && whole.unchecked == 0.0, "{whole:?}");
+        // The scan: the box's bottom and four sides, a tray open where the model's top is.
         let mut open = model.clone();
         open.triangles.retain(|t| !t.iter().all(|&i| open.positions[i as usize].z == 10.0));
-        let partly = borne_out(&spread, &TriangleTree::new(&open), 0.1, 0.5, 2.0);
-        // Of the top (100 of 600), only the strip within 0.1 of a side's rim has the scan within
-        // the tolerance: 100 - 9.8 * 9.8 = 3.96. Within 2 of it: 100 - 6 * 6 = 64.
+        let partly = against(&open, &spread);
+        // Of the top (100 of 600), the strip within 0.1 of a side's rim has the scan within the
+        // tolerance: 100 - 9.8 * 9.8 = 3.96. The rest has the tray's rim nearest: the scan does
+        // not say whether a top is there, so it is unchecked, and every place checked is within.
         // The places are some 0.4 apart, so they find between none and all of that strip.
-        assert!(partly.within > 500.0 / 600.0 - 1e-9 && partly.within < 503.96 / 600.0 + 1e-9, "{partly:?}");
+        assert!(partly.unchecked > 96.04 / 600.0 - 1e-9 && partly.unchecked < 100.0 / 600.0 + 1e-9, "{partly:?}");
+        assert!((partly.within - 1.0).abs() < 1e-12 && partly.beyond == 0.0 && partly.max <= 0.1, "{partly:?}");
         assert!((partly.covered - (500.0 + 64.0) / 600.0).abs() < 0.01, "{partly:?}");
-        // Farther than 0.5 from the scan: the top less the 0.5 strip round it, 9 * 9 of 600.
-        assert!((partly.beyond - 81.0 / 600.0).abs() < 0.01 && whole.beyond == 0.0, "{partly:?}");
+        // The same top standing 1 mm above a scan of the whole box is material the part does not
+        // have: the scan's nearest place is its own top, not a rim, and the top is not within.
+        let raised: Vec<(Vec3, f64)> = spread.iter().map(|(p, a)| (if p.z == 10.0 { *p + Vec3::new(0.0, 0.0, 1.0) } else { *p }, *a)).collect();
+        let made_up = against(&model, &raised);
+        assert!(
+            made_up.unchecked == 0.0 && (made_up.within - 500.0 / 600.0).abs() < 1e-9 && (made_up.beyond - 100.0 / 600.0).abs() < 1e-9,
+            "{made_up:?}"
+        );
+        assert!(made_up.farthest_at.is_some_and(|p| (p.z - 11.0).abs() < 1e-9), "{made_up:?}");
+        // Over the open tray the raised top is past the rim all over.
+        assert!(against(&open, &raised).unchecked > 0.16, "{:?}", against(&open, &raised));
         assert!((far_share(&[0.1, -0.6, f32::NAN, 0.5], 0.5) - 0.5).abs() < 1e-12 && far_share(&[], 0.5) == 0.0);
-        assert!(partly.farthest_at.is_some_and(|p| (p.z - 10.0).abs() < 1e-9), "{partly:?}");
-        assert!(partly.max <= 2.0 && partly.max > 1.5, "the farthest place with scan within reach: {partly:?}");
-        assert_eq!(borne_out(&[], &TriangleTree::new(&model), 0.1, 0.5, 2.0).places, 0);
+        assert_eq!(against(&model, &[]).places, 0);
     }
 
     #[test]

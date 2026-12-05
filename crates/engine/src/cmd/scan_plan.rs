@@ -426,6 +426,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
         planned: plan.is_some(),
         scan_within: within_kept(s, &scan, plan.as_ref(), measured.as_deref(), &read).unwrap_or_else(|| num("within_all").unwrap_or(0.0)),
         model_within: num("model_within").unwrap_or(0.0),
+        model_unchecked: num("model_unchecked"),
         unseen: num("unseen"),
         // A region the user keeps as it is (don't touch) is not the model's to build.
         open_regions: plan
@@ -519,6 +520,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
         tolerance: tolerance::of(s, &scan),
         scan_within: reading.scan_within,
         model_within: reading.model_within,
+        model_unchecked: reading.model_unchecked,
         issues: v.issues.into_iter().map(|i| ScanVerdictIssue { code: i.code.into(), detail: i.detail }).collect(),
         places: v
             .places

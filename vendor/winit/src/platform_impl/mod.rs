@@ -54,12 +54,8 @@ impl From<RootFullscreen> for Fullscreen {
 impl From<Fullscreen> for RootFullscreen {
     fn from(f: Fullscreen) -> Self {
         match f {
-            Fullscreen::Exclusive(video_mode) => {
-                Self::Exclusive(RootVideoModeHandle { video_mode })
-            },
-            Fullscreen::Borderless(Some(inner)) => {
-                Self::Borderless(Some(RootMonitorHandle { inner }))
-            },
+            Fullscreen::Exclusive(video_mode) => Self::Exclusive(RootVideoModeHandle { video_mode }),
+            Fullscreen::Borderless(Some(inner)) => Self::Borderless(Some(RootMonitorHandle { inner })),
             Fullscreen::Borderless(None) => Self::Borderless(None),
         }
     }

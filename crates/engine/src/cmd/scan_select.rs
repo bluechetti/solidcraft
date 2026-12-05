@@ -159,6 +159,40 @@ fn mesh_key(positions: &[Vec3], triangles: &[[u32; 3]]) -> u64 {
 #[allow(clippy::type_complexity)]
 static TREE: Mutex<Option<([usize; 4], Arc<solidcraft_geom::compare::TriangleTree>)>> = Mutex::new(None);
 
+/// The last scan's open rim, kept as [`TREE`] is.
+#[allow(clippy::type_complexity)]
+static RIM: Mutex<Option<([usize; 4], Arc<solidcraft_scan::deviation::Rim>)>> = Mutex::new(None);
+
+/// The open rim of a scan's `mesh` (as its body keeps it), read once while the mesh is the same.
+pub fn scan_rim(mesh: &Arc<solidcraft_geom::Mesh>) -> Arc<solidcraft_scan::deviation::Rim> {
+    let (positions, triangles) = (&mesh.positions, &mesh.triangles);
+    let held = [positions.as_ptr() as usize, positions.len(), triangles.as_ptr() as usize, triangles.len()];
+    if let Ok(cache) = RIM.lock()
+        && let Some((_, rim)) = cache.as_ref().filter(|(h, _)| *h == held)
+    {
+        return rim.clone();
+    }
+    let read = Arc::new(solidcraft_scan::deviation::Rim::of(positions, triangles));
+    if let Ok(mut cache) = RIM.lock() {
+        *cache = Some((held, read.clone()));
+    }
+    read
+}
+
+/// A model's surface (`places`) measured to the scan `mesh`: [`solidcraft_scan::deviation::borne_out`]
+/// against its tree and its open rim, however it is asked (Deviation, the verdict, the step gate).
+pub fn borne_out(
+    mesh: &Arc<solidcraft_geom::Mesh>,
+    places: &[(Vec3, f64)],
+    tolerance: f64,
+    limit: f64,
+    reach: f64,
+) -> solidcraft_scan::deviation::Borne {
+    let (tree, rim) = (scan_tree(mesh), scan_rim(mesh));
+    let scan = solidcraft_scan::deviation::Against { positions: &mesh.positions, triangles: &mesh.triangles, tree: &tree, rim: &rim };
+    solidcraft_scan::deviation::borne_out(places, scan, tolerance, limit, reach)
+}
+
 /// The triangle tree over a scan's `mesh` (as its body keeps it), built once while the mesh is
 /// the same, reading its corners from the mesh rather than a copy of its own.
 pub fn scan_tree(mesh: &Arc<solidcraft_geom::Mesh>) -> Arc<solidcraft_geom::compare::TriangleTree> {

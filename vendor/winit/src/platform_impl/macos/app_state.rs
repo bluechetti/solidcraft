@@ -5,9 +5,7 @@ use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
-use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
-};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication};
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
 
 use super::event_handler::EventHandler;
@@ -125,8 +123,7 @@ impl ApplicationDelegate {
             // See:
             // - https://github.com/rust-windowing/winit/issues/261
             // - https://github.com/rust-windowing/winit/issues/3958
-            let is_bundled =
-                unsafe { NSRunningApplication::currentApplication().bundleIdentifier().is_some() };
+            let is_bundled = unsafe { NSRunningApplication::currentApplication().bundleIdentifier().is_some() };
             if !is_bundled {
                 app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
             }
@@ -173,8 +170,7 @@ impl ApplicationDelegate {
 
     pub fn get(mtm: MainThreadMarker) -> Retained<Self> {
         let app = NSApplication::sharedApplication(mtm);
-        let delegate =
-            unsafe { app.delegate() }.expect("a delegate was not configured on the application");
+        let delegate = unsafe { app.delegate() }.expect("a delegate was not configured on the application");
         if delegate.is_kind_of::<Self>() {
             // SAFETY: Just checked that the delegate is an instance of `ApplicationDelegate`
             unsafe { Retained::cast(delegate) }
@@ -185,11 +181,7 @@ impl ApplicationDelegate {
 
     /// Place the event handler in the application delegate for the duration
     /// of the given closure.
-    pub fn set_event_handler<R>(
-        &self,
-        handler: impl FnMut(Event<HandlePendingUserEvents>, &RootActiveEventLoop),
-        closure: impl FnOnce() -> R,
-    ) -> R {
+    pub fn set_event_handler<R>(&self, handler: impl FnMut(Event<HandlePendingUserEvents>, &RootActiveEventLoop), closure: impl FnOnce() -> R) -> R {
         self.ivars().event_handler.set(handler, closure)
     }
 
@@ -279,10 +271,7 @@ impl ApplicationDelegate {
         // Redraw request might come out of order from the OS.
         // -> Don't go back into the event handler when our callstack originates from there
         if !self.ivars().event_handler.in_use() {
-            self.handle_event(Event::WindowEvent {
-                window_id: RootWindowId(window_id),
-                event: WindowEvent::RedrawRequested,
-            });
+            self.handle_event(Event::WindowEvent { window_id: RootWindowId(window_id), event: WindowEvent::RedrawRequested });
 
             // `pump_events` will request to stop immediately _after_ dispatching RedrawRequested
             // events as a way to ensure that `pump_events` can't block an external loop
@@ -335,9 +324,7 @@ impl ApplicationDelegate {
     // Called by RunLoopObserver after finishing waiting for new events
     pub fn wakeup(&self, panic_info: Weak<PanicInfo>) {
         let mtm = MainThreadMarker::from(self);
-        let panic_info = panic_info
-            .upgrade()
-            .expect("The panic info must exist here. This failure indicates a developer error.");
+        let panic_info = panic_info.upgrade().expect("The panic info must exist here. This failure indicates a developer error.");
 
         // Return when in event handler due to https://github.com/rust-windowing/winit/issues/1779
         if panic_info.is_panicking() || !self.ivars().event_handler.ready() || !self.is_running() {
@@ -359,7 +346,7 @@ impl ApplicationDelegate {
                 } else {
                     StartCause::WaitCancelled { start, requested_resume: Some(requested_resume) }
                 }
-            },
+            }
         };
 
         self.handle_event(Event::NewEvents(cause));
@@ -368,9 +355,7 @@ impl ApplicationDelegate {
     // Called by RunLoopObserver before waiting for new events
     pub fn cleared(&self, panic_info: Weak<PanicInfo>) {
         let mtm = MainThreadMarker::from(self);
-        let panic_info = panic_info
-            .upgrade()
-            .expect("The panic info must exist here. This failure indicates a developer error.");
+        let panic_info = panic_info.upgrade().expect("The panic info must exist here. This failure indicates a developer error.");
 
         // Return when in event handler due to https://github.com/rust-windowing/winit/issues/1779
         // XXX: how does it make sense that `event_handler.ready()` can ever return `false` here if
@@ -383,10 +368,7 @@ impl ApplicationDelegate {
 
         let redraw = mem::take(&mut *self.ivars().pending_redraw.borrow_mut());
         for window_id in redraw {
-            self.handle_event(Event::WindowEvent {
-                window_id: RootWindowId(window_id),
-                event: WindowEvent::RedrawRequested,
-            });
+            self.handle_event(Event::WindowEvent { window_id: RootWindowId(window_id), event: WindowEvent::RedrawRequested });
         }
 
         self.handle_event(Event::AboutToWait);

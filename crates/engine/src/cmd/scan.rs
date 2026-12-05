@@ -1342,6 +1342,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         within_all: None,
         model_within: None,
         model_covered: None,
+        model_unchecked: None,
         model_max: None,
         model_farthest_at: None,
         far: None,
@@ -1491,7 +1492,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     // scan does not have.
     let borne = shown_mesh(s, &mesh.body).map(|scan| {
         let places = solidcraft_scan::deviation::places(&surface, solidcraft_scan::deviation::MOST_PLACES);
-        solidcraft_scan::deviation::borne_out(&places, &select::scan_tree(&scan), tolerance, far, 4.0 * limit)
+        select::borne_out(&scan, &places, tolerance, far, 4.0 * limit)
     });
     // By area, each point a third of its triangles' (counted point by point, a CAD mesh's slivers
     // weighed as a fine round's points).
@@ -1566,6 +1567,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         within_all: Some(within_all),
         model_within: borne.as_ref().map(|b| b.within),
         model_covered: borne.as_ref().map(|b| b.covered),
+        model_unchecked: borne.as_ref().map(|b| b.unchecked).filter(|u| *u > 0.0),
         model_max: borne.as_ref().map(|b| b.max),
         model_farthest_at: borne.as_ref().and_then(|b| b.farthest_at).map(|q| [q.x, q.y, q.z]),
         far: Some(far),
@@ -1634,7 +1636,7 @@ fn why_not(
         ));
     }
     match borne {
-        Some(b) if !(b.within >= PASS_SHARE) => why.push(if 1.0 - b.covered > 1.0 - PASS_SHARE {
+        Some(b) if !(b.within >= PASS_SHARE) => why.push(if 1.0 - b.covered - b.unchecked > 1.0 - PASS_SHARE {
             format!(
                 "{} of `{model}` has no scan near it: the scan does not cover it, or the model has material the scan does not (see model_farthest_at)",
                 percent(1.0 - b.covered)

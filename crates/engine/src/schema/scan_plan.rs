@@ -148,7 +148,7 @@ pub struct ScanVerdictParams {
 /// One reason the model is not done (or a note: no_plan, unseen).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanVerdictIssue {
-    /// out_of_tolerance | not_on_the_scan | region_open | feature_failed | rolled_back | no_plan | unseen.
+    /// out_of_tolerance | not_on_the_scan | region_open | feature_failed | rolled_back | no_plan | unseen | unchecked.
     pub code: String,
     pub detail: String,
 }
@@ -187,6 +187,10 @@ pub struct ScanVerdictResult {
     pub scan_within: f64,
     /// The share of the model's surface with the scan within the tolerance of it.
     pub model_within: f64,
+    /// The share of the model's surface past the scan's open rim, left out of `model_within`:
+    /// the scan cannot check it. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_unchecked: Option<f64>,
     pub issues: Vec<ScanVerdictIssue>,
     pub places: Vec<ScanVerdictPlace>,
     pub next: Vec<ScanVerdictStep>,

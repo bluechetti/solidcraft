@@ -17,8 +17,12 @@ pub struct Reading {
     /// The share of the scan's surface within the tolerance of the model, the points too far to
     /// measure counted as not within.
     pub scan_within: f64,
-    /// The share of the model's surface with the scan within the tolerance of it.
+    /// The share of the model's surface with the scan within the tolerance of it, of what the
+    /// scan can check.
     pub model_within: f64,
+    /// The share of the model's surface past the scan's open rim, which the scan cannot check
+    /// (none: all of it checked).
+    pub model_unchecked: Option<f64>,
     /// The share of the scan the scanner saw too poorly to read (none: all of it read).
     pub unseen: Option<f64>,
     /// The plan's regions not yet built, skipped or inferred.
@@ -82,6 +86,32 @@ fn percent(share: f64) -> String {
     format!("{:.1} %", 100.0 * share)
 }
 
+/// How well a model holds a scan, as every step that chooses between models reads it: the two
+/// shares within the tolerance, each way, against the plan's target, and whether a place a
+/// feature wide lies beyond it. One rule, the verdict's own, so that nothing keeps a model the
+/// verdict then fails on its fit (Scan to CAD read the scan's share alone, and kept a bracket
+/// that held 91 % of the scan with 12 % of itself off it, untried against the wrap).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    pub scan_within: f64,
+    pub model_within: f64,
+    pub target: f64,
+    /// A place a feature wide beyond the tolerance that no region of the plan accounts for.
+    pub feature_off: bool,
+}
+
+impl Fit {
+    /// The share the model holds: the least of the scan on it and it on the scan.
+    pub fn holds(&self) -> f64 {
+        self.scan_within.min(self.model_within)
+    }
+
+    /// Whether the fit is the plan's: both shares at the target, nothing a feature wide off.
+    pub fn met(&self) -> bool {
+        self.holds() >= self.target && !self.feature_off
+    }
+}
+
 /// The verdict on `r`.
 pub fn judge(r: &Reading) -> Verdict {
     let mut issues = Vec::new();
@@ -95,7 +125,7 @@ pub fn judge(r: &Reading) -> Verdict {
         issues.push(Issue {
             code: "not_on_the_scan",
             detail: format!(
-                "{} of the model has the scan within the tolerance of it; the target is {} (material the part does not have, or faces the scanner did not see)",
+                "{} of the model the scan can check has the scan within the tolerance of it; the target is {} (material the part does not have, or of another shape)",
                 percent(r.model_within),
                 percent(r.target)
             ),
@@ -158,6 +188,15 @@ pub fn judge(r: &Reading) -> Verdict {
             detail: format!("{} of the scan was seen too poorly to read: the model there is not checked by it", percent(unseen)),
         });
     }
+    if let Some(unchecked) = r.model_unchecked.filter(|u| *u > 0.0) {
+        issues.push(Issue {
+            code: "unchecked",
+            detail: format!(
+                "{} of the model lies past the scan's open rim (a hole in the scan, a side not scanned): the scan does not say whether it is right",
+                percent(unchecked)
+            ),
+        });
+    }
     let mut places = r.places.clone();
     places.sort_by(|a, b| (b.depth * b.area).total_cmp(&(a.depth * a.area)));
     places.truncate(MOST_PLACES);
@@ -167,6 +206,15 @@ pub fn judge(r: &Reading) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model's fit is the least of its two shares, met at the target with nothing a feature wide off.
+    #[test]
+    fn a_fit_holds_the_least_of_both_ways_and_is_met_at_the_target() {
+        let fit = Fit { scan_within: 0.91, model_within: 0.88, target: 0.9, feature_off: false };
+        assert_eq!((fit.holds(), fit.met()), (0.88, false));
+        assert!(Fit { model_within: 0.93, ..fit }.met());
+        assert!(!Fit { model_within: 0.93, feature_off: true, ..fit }.met());
+    }
 
     fn done() -> Reading {
         Reading { target: 0.9, planned: true, scan_within: 0.95, model_within: 0.97, ..Reading::default() }

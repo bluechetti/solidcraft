@@ -288,10 +288,19 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
 /// under it the two are as good, and the route's model is the one with features to edit.
 const SECOND_TRY_MARGIN: f64 = 0.02;
 
-/// A turned body that holds less than this share of the scan within the tolerance (the least of
-/// the scan on it and it on the scan) is not taken on the reading's word: the part is stacked as
-/// well, and the one that holds more is kept.
-const OTHER_ROUTE_UNDER: f64 = 0.9;
+/// A verdict's fit ([`solidcraft_scan::verdict::Fit`]): how the model it judged holds the scan.
+fn fit_of(verdict: &Value) -> Option<solidcraft_scan::verdict::Fit> {
+    let num = |key: &str| verdict.get(key).and_then(Value::as_f64);
+    Some(solidcraft_scan::verdict::Fit {
+        scan_within: num("scan_within")?,
+        model_within: num("model_within")?,
+        target: num("target")?,
+        feature_off: verdict
+            .get("issues")
+            .and_then(Value::as_array)
+            .is_some_and(|issues| issues.iter().any(|i| i.get("code").and_then(Value::as_str) == Some("feature_off"))),
+    })
+}
 
 /// The clean steps Survey may name that Scan to CAD runs, as the scripted benchmark does.
 const CLEAN: [&str; 5] = ["scan.repair", "scan.remove_floating", "scan.fill_holes", "scan.tolerance", "scan.denoise"];
@@ -380,6 +389,9 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let mut kept = 0;
     let mut losses: Vec<ScanLoss> = Vec::new();
+    // A turned body that holds less than the plan's target of the scan is not taken on the
+    // reading's word: the part is stacked as well, and the one that holds more is kept.
+    let target = s.doc.scan_plans.get(&scan).map_or_else(|| solidcraft_doc::scan_plan::ScanPlan::default().target(), |p| p.target());
     // The least of the scan within the tolerance of the body and the body of the scan, from a step's fit.
     let holds = |r: &Value| {
         let within = r.pointer("/fit/after/within").and_then(Value::as_f64)?;
@@ -403,7 +415,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                 let mut tried_other = None;
                 if command == "scan.revolve_it"
                     && verdict.as_deref() == Some("first")
-                    && let Some(turned) = holds(&r).filter(|h| *h < OTHER_ROUTE_UNDER)
+                    && let Some(turned) = holds(&r).filter(|h| *h < target)
                 {
                     let revolved = s.doc.clone();
                     s.restore_checkpoint(mark)?;
@@ -489,11 +501,13 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     // on a part that is more than one kind (a cast wheel: a turned barrel, freeform spokes) that
     // model can hold a small share of the scan, and was kept all the same. Where it holds less
     // than the plan's target of the scan, or nothing was built, the scan is wrapped as well, and
-    // the wrap kept in its place when it holds clearly more. Only the scan's share is read for the
-    // route: a model right where the scan has surface, on a scan with surface missing, is not short.
-    let share = |v: &Option<Value>, key: &str| v.as_ref().and_then(|v| v.get(key)).and_then(Value::as_f64);
-    let route_share = share(&verdict, "scan_within").unwrap_or(0.0);
-    let short = !built || share(&verdict, "target").is_none_or(|target| route_share < target);
+    // the wrap kept in its place when it holds clearly more. Short is the verdict's own fit: the
+    // least of the scan on the model and the model on the scan under the target, or a place a
+    // feature wide off. (The model's share leaves out what lies past the scan's open rim, so a
+    // model right where the scan has surface, on a scan with surface missing, is not short.)
+    let route_fit = verdict.as_ref().and_then(fit_of);
+    let route_share = route_fit.map_or(0.0, |f| f.holds());
+    let short = !built || route_fit.is_none_or(|f| !f.met());
     let wrapped_already = steps.iter().any(|st| st.command == "scan.wrap_scan");
     let mut model = built.then(|| solid.clone());
     let mut second_try = None;
@@ -503,10 +517,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         steps.push(record("scan.wrap_scan", wrap.is_ok(), wrap.as_ref().err().map(|e| e.to_string())));
         let wrap_body = wrap.as_ref().ok().and_then(|w| w.get("surface")).and_then(Value::as_str).map(str::to_owned);
         let wrap_verdict = wrap_body.as_ref().and_then(|body| run(s, "scan.verdict", json!({"body": scan, "model": body})).ok());
-        let wrap_share = match (share(&wrap_verdict, "scan_within"), share(&wrap_verdict, "model_within")) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            _ => None,
-        };
+        let wrap_share = wrap_verdict.as_ref().and_then(fit_of).map(|f| f.holds());
         let takes = wrap_share.is_some_and(|w| w > route_share + SECOND_TRY_MARGIN);
         // Both kept, the one that holds less of the scan hidden: the route's features stay to edit
         // (they were taken out unseen; scan audit, rank 21).
@@ -521,7 +532,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             model = Some(body.clone());
             let why = if built {
                 format!(
-                    "the route's model `{solid}` held {} of the scan within the tolerance; the wrap `{body}` holds {} (the least of the scan on it and it on the scan), so the wrap is shown and `{solid}` hidden, its features kept to edit",
+                    "the route's model `{solid}` held {} of the scan within the tolerance; the wrap `{body}` holds {} (each the least of the scan on it and it on the scan), so the wrap is shown and `{solid}` hidden, its features kept to edit",
                     percent(route_share),
                     percent(wrap_share.unwrap_or(0.0))
                 )

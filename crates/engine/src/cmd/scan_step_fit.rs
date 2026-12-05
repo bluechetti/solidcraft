@@ -122,8 +122,7 @@ pub(super) fn sample(s: &Session, scan: &str, solid: &str) -> Option<ScanFitSamp
     // The other way: the solid's surface measured to the scan.
     let borne = {
         let places = deviation::places(&surface, SAMPLE);
-        let tree = super::select::scan_tree(&scan_mesh);
-        (!places.is_empty()).then(|| deviation::borne_out(&places, &tree, tolerance, limit, budget.reach()))
+        (!places.is_empty()).then(|| super::select::borne_out(&scan_mesh, &places, tolerance, limit, budget.reach()))
     };
     let (added, model_on) = (borne.as_ref().map(|b| b.beyond), borne.as_ref().map(|b| b.within));
     Some(ScanFitSample { within: share(tolerance), explained: share(limit), added, model_on, rms, points: points.len() })

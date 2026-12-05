@@ -726,11 +726,16 @@ pub struct ScanDeviationResult {
     /// scan within the tolerance of it (`model_within`), the share with any scan within reach
     /// (`model_covered`), the largest distance where there is (`model_max`, mm) and the place on
     /// the model farthest from the scan (`model_farthest_at`). Material the scan does not have (a
-    /// hole filled in, a boss made up) shows only here.
+    /// hole filled in, a boss made up) shows only here. `model_unchecked` is the share of the
+    /// model's surface past the scan's open rim (a hole in the scan, a side the scanner did not
+    /// see): the scan cannot say whether it is right, so `model_within` is a share of the rest;
+    /// absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_within: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_covered: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_unchecked: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_max: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

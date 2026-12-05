@@ -665,8 +665,9 @@ pub struct ScanToCadParams {
     /// Rounds of Reconstruct the Rest after the proposed steps, 0 to 20 (0: none). Default: 6.
     #[serde(default)]
     pub rest: Option<u64>,
-    /// Whether a part the route builds badly (under the plan's target share of the scan within
-    /// the tolerance of the model, or nothing built) is also wrapped (Wrap Scan), and the wrap
+    /// Whether a part the route builds badly (the scan and the model not each within the
+    /// tolerance of the other over the plan's target share, a place a feature wide off, or
+    /// nothing built) is also wrapped (Wrap Scan), and the wrap
     /// kept in the route's place when it holds clearly more of the scan. Default: true. False
     /// keeps the route's own model, whatever it holds: features to edit, not a freeform body.
     #[serde(default)]
@@ -717,9 +718,9 @@ pub struct ScanSecondTry {
     /// `wrap` (the wrap is in the design, the route's features taken out) or `route` (the
     /// route's model is, the wrap taken back).
     pub kept: String,
-    /// The share of the scan within the tolerance of the route's model (0 when it built none),
-    /// and the least of the two shares, scan to wrap and wrap to scan, for the wrap (absent when
-    /// the wrap was refused).
+    /// What each holds: the least of the two shares within the tolerance, the scan of the model
+    /// and the model of the scan (the route's 0 when it built none; the wrap's absent when the
+    /// wrap was refused).
     pub route: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wrap: Option<f64>,
