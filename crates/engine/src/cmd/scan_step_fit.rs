@@ -15,6 +15,9 @@ const SAMPLE: usize = 100_000;
 /// A change in the share explained (less the change in the share added) smaller than this is no
 /// change.
 const EXPLAINED_STEP: f64 = 0.005;
+/// A fall in the agreement at one tolerance (the scan's share within it of the body, plus the
+/// body's share within it of the scan) larger than this is a loss: half a percent each way.
+const AGREED_STEP: f64 = 0.01;
 /// With the share explained the same, a change in rms smaller than this share is no change.
 const RMS_STEP: f64 = 0.05;
 
@@ -38,7 +41,7 @@ pub(super) fn with_fit(s: &mut Session, p: &Value, cmd: &str, step: fn(&mut Sess
     let after = match sample(s, &scan, &solid) {
         Some(after) => after,
         // A cut that took the whole body away explains none of the scan.
-        None if gone => ScanFitSample { within: 0.0, explained: 0.0, added: None, rms: 0.0, points: 0 },
+        None if gone => ScanFitSample { within: 0.0, explained: 0.0, added: None, model_on: None, rms: 0.0, points: 0 },
         None => return Ok(reply),
     };
     let verdict = if gone { "worse" } else { verdict(before.as_ref(), &after) };
@@ -60,9 +63,17 @@ pub(super) fn with_fit(s: &mut Session, p: &Value, cmd: &str, step: fn(&mut Sess
 /// Whether the step brought the body closer: the share of the scan it explains, less the share of
 /// its own surface the scan does not have, first; then the rms. Counted one way only, a step that
 /// built a little more of the scan and much the scan does not have read as better (T-LESS 7: an
-/// extrusion past the part).
+/// extrusion past the part). Before either: a step that loses agreement at the tolerance itself,
+/// read both ways, is worse, whatever it explains at five tolerances (the verdict judges at one: a
+/// step that moved a face 0.6 mm off at 0.2 mm explained as much as before and was kept). Only a
+/// loss counts, so a step that approximates a shape, gaining a little, still passes.
 pub(super) fn verdict(before: Option<&ScanFitSample>, after: &ScanFitSample) -> &'static str {
     let Some(before) = before else { return "first" };
+    if let (Some(was), Some(now)) = (before.model_on, after.model_on) {
+        if (after.within - before.within) + (now - was) < -AGREED_STEP {
+            return "worse";
+        }
+    }
     let added = match (before.added, after.added) {
         (Some(was), Some(now)) => now - was,
         _ => 0.0,
@@ -109,12 +120,13 @@ pub(super) fn sample(s: &Session, scan: &str, solid: &str) -> Option<ScanFitSamp
     });
     let rms = if reached > 0.0 { (squares / reached).sqrt() } else { 0.0 };
     // The other way: the solid's surface measured to the scan.
-    let added = {
+    let borne = {
         let places = deviation::places(&surface, SAMPLE);
         let tree = super::select::scan_tree(&scan_mesh);
-        (!places.is_empty()).then(|| deviation::borne_out(&places, &tree, tolerance, limit, budget.reach()).beyond)
+        (!places.is_empty()).then(|| deviation::borne_out(&places, &tree, tolerance, limit, budget.reach()))
     };
-    Some(ScanFitSample { within: share(tolerance), explained: share(limit), added, rms, points: points.len() })
+    let (added, model_on) = (borne.as_ref().map(|b| b.beyond), borne.as_ref().map(|b| b.within));
+    Some(ScanFitSample { within: share(tolerance), explained: share(limit), added, model_on, rms, points: points.len() })
 }
 
 #[cfg(test)]
@@ -122,11 +134,11 @@ mod tests {
     use super::*;
 
     fn at(explained: f64, rms: f64) -> ScanFitSample {
-        ScanFitSample { within: 0.0, explained, added: None, rms, points: 10 }
+        ScanFitSample { within: 0.0, explained, added: None, model_on: None, rms, points: 10 }
     }
 
     fn adding(explained: f64, added: f64) -> ScanFitSample {
-        ScanFitSample { within: 0.0, explained, added: Some(added), rms: 0.2, points: 10 }
+        ScanFitSample { within: 0.0, explained, added: Some(added), model_on: None, rms: 0.2, points: 10 }
     }
 
     /// A step that explains a little more of the scan but builds more the scan does not have is
@@ -137,6 +149,17 @@ mod tests {
         assert_eq!(verdict(Some(&adding(0.80, 0.12)), &adding(0.80, 0.05)), "better");
         assert_eq!(verdict(Some(&adding(0.80, 0.05)), &adding(0.85, 0.05)), "better");
         assert_eq!(verdict(Some(&adding(0.80, 0.05)), &adding(0.80, 0.052)), "same");
+    }
+
+    /// A step that explains as much at five tolerances with a better rms, but leaves less of the
+    /// scan and of the body within one tolerance of each other, is worse; a loss too small to
+    /// read, or a sample without the body's side, is judged as before.
+    #[test]
+    fn a_step_that_loses_agreement_at_the_tolerance_is_worse() {
+        let at = |within: f64, on: Option<f64>, rms: f64| ScanFitSample { within, explained: 0.99, added: Some(0.0), model_on: on, rms, points: 10 };
+        assert_eq!(verdict(Some(&at(0.95, Some(0.95), 0.2)), &at(0.90, Some(0.93), 0.1)), "worse");
+        assert_eq!(verdict(Some(&at(0.95, Some(0.95), 0.2)), &at(0.948, Some(0.948), 0.1)), "better");
+        assert_eq!(verdict(Some(&at(0.95, None, 0.2)), &at(0.90, None, 0.1)), "better");
     }
 
     /// More of the scan explained is better whatever the rms; the same share is judged by rms.

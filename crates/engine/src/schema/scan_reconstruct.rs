@@ -888,6 +888,10 @@ pub struct ScanFitSample {
     /// the scan does not have (a face the scanner did not see counts too).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added: Option<f64>,
+    /// The share of the body's surface within the scan's tolerance of the scan: with `within`, the
+    /// agreement of the two at one tolerance, read both ways.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_on: Option<f64>,
     /// Root mean square distance over the scan within reach of the body (mm), by area.
     pub rms: f64,
     /// The places on the scan read.

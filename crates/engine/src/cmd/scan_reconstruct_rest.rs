@@ -288,6 +288,11 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
 /// under it the two are as good, and the route's model is the one with features to edit.
 const SECOND_TRY_MARGIN: f64 = 0.02;
 
+/// A turned body that holds less than this share of the scan within the tolerance (the least of
+/// the scan on it and it on the scan) is not taken on the reading's word: the part is stacked as
+/// well, and the one that holds more is kept.
+const OTHER_ROUTE_UNDER: f64 = 0.9;
+
 /// The clean steps Survey may name that Scan to CAD runs, as the scripted benchmark does.
 const CLEAN: [&str; 5] = ["scan.repair", "scan.remove_floating", "scan.fill_holes", "scan.tolerance", "scan.denoise"];
 
@@ -375,6 +380,11 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let mut kept = 0;
     let mut losses: Vec<ScanLoss> = Vec::new();
+    // The least of the scan within the tolerance of the body and the body of the scan, from a step's fit.
+    let holds = |r: &Value| {
+        let within = r.pointer("/fit/after/within").and_then(Value::as_f64)?;
+        Some(r.pointer("/fit/after/model_on").and_then(Value::as_f64).map_or(within, |on| within.min(on)))
+    };
     for step in proposals {
         let Some(command) = step.get("command").and_then(Value::as_str).map(str::to_owned) else { continue };
         let mark = s.checkpoint();
@@ -384,6 +394,53 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                 let fit = r.get("fit");
                 let verdict = fit.and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned);
                 let explained = fit.and_then(|f| f.pointer("/after/explained")).and_then(Value::as_f64);
+                // Whether a part is turned is read from the share of its shapes that are round
+                // about one axis, and a part near that line falls either side of it by how one
+                // face was read (a cast bracket a third in shapes: 73 % round was stacked and held
+                // 89 % of the scan, 77 % was revolved and held 31 %). So a turned body that holds
+                // the scan badly is measured against the other editable route, the stack, and the
+                // better of the two kept; the steps planned for the turned body go with it.
+                let mut tried_other = None;
+                if command == "scan.revolve_it"
+                    && verdict.as_deref() == Some("first")
+                    && let Some(turned) = holds(&r).filter(|h| *h < OTHER_ROUTE_UNDER)
+                {
+                    let revolved = s.doc.clone();
+                    s.restore_checkpoint(mark)?;
+                    let before_stack = s.checkpoint();
+                    let stacked = run(s, "scan.stack_it", json!({"body": scan}));
+                    let stack_holds = stacked.as_ref().ok().and_then(holds);
+                    let percent = |x: f64| format!("{:.0}%", 100.0 * x);
+                    if let (Ok(st), Some(stack)) = (&stacked, stack_holds.filter(|h| *h > turned + SECOND_TRY_MARGIN)) {
+                        let why = format!(
+                            "the turned body held {} of the scan within the tolerance, the stacked one {}: the part is stacked, and the steps planned for a turned body are left out",
+                            percent(turned),
+                            percent(stack)
+                        );
+                        losses.push(loss("route_changed", "note", subject, why.clone()));
+                        steps.push(ScanToCadStep { command, kept: false, verdict, explained, why: Some(why) });
+                        steps.push(ScanToCadStep {
+                            command: "scan.stack_it".into(),
+                            kept: true,
+                            verdict: st.pointer("/fit/verdict").and_then(Value::as_str).map(str::to_owned),
+                            explained: st.pointer("/fit/after/explained").and_then(Value::as_f64),
+                            why: None,
+                        });
+                        kept += 1;
+                        break;
+                    }
+                    s.restore_checkpoint(before_stack)?;
+                    s.doc = revolved;
+                    s.refresh();
+                    let why = match (&stacked, stack_holds) {
+                        (Err(e), _) => format!("tried in the turned body's place and refused: {e}"),
+                        (_, Some(stack)) => {
+                            format!("tried in the turned body's place: it held {} of the scan, the turned body {}", percent(stack), percent(turned))
+                        }
+                        _ => "tried in the turned body's place: its fit could not be read".to_owned(),
+                    };
+                    tried_other = Some(record("scan.stack_it", false, Some(why)));
+                }
                 // As the scripted route: only a step that leaves the body further from the scan
                 // is taken back; one with no fit to read (a step that builds no body) stays.
                 let worse = verdict.as_deref() == Some("worse");
@@ -409,6 +466,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                     }
                 }
                 steps.push(ScanToCadStep { command, kept: !worse, verdict, explained, why: worse.then(|| "worse".to_owned()) });
+                steps.extend(tried_other);
             }
             Err(e) => {
                 s.restore_checkpoint(mark)?;

@@ -168,8 +168,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 4
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.5295
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+now = 0.5621
+recorded = "2026-12-04: one chord for every measure; a turned body that holds the scan badly is measured against the stack"
 
 # The same wheel by Revolve It: its turned body from the scan's own section through a spoke, the
 # windows between the spokes cut and patterned. The spokes are crowned, not turned, so a revolve
@@ -358,13 +358,13 @@ what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.8802
-recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+now = 0.8962
+recorded = "2026-12-04: one chord for every measure; a turned body that holds the scan badly is measured against the stack"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8542
-recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+now = 0.8643
+recorded = "2026-12-04: one chord for every measure; a turned body that holds the scan badly is measured against the stack"
