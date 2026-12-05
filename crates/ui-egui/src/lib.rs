@@ -2346,7 +2346,7 @@ impl SolveApp {
             // nothing to do, which is no failure), a warning, and Wrap's and Furring's own words
             // on what they gave up.
             if id.starts_with("scan.")
-                && let Some(said) = scan_reply_said(id, v)
+                && let Some(said) = scan_reply_said(id, v, scan_workspace::measured(self, id, v))
             {
                 self.set_status(said, false);
             }
@@ -6293,11 +6293,12 @@ pub fn friendly_error(id: &str, e: &str) -> String {
 /// `warning`, whether or not the body changed (a note was shown only when nothing changed, so a
 /// warning on a made body went unsaid), and what Wrap Scan and Furring Strips gave up: the most
 /// patches holding the wrap back, the scan's tunnels closed before it was wrapped, and the batten
-/// lines left out for want of brackets. `None`: it said nothing.
-fn scan_reply_said(id: &str, v: &Value) -> Option<String> {
+/// lines left out for want of brackets. `measured`: what a measuring tool read, said first
+/// ([`scan_workspace::measured`]). `None`: it said nothing.
+fn scan_reply_said(id: &str, v: &Value, measured: Option<String>) -> Option<String> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
     let count = |k: &str| v.get(k).and_then(Value::as_u64).filter(|n| *n > 0);
-    let mut said: Vec<String> = Vec::new();
+    let mut said: Vec<String> = measured.into_iter().collect();
     for t in [text("note"), text("warning")].into_iter().flatten() {
         if !said.iter().any(|s| s == t) {
             said.push(t.to_owned());

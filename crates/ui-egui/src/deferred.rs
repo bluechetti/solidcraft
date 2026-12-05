@@ -206,6 +206,10 @@ pub(crate) fn computed_whole(id: &str) -> bool {
             // Furring Strips reads the wall's scan for every batten. Both held the window.
             | "scan.wrap_scan"
             | "scan.furring"
+            // Wall Thickness casts a ray from thousands of places across the scan; Bolt Pattern
+            // reads the scan three ways for holes. Both read the whole scan, from a ribbon button.
+            | "scan.wall_thickness"
+            | "scan.bolt_pattern"
     )
 }
 

@@ -51,6 +51,46 @@ pub fn current(app: &SolveApp) -> &'static str {
     }
 }
 
+/// What a measuring tool run from the Scan tab's MEASURE panel read, for the status line: they
+/// change nothing and have no dialog, so the reading is the whole answer. Bolt Pattern: how many
+/// holes, their size, the circle's diameter and how true it is; Wall Thickness: the thinnest,
+/// typical and thickest wall over the places read. `None` for other commands, or a reply that
+/// read nothing (its note says why).
+pub(crate) fn measured(app: &SolveApp, id: &str, v: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    let num = |k: &str| v.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
+    let mm = |x: f64| crate::prefs::show_mm(app, x, 1);
+    match id {
+        "scan.bolt_pattern" => {
+            let count = v.get("count").and_then(Value::as_u64).filter(|n| *n > 0)?;
+            Some(solidcraft_ui_text::format(
+                "ui.scan_bolt_pattern_read",
+                &[
+                    ("count", &count.to_string()),
+                    ("hole", &mm(num("hole_diameter")?)),
+                    ("pcd", &mm(num("pcd")?)),
+                    ("off", &mm(num("off_circle")?)),
+                    ("even", &format!("{:.2}", num("off_even")?)),
+                ],
+            ))
+        }
+        "scan.wall_thickness" => {
+            let measured = v.get("measured").and_then(Value::as_u64).filter(|n| *n > 0)?;
+            let reading = |k: &str| v.get(k).and_then(|r| r.get("thickness")).and_then(Value::as_f64).filter(|x| x.is_finite());
+            Some(solidcraft_ui_text::format(
+                "ui.scan_wall_thickness_read",
+                &[
+                    ("thinnest", &mm(reading("thinnest")?)),
+                    ("median", &mm(num("median")?)),
+                    ("thickest", &mm(reading("thickest")?)),
+                    ("places", &measured.to_string()),
+                ],
+            ))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -82,9 +122,10 @@ mod tests {
 
     /// Wrap Scan and Furring Strips work through the whole scan with no dialog (scan audit #30:
     /// both held the window): each is computed beside the window, the design as it was meanwhile.
+    /// So are Wall Thickness and Bolt Pattern from the MEASURE panel, which leave no undo step.
     #[test]
     fn wrap_and_furring_are_computed_beside_the_window() {
-        for id in ["scan.wrap_scan", "scan.furring"] {
+        for id in ["scan.wrap_scan", "scan.furring", "scan.wall_thickness", "scan.bolt_pattern"] {
             let mut h = crate::scenario::Harness::new();
             // A box of 12 triangles, 20 mm a side.
             let c = |k: usize| [20.0 * (k & 1) as f64, 20.0 * ((k >> 1) & 1) as f64, 20.0 * ((k >> 2) & 1) as f64];
@@ -103,6 +144,7 @@ mod tests {
             std::fs::write(&path, stl + "endsolid b\n").unwrap();
             h.app.run("file.insert_mesh", json!({"path": path, "units": "mm"})).unwrap();
             let before = h.app.session.doc.clone();
+            let undo = h.app.session.undo.len();
             h.app.apply_off_thread = Some(std::time::Duration::ZERO);
             h.app.start(id);
             assert_eq!(h.app.computing_command(), Some(id), "computing beside the window");
@@ -115,6 +157,9 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert!(h.app.computing_command().is_none(), "{id} comes to an end");
+            if matches!(id, "scan.wall_thickness" | "scan.bolt_pattern") {
+                assert_eq!(h.app.session.undo.len(), undo, "{id} reads the scan and leaves no undo step");
+            }
         }
     }
 
@@ -151,12 +196,53 @@ mod tests {
         assert!(said.contains("3 batten line"), "{said}");
     }
 
+    /// Bolt Pattern and Wall Thickness, run from their MEASURE buttons, say what they read on the
+    /// status line in the design's units (they change nothing and have no dialog: the reading is
+    /// the whole answer), before any note.
+    #[test]
+    fn the_measuring_tools_say_what_they_read() {
+        let mut h = crate::scenario::Harness::new();
+        let status = |h: &crate::scenario::Harness| h.app.status.as_ref().map(|(text, _, error)| (text.clone(), *error));
+        let bolts = json!({"body": "Rim", "count": 6, "pcd": 139.6363, "hole_diameter": 18.52, "off_circle": 0.071, "off_even": 0.0712});
+        h.app.command_completed("scan.bolt_pattern", Ok(bolts.clone())).unwrap();
+        let (said, error) = status(&h).expect("the bolt pattern is said");
+        assert!(!error, "{said}");
+        for part in ["6", "18.52", "139.64", "0.07"] {
+            assert!(said.contains(part), "{part} in {said}");
+        }
+        let walls = json!({"body": "Duct", "measured": 1940, "no_wall": 60, "looking_back": 0,
+            "thinnest": {"at": [0, 0, 0], "across": [0, 0, 1.8], "normal": [0, 0, 1], "thickness": 1.8},
+            "thickest": {"at": [0, 0, 0], "across": [0, 0, 4.2], "normal": [0, 0, 1], "thickness": 4.2},
+            "mean": 3.0, "p05": 2.0, "median": 3.05, "p95": 4.0, "note": "60 places found no wall"});
+        h.app.command_completed("scan.wall_thickness", Ok(walls)).unwrap();
+        let (said, _) = status(&h).expect("the walls are said");
+        for part in ["1.80", "3.05", "4.20", "1940", "60 places found no wall"] {
+            assert!(said.contains(part), "{part} in {said}");
+        }
+        assert!(said.find("1.80") < said.find("60 places"), "the reading before the note: {said}");
+        // In an inch design the sizes are in inches.
+        h.app.run("document.units", json!({"units": "in"})).unwrap();
+        h.app.status = None;
+        h.app.command_completed("scan.bolt_pattern", Ok(bolts)).unwrap();
+        let (said, _) = status(&h).expect("said in inches");
+        assert!(said.contains("5.49") && said.contains(" in "), "139.64 mm is 5.497 in: {said}");
+        // Nothing read: only what the reply says, if anything.
+        h.app.status = None;
+        h.app
+            .command_completed(
+                "scan.wall_thickness",
+                Ok(json!({"body": "Duct", "measured": 0, "no_wall": 9, "looking_back": 0, "mean": 0, "p05": 0, "median": 0, "p95": 0})),
+            )
+            .unwrap();
+        assert!(status(&h).is_none(), "{:?}", status(&h));
+    }
+
     /// Every tool of the Scan tab is a button there; the ones not built yet are greyed with the
     /// issue that tracks them, and refuse when called.
     #[test]
     fn the_scan_tab_shows_its_layout_with_planned_tools_greyed() {
         let specs = solidcraft_engine::command_specs();
-        assert_eq!(crate::workspace::panels("SCAN"), ["INSERT", "CLEAN", "ALIGN", "RECONSTRUCT", "FREEFORM", "SKETCH", "CHECK"]);
+        assert_eq!(crate::workspace::panels("SCAN"), ["INSERT", "CLEAN", "ALIGN", "RECONSTRUCT", "FREEFORM", "SKETCH", "MEASURE", "CHECK"]);
         let mut h = crate::scenario::Harness::new();
         super::enter(&mut h.app, true).unwrap();
         h.frames(2);
@@ -181,6 +267,9 @@ mod tests {
             "scan.section_sketch",
             "scan.curve_on_scan",
             "scan.flat_template",
+            "scan.radius",
+            "scan.wall_thickness",
+            "scan.bolt_pattern",
             "scan.deviation",
             "scan.verdict",
             "scan.align_to_model",

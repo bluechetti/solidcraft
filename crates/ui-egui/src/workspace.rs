@@ -1009,9 +1009,9 @@ pub const SECTIONS: &[Section] = &[
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
     // The Scan workspace's own tab. Scan to CAD (#8615), in the order the work goes: bring the scan
     // in and look it over, clean it, square it up, build the part from it (as features, or as free
-    // forms), sketch on it, then check the result against it. Each panel shows the two to four
-    // tools most work needs; the rest are in its drop-down. The steps Reconstruct lists (Extrude
-    // It and the rest) run from its dialog, not from buttons that guess which one is meant.
+    // forms), sketch on it, measure it, then check the result against it. Each panel shows the two
+    // to four tools most work needs; the rest are in its drop-down. The steps Reconstruct lists
+    // (Extrude It and the rest) run from its dialog, not from buttons that guess which one is meant.
     Section { tab: "SCAN", panel: "INSERT", promoted: 2, ids: &["file.insert_mesh", "scan.survey", "pointcloud.insert"] },
     Section {
         tab: "SCAN",
@@ -1078,8 +1078,6 @@ pub const SECTIONS: &[Section] = &[
             "scan.reconstruct_selection",
             "scan.reconstruct_rest",
             "scan.fillet",
-            // A round's radius read by tapping it, before or without a model.
-            "scan.radius",
         ],
     },
     Section {
@@ -1123,6 +1121,24 @@ pub const SECTIONS: &[Section] = &[
             "scan.furring",
         ],
     },
+    // Sizes read off the scan itself, with or without a model: a round, a length along the
+    // surface, the walls, a wheel's or flange's bolt pattern, the holes of a model.
+    Section {
+        tab: "SCAN",
+        panel: "MEASURE",
+        promoted: 3,
+        ids: &[
+            // A round's radius read by tapping it, before or without a model.
+            "scan.radius",
+            // The wall's thickness read over the whole scan: thinnest, median, thickest.
+            "scan.wall_thickness",
+            // The round holes on one circle: how many, their size, the circle's diameter.
+            "scan.bolt_pattern",
+            // A line of clicks along the scan, its length along the surface.
+            "scan.measure_line",
+            "inspect.hole_table",
+        ],
+    },
     Section {
         tab: "SCAN",
         panel: "CHECK",
@@ -1137,15 +1153,12 @@ pub const SECTIONS: &[Section] = &[
             "inspect.check_measure",
             // Labels places on the deviation map with their distances.
             "scan.deviation_pin",
-            // A line of clicks along the scan, its length along the surface.
-            "scan.measure_line",
             // What the scanner never saw: filled, mirrored or made from sparse points.
             "scan.unseen",
             // One HTML file of the scan, what was done to it and what was read off it.
             "scan.report",
             // The scan's own triangles drawn, to see what Reduce Mesh or Remesh made of it.
             "view.scan_triangles",
-            "inspect.hole_table",
             "inspect.surface_check",
             "inspect.zebra",
             "inspect.curvature_map",
@@ -1303,6 +1316,7 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("scan.deviation", "Deviation"),
     ("scan.flat_template", "Template"),
     ("scan.free_form", "Free Form"),
+    ("scan.radius", "Radius"),
     ("scan.reconstruct", "Rebuild"),
     ("scan.register", "Align Scans"),
     ("scan.remove_floating", "Floating"),
@@ -1312,6 +1326,7 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("scan.square_to_symmetry", "Square Up"),
     ("scan.stand_on_base", "Stand on Base"),
     ("scan.symmetry", "Symmetry"),
+    ("scan.wall_thickness", "Wall"),
     ("sheet.export_bend_table", "Bend Table"),
     ("sheet.export_dxf", "Export DXF"),
     ("sheet.flat_pattern", "Flat Pattern"),
