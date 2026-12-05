@@ -1226,8 +1226,8 @@ const FAR_TOLERANCES: f64 = 3.0;
 /// A region of the scan beyond the tolerance this many of its triangles' edges wide (as a square)
 /// is a feature the model has wrong, not noise ([`why_not`]): the budget's.
 const FEATURE_EDGES: f64 = solidcraft_scan::budget::FEATURE_EDGES;
-/// How closely a model is meshed to be measured against, as a share of the tolerance.
-const CHORD_OF_TOLERANCE: f64 = 0.1;
+/// How closely a model is meshed to be measured against, as a share of the tolerance: the budget's.
+const CHORD_OF_TOLERANCE: f64 = solidcraft_scan::budget::CHORD_OF_TOLERANCE;
 
 impl DeviationMap {
     /// Whether the fit passes, both ways: the scan on the model and the model on the scan.

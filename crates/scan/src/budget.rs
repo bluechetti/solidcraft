@@ -14,8 +14,12 @@ pub const EXPLAINED_TOLERANCES: f64 = 5.0;
 pub const LEAST_EXPLAINED: f64 = 0.5;
 /// How many times the explained distance a measurement reaches before a point is too far to read.
 pub const REACH_OF_EXPLAINED: f64 = 4.0;
-/// The share of the tolerance a body is meshed within to be measured against the scan.
-pub const CHORD_OF_TOLERANCE: f64 = 0.25;
+/// The share of the tolerance a body is meshed within to be measured against the scan, whoever
+/// measures (Deviation, the verdict, the step gate, the pieces left): two meshes of one body at
+/// two chords read two distances for one point, and a step kept at one was judged at the other.
+pub const CHORD_OF_TOLERANCE: f64 = 0.1;
+/// The share of the tolerance a probe moves at a time to find how far a body stands over a face.
+pub const PROBE_OF_TOLERANCE: f64 = 0.25;
 /// A region of the scan beyond the tolerance this many of its triangles' edges wide is a
 /// feature the model has wrong, not noise or the round of a sharp edge.
 pub const FEATURE_EDGES: f64 = 5.0;
@@ -59,6 +63,11 @@ impl Budget {
     /// The chord a body is meshed within to be measured against the scan.
     pub fn chord(&self) -> f64 {
         CHORD_OF_TOLERANCE * self.tolerance
+    }
+
+    /// How far a probe moves at a time to find where a body ends.
+    pub fn probe(&self) -> f64 {
+        PROBE_OF_TOLERANCE * self.tolerance
     }
 
     /// The area (mm²) a region beyond the tolerance must have to be a feature, on a scan whose
@@ -147,7 +156,8 @@ mod tests {
     #[test]
     fn every_distance_comes_from_the_one_tolerance() {
         let b = Budget::new(0.2);
-        assert_eq!((b.explained(), b.reach(), b.chord()), (1.0, 4.0, 0.05));
+        assert_eq!((b.explained(), b.reach(), b.probe()), (1.0, 4.0, 0.05));
+        assert!((b.chord() - 0.02).abs() < 1e-12);
         assert_eq!(Budget::new(0.05).explained(), 0.5, "half a millimetre at the least");
         assert_eq!(Budget::feature_area(0.5), 6.25);
     }

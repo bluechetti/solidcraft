@@ -64,9 +64,9 @@ pub(super) fn cut_back_it(s: &mut Session, p: &Value) -> Result<Value> {
         ));
     }
     // How far the body stands over the face: from places spread over it, out along the way it
-    // faces a quarter of a tolerance at a time (the budget's chord: a tolerance at a time read a
+    // faces a quarter of a tolerance at a time (the budget's probe: a tolerance at a time read a
     // slab 0.3 mm over at 0.2 mm as 0.2 and refused it), until the last of them has left the body.
-    let step = solidcraft_scan::budget::Budget::new(tolerance).chord().max(1e-3);
+    let step = solidcraft_scan::budget::Budget::new(tolerance).probe().max(1e-3);
     let reach = 0.25 * body.size();
     let (mut inside, mut stands, mut by) = (face.samples.clone(), 0.0, step);
     while by <= reach && !inside.is_empty() {
