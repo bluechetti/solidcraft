@@ -337,7 +337,13 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
             // A transition joined to it may have other loops: the lean is read on the slices
             // that match the first.
             let like: Vec<&Slice> = g.iter().filter(|s| s.loops == first.loops).collect();
-            let lines = leaning(&like).map(|(lines, _)| lines).unwrap_or_default();
+            // Held to the rule that joined them ([`alike`]): slices a merge put together that lie
+            // in no line within the tolerance, or in one steeper than a draft, are a slab with
+            // straight walls, not one leaning by whatever line was fitted through them.
+            let lines = leaning(&like)
+                .filter(|(lines, worst)| *worst <= tolerance && lines.iter().all(|(_, slope)| slope.abs() <= MOST_SLOPE))
+                .map(|(lines, _)| lines)
+                .unwrap_or_default();
             let leans = first
                 .rings
                 .iter()
