@@ -69,10 +69,10 @@ pub(super) fn with_fit(s: &mut Session, p: &Value, cmd: &str, step: fn(&mut Sess
 /// loss counts, so a step that approximates a shape, gaining a little, still passes.
 pub(super) fn verdict(before: Option<&ScanFitSample>, after: &ScanFitSample) -> &'static str {
     let Some(before) = before else { return "first" };
-    if let (Some(was), Some(now)) = (before.model_on, after.model_on) {
-        if (after.within - before.within) + (now - was) < -AGREED_STEP {
-            return "worse";
-        }
+    if let (Some(was), Some(now)) = (before.model_on, after.model_on)
+        && (after.within - before.within) + (now - was) < -AGREED_STEP
+    {
+        return "worse";
     }
     let added = match (before.added, after.added) {
         (Some(was), Some(now)) => now - was,
