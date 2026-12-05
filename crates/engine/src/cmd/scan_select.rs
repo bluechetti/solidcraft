@@ -49,7 +49,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("select")
         .contract(&SELECT_CONTRACT)
         .output(output_schema_for::<ScanSelectResult>)
-        .params("body?: the scan (default: the one selected on, else the selected or only one); mode?: replace|add|remove (default replace); and one of: cloud?: a point cloud's name or id (select its points instead: one of brush, polygon (as below: the points it sees inside it, or all through it with through), region: {point, angle?, until?} (as below, the points joined to the one nearest point by their neighbours while the cloud faces within the angle of the way it faces there, or with crease while it turns less than the angle from one point to the next; the way a point faces is read from its twelve nearest), box: {min, max}, saved: name (a selection kept of the cloud), all, none, invert, grow, shrink (rings as wide as step, a length, default twice the cloud's point spacing; shrinking does not eat in from the cloud's edge); mode as below; fit_* with the same cloud and no point take them; a view, not drawn); brush: {points: [[x,y,z], …], radius: length} (the triangles within the radius of each place, reached across the scan from the one under it); polygon: {points: [[x,y,z], …] (its corners as the view draws them), direction: [x,y,z] (the way the view looks), eye?: [x,y,z] (a perspective view's), through?: bool (default false: only what is seen)}; region: {point, angle?: degrees (default 30), until?: facing|crease} (facing, the default: grown while the scan faces within the angle of the way it faces there, a face up to where its rounds turn away; crease: grown while it turns less than the angle from one triangle to the next, up to its creases, a whole hole wall or a fillet with the faces it runs into); shape: n | {point, like?: bool} (a shape Find All found; with like, every shape like it: cylinders and spheres of its radius, cones of its half angle, tori of its radii, planes facing its way); saved: name (a kept selection); triangles: [n, …]; all: true; none: true; invert: true; grow: rings; shrink: rings; unexplained: solid | {body: solid, piece?: n (default 0, the largest), grow?: rings} (the part of the scan the solid built from it does not explain yet: its triangles farther from the solid than five times the scan's tolerance, at least 0.5 mm, in pieces of 50 triangles or more; one piece selected, nothing when the solid explains the whole scan; read it with scan.reconstruct_selection to build what is missing). A view of the scan, not an undo step → body, triangles, area, of, changed, pieces? [{piece, triangles, area, side: missing|extra, deepest, point}], limit?"),
+        .params("body?: the scan (default: the one selected on, else the selected or only one); mode?: replace|add|remove (default replace); and one of: cloud?: a point cloud's name or id (select its points instead: one of brush, polygon (as below: the points it sees inside it, or all through it with through), region: {point, angle?, until?} (as below, the points joined to the one nearest point by their neighbours while the cloud faces within the angle of the way it faces there, or with crease while it turns less than the angle from one point to the next; the way a point faces is read from its twelve nearest), box: {min, max}, saved: name (a selection kept of the cloud), all, none, invert, grow, shrink (rings as wide as step, a length, default twice the cloud's point spacing; shrinking does not eat in from the cloud's edge); mode as below; fit_* with the same cloud and no point take them; a view, not drawn); brush: {points: [[x,y,z], …], radius: length} (the triangles within the radius of each place, reached across the scan from the one under it); polygon: {points: [[x,y,z], …] (its corners as the view draws them), direction: [x,y,z] (the way the view looks), eye?: [x,y,z] (a perspective view's), through?: bool (default false: only what is seen)}; region: {point, angle?: degrees (default 30), until?: facing|crease} (facing, the default: grown while the scan faces within the angle of the way it faces there, a face up to where its rounds turn away; crease: grown while it turns less than the angle from one triangle to the next, up to its creases, a whole hole wall or a fillet with the faces it runs into); shape: n | {point, like?: bool} (a shape Find All found; with like, every shape like it: cylinders and spheres of its radius, cones of its half angle, tori of its radii, planes facing its way); saved: name (a kept selection); triangles: [n, …]; all: true; none: true; invert: true; grow: rings; shrink: rings; unexplained: solid | {body: solid, piece?: n (default 0, the largest), grow?: rings} (the part of the scan the solid built from it does not explain yet: its triangles farther from the solid than five times the scan's tolerance (at least 0.5 mm), and those beyond the tolerance on one side over a patch a feature wide (five of the scan's triangles' edges; noise and the round of a sharp edge are narrower), in pieces of 50 triangles or more; one piece selected, nothing when the solid explains the whole scan; read it with scan.reconstruct_selection to build what is missing). A view of the scan, not an undo step → body, triangles, area, of, changed, pieces? [{piece, triangles, area, side: missing|extra, deepest, point}], limit?"),
     CommandSpec::new("scan.select_inside_curve", "Select Inside Curve", crate::checked!("scan.select_inside_curve", select_inside))
         .icon("boundary_fill")
         .contract(&INSIDE_CONTRACT)
@@ -445,8 +445,9 @@ pub(super) fn select(s: &mut Session, p: &Value) -> Result<Value> {
 /// sharp edge's rounding or a stray speck, too little for Reconstruct to read.
 const LEAST_PIECE: usize = 50;
 
-/// The triangles of `scan` the solid `v` names does not explain (their middles farther from it
-/// than [`super::step_fit::limit`]), in pieces largest first; the piece asked for (the largest
+/// The triangles of `scan` the solid `v` names does not explain (as the scan's budget reads their
+/// middles' distances from it: [`solidcraft_scan::budget::Budget::unexplained`]), in pieces
+/// largest first; the piece asked for (the largest
 /// by default), grown by the rings asked for, is what is selected. Nothing is selected when the
 /// solid explains the whole scan.
 fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Topology, cmd: &str) -> Result<(Vec<bool>, Vec<ScanUnexplainedPiece>, f64)> {
@@ -468,8 +469,8 @@ fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Topology, cmd: &st
     if solid == scan {
         return Err(bad(cmd, "`unexplained` names the solid built from the scan, not the scan itself"));
     }
-    let tolerance = super::tolerance::of(s, scan);
-    let limit = super::step_fit::limit(tolerance);
+    let budget = super::tolerance::budget(s, scan);
+    let (tolerance, limit) = (budget.tolerance, budget.explained());
     let surface = {
         let state = s.model.state();
         let model = state.body(&solid).ok_or_else(|| bad(cmd, format!("there is no body `{solid}`")))?;
@@ -478,13 +479,13 @@ fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Topology, cmd: &st
         }
         model
             .body
-            .mesh(&solidcraft_kernel::MeshTolerance::chord(tolerance / 4.0))
+            .mesh(&solidcraft_kernel::MeshTolerance::chord(budget.chord()))
             .map_err(|e| bad(cmd, format!("`{solid}` cannot be measured against the scan: {e}")))?
     };
     let count = topology.triangle_count();
     let middles: Vec<Vec3> = (0..count).map(|t| topology.middle(t)).collect();
     let distances = solidcraft_scan::deviation::measure(&middles, &surface, tolerance, f64::INFINITY).values;
-    let off: Vec<bool> = distances.iter().map(|d| !(f64::from(d.abs()) <= limit)).collect();
+    let off = budget.unexplained(topology, &distances);
     let pieces: Vec<Vec<usize>> = topology.pieces(&off).into_iter().filter(|p| p.len() >= LEAST_PIECE).collect();
     let described = pieces
         .iter()

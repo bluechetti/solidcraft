@@ -1224,8 +1224,8 @@ pub const STRAY_SHARE: f64 = 0.001;
 /// How many tolerances apart counts as far off.
 const FAR_TOLERANCES: f64 = 3.0;
 /// A region of the scan beyond the tolerance this many of its triangles' edges wide (as a square)
-/// is a feature the model has wrong, not noise ([`why_not`]).
-const FEATURE_EDGES: f64 = 5.0;
+/// is a feature the model has wrong, not noise ([`why_not`]): the budget's.
+const FEATURE_EDGES: f64 = solidcraft_scan::budget::FEATURE_EDGES;
 /// How closely a model is meshed to be measured against, as a share of the tolerance.
 const CHORD_OF_TOLERANCE: f64 = 0.1;
 
@@ -1401,7 +1401,8 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     };
     // With `auto_limit` the scan is measured as far as the default limit would reach, then the limit
     // read from what was measured.
-    let limit = if auto_limit { 0.5_f64.max(5.0 * tolerance) } else { length(s, p, "limit", 0.5_f64.max(5.0 * tolerance), cmd)? };
+    let explained = solidcraft_scan::budget::Budget::new(tolerance).explained();
+    let limit = if auto_limit { explained } else { length(s, p, "limit", explained, cmd)? };
     if !(limit > tolerance) {
         return Err(bad(cmd, "`limit` must be more than `tolerance`"));
     }

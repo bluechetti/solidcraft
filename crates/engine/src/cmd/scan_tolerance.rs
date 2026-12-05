@@ -27,6 +27,11 @@ pub fn of(s: &Session, scan: &str) -> f64 {
     s.doc.scan_tolerances.get(scan).copied().filter(|t| valid(*t)).unwrap_or(DEFAULT_MM)
 }
 
+/// A scan's budget: its tolerance and every distance the scan tools read from it.
+pub fn budget(s: &Session, scan: &str) -> solidcraft_scan::budget::Budget {
+    solidcraft_scan::budget::Budget::new(of(s, scan))
+}
+
 /// The tolerance a scan with `noise` (mm) is read against so that a faithful fit reads as on it:
 /// three times the noise, rounded up to a hundredth of a millimetre, and never under the default.
 pub fn for_noise(noise: f64) -> f64 {

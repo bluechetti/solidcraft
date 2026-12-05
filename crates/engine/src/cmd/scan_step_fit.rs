@@ -81,21 +81,14 @@ pub(super) fn verdict(before: Option<&ScanFitSample>, after: &ScanFitSample) -> 
     }
 }
 
-/// How far from the body a part of the scan may be and still be explained by it: five times the
-/// scan's tolerance, at least half a millimetre (a scan's own noise and the rounds of its sharp
-/// edges stay within it).
-pub(super) fn limit(tolerance: f64) -> f64 {
-    0.5_f64.max(5.0 * tolerance)
-}
-
 /// `solid` measured against `scan` both ways: at most [`SAMPLE`] places spread evenly over the
 /// scan's surface, each standing for its share of the area (every k-th point instead weighed a CAD
 /// mesh's long thin triangles as a tiny one's), and as many over the solid's, for the share the scan
 /// does not have; `None` when either is missing, the solid is a mesh or cannot be meshed.
 pub(super) fn sample(s: &Session, scan: &str, solid: &str) -> Option<ScanFitSample> {
     use solidcraft_scan::deviation;
-    let tolerance = tolerance::of(s, scan);
-    let limit = limit(tolerance);
+    let budget = tolerance::budget(s, scan);
+    let (tolerance, limit) = (budget.tolerance, budget.explained());
     let model = {
         let state = s.model.state();
         state.body(solid).filter(|b| !b.body.is_mesh())?.body.clone()
@@ -106,8 +99,8 @@ pub(super) fn sample(s: &Session, scan: &str, solid: &str) -> Option<ScanFitSamp
     if points.is_empty() || !(total > 0.0) {
         return None;
     }
-    let surface = model.mesh(&solidcraft_kernel::MeshTolerance::chord(tolerance / 4.0)).ok()?;
-    let d = deviation::measure(&points, &surface, tolerance, 4.0 * limit);
+    let surface = model.mesh(&solidcraft_kernel::MeshTolerance::chord(budget.chord())).ok()?;
+    let d = deviation::measure(&points, &surface, tolerance, budget.reach());
     let share =
         |most: f64| d.values.iter().zip(&areas).filter(|(v, _)| v.is_finite() && f64::from(v.abs()) <= most).map(|(_, a)| a).sum::<f64>() / total;
     let (squares, reached) = d.values.iter().zip(&areas).filter(|(v, _)| v.is_finite()).fold((0.0, 0.0), |(sq, ar), (v, a)| {
@@ -119,7 +112,7 @@ pub(super) fn sample(s: &Session, scan: &str, solid: &str) -> Option<ScanFitSamp
     let added = {
         let places = deviation::places(&surface, SAMPLE);
         let tree = super::select::scan_tree(&scan_mesh);
-        (!places.is_empty()).then(|| deviation::borne_out(&places, &tree, tolerance, limit, 4.0 * limit).beyond)
+        (!places.is_empty()).then(|| deviation::borne_out(&places, &tree, tolerance, limit, budget.reach()).beyond)
     };
     Some(ScanFitSample { within: share(tolerance), explained: share(limit), added, rms, points: points.len() })
 }
