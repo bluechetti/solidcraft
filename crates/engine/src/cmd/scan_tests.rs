@@ -2580,6 +2580,13 @@ fn add_face_grows_a_free_form_into_a_network_edited_by_its_points() {
     assert!(added["rms"].as_f64().unwrap() < 0.05 && added["kink"].as_f64().unwrap() < 0.5, "on the dome and tangent: {added}");
     let net = super::surface::editable(&s, Some("FreeForm1"), "test").unwrap();
     assert_eq!(net.faces.len(), 2, "one body of two faces, editable");
+    // Only the first face has a recipe: Refit to Scan refuses the network, with or without the
+    // hand edits (it used to leave the one fitted face and drop the other), and both faces stay.
+    for p in [json!({"surface": "FreeForm1"}), json!({"surface": "FreeForm1", "discard_edits": true})] {
+        let refused = s.execute("scan.refit", &p).unwrap_err().to_string();
+        assert!(refused.contains("2 faces") && refused.contains("by hand"), "{refused}");
+    }
+    assert_eq!(super::surface::editable(&s, Some("FreeForm1"), "test").unwrap().faces.len(), 2);
     assert_eq!(solidcraft_kernel::brep_record(&s.model.state().body("FreeForm1").unwrap().body).unwrap().faces.len(), 2);
     // Its edge is not open any more: a face there is refused.
     let refused =
