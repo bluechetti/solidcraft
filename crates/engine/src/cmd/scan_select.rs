@@ -159,22 +159,20 @@ fn mesh_key(positions: &[Vec3], triangles: &[[u32; 3]]) -> u64 {
 #[allow(clippy::type_complexity)]
 static TREE: Mutex<Option<([usize; 4], Arc<solidcraft_geom::compare::TriangleTree>)>> = Mutex::new(None);
 
-/// The last scan's open rim, kept as [`TREE`] is.
+/// The last scan's open rim, kept while its mesh is alive and the same.
 #[allow(clippy::type_complexity)]
-static RIM: Mutex<Option<([usize; 4], Arc<solidcraft_scan::deviation::Rim>)>> = Mutex::new(None);
+static RIM: Mutex<Option<(std::sync::Weak<solidcraft_geom::Mesh>, Arc<solidcraft_scan::deviation::Rim>)>> = Mutex::new(None);
 
 /// The open rim of a scan's `mesh` (as its body keeps it), read once while the mesh is the same.
 pub fn scan_rim(mesh: &Arc<solidcraft_geom::Mesh>) -> Arc<solidcraft_scan::deviation::Rim> {
-    let (positions, triangles) = (&mesh.positions, &mesh.triangles);
-    let held = [positions.as_ptr() as usize, positions.len(), triangles.as_ptr() as usize, triangles.len()];
     if let Ok(cache) = RIM.lock()
-        && let Some((_, rim)) = cache.as_ref().filter(|(h, _)| *h == held)
+        && let Some((_, rim)) = cache.as_ref().filter(|(of, _)| of.upgrade().is_some_and(|of| Arc::ptr_eq(&of, mesh)))
     {
         return rim.clone();
     }
-    let read = Arc::new(solidcraft_scan::deviation::Rim::of(positions, triangles));
+    let read = Arc::new(solidcraft_scan::deviation::Rim::of_mesh(mesh));
     if let Ok(mut cache) = RIM.lock() {
-        *cache = Some((held, read.clone()));
+        *cache = Some((Arc::downgrade(mesh), read.clone()));
     }
     read
 }
@@ -189,8 +187,7 @@ pub fn borne_out(
     reach: f64,
 ) -> solidcraft_scan::deviation::Borne {
     let (tree, rim) = (scan_tree(mesh), scan_rim(mesh));
-    let scan = solidcraft_scan::deviation::Against { positions: &mesh.positions, triangles: &mesh.triangles, tree: &tree, rim: &rim };
-    solidcraft_scan::deviation::borne_out(places, scan, tolerance, limit, reach)
+    solidcraft_scan::deviation::borne_out(places, solidcraft_scan::deviation::Against::of(mesh, &tree, &rim), tolerance, limit, reach)
 }
 
 /// The triangle tree over a scan's `mesh` (as its body keeps it), built once while the mesh is

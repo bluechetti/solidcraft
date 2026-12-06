@@ -488,6 +488,11 @@ impl Rim {
         Rim { sides, ends }
     }
 
+    /// The rim of the scan `mesh`.
+    pub fn of_mesh(mesh: &Mesh) -> Rim {
+        Rim::of(&mesh.positions, &mesh.triangles)
+    }
+
     /// Whether the scan has an open rim at all.
     pub fn any(&self) -> bool {
         self.sides.iter().any(|bits| *bits != 0)
@@ -521,6 +526,13 @@ pub struct Against<'a> {
     pub triangles: &'a [[u32; 3]],
     pub tree: &'a TriangleTree,
     pub rim: &'a Rim,
+}
+
+impl<'a> Against<'a> {
+    /// The scan `mesh` with the `tree` over it and its `rim`.
+    pub fn of(mesh: &'a Mesh, tree: &'a TriangleTree, rim: &'a Rim) -> Against<'a> {
+        Against { positions: &mesh.positions, triangles: &mesh.triangles, tree, rim }
+    }
 }
 
 /// The most places a model is measured at.
