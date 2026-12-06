@@ -4491,6 +4491,29 @@ fn wrap_scan_fits_to_the_scans_tolerance_and_is_judged_at_it() {
     assert!(loose["warning"].as_str().unwrap().contains("looser than the scan's 0.3 mm"), "{loose}");
 }
 
+/// A scan has one wrap: wrapped again, the new wrap takes the earlier one's place, in its feature
+/// and under its name (`replaced`), and the design holds the scan and one wrap as before; one
+/// undo puts the earlier wrap back. With `again` the earlier wrap is kept and another added.
+#[test]
+fn wrap_scan_again_replaces_the_scans_wrap_unless_asked_to_keep_both() {
+    let (mut s, scan) = session_with_triangles("wrap-again", &sphere_triangles(20.0, 12));
+    let first = run(&mut s, "scan.wrap_scan", json!({"body": scan, "tolerance": 0.5}));
+    assert!(first.get("replaced").is_none() && first["surface"] == "Wrap1", "{first}");
+    let (features, bodies) = (s.doc.features.len(), s.model.state().bodies.len());
+    let second = run(&mut s, "scan.wrap_scan", json!({"body": scan, "tolerance": 0.1}));
+    assert!(second["replaced"] == true && second["surface"] == "Wrap1", "{second}");
+    assert_eq!((s.doc.features.len(), s.model.state().bodies.len()), (features, bodies), "one wrap still: {second}");
+    assert!(second["patches"].as_u64() > first["patches"].as_u64(), "the finer wrap is the one kept: {first} {second}");
+    assert_eq!(second["verdict"]["model"], "Wrap1", "{second}");
+    run(&mut s, "edit.undo", json!({}));
+    let back = run(&mut s, "inspect.measure", json!({"bodies": ["Wrap1"]}));
+    assert!(back["bodies"][0]["volume_mm3"].as_f64().is_some(), "the earlier wrap is back: {back}");
+    let both = run(&mut s, "scan.wrap_scan", json!({"body": scan, "tolerance": 0.1, "again": true}));
+    assert!(both.get("replaced").is_none() && both["surface"] == "Wrap2", "{both}");
+    assert_eq!((s.doc.features.len(), s.model.state().bodies.len()), (features + 1, bodies + 1), "{both}");
+    assert!(s.execute("scan.wrap_scan", &json!({"body": scan, "again": "yes"})).is_err_and(|e| e.to_string().contains("`again`")));
+}
+
 /// A 20 mm cube's scan (each side cut 8 × 8, two triangles a square). Find All reads its six
 /// sides as planes, and Wrap Scan puts one plane face in place of the patches on each: the body
 /// is the cube itself, six plane faces and no patch, its volume 20³ = 8000. Without planes it is

@@ -41,23 +41,62 @@ pub(super) fn with_fit(s: &mut Session, p: &Value, cmd: &str, step: fn(&mut Sess
     let after = match sample(s, &scan, &solid) {
         Some(after) => after,
         // A cut that took the whole body away explains none of the scan.
-        None if gone => ScanFitSample { within: 0.0, explained: 0.0, added: None, model_on: None, rms: 0.0, points: 0 },
+        None if gone => ScanFitSample { within: 0.0, explained: 0.0, added: None, model_on: None, rms: 0.0, points: 0, volume: None, faces: None },
         None => return Ok(reply),
     };
     let verdict = if gone { "worse" } else { verdict(before.as_ref(), &after) };
-    let note = (verdict == "worse").then(|| {
-        if gone {
+    let changed = before.as_ref().and_then(|before| changed(before, &after));
+    let note = if verdict == "worse" {
+        Some(if gone {
             "this step took the whole body away: undo it (edit.undo)".to_owned()
         } else {
             "this step left the body farther from the scan: undo it (edit.undo) unless a later step needs it, or read the part a region at a time (scan.reconstruct_selection)"
                 .to_owned()
-        }
-    });
-    let fit = ScanStepFit { solid, before, after, verdict: verdict.into(), note };
+        })
+    } else {
+        (verdict == "same" && changed == Some(false))
+            .then(|| "this step left the body as it was (the same volume and faces): it built nothing, undo it (edit.undo)".to_owned())
+    };
+    let fit = ScanStepFit { solid, before, after, verdict: verdict.into(), changed, note };
     if let (Some(obj), Ok(fit)) = (reply.as_object_mut(), serde_json::to_value(fit)) {
         obj.insert("fit".into(), fit);
     }
     Ok(reply)
+}
+
+/// A change in volume smaller than this share of it is no change (a kernel rebuilding the same
+/// body gives the same volume to rounding).
+const VOLUME_STEP: f64 = 1e-6;
+
+/// Whether the body is another body after the step: its faces or its volume changed. `None` when
+/// neither sample could read them.
+pub(super) fn changed(before: &ScanFitSample, after: &ScanFitSample) -> Option<bool> {
+    let faces = before.faces.zip(after.faces).map(|(was, now)| was != now);
+    let volume = match (before.volume, after.volume) {
+        (Some(was), Some(now)) => Some((now - was).abs() > VOLUME_STEP * was.abs().max(now.abs()).max(1.0)),
+        (None, None) => None,
+        _ => Some(true),
+    };
+    match (faces, volume) {
+        (None, None) => None,
+        (f, v) => Some(f.unwrap_or(false) || v.unwrap_or(false)),
+    }
+}
+
+/// Whether a step is kept, from its reply's `fit`: the one rule of every route that runs steps
+/// by itself (Scan to CAD, the rest rounds, the bench). A step that made the body or brought it
+/// closer is kept; one that left it farther is not. One no closer and no farther is kept only
+/// where it was `planned` (a step the reading of the whole part proposed: a fillet the scan is
+/// too coarse to bear out is still the part's) and it changed the body; a step that changed
+/// nothing built nothing, and one tried on a guess (a rest round's) must earn its place.
+pub(super) fn keeps(fit: Option<&Value>, planned: bool) -> bool {
+    let Some(fit) = fit else { return planned };
+    match fit.get("verdict").and_then(Value::as_str) {
+        Some("first" | "better") => true,
+        Some("same") => planned && fit.get("changed").and_then(Value::as_bool) != Some(false),
+        Some(_) => false,
+        None => planned,
+    }
 }
 
 /// Whether the step brought the body closer: the share of the scan it explains, less the share of
@@ -125,19 +164,48 @@ pub(super) fn sample(s: &Session, scan: &str, solid: &str) -> Option<ScanFitSamp
         (!places.is_empty()).then(|| super::select::borne_out(&scan_mesh, &places, tolerance, limit, budget.reach()))
     };
     let (added, model_on) = (borne.as_ref().map(|b| b.beyond), borne.as_ref().map(|b| b.within));
-    Some(ScanFitSample { within: share(tolerance), explained: share(limit), added, model_on, rms, points: points.len() })
+    Some(ScanFitSample {
+        within: share(tolerance),
+        explained: share(limit),
+        added,
+        model_on,
+        rms,
+        points: points.len(),
+        volume: model.volume_at(tolerance).filter(|v| v.is_finite()),
+        faces: Some(model.face_count()),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A step is another body when its faces or its volume changed, and the one keep rule: made
+    /// or better is kept, worse is not, the same is kept only when planned and the body changed.
+    #[test]
+    fn a_step_that_changed_nothing_is_not_kept_and_a_planned_one_that_did_is() {
+        let body = |volume: f64, faces: usize| ScanFitSample { volume: Some(volume), faces: Some(faces), ..at(0.9, 0.1) };
+        assert_eq!(changed(&body(1000.0, 6), &body(1000.0, 6)), Some(false));
+        assert_eq!(changed(&body(1000.0, 6), &body(1000.0 + 1e-5, 6)), Some(false), "rounding");
+        assert_eq!(changed(&body(1000.0, 6), &body(990.0, 6)), Some(true));
+        assert_eq!(changed(&body(1000.0, 6), &body(1000.0, 10)), Some(true), "a fillet of no volume to speak of");
+        assert_eq!(changed(&at(0.9, 0.1), &at(0.9, 0.1)), None);
+        let fit = |verdict: &str, changed: Option<bool>| serde_json::json!({"verdict": verdict, "changed": changed});
+        for planned in [true, false] {
+            assert!(keeps(Some(&fit("first", None)), planned) && keeps(Some(&fit("better", Some(true))), planned));
+            assert!(!keeps(Some(&fit("worse", Some(true))), planned) && !keeps(Some(&fit("same", Some(false))), planned));
+        }
+        assert!(keeps(Some(&fit("same", Some(true))), true) && keeps(Some(&fit("same", None)), true));
+        assert!(!keeps(Some(&fit("same", Some(true))), false), "a guess must bring the body closer");
+        assert!(keeps(None, true) && !keeps(None, false), "a step with no fit to read builds no body");
+    }
+
     fn at(explained: f64, rms: f64) -> ScanFitSample {
-        ScanFitSample { within: 0.0, explained, added: None, model_on: None, rms, points: 10 }
+        ScanFitSample { within: 0.0, explained, added: None, model_on: None, rms, points: 10, volume: None, faces: None }
     }
 
     fn adding(explained: f64, added: f64) -> ScanFitSample {
-        ScanFitSample { within: 0.0, explained, added: Some(added), model_on: None, rms: 0.2, points: 10 }
+        ScanFitSample { within: 0.0, explained, added: Some(added), model_on: None, rms: 0.2, points: 10, volume: None, faces: None }
     }
 
     /// A step that explains a little more of the scan but builds more the scan does not have is
@@ -155,7 +223,16 @@ mod tests {
     /// read, or a sample without the body's side, is judged as before.
     #[test]
     fn a_step_that_loses_agreement_at_the_tolerance_is_worse() {
-        let at = |within: f64, on: Option<f64>, rms: f64| ScanFitSample { within, explained: 0.99, added: Some(0.0), model_on: on, rms, points: 10 };
+        let at = |within: f64, on: Option<f64>, rms: f64| ScanFitSample {
+            within,
+            explained: 0.99,
+            added: Some(0.0),
+            model_on: on,
+            rms,
+            points: 10,
+            volume: None,
+            faces: None,
+        };
         assert_eq!(verdict(Some(&at(0.95, Some(0.95), 0.2)), &at(0.90, Some(0.93), 0.1)), "worse");
         assert_eq!(verdict(Some(&at(0.95, Some(0.95), 0.2)), &at(0.948, Some(0.948), 0.1)), "better");
         assert_eq!(verdict(Some(&at(0.95, None, 0.2)), &at(0.90, None, 0.1)), "better");

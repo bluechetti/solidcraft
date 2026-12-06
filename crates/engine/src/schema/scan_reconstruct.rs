@@ -691,7 +691,7 @@ pub struct ScanToCadStep {
     pub verdict: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub explained: Option<f64>,
-    /// Why it was not kept: the step's error, or "worse" (taken back).
+    /// Why it was not kept: the step's error, "worse" or "changed nothing" (taken back).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
 }
@@ -904,6 +904,12 @@ pub struct ScanFitSample {
     pub rms: f64,
     /// The places on the scan read.
     pub points: usize,
+    /// The body's volume (mm³, absent for a body that encloses none) and how many faces it has:
+    /// what tells a step that changed the body from one that left it as it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub faces: Option<usize>,
 }
 
 /// How a Reconstruct step changed the fit of the body it builds to the scan.
@@ -916,7 +922,11 @@ pub struct ScanStepFit {
     pub after: ScanFitSample,
     /// first (the step made the body), better, same or worse.
     pub verdict: String,
-    /// What to do about a step that made the fit worse.
+    /// Whether the step changed the body at all (its volume or its faces); absent when the step
+    /// made it or that cannot be told. A step that reads `same` and changed nothing built nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    /// What to do about a step that made the fit worse, or changed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }

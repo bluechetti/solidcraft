@@ -132,10 +132,10 @@ fn tried(s: &mut Session, round: &mut ScanRestRound, command: String, params: Va
     let mark = s.checkpoint();
     let done = run(s, &command, params);
     let verdict = done.as_ref().ok().and_then(|r| r.get("fit").and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned));
-    match verdict.as_deref() {
-        Some("first" | "better") => round.kept.push(command),
+    match done.as_ref().is_ok_and(|r| super::super::step_fit::keeps(r.get("fit"), false)) {
+        true => round.kept.push(command),
         // Refused, or no closer: taken back, and said why.
-        _ => {
+        false => {
             s.restore_checkpoint(mark)?;
             let why = match (&done, verdict) {
                 (Err(e), _) => format!("refused: {e}"),
@@ -465,10 +465,20 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                     };
                     tried_other = Some(record("scan.stack_it", false, Some(why)));
                 }
-                // As the scripted route: only a step that leaves the body further from the scan
-                // is taken back; one with no fit to read (a step that builds no body) stays.
-                let worse = verdict.as_deref() == Some("worse");
-                if worse {
+                // The one keep rule, for a step the reading proposed: taken back when it leaves
+                // the body further from the scan, or no closer and as it was (it built nothing);
+                // one with no fit to read (a step that builds no body) stays.
+                let worse = !super::super::step_fit::keeps(r.get("fit"), true);
+                let nothing = worse && verdict.as_deref() == Some("same");
+                if nothing {
+                    s.restore_checkpoint(mark)?;
+                    losses.push(loss(
+                        "step_taken_back",
+                        "note",
+                        subject,
+                        format!("{command} left the model as it was (the same volume and faces), so it was taken back: what it was to build is already in the model, or was not built"),
+                    ));
+                } else if worse {
                     s.restore_checkpoint(mark)?;
                     // Only a note: a step that does not help is often one the model needs no more (a fillet the
                     // profile already holds); the verdict and the rest rounds say whether anything is missing.
@@ -489,7 +499,13 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                         ));
                     }
                 }
-                steps.push(ScanToCadStep { command, kept: !worse, verdict, explained, why: worse.then(|| "worse".to_owned()) });
+                steps.push(ScanToCadStep {
+                    command,
+                    kept: !worse,
+                    verdict,
+                    explained,
+                    why: worse.then(|| if nothing { "changed nothing" } else { "worse" }.to_owned()),
+                });
                 steps.extend(tried_other);
             }
             Err(e) => {

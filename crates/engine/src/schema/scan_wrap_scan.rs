@@ -32,6 +32,10 @@ pub struct ScanWrapScanParams {
     /// The widest patch a tunnel is closed in. Default: 12 of the scan's median edges.
     #[serde(default)]
     pub tunnel_size: Option<super::types::LengthExpr>,
+    /// Keep the scan's earlier wrap and add another. Default: false, the new wrap takes the
+    /// earlier one's place (its feature and its name).
+    #[serde(default)]
+    pub again: Option<bool>,
 }
 
 /// What `scan.wrap_scan` returns.
@@ -40,6 +44,9 @@ pub struct ScanWrapScanResult {
     /// The scan, and the body made of the patches.
     pub body: String,
     pub surface: String,
+    /// Whether this wrap took the place of the scan's earlier one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
     /// Whether the patches close into a solid.
     pub solid: bool,
     /// Patches (faces), and the coarse triangles they were laid on (three patches to a triangle,
