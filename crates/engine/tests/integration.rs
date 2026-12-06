@@ -1,6 +1,7 @@
-//! The engine's integration tests, one binary for all of them (with `atomic_commands`, which has
-//! its own). Each file under `tests/` is one module here, unchanged; a new file goes in this list
-//! (sorted), or in Cargo.toml as its own `[[test]]` when it must run alone.
+//! The integration tests of this crate that share one binary: each file in tests/ is a module
+//! here, so they link once instead of once a file. A new file in tests/ goes here (or, when
+//! something names its binary, gets a `[[test]]` of its own in Cargo.toml):
+//! `every_test_file_is_built` fails until it does.
 
 #[path = "chamfer_no_size_builds.rs"]
 mod chamfer_no_size_builds;
@@ -22,27 +23,28 @@ mod sketch3d_profiles;
 mod sketch_analysis;
 #[path = "sketch_drag_target.rs"]
 mod sketch_drag_target;
-#[path = "step_export_regressions.rs"]
-mod step_export_regressions;
 #[path = "step_merge_regressions.rs"]
 mod step_merge_regressions;
 
-/// With `autotests = false`, a file under `tests/` that nothing names is never built or run: every
-/// one is a module above or a `[[test]]` of its own in Cargo.toml.
+/// Cargo builds only the test targets Cargo.toml lists (`autotests = false`), so a file in tests/
+/// that neither this binary nor a `[[test]]` of its own takes would never run.
 #[test]
 fn every_test_file_is_built() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let here = include_str!("integration.rs");
-    let manifest = include_str!("../Cargo.toml");
+    let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).expect("Cargo.toml");
     let mut missing = Vec::new();
-    for entry in std::fs::read_dir(root.join("tests")).expect("tests/ is readable") {
-        let name = entry.expect("a directory entry").file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".rs") || name == "integration.rs" {
+    for entry in std::fs::read_dir(dir.join("tests")).expect("tests/") {
+        let name = entry.expect("tests/ entry").file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".rs") else { continue };
+        if stem == "integration" {
             continue;
         }
-        if !here.contains(&format!("#[path = \"{name}\"]")) && !manifest.contains(&format!("path = \"tests/{name}\"")) {
+        let module = format!("#[path = \"{name}\"]\nmod {stem};");
+        let target = format!("path = \"tests/{name}\"");
+        if !here.contains(&module) && !manifest.contains(&target) {
             missing.push(name);
         }
     }
-    assert!(missing.is_empty(), "test files no binary builds (add each to tests/integration.rs): {missing:?}");
+    assert!(missing.is_empty(), "add these to tests/integration.rs (or a [[test]] in Cargo.toml): {missing:?}");
 }

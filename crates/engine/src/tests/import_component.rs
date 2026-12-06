@@ -5,9 +5,9 @@
 //! imports sit loose in a component open and rebuild as they did.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_derive::json;
 use solidcraft_geom::Aabb3;
+use solidcraft_kernel::api::record::Vec3;
 use solidcraft_kernel::{ExportBody, ExportProduct, StepHeader, box_solid, step_export_products};
 
 use super::run;
@@ -1616,9 +1616,9 @@ fn split_to_files_refuses_case_clash_on_disk_without_overwrite() {
         .to_string();
     assert!(err.contains("letter case") || err.contains("collides") || err.contains("already exists"), "{err}");
     assert_eq!(std::fs::read(out.join("PIN.sc")).unwrap(), b"stale");
-    // By name: on a case-insensitive disk (macOS) `Pin.sc` "exists" because `PIN.sc` does.
-    let names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, ["PIN.sc"]);
+    // By listed name: on a case-insensitive disk (Windows, macOS) `Pin.sc` also opens `PIN.sc`.
+    let names: Vec<_> = std::fs::read_dir(&out).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(names, [std::ffi::OsString::from("PIN.sc")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

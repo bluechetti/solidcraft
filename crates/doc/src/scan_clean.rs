@@ -214,16 +214,22 @@ impl CleanStep {
 
     /// The prefix the step's feature is numbered after (`FillHoles1`).
     pub fn base_name(&self) -> &'static str {
+        self.default_name_kind().prefix()
+    }
+
+    /// The default-name entry the step's feature is numbered after.
+    pub const fn default_name_kind(&self) -> crate::DefaultFeatureKind {
+        use crate::DefaultFeatureKind as K;
         match self {
-            CleanStep::RemoveFloating { .. } => "RemoveFloating",
-            CleanStep::FillHoles { .. } => "FillHoles",
-            CleanStep::Reduce { .. } => "ReduceMesh",
-            CleanStep::Repair { .. } => "RepairMesh",
-            CleanStep::TidyRim { .. } => "TidyRim",
-            CleanStep::Denoise { .. } => "Denoise",
-            CleanStep::Remesh { .. } => "Remesh",
-            CleanStep::RemoveMarkers { .. } => "RemoveMarkers",
-            CleanStep::RemoveAndFill { .. } => "RemoveAndFill",
+            CleanStep::RemoveFloating { .. } => K::RemoveFloating,
+            CleanStep::FillHoles { .. } => K::FillHoles,
+            CleanStep::Reduce { .. } => K::ReduceMesh,
+            CleanStep::Repair { .. } => K::RepairMesh,
+            CleanStep::TidyRim { .. } => K::TidyRim,
+            CleanStep::Denoise { .. } => K::Denoise,
+            CleanStep::Remesh { .. } => K::Remesh,
+            CleanStep::RemoveMarkers { .. } => K::RemoveMarkers,
+            CleanStep::RemoveAndFill { .. } => K::RemoveAndFill,
         }
     }
 
