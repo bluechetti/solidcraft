@@ -50,14 +50,22 @@ fn a_hinted_empty_text_edit_puts_the_hint_ink_in_the_middle_of_the_field() {
     let ctx = Context::default();
     let mut value = String::new();
     let mut field = Rect::ZERO;
-    let mut output =
-        ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))), ..Default::default() }, |ui| {
+    let mut output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+            ..Default::default()
+        },
+        |ui| {
             let response = ui.add_sized(
                 vec2(200.0, 40.0),
-                TextEdit::singleline(&mut value).align(Align2::LEFT_CENTER).margin(Margin::ZERO).hint_text("Hamburgevons"),
+                TextEdit::singleline(&mut value)
+                    .align(Align2::LEFT_CENTER)
+                    .margin(Margin::ZERO)
+                    .hint_text("Hamburgevons"),
             );
             field = response.rect;
-        });
+        },
+    );
     output.textures_delta.clear();
     let ink = output
         .shapes
@@ -95,7 +103,12 @@ fn the_preview_cursor_stands_where_the_caret_lands() {
     let press = pos2(57.0, 20.0);
     let frames: Vec<Vec<egui::Event>> = vec![
         vec![egui::Event::PointerMoved(press)],
-        vec![egui::Event::PointerButton { pos: press, pressed: true, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE }],
+        vec![egui::Event::PointerButton {
+            pos: press,
+            pressed: true,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        }],
         vec![egui::Event::PointerMoved(pos2(58.0, 20.0))],
         vec![egui::Event::PointerMoved(pos2(60.0, 20.0))],
     ];
@@ -115,7 +128,11 @@ fn the_preview_cursor_stands_where_the_caret_lands() {
             |ui| {
                 ui.add_sized(
                     vec2(200.0, 40.0),
-                    TextEdit::singleline(&mut value).align(Align2::LEFT_CENTER).margin(Margin::ZERO).frame(Frame::NONE).font(font.clone()),
+                    TextEdit::singleline(&mut value)
+                        .align(Align2::LEFT_CENTER)
+                        .margin(Margin::ZERO)
+                        .frame(Frame::NONE)
+                        .font(font.clone()),
                 );
             },
         ));
@@ -130,9 +147,17 @@ fn the_preview_cursor_stands_where_the_caret_lands() {
             _ => None,
         })
         .collect();
-    assert_eq!(cursors.len(), 2, "the frame paints the caret and the preview cursor: {cursors:?}");
+    assert_eq!(
+        cursors.len(),
+        2,
+        "the frame paints the caret and the preview cursor: {cursors:?}"
+    );
     let (caret, preview) = (cursors[0], cursors[1]);
-    assert!((preview - caret).abs() <= 0.5, "the preview cursor centre {preview} is {} pt off the caret centre {caret}", preview - caret,);
+    assert!(
+        (preview - caret).abs() <= 0.5,
+        "the preview cursor centre {preview} is {} pt off the caret centre {caret}",
+        preview - caret,
+    );
 }
 
 /// A prefix shares the field's vertical placement: a centred field lifts it together with
@@ -145,8 +170,12 @@ fn a_prefix_shares_the_field_vertical_placement() {
         let mut value = "Hamburgevons".to_owned();
         let font = FontId::monospace(15.0);
         let mut rise = 0.0;
-        let mut output =
-            ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))), ..Default::default() }, |ui| {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+                ..Default::default()
+            },
+            |ui| {
                 rise = egui::cap_ink_rise(ui.painter(), &font);
                 ui.add_sized(
                     vec2(200.0, 40.0),
@@ -156,7 +185,8 @@ fn a_prefix_shares_the_field_vertical_placement() {
                         .font(font.clone())
                         .prefix(egui::RichText::new("Q").font(font.clone())),
                 );
-            });
+            },
+        );
         output.textures_delta.clear();
         let mut prefix = None;
         let mut text = None;
@@ -169,11 +199,21 @@ fn a_prefix_shares_the_field_vertical_placement() {
                 }
             }
         }
-        (prefix.expect("the prefix is painted"), text.expect("the value is painted"), rise)
+        (
+            prefix.expect("the prefix is painted"),
+            text.expect("the value is painted"),
+            rise,
+        )
     };
     let (prefix, text, rise) = tops(Align2::LEFT_CENTER);
     assert!(rise.abs() >= 0.5, "guard: this font must have a non-zero lift, got {rise}");
-    assert!((prefix - text).abs() <= 0.001, "in a centred field the prefix row top {prefix} must match the text's {text}");
+    assert!(
+        (prefix - text).abs() <= 0.001,
+        "in a centred field the prefix row top {prefix} must match the text's {text}"
+    );
     let (prefix, text, _) = tops(Align2::LEFT_TOP);
-    assert!((prefix - text).abs() <= 0.001, "in a top-aligned field the prefix row top {prefix} must match the text's {text}");
+    assert!(
+        (prefix - text).abs() <= 0.001,
+        "in a top-aligned field the prefix row top {prefix} must match the text's {text}"
+    );
 }

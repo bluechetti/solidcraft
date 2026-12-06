@@ -14,7 +14,9 @@ use std::sync::Mutex;
 use sctk::reexports::client::globals::{BindError, GlobalList};
 use sctk::reexports::client::protocol::wl_pointer::WlPointer;
 use sctk::reexports::client::{delegate_dispatch, Connection, Dispatch, Proxy, QueueHandle};
-use sctk::reexports::protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gesture_pinch_v1::{Event as PinchEvent, ZwpPointerGesturePinchV1};
+use sctk::reexports::protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gesture_pinch_v1::{
+    Event as PinchEvent, ZwpPointerGesturePinchV1,
+};
 use sctk::reexports::protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1;
 
 use sctk::globals::GlobalData;
@@ -30,14 +32,21 @@ pub struct PointerGesturesState {
 
 impl PointerGesturesState {
     /// Bind the pointer gestures global.
-    pub fn new(globals: &GlobalList, queue_handle: &QueueHandle<WinitState>) -> Result<Self, BindError> {
+    pub fn new(
+        globals: &GlobalList,
+        queue_handle: &QueueHandle<WinitState>,
+    ) -> Result<Self, BindError> {
         // Version 1 already carries the pinch gesture; version 3 only adds the
         // hold gesture, so accept whatever the compositor implements.
         Ok(Self { gestures: globals.bind(queue_handle, 1..=3, GlobalData)? })
     }
 
     /// Report the pinch and rotation of `pointer` as window events.
-    pub fn get_pinch_gesture(&self, pointer: &WlPointer, queue_handle: &QueueHandle<WinitState>) -> ZwpPointerGesturePinchV1 {
+    pub fn get_pinch_gesture(
+        &self,
+        pointer: &WlPointer,
+        queue_handle: &QueueHandle<WinitState>,
+    ) -> ZwpPointerGesturePinchV1 {
         self.gestures.get_pinch_gesture(pointer, queue_handle, PinchGestureData::default())
     }
 }
@@ -79,7 +88,8 @@ impl PinchGestureData {
     /// gesture at a time per pointer, so a new `begin` supersedes the old one.
     fn begin(&self, window_id: WindowId, fingers: u32) -> Option<(WindowId, TouchPhase)> {
         let mut inner = self.inner.lock().unwrap();
-        *inner = PinchGestureDataInner { window_id: (fingers == 2).then_some(window_id), scale: 1.0 };
+        *inner =
+            PinchGestureDataInner { window_id: (fingers == 2).then_some(window_id), scale: 1.0 };
 
         inner.window_id.map(|window_id| (window_id, TouchPhase::Started))
     }
@@ -139,7 +149,8 @@ impl Dispatch<ZwpPointerGesturePinchV1, PinchGestureData, WinitState> for Pointe
         _conn: &Connection,
         _qhandle: &QueueHandle<WinitState>,
     ) {
-        let device_id = crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(wayland::DeviceId));
+        let device_id =
+            crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(wayland::DeviceId));
 
         let (window_id, phase, pinch, rotation) = match event {
             PinchEvent::Begin { surface, fingers, .. } => {
@@ -155,24 +166,30 @@ impl Dispatch<ZwpPointerGesturePinchV1, PinchGestureData, WinitState> for Pointe
                     return;
                 };
                 (window_id, phase, 0.0, 0.0)
-            }
+            },
             PinchEvent::Update { scale, rotation, .. } => {
                 let Some((window_id, pinch, rotation)) = data.update(scale, rotation) else {
                     return;
                 };
                 (window_id, TouchPhase::Moved, pinch, rotation)
-            }
+            },
             PinchEvent::End { cancelled, .. } => {
                 let Some((window_id, phase)) = data.end(cancelled != 0) else {
                     return;
                 };
                 (window_id, phase, 0.0, 0.0)
-            }
+            },
             _ => return,
         };
 
-        state.events_sink.push_window_event(WindowEvent::PinchGesture { device_id, delta: pinch, phase }, window_id);
-        state.events_sink.push_window_event(WindowEvent::RotationGesture { device_id, delta: rotation, phase }, window_id);
+        state.events_sink.push_window_event(
+            WindowEvent::PinchGesture { device_id, delta: pinch, phase },
+            window_id,
+        );
+        state.events_sink.push_window_event(
+            WindowEvent::RotationGesture { device_id, delta: rotation, phase },
+            window_id,
+        );
     }
 }
 
