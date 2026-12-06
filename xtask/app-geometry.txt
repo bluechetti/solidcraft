@@ -764,9 +764,6 @@ crates/geom/src/unit_vec3.rs:UnitVec3::new normalized
 crates/geom/src/vec.rs:Vec2::angle atan2
 crates/geom/src/vec.rs:Vec2::len hypot
 crates/geom/src/vec.rs:Vec2::len2 dot
-crates/geom/src/vec.rs:Vec3::any_perp cross,normalized
-crates/geom/src/vec.rs:Vec3::dist_to_segment dot
-crates/geom/src/vec.rs:Vec3::len2 dot
 crates/io/src/design.rs:decode_complex triangles
 crates/io/src/design.rs:encode_complex triangles
 crates/io/src/design.rs:encode_mesh triangles
@@ -952,7 +949,6 @@ crates/kernel/src/offset.rs:axes cross,normalized
 crates/kernel/src/offset.rs:surf_from cross,dot,normalized
 crates/kernel/src/offset_backend.rs:area cross
 crates/kernel/src/offset_backend.rs:draft dot,normalized
-crates/kernel/src/offset_backend.rs:face_points triangles
 crates/kernel/src/offset_backend.rs:faces_under closest_on_triangle,triangles
 crates/kernel/src/offset_backend.rs:with_offsets closest_on_triangle,triangles
 crates/kernel/src/ops.rs:transform normalized
@@ -1166,7 +1162,6 @@ crates/ui-egui/src/dialogs_assembly.rs:overlay cross,dot,normalized,triangles
 crates/ui-egui/src/dialogs_assembly.rs:plane_disc cross,normalized
 crates/ui-egui/src/dialogs_assembly.rs:snap_of dot,normalized
 crates/ui-egui/src/dialogs_assembly.rs:straight_edge_axis cross,normalized
-crates/ui-egui/src/dialogs_end_cap.rs:for_feature triangles
 crates/ui-egui/src/dialogs_frame_plate.rs:for_feature dot
 crates/ui-egui/src/dialogs_move.rs:euler_from_axis_angle atan2,normalized
 crates/ui-egui/src/dialogs_move.rs:for_feature cross,dot
@@ -1252,12 +1247,12 @@ crates/ui-egui/src/mouse_gesture.rs:sector atan2
 crates/ui-egui/src/move_preview.rs:MovePreview::compute normalized,triangles
 crates/ui-egui/src/move_preview.rs:draw triangles
 crates/ui-egui/src/move_preview.rs:drawn_points triangles
+crates/ui-egui/src/navigation.rs:apply_orbit_with_pivot hypot
 crates/ui-egui/src/navigation.rs:device atan2,dot
 crates/ui-egui/src/navigation.rs:kept_view_middle distance
 crates/ui-egui/src/navigation.rs:navigator_home_centre distance
-crates/ui-egui/src/navigation.rs:orbit_drag_styled dot
-crates/ui-egui/src/navigation.rs:orbit_styled hypot
 crates/ui-egui/src/navigation.rs:snap_directions normalized
+crates/ui-egui/src/navigation.rs:snap_orbit_with_pivot dot
 crates/ui-egui/src/navigation.rs:snapped_axis_camera dot
 crates/ui-egui/src/navigation.rs:snapped_quarter_roll dot
 crates/ui-egui/src/navigation.rs:view_middle distance,dot
@@ -1289,7 +1284,6 @@ crates/ui-egui/src/point_clouds.rs:records triangles
 crates/ui-egui/src/prefs.rs:same_orientation dot
 crates/ui-egui/src/preview.rs:SurfaceIndex::new triangles
 crates/ui-egui/src/preview.rs:build_scene triangles
-crates/ui-egui/src/preview.rs:build_tool triangles
 crates/ui-egui/src/preview.rs:ghost_mesh triangles
 crates/ui-egui/src/preview.rs:new_faces triangles
 crates/ui-egui/src/preview.rs:point_triangle_dist cross,dot,normalized
