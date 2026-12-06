@@ -43,11 +43,13 @@ pub(crate) fn stats(values: &[f32], tolerance: f64) -> Option<Stats> {
     })
 }
 
-/// "passes (95 % needed)" or "fails (needs 95 % within)": the verdict every readout and key gives,
-/// the same for a tool's result and for the Scan Deviation map.
-pub(crate) fn verdict(within: f64) -> String {
-    let share = format!("{:.0} %", 100.0 * solidcraft_engine::cmd::scan::PASS_SHARE);
-    let id = if within >= solidcraft_engine::cmd::scan::PASS_SHARE { "ui.scan_deviation_pass" } else { "ui.scan_deviation_fail" };
+/// "passes (95 % needed)" or "fails (needs 95 % within)": the verdict every readout and key gives.
+/// `needs` is the share asked: a tool's own result is held to
+/// [`solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE`], a model on the Scan Deviation map to the
+/// plan's target (the map's `needs`, the share Scan Verdict asks).
+pub(crate) fn verdict(within: f64, needs: f64) -> String {
+    let share = format!("{:.0} %", 100.0 * needs);
+    let id = if within >= needs { "ui.scan_deviation_pass" } else { "ui.scan_deviation_fail" };
     solidcraft_ui_text::format(id, &[("share", &share)])
 }
 
@@ -59,15 +61,18 @@ pub(crate) struct Tolerance {
     pub keep: Option<(String, f64)>,
 }
 
-/// The tolerance kept in the design for the scan, mm (the default for a scan with none, or no
-/// scan yet): what commands read.
+/// The scan's tolerance as commands read it now, mm (`scan.tolerance`'s one answer: the one kept,
+/// else from its noise once that is read); the default for no scan yet or while the noise is being
+/// read. Never reads the scan here.
 fn kept(app: &SolveApp, scan: Option<&str>) -> f64 {
-    scan.map_or(solidcraft_engine::doc::scan_tolerance::DEFAULT_MM, |s| solidcraft_engine::cmd::scan::tolerance::of(&app.session, s))
+    let default = solidcraft_engine::doc::scan_tolerance::DEFAULT_MM;
+    scan.and_then(|s| solidcraft_engine::cmd::scan::tolerance::resolved_now(&app.session, s)).map_or(default, |r| r.mm)
 }
 
-/// The scan's tolerance, mm: the one kept for it; for a scan with none (with the preference
-/// `scan_tolerance_from_noise`) three times its noise, at least the default, once the noise is
-/// read; else the default.
+/// The scan's tolerance, mm, the engine's one answer (`cmd::scan::tolerance::resolved`): the one
+/// kept for it; for a scan with none (with the preference `scan_tolerance_from_noise`) three times
+/// its noise, at least the default, once the noise is read (beside the window on a large scan);
+/// else the default.
 pub(crate) fn of(app: &SolveApp, scan: Option<&str>) -> f64 {
     match noise_tolerance(app, scan) {
         Some((tolerance, _)) => tolerance,
@@ -80,7 +85,7 @@ pub(crate) fn of(app: &SolveApp, scan: Option<&str>) -> f64 {
 /// it is in).
 pub(crate) fn noise_tolerance(app: &SolveApp, scan: Option<&str>) -> Option<(f64, f64)> {
     let scan = scan?;
-    if !app.preferences.scan_tolerance_from_noise || solidcraft_engine::cmd::scan::tolerance::is_set(&app.session, scan) {
+    if !app.session.scan_tolerance_from_noise() || solidcraft_engine::cmd::scan::tolerance::is_set(&app.session, scan) {
         return None;
     }
     let noise = noise(app, scan)?;
@@ -214,7 +219,7 @@ pub(crate) fn line(app: &SolveApp, s: &Stats, tolerance: f64) -> String {
             ("tolerance", &mm(tolerance)),
         ],
     );
-    format!("{said} · {}", verdict(s.within))
+    format!("{said} · {}", verdict(s.within, solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE))
 }
 
 /// A tool's Fit row: the share within the tolerance (the row above it), red when it fails; the
@@ -223,7 +228,7 @@ pub(crate) fn line(app: &SolveApp, s: &Stats, tolerance: f64) -> String {
 pub(crate) fn readout(app: &SolveApp, ui: &mut egui::Ui, id: &'static str, s: &Stats, tolerance: f64, also: Option<&str>) {
     use ui_kit::BackingTooltipExt;
     let short = solidcraft_ui_text::format("ui.scan_fit_within", &[("within", &format!("{:.0} %", 100.0 * s.within))]);
-    let fails = s.within < solidcraft_engine::cmd::scan::PASS_SHARE;
+    let fails = s.within < solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE;
     let full = match also {
         Some(also) => format!("{also}\n{}", line(app, s, tolerance)),
         None => line(app, s, tolerance),

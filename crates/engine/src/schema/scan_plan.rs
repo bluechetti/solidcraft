@@ -83,6 +83,8 @@ pub struct ScanPlanResult {
     pub target: f64,
     /// The scan's tolerance in mm.
     pub tolerance: f64,
+    /// Where it comes from: kept | from_noise | default (see `scan.tolerance`).
+    pub tolerance_source: String,
     pub regions: Vec<ScanPlanRegionView>,
     /// What the model is for (replacement or copy), when said.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -152,6 +154,10 @@ pub struct ScanVerdictParams {
     /// The model (a solid or surface body). Default: as Scan Deviation picks it.
     #[serde(default)]
     pub model: Option<String>,
+    /// Judge once at this tolerance (a length above 0) in place of the scan's. The scan's own is
+    /// not changed; the reply's `tolerance_source` is then `given` and `scan_tolerance` the scan's.
+    #[serde(default)]
+    pub tolerance: Option<LengthExpr>,
 }
 
 /// One reason the model is not done (or a note: no_plan, unseen).
@@ -191,7 +197,14 @@ pub struct ScanVerdictResult {
     pub model: String,
     pub planned: bool,
     pub target: f64,
+    /// The tolerance judged at, in mm.
     pub tolerance: f64,
+    /// Where it comes from: kept (set for the scan) | from_noise (three times the scan's noise) |
+    /// default (0.1 mm) | given (to this call).
+    pub tolerance_source: String,
+    /// The scan's own tolerance in mm, when another was given to judge at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan_tolerance: Option<f64>,
     /// The share of the scan's surface within the tolerance of the model.
     pub scan_within: f64,
     /// The share of the model's surface with the scan within the tolerance of it.
@@ -220,7 +233,7 @@ mod tests {
             input_schema_for::<ScanPlanRegionParams>(),
             &["at", "body", "feature", "hold", "hold_at", "name", "reason", "role", "scan", "selected", "state"],
         );
-        assert_keys(input_schema_for::<ScanVerdictParams>(), &["body", "model", "scan"]);
+        assert_keys(input_schema_for::<ScanVerdictParams>(), &["body", "model", "scan", "tolerance"]);
     }
 }
 

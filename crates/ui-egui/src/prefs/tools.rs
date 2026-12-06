@@ -113,6 +113,9 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                         let note = app.tr("prefs.scan_tolerance_from_noise_note");
                         let response = setting::scan_tolerance_from_noise(app, ui).backing_on_hover_text(note);
                         crate::scenario::publish_target("prefs:scan_tolerance_from_noise", response.rect);
+                        if response.changed() {
+                            crate::prefs::sync_scan_tolerance(app);
+                        }
                         if !crate::ui_kit::settings_search::suppress_chrome(ui) {
                             ui_kit::help_icon(ui, note);
                         }

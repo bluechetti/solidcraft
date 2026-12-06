@@ -84,24 +84,27 @@ pub(crate) fn start(app: &mut SolveApp) -> bool {
     let Ok(scan) = solidcraft_engine::cmd::scan::mesh_body_name(&app.session, None, "scan.deviation") else {
         return true;
     };
-    match crate::scan_fidelity::noise_tolerance(app, Some(&scan)) {
-        Some((mm, _)) => {
-            let mut p = serde_json::json!({"scan": scan, "tolerance": format!("{mm} mm")});
-            look(app, &mut p);
-            if crate::scan_job::beside_window(app)
-                && let Some(job) = measure_beside(app, p.clone())
-            {
-                STARTING.with(|j| *j.borrow_mut() = Some(job));
-                return false;
-            }
-            app.run("scan.deviation", p).is_err()
-        }
-        None => {
-            let waiting = crate::scan_fidelity::reading(Some(&scan)).then_some(scan);
-            AWAITING_NOISE.with(|w| *w.borrow_mut() = waiting);
-            true
-        }
+    // The engine reads the scan's tolerance itself; one is given here only while the noise of a
+    // large scan is still being read beside the window (the default until it is in), so that
+    // nothing reads the scan in the window's own time.
+    let read = crate::scan_fidelity::noise_tolerance(app, Some(&scan));
+    let waiting = read.is_none() && crate::scan_fidelity::reading(Some(&scan));
+    AWAITING_NOISE.with(|w| *w.borrow_mut() = waiting.then(|| scan.clone()));
+    if read.is_none() && !waiting {
+        return true;
     }
+    let mut p = serde_json::json!({ "scan": scan });
+    if waiting {
+        p["tolerance"] = serde_json::json!(format!("{} mm", solidcraft_engine::doc::scan_tolerance::DEFAULT_MM));
+    }
+    look(app, &mut p);
+    if crate::scan_job::beside_window(app)
+        && let Some(job) = measure_beside(app, p.clone())
+    {
+        STARTING.with(|j| *j.borrow_mut() = Some(job));
+        return false;
+    }
+    app.run("scan.deviation", p).is_err()
 }
 
 /// How the map looks, from the preferences: its range read from the scan and its colours in steps
@@ -578,8 +581,8 @@ pub(crate) fn legend(app: &SolveApp) -> Option<(String, Vec<(egui::Color32, Stri
     // Passing takes both ways (the model on the scan too): a map that fails though enough of the
     // scan is within says why in the command's own words.
     let verdict = match &map.why_not {
-        Some(why) if within >= solidcraft_engine::cmd::scan::PASS_SHARE => why.clone(),
-        _ => crate::scan_fidelity::verdict(within),
+        Some(why) if within >= map.needs => why.clone(),
+        _ => crate::scan_fidelity::verdict(within, map.needs),
     };
     // Which scan against which model (scan audit, rank 20).
     let compared = solidcraft_ui_text::format("ui.scan_compared", &[("scan", &map.scan), ("model", &map.body)]);
@@ -803,6 +806,7 @@ mod tests {
         h.app.start("scan.deviation");
         assert!(!shown(&h.app));
         h.app.preferences.scan_tolerance_from_noise = false;
+        crate::prefs::sync_scan_tolerance(&mut h.app);
         h.app.start("scan.deviation");
         assert_eq!(current(&h.app).expect("the map").tolerance, 0.1, "off: as before");
     }

@@ -486,7 +486,7 @@ pub struct ScanDeviationParams {
     /// with none, the only other mesh body.
     #[serde(default)]
     pub body: Option<String>,
-    /// How far off still counts as on the model, a length above 0. Default: the scan's tolerance (`scan.tolerance`), else 0.1 mm.
+    /// How far off still counts as on the model, a length above 0. Default: the scan's tolerance (`scan.tolerance`): the one kept, else three times its noise, at least 0.1 mm.
     #[serde(default)]
     pub tolerance: Option<LengthExpr>,
     /// Where the colours stop deepening, a length above the tolerance. Default: 0.5 mm. Points
@@ -750,12 +750,21 @@ pub struct ScanDeviationResult {
     pub far_off: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_far_off: Option<f64>,
-    /// Whether the fit passes, both ways: at least 95 % of all the scan's points are within the
-    /// tolerance of the model (`within_all`) and at least 95 % of the model's surface has the
-    /// scan within the tolerance of it (`model_within`), and no more than 0.1 % of either is far
-    /// off (`far_off`, `model_far_off`).
+    /// Whether the fit passes, both ways: at least `needs` of all the scan's points are within the
+    /// tolerance of the model (`within_all`) and at least `needs` of the model's surface the scan
+    /// can check has the scan within the tolerance of it (`model_within`), no more than 0.1 % of
+    /// either is far off (`far_off`, `model_far_off`) and no region a feature wide lies beyond the
+    /// tolerance. The fit alone: `scan.verdict` also reads the plan's regions and the timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passes: Option<bool>,
+    /// The share that must be within the tolerance, each way, to pass: the plan's target for the
+    /// scan (`scan.plan`), 0.90 with no plan. The same share `scan.verdict` asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<f64>,
+    /// Where the tolerance comes from: given (to this call) | kept (set for the scan) |
+    /// from_noise (three times the scan's noise) | default (0.1 mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance_source: Option<String>,
     /// Why it does not pass, in words; absent when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why_not: Option<String>,

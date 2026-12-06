@@ -2313,6 +2313,17 @@ pub(crate) fn sync_surface_analysis(app: &mut SolveApp) {
     for slot in app.docs.background_mut() {
         slot.session.set_single_surface_analysis(single);
     }
+    sync_scan_tolerance(app);
+}
+
+/// Whether a scan with no tolerance kept is read from its noise follows the preference in every
+/// open design: the engine's commands and the window's tools then read one tolerance.
+pub(crate) fn sync_scan_tolerance(app: &mut SolveApp) {
+    let on = app.preferences.scan_tolerance_from_noise;
+    app.session.set_scan_tolerance_from_noise(on);
+    for slot in app.docs.background_mut() {
+        slot.session.set_scan_tolerance_from_noise(on);
+    }
 }
 
 /// The network locations the files a design names may be on follow the preferences.
