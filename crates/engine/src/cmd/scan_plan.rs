@@ -50,7 +50,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("curvature_map")
         .contract(&VERDICT)
         .output(output_schema_for::<ScanVerdictResult>)
-        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it); tolerance?: length (judge this once at another tolerance; the scan's own is not changed, and `scan_tolerance` says what it is): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, tolerance_source (kept|from_noise|default|given), scan_within, model_within, issues [{code, detail}] (model_mesh_off among them does not fail the verdict: it says how far the measurement itself is out), places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
+        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it); tolerance?: length (judge this once at another tolerance; the scan's own is not changed, and `scan_tolerance` says what it is): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, tolerance_source (kept|from_noise|default|given), scan_within, model_within, issues [{code, detail}] (model_mesh_off among them does not fail the verdict: it says how far the measurement itself is out; nor does region_stale: a region whose kept extent no longer fits the scan, so an ignored one is judged with the rest until it is marked again), places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
 ];
 
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value> {
@@ -513,6 +513,11 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
             v.issues.push(issue);
         }
     }
+    // Regions whose extent was kept of the scan before its triangles changed: said, and judged
+    // with the rest (an ignored one is not left out).
+    if let Some(plan) = plan.as_ref() {
+        v.issues.extend(stale_regions(s, &scan, plan));
+    }
     // Faces of the model its mesh lies off: said, the verdict as measured.
     if let Some(off) = read.get("model_mesh_off") {
         let n = |k: &str| off.get(k).and_then(Value::as_f64).unwrap_or(0.0);
@@ -756,6 +761,42 @@ pub(crate) fn known_size(s: &mut Session, p: &Value) -> Result<Value> {
     to_value(ScanKnownSizeResult { scan, kind: kind.into(), measured, value, factor, off, applied: apply, check, note, param_warnings: Vec::new() })
 }
 
+/// Whether `kept` is the extent of a part of `scan` as it is now: kept of that scan when it had
+/// the triangles it has.
+fn fits(s: &Session, kept: &solidcraft_doc::scan_selection::ScanSelection, scan: &str) -> bool {
+    kept.body == scan && s.model.state().body(scan).and_then(|b| b.body.triangle_mesh()).is_some_and(|(_, t)| t.len() == kept.of())
+}
+
+/// An issue for each region of `plan` whose extent (a kept selection) no longer fits `scan`: it
+/// was kept before the scan's triangles changed and could not follow them
+/// (`scan::select::carry_kept`), or the kept selection is gone.
+fn stale_regions(s: &Session, scan: &str, plan: &ScanPlan) -> Vec<solidcraft_scan::verdict::Issue> {
+    plan.regions
+        .iter()
+        .filter_map(|r| {
+            let name = r.selection.as_deref()?;
+            let kept = s.doc.scan_selections.iter().find(|k| k.name == name && k.body == scan);
+            if kept.is_some_and(|k| fits(s, k, scan)) {
+                return None;
+            }
+            let what = match r.role {
+                Some(Role::Ignore) => "it is judged with the rest of the scan, not left out",
+                Some(Role::Keep) => "what may not be touched there is no longer known",
+                _ => "where it is on the scan is no longer known",
+            };
+            Some(solidcraft_scan::verdict::Issue {
+                code: "region_stale",
+                detail: match kept {
+                    Some(_) => {
+                        format!("region `{}` no longer fits the scan (its triangles changed since it was marked), so {what}: mark it again", r.name)
+                    }
+                    None => format!("region `{}` has lost its kept selection `{name}`, so {what}: mark it again", r.name),
+                },
+            })
+        })
+        .collect()
+}
+
 /// The share of the scan within the tolerance of the model, the regions the user marked to ignore
 /// left out (worn, damaged, a fixture: not what the model is to hold); `None` when the plan
 /// ignores no region with an extent, or the reading can't be had.
@@ -866,8 +907,14 @@ pub fn kept_from_agent(s: &Session, command: &str, params: &Value) -> Option<Str
             && let Some(picked) = s.scan_selection.as_ref().filter(|k| k.scan == scan && k.count > 0 && k.current(s))
         {
             let overlaps = regions.iter().any(|r| {
-                let Some(extent) = r.selection.as_deref().and_then(|n| s.doc.scan_selections.iter().find(|k| k.name == n && k.body == scan)) else {
-                    // A kept region with no extent: its place alone is known, so nothing is assumed apart.
+                // A kept region with no extent, or one kept of the scan before its triangles
+                // were numbered anew: its place alone is known, so nothing is assumed apart.
+                let Some(extent) = r
+                    .selection
+                    .as_deref()
+                    .and_then(|n| s.doc.scan_selections.iter().find(|k| k.name == n && k.body == scan))
+                    .filter(|k| k.of() == picked.selected.len())
+                else {
                     return true;
                 };
                 extent.flags().iter().zip(picked.selected.iter()).any(|(a, b)| *a && *b)

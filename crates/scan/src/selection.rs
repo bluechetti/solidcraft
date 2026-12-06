@@ -1574,10 +1574,97 @@ pub fn points_inside_curve(points: &[Vec3], index: &CloudIndex, curve: &[Vec3]) 
     Ok(taken)
 }
 
+/// A selection of a scan carried onto the scan as a command left it (cleaned, reduced, remeshed,
+/// part of it deleted): one flag a triangle of `now`, set where the triangle lies on a selected
+/// part of `was`. Each new triangle takes the flag of the old triangle nearest its middle, so a
+/// triangle that was only renumbered keeps its flag exactly, and a hole filled inside the
+/// selection is in it. A selection smaller than the new triangles (a corner marked on a face
+/// since reduced to a few large ones) has no middle on it: then a triangle is taken when any of
+/// seven places on it lies on the selection (its middle, and two places towards each corner),
+/// so the part marked stays marked, a triangle wider. `selected` is one flag a triangle of
+/// `was`; `None` when it is not.
+pub fn carried(was: &Scan, selected: &[bool], now: &Scan) -> Option<Vec<bool>> {
+    if selected.len() != was.triangle_count() {
+        return None;
+    }
+    if !selected.iter().any(|&on| on) {
+        return Some(vec![false; now.triangle_count()]);
+    }
+    let tree = TriangleTree::of(was.positions, was.triangles);
+    let on = |p: Vec3| tree.nearest(p).is_some_and(|(_, old)| selected.get(old as usize).copied().unwrap_or(false));
+    let by_middle = par::map(now.triangle_count(), |t| now.corners(t).is_some_and(|[a, b, c]| on((a + b + c) / 3.0)));
+    if by_middle.iter().any(|&taken| taken) {
+        return Some(by_middle);
+    }
+    Some(par::map(now.triangle_count(), |t| {
+        let Some(corners) = now.corners(t) else { return false };
+        let middle = (corners[0] + corners[1] + corners[2]) / 3.0;
+        corners.iter().any(|&c| on(middle + (c - middle) * 0.5) || on(middle + (c - middle) * 0.9))
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_meshes::{fine_cuboid, revolved};
+
+    /// A flat sheet of `n` by `n` squares of side 1, two triangles each, rows along x.
+    fn sheet(n: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let points = (0..=n).flat_map(|j| (0..=n).map(move |i| Vec3::new(f64::from(i), f64::from(j), 0.0))).collect();
+        let at = |i: u32, j: u32| j * (n + 1) + i;
+        let triangles = (0..n)
+            .flat_map(|j| (0..n).flat_map(move |i| [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]]))
+            .collect();
+        (points, triangles)
+    }
+
+    /// A kept selection follows the scan through a clean-up: with triangles deleted, each one left
+    /// keeps its flag exactly (they are only renumbered); on a coarser sheet over the same
+    /// ground, the triangles over the selected part are the ones taken; a hole filled inside the
+    /// selection is in it. The left half of an 8 by 8 sheet (x < 4) is selected: 64 triangles.
+    #[test]
+    fn a_selection_is_carried_onto_the_scan_as_a_clean_up_left_it() {
+        let (points, triangles) = sheet(8);
+        let was = Scan::new(&points, &triangles);
+        let middle_x = |s: &Scan, t: usize| s.corners(t).map(|[a, b, c]| (a.x + b.x + c.x) / 3.0).unwrap_or(f64::NAN);
+        let selected: Vec<bool> = (0..triangles.len()).map(|t| middle_x(&was, t) < 4.0).collect();
+        assert_eq!(selected.iter().filter(|&&on| on).count(), 64);
+
+        // Every third triangle deleted: the rest renumbered, each with the flag it had.
+        let kept: Vec<usize> = (0..triangles.len()).filter(|t| t % 3 != 0).collect();
+        let fewer: Vec<[u32; 3]> = kept.iter().map(|&t| triangles[t]).collect();
+        let got = carried(&was, &selected, &Scan::new(&points, &fewer)).unwrap();
+        assert_eq!(got, kept.iter().map(|&t| selected[t]).collect::<Vec<bool>>());
+
+        // The same ground as 4 by 4 squares of side 2: the left half is 16 of its 32 triangles.
+        let (coarse_points, coarse) = sheet(4);
+        let coarse_points: Vec<Vec3> = coarse_points.iter().map(|p| *p * 2.0).collect();
+        let now = Scan::new(&coarse_points, &coarse);
+        let got = carried(&was, &selected, &now).unwrap();
+        assert_eq!(got, (0..coarse.len()).map(|t| middle_x(&now, t) < 4.0).collect::<Vec<bool>>());
+        assert_eq!(got.iter().filter(|&&on| on).count(), 16);
+
+        // A hole in the selected half (the square at x 1..2, y 1..2) and one in the other half
+        // (x 6..7, y 6..7), each filled by one new triangle pair: the first is in the selection.
+        let holed: Vec<usize> =
+            (0..triangles.len()).filter(|&t| ![2 * (8 + 1), 2 * (8 + 1) + 1, 2 * (6 * 8 + 6), 2 * (6 * 8 + 6) + 1].contains(&t)).collect();
+        let with_holes: Vec<[u32; 3]> = holed.iter().map(|&t| triangles[t]).collect();
+        let holed_scan = Scan::new(&points, &with_holes);
+        let holed_selected: Vec<bool> = holed.iter().map(|&t| selected[t]).collect();
+        let got = carried(&holed_scan, &holed_selected, &was).unwrap();
+        assert_eq!(got, selected);
+
+        // A selection smaller than the new triangles (the two triangles of the square at the
+        // corner, x and y under 1) has none of their middles on it: the coarse triangles that
+        // reach onto it are taken, here the two of the corner square.
+        let corner: Vec<bool> = (0..triangles.len()).map(|t| t < 2).collect();
+        let got = carried(&was, &corner, &now).unwrap();
+        assert_eq!(got, (0..coarse.len()).map(|t| t < 2).collect::<Vec<bool>>());
+
+        // Nothing selected stays nothing; flags of another scan are refused.
+        assert!(carried(&was, &vec![false; triangles.len()], &now).unwrap().iter().all(|on| !on));
+        assert!(carried(&was, &selected[..5], &now).is_none());
+    }
 
     #[test]
     fn a_brush_takes_the_points_within_its_radius_of_a_place() {

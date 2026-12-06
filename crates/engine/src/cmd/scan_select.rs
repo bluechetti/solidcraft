@@ -635,6 +635,60 @@ pub(super) fn keep(s: &mut Session, p: &Value) -> Result<Value> {
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
 }
 
+/// The scans that have kept selections, each with its mesh as it is now: read before a command
+/// runs, so [`carry_kept`] can lay the selections on what the command leaves.
+pub(crate) fn kept_scans(s: &Session) -> Vec<(String, std::sync::Arc<solidcraft_geom::Mesh>)> {
+    let state = s.model.state();
+    let mut out: Vec<(String, std::sync::Arc<solidcraft_geom::Mesh>)> = Vec::new();
+    for k in &s.doc.scan_selections {
+        if out.iter().any(|(name, _)| *name == k.body) {
+            continue;
+        }
+        if let Some(mesh) = state.body(&k.body).and_then(|b| b.body.kept_mesh()) {
+            out.push((k.body.clone(), mesh));
+        }
+    }
+    out
+}
+
+/// A kept selection stays on the part of the scan it was kept of when a command changes the
+/// scan's triangles (a clean-up, a reduction, a remesh, part of it deleted, a clean step edited
+/// or taken away in the timeline): each selection of a scan in `before` (as [`kept_scans`] read
+/// it) that fitted the scan then is laid on the scan as it is now
+/// ([`solidcraft_scan::selection::carried`]), in the command's own undo step. One that can't be
+/// (the scan is gone, nothing of the selection is left, too many runs to keep) stays as it was,
+/// and what reads it says it no longer fits.
+pub(crate) fn carry_kept(s: &mut Session, before: &[(String, std::sync::Arc<solidcraft_geom::Mesh>)]) {
+    let mut carried: Vec<(usize, solidcraft_doc::scan_selection::ScanSelection)> = Vec::new();
+    {
+        let state = s.model.state();
+        for (body, was) in before {
+            let Some(now) = state.body(body).and_then(|b| b.body.kept_mesh()) else { continue };
+            // The same triangles (the scan untouched, moved or scaled): the numbers still mean them.
+            if std::sync::Arc::ptr_eq(was, &now) || was.triangles == now.triangles {
+                continue;
+            }
+            let (old, new) = (solidcraft_scan::Scan::new(&was.positions, &was.triangles), solidcraft_scan::Scan::new(&now.positions, &now.triangles));
+            for (i, k) in s.doc.scan_selections.iter().enumerate().filter(|(_, k)| k.body == *body && k.of() == was.triangles.len()) {
+                let Some(flags) = solidcraft_scan::selection::carried(&old, &k.flags(), &new) else { continue };
+                let kept = solidcraft_doc::scan_selection::ScanSelection::from_flags(&k.name, body, &flags);
+                if kept.count() > 0 && kept.runs.len() <= solidcraft_doc::scan_selection::MAX_RUNS {
+                    carried.push((i, kept));
+                }
+            }
+        }
+    }
+    if carried.is_empty() {
+        return;
+    }
+    let doc = s.doc_mut();
+    for (i, kept) in carried {
+        if let Some(slot) = doc.scan_selections.get_mut(i) {
+            *slot = kept;
+        }
+    }
+}
+
 pub(super) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.delete_selection";
     let name = str_(p, "name").ok_or_else(|| bad(cmd, "`name` is the kept selection to delete"))?.to_owned();
