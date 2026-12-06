@@ -1,4 +1,5 @@
-//! The inspection plan's commands: checks picked on the model (`inspect.check_add`), taken out
+//! The inspection plan's commands: checks picked on the model (`inspect.check_add`), their
+//! nominals taken from the model again (`inspect.check_update`), taken out
 //! (`inspect.check_remove`), listed (`inspect.check_list`) and measured on a scan
 //! (`inspect.check_measure`).
 
@@ -54,12 +55,24 @@ pub struct CheckItem {
     pub at: [f64; 3],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at2: Option<[f64; 3]>,
-    /// The model's value, mm (absent when its faces cannot be found any more).
+    /// What the part is held to, mm: the value the check kept when it was added; for a check that
+    /// kept none (an older design's), the model's value as it is now (absent when its faces
+    /// cannot be found any more).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nominal: Option<f64>,
+    /// Where the nominal comes from: `kept` (read when the check was added or last updated) or
+    /// `model` (an older design's check, which follows the model until `inspect.check_update`).
+    pub nominal_from: String,
+    /// What the model reads now, mm, when that is not the nominal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<f64>,
+    /// How the model differs from what the check kept (its size, where its face is, or that the
+    /// face is gone): the check is still measured against what it kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<String>,
     pub plus: f64,
     pub minus: f64,
-    /// Why the model's value could not be read.
+    /// Why the check cannot be measured (its face cannot be found on the model).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }
@@ -69,6 +82,47 @@ pub struct CheckItem {
 pub struct CheckAddResult {
     #[serde(flatten)]
     pub item: CheckItem,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Take a check's nominal from the model as it is now, or every check's: for a model changed on
+/// purpose, and for the checks of a design saved before nominals were kept. One undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct CheckUpdateParams {
+    #[serde(default)]
+    pub check: Option<u64>,
+    #[serde(default)]
+    pub all: Option<bool>,
+    /// Also set the tolerance to this general-tolerance class for the new size: fine, medium or
+    /// coarse. Default: the tolerances stay as they are.
+    #[serde(default)]
+    pub class: Option<String>,
+}
+
+/// A check whose nominal was taken from the model.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CheckUpdated {
+    #[serde(flatten)]
+    pub item: CheckItem,
+    /// The nominal it kept before, mm, when the new one differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<f64>,
+}
+
+/// A check left as it was: its face cannot be found on the model.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CheckSkipped {
+    pub check: u64,
+    pub problem: String,
+}
+
+/// What `inspect.check_update` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CheckUpdateResult {
+    pub updated: Vec<CheckUpdated>,
+    pub skipped: Vec<CheckSkipped>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
 }
