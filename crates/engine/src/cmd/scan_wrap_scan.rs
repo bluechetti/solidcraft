@@ -258,7 +258,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         .then(|| {
             s.doc.features.iter().find_map(|f| {
                 let wrap = matches!(&f.kind, solidcraft_doc::FeatureKind::ScanSurface { file, .. } if file == "wrap");
-                (wrap && !f.suppressed && f.made_from.iter().any(|n| *n == on.body)).then(|| Some((f.id, f.body_names.first()?.clone()))).flatten()
+                (wrap && !f.suppressed && f.made_from.contains(&on.body)).then(|| Some((f.id, f.body_names.first()?.clone()))).flatten()
             })
         })
         .flatten();
