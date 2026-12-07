@@ -123,6 +123,13 @@ pub fn mesh_body_with_normals(positions: &[Vec3], triangles: &[[u32; 3]], normal
     body_from(|i| positions.get(i).copied().unwrap_or(Vec3::ZERO), positions.len(), triangles, normals)
 }
 
+/// A mesh whose reader marked fan diagonals (vertex index pairs of the sides a polygon fan
+/// split added inside a face). Fork: built as [`mesh_body_with_normals`]; the diagonals are
+/// not kept ([`Body::fan_diagonals`]).
+pub fn mesh_body_with_fan_diagonals(positions: &[Vec3], triangles: &[[u32; 3]], normals: &[[Vec3; 3]], _fan_diagonals: &[[u32; 2]]) -> Result<Body> {
+    mesh_body_with_normals(positions, triangles, normals)
+}
+
 /// [`mesh_body_with_normals`] from positions held flat, x, y, z for each (as a design keeps a
 /// mesh import), without a copy of them or of the triangles.
 pub fn mesh_body_flat(positions: &[f64], triangles: &[[u32; 3]], normals: &[[Vec3; 3]]) -> Result<Body> {
@@ -615,6 +622,18 @@ impl Body {
         body_from(|i| positions.get(i).copied().map_or(Vec3::ZERO, Vec3::from), positions.len(), triangles, &normals)
     }
 
+    /// Upstream's entry point for a design's packed mesh with its fan diagonals (two vertex
+    /// indices each). Fork: built as [`Body::from_packed_mesh`]; the diagonals are not kept
+    /// ([`Body::fan_diagonals`]).
+    pub fn from_packed_mesh_with_fan_diagonals(
+        positions: &[[f64; 3]],
+        triangles: &[[u32; 3]],
+        normals: &[[f64; 9]],
+        _fan_diagonals: &[u32],
+    ) -> Result<Self> {
+        Self::from_packed_mesh(positions, triangles, normals)
+    }
+
     /// Make a flat imported body and the same source with shared vertex indices. The source
     /// retains its facet order and winding, so it can be rebuilt or shaded the usual way.
     pub fn from_packed_flat_mesh_indexed(positions: std::sync::Arc<[f64]>, triangles: std::sync::Arc<[u32]>) -> Result<(Self, Vec<f64>, Vec<u32>)> {
@@ -643,6 +662,14 @@ impl Body {
     /// for each corner of each of [`Body::triangle_mesh`]'s triangles, or none (lit flat).
     pub fn triangle_corner_normals(&self) -> Option<&[[Vec3; 3]]> {
         self.mesh.as_ref().map(|_| self.mesh_normals.as_deref().unwrap_or_default())
+    }
+    /// The reader's fan diagonals (vertex index pairs) of a mesh body, empty when its source
+    /// had no polygons whose fan split added sides inside a face.
+    ///
+    /// Fork: the fork's mesh builder does not carry them yet (its weld keeps no vertex map), so
+    /// a mesh body reports none and its outlines may show a fan's sides; the design keeps them.
+    pub fn fan_diagonals(&self) -> Option<&[[u32; 2]]> {
+        self.mesh.as_ref().map(|_| &[][..])
     }
     /// Does a mesh body enclose a volume (every side shared by two triangles)?
     pub fn is_closed_mesh(&self) -> bool {

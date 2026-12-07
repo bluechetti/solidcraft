@@ -757,13 +757,8 @@ crates/geom/src/profile.rs:Seg2::end_tangent normalized
 crates/geom/src/profile.rs:Seg2::start_tangent normalized
 crates/geom/src/profile.rs:max_clearance dot
 crates/geom/src/profile.rs:newton_closest dot
-crates/geom/src/profile.rs:segment_distance cross,dot
 crates/geom/src/section.rs:validate_plane dot
 crates/geom/src/tspline/mod.rs:TSpline::normal cross,normalized
-crates/geom/src/unit_vec3.rs:UnitVec3::new normalized
-crates/geom/src/vec.rs:Vec2::angle atan2
-crates/geom/src/vec.rs:Vec2::len hypot
-crates/geom/src/vec.rs:Vec2::len2 dot
 crates/io/src/design.rs:decode_complex triangles
 crates/io/src/design.rs:encode_complex triangles
 crates/io/src/design.rs:encode_mesh triangles

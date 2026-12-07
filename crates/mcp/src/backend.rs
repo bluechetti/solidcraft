@@ -1,7 +1,7 @@
 //! Where MCP tool calls end up: a control-channel method call (`docs/control-protocol.md`).
 
 #[cfg(not(target_arch = "wasm32"))]
-mod remote;
+pub(crate) mod remote;
 
 use serde_json::{Value, json};
 use solidcraft_engine::Session;
@@ -350,6 +350,19 @@ impl Backend for Headless {
         // agent chat refuses it.
         if let Some(why) = solidcraft_engine::cmd::scan::plan::kept_from_agent_request(&self.session, method, &p) {
             return Err(why);
+        }
+        if let Some(doc) = p.get("document").filter(|v| !v.is_null()) {
+            let matches_self = match doc {
+                Value::String(s) => {
+                    let s = s.trim();
+                    !s.is_empty()
+                        && (s == self.session.document_id || s == self.session.doc.name || self.session.path.as_deref().is_some_and(|p| p == s))
+                }
+                _ => false,
+            };
+            if !matches_self {
+                return Err("targeting another design via `document` requires the SolidCraft desktop app with open tabs".into());
+            }
         }
         let own = self.session.param_check;
         if matches!(method, "engine.execute" | "command" | "engine.batch" | "engine.script")

@@ -314,6 +314,7 @@ fn furring_make(s: &mut Session, p: &Value) -> Result<Value> {
                 triangles: g.triangles.iter().flatten().copied().collect::<Vec<u32>>().into(),
                 corner_normals: Default::default(),
                 color: Some([0.95, 0.55, 0.15]),
+                fan_diagonals: Default::default(),
             })
             .collect();
         let mut meshes = meshes;
@@ -323,6 +324,7 @@ fn furring_make(s: &mut Session, p: &Value) -> Result<Value> {
             triangles: b.triangles.iter().flatten().copied().collect::<Vec<u32>>().into(),
             corner_normals: Default::default(),
             color: Some([0.62, 0.42, 0.24]),
+            fan_diagonals: Default::default(),
         }));
         result.made = meshes.iter().map(|m| m.name.clone()).collect();
         let kind = solidcraft_doc::FeatureKind::MeshImport { file: format!("{body} (furring)"), meshes };

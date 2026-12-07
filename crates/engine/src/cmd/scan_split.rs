@@ -374,6 +374,7 @@ fn new_scan(s: &mut Session, name: &str, from: &str, positions: &[Vec3], triangl
         triangles: triangles.iter().flatten().copied().collect::<Vec<u32>>().into(),
         corner_normals: Default::default(),
         color: Some(SPLIT_COLOR),
+        fan_diagonals: Default::default(),
     };
     let kind = solidcraft_doc::FeatureKind::MeshImport { file: format!("{from} (split)"), meshes: vec![data] };
     let made = super::super::features::add_feature(s, &json!({ "body_name": name, "name": "Split Mesh" }), kind)?;
