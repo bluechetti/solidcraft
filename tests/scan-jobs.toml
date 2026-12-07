@@ -72,15 +72,15 @@ step = 1
 value = "/sheets_share"
 at_most = 0.1
 now = 0.0161
-recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the lower skin within 0.3 mm of its surface"
 step = 3
 value = "/within"
 at_least = 0.95
-now = 0.9717
-recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+now = 0.9716
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the lower skin's surface does not fold"
@@ -88,7 +88,7 @@ step = 3
 value = "/folds"
 at_most = 0.0
 now = 0
-recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the middle skin within 0.3 mm of its surface"
@@ -96,7 +96,7 @@ step = 4
 value = "/within"
 at_least = 0.95
 now = 0.9807
-recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the middle skin's surface does not fold"
@@ -104,7 +104,7 @@ step = 4
 value = "/folds"
 at_most = 0.0
 now = 0
-recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # The whole skin, up to its edges and creases (0.67 m²), as one surface.
 [[job.check]]
@@ -113,7 +113,7 @@ step = 6
 value = "/within"
 at_least = 0.95
 now = 0.9726
-recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the whole skin's surface does not fold"
@@ -121,7 +121,7 @@ step = 6
 value = "/folds"
 at_most = 0.0
 now = 0
-recorded = "2026-12-01: Fit Patches takes up to 100 control points each way with a tolerance"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # The same kind of door from a cloud whose passes lie up to 10 mm apart. Nothing in SolidCraft
 # can line them up (the merged cloud keeps no pass for each point), and a surface fitted to it
@@ -144,7 +144,7 @@ step = 1
 value = "/sheets_share"
 at_least = 0.1
 now = 0.4208
-recorded = "2026-12-01: first recording, on scan-gaps at 625fe2a90d"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # A cast wheel: a turned barrel, freeform spokes, drilled stud holes. The whole rim as a solid,
 # built by Stack It along its axis.
@@ -168,8 +168,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 4
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.5696
-recorded = "2026-12-05: a slab joined by a merge leans only by a line within the tolerance"
+now = 0.5994
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # The same wheel by Revolve It: its turned body from the scan's own section through a spoke, the
 # windows between the spokes cut and patterned. The spokes are crowned, not turned, so a revolve
@@ -195,8 +195,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.6186
-recorded = "2026-12-01: first recording, read from the same commands run in an engine test on the MacBook Air (0.3417 before the axis was held to the scan and the profile taken from the section)"
+now = 0.6285
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
@@ -216,16 +216,16 @@ what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.9833
-recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+now = 0.9864
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.9825
-recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+now = 0.9858
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # The same wheel, for what the person came for: its bolt pattern (6 on 139.7, a 5.5 inch circle),
 # its stud holes of one size evenly round it, and its bore about the same middle. The mounting
@@ -249,7 +249,7 @@ step = 3
 value = "/count"
 at_least = 6.0
 now = 6
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "six stud holes (no more)"
@@ -257,7 +257,7 @@ step = 3
 value = "/count"
 at_most = 6.0
 now = 6
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the bolt circle within 0.3 mm of 139.7 (from below)"
@@ -265,7 +265,7 @@ step = 3
 value = "/pcd"
 at_least = 139.4
 now = 139.6363
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the bolt circle within 0.3 mm of 139.7 (from above)"
@@ -273,7 +273,7 @@ step = 3
 value = "/pcd"
 at_most = 140.0
 now = 139.6363
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the holes evenly round the circle, in degrees"
@@ -282,7 +282,7 @@ value = "/off_even"
 at_most = 0.2
 slack = 0.05
 now = 0.071
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the smallest stud hole within 0.1 mm of 18.5"
@@ -290,7 +290,7 @@ step = 3
 value = "/hole_diameter_least"
 at_least = 18.4
 now = 18.4993
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the largest stud hole within 0.1 mm of 18.5"
@@ -298,7 +298,7 @@ step = 3
 value = "/hole_diameter_most"
 at_most = 18.6
 now = 18.5431
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the bore's middle from the bolt circle's, in mm"
@@ -307,7 +307,7 @@ value = "/bore_off"
 at_most = 0.1
 slack = 0.03
 now = 0.0745
-recorded = "2026-12-01: Bolt Pattern reads it in one step"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # A cast bracket with a bore, a square flange, four bolt holes and ribs, by the automatic route.
 # Its features hold 88 % of the scan, so the second try wraps it and the wrap is kept: close to
@@ -330,15 +330,15 @@ step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
 now = 0.9998
-recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.9997
-recorded = "2026-12-01: Scan to CAD wraps a part its route builds badly (second try)"
+now = 0.9998
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 # The same bracket as features to edit: the automatic route's own model, with no second try.
 [[job]]
@@ -358,13 +358,13 @@ what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.9103
-recorded = "2026-12-05: a slab joined by a merge leans only by a line within the tolerance"
+now = 0.9115
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8814
-recorded = "2026-12-05: a slab joined by a merge leans only by a line within the tolerance"
+now = 0.8843
+recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
