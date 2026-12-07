@@ -213,6 +213,27 @@ impl RegionShapes {
 
 /// The reading a Reconstruct step works from: the whole scan's, or (`selected`) the part of it
 /// selected now.
+/// The builders' questions answered from what each is about. While they are switched one at a
+/// time, `SOLIDCRAFT_SCAN_OWN` (a list of form, step, speck, snap, guard) names more to try.
+const OWN: solidcraft_scan::budget::Own = solidcraft_scan::budget::Own { form: false, step: false, speck: true, snap: false, guard: true };
+
+fn own() -> solidcraft_scan::budget::Own {
+    let mut own = OWN;
+    if let Ok(more) = std::env::var("SOLIDCRAFT_SCAN_OWN") {
+        for name in more.split(',') {
+            match name.trim() {
+                "form" => own.form = true,
+                "step" => own.step = true,
+                "speck" => own.speck = true,
+                "snap" => own.snap = true,
+                "guard" => own.guard = true,
+                _ => {}
+            }
+        }
+    }
+    own
+}
+
 struct View {
     found: Arc<ScanShapes>,
     region: Option<Arc<RegionShapes>>,
@@ -221,6 +242,18 @@ struct View {
 impl View {
     fn reading(&self) -> &Reading {
         self.region.as_ref().map_or(&self.found.reading, |r| &r.region.reading)
+    }
+
+    /// The distances a builder reads this scan by ([`solidcraft_scan::budget::Measures`]): each
+    /// question in [`OWN`] from what it is about (the scan's noise, triangles and tolerance), the
+    /// rest from Find All's tolerance.
+    fn measures(&self, s: &Session) -> solidcraft_scan::budget::Measures {
+        let outcome = self.outcome();
+        let scan = &self.found.scan;
+        let edge = super::with_shown(s, scan, |pos, tri| solidcraft_scan::remesh::typical_edge(&self.scan(pos, tri))).unwrap_or(0.0);
+        let scanned =
+            solidcraft_scan::budget::Scanned { find_all: outcome.tolerance, noise: outcome.noise, tolerance: super::tolerance::of(s, scan), edge };
+        solidcraft_scan::budget::Measures::of(scanned, own())
     }
 
     fn outcome(&self) -> &Outcome {

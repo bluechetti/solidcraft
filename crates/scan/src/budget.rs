@@ -37,6 +37,81 @@ pub const DEEP_SHARE: f64 = 0.95;
 /// piece with a rim, not a patch with a deep part.
 pub const MOSTLY_PAST: f64 = 0.9;
 
+/// The distances a builder reads a scan by, one for each question it asks (mm). Find All's
+/// tolerance answered all of them: on a rim 745 mm across it was 0.745 mm (a thousandth of the
+/// size), so the rim was sliced every 1.5 mm, lost every profile under 55 mm² and was guarded at
+/// 1.5 mm, then judged at 0.2 mm. Nothing a builder did could meet a tolerance it never saw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measures {
+    /// Is this point on this shape? How far a slice's outline, a line, an arc or a lean may be
+    /// from the scan and still be it.
+    pub form: f64,
+    /// Half the least distance between two slices.
+    pub step: f64,
+    /// The width of the smallest thing built: an outline shorter, or a profile of less area than
+    /// a square of it, is a speck.
+    pub speck: f64,
+    /// A size is rounded to a round number within a share of this.
+    pub snap: f64,
+    /// How far a body may stand past the scan: guards, skins and margins are multiples of it.
+    pub guard: f64,
+}
+
+/// A shape is held to a scan within this many times the scan's noise.
+pub const FORM_NOISE: f64 = 2.5;
+
+/// What a scan gives a builder to derive its distances from (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scanned {
+    /// How close Find All held shapes: the noise, a share of the size, the least asked.
+    pub find_all: f64,
+    pub noise: f64,
+    /// The scan's tolerance, what the verdict judges at.
+    pub tolerance: f64,
+    /// The typical length of a triangle's edge.
+    pub edge: f64,
+}
+
+/// Which of a builder's questions are answered from what each is about, and which still from Find
+/// All's tolerance (as all were).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+    pub form: bool,
+    pub step: bool,
+    pub speck: bool,
+    pub snap: bool,
+    pub guard: bool,
+}
+
+impl Measures {
+    /// Every question answered by one distance, as Find All's tolerance answered them.
+    pub fn one(tolerance: f64) -> Measures {
+        Measures { form: tolerance, step: tolerance, speck: 10.0 * tolerance, snap: tolerance, guard: tolerance }
+    }
+
+    /// Each question in `own` answered from what it is about, the rest from Find All's tolerance:
+    /// the form from the scan's noise, no finer than its tolerance; the slices from its
+    /// triangles (a slice closer than an edge reads nothing new); a speck as the verdict's
+    /// feature, [`FEATURE_EDGES`] edges wide; snapping and guards from the tolerance the model
+    /// is judged at.
+    pub fn of(scan: Scanned, own: Own) -> Measures {
+        let one = Measures::one(scan.find_all);
+        let pick = |on: bool, own: f64, one: f64| if on && own.is_finite() && own > 0.0 { own } else { one };
+        Measures {
+            form: pick(own.form, (FORM_NOISE * scan.noise).max(scan.tolerance), one.form),
+            step: pick(own.step, 0.5 * scan.edge, one.step),
+            speck: pick(own.speck, FEATURE_EDGES * scan.edge, one.speck),
+            snap: pick(own.snap, scan.tolerance, one.snap),
+            guard: pick(own.guard, scan.tolerance, one.guard),
+        }
+    }
+
+    /// The least area (mm²) of a profile that is built.
+    pub fn speck_area(&self) -> f64 {
+        self.speck * self.speck
+    }
+}
+
 /// The distances read from one tolerance (mm).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Budget {

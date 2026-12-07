@@ -152,7 +152,8 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.stack_it";
     let view = view(s, p, cmd, false)?;
     let reading = view.reading();
-    let tolerance = view.outcome().tolerance;
+    let measures = view.measures(s);
+    let tolerance = measures.form;
     let scan = view.found.scan.clone();
     // Along the axis Reconstruct reads, else along `direction`, else along whichever way the part's
     // walls stand reads it in fewest slabs: a cast part with no round shape has no axis
@@ -183,11 +184,11 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
         let scanned = view.scan(pos, tri);
         let middle = scanned.bounds().map_or(Vec3::ZERO, |(lo, hi)| (lo + hi) / 2.0);
         match (axis, asked) {
-            (Some(axis), None) => solidcraft_scan::stack::read(&scanned, axis.point, axis.direction, tolerance),
-            (_, Some(d)) => solidcraft_scan::stack::read(&scanned, middle, d, tolerance),
+            (Some(axis), None) => solidcraft_scan::stack::read(&scanned, axis.point, axis.direction, &measures),
+            (_, Some(d)) => solidcraft_scan::stack::read(&scanned, middle, d, &measures),
             (None, None) => {
                 let ways = solidcraft_scan::stack::directions(&scanned, &planes);
-                solidcraft_scan::stack::best(&scanned, middle, &ways, tolerance)
+                solidcraft_scan::stack::best(&scanned, middle, &ways, &measures)
             }
         }
     })
@@ -213,7 +214,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
             if made == 0 { (first_operation.clone(), solid.clone()) } else { (json!({"operation": "new", "body_name": own}), own.clone()) };
         // A slab whose loops lean (a cone, a drafted casting) is built loop by loop, tapered.
         if slab.leans(tolerance) {
-            match lean_slab(s, &view, &scan, &stack, k, tolerance, &operation, &target)? {
+            match lean_slab(s, &view, &scan, &stack, k, &measures, &operation, &target)? {
                 LeanSlab::Built(built) => {
                     if made > 0 {
                         pieces.extend(built.bodies.iter().map(|b| (b.clone(), Some(k))));
@@ -259,7 +260,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
             .filter_map(|(outline, _)| outline_box(outline))
             .fold(None, union_box)
             .map_or(0.0, |boxed| slab.straight_past(boxed));
-        let spans: Vec<(f64, f64, Vec<solidcraft_scan::section::Run>)> = if standing > WITHIN_SLICES * tolerance && slab.slices.len() > 1 {
+        let spans: Vec<(f64, f64, Vec<solidcraft_scan::section::Run>)> = if standing > WITHIN_SLICES * measures.guard && slab.slices.len() > 1 {
             stepped.push((k + 1, slab.slices.len(), standing));
             slab.steps().into_iter().map(|(low, high, at)| (low, high, cut(s, at))).collect()
         } else {
@@ -287,7 +288,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
                 run(s, "sketch.finish", json!({}))?;
             }
             let height = high - low;
-            let material = material_in_section(s, id, &rings, LEAST_PROFILE_TOLERANCES * tolerance * LEAST_PROFILE_TOLERANCES * tolerance);
+            let material = material_in_section(s, id, &rings, measures.speck_area());
             if material.is_empty() {
                 continue;
             }
@@ -482,15 +483,16 @@ fn lean_slab(
     scan: &str,
     stack: &solidcraft_scan::stack::Stack,
     k: usize,
-    tolerance: f64,
+    measures: &solidcraft_scan::budget::Measures,
     first: &Value,
     target: &str,
 ) -> Result<LeanSlab> {
     let Some(slab) = stack.slabs.get(k) else { return Ok(LeanSlab::Empty) };
+    let tolerance = measures.form;
     let at = (slab.low + CUT_ABOVE_LOW * stack.step).min(slab.first);
     let runs = super::super::with_shown(s, scan, |pos, tri| solidcraft_scan::section::section(&view.scan(pos, tri), &stack.plane_at(at)))
         .unwrap_or_default();
-    let long = |r: &solidcraft_scan::section::Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() > LEAST_PROFILE_TOLERANCES * tolerance;
+    let long = |r: &solidcraft_scan::section::Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() > measures.speck;
     let closed: Vec<&solidcraft_scan::section::Run> = runs.iter().filter(|r| r.closed && long(r)).collect();
     // Each loop's depth (how many others it is inside), its taper (degrees, to a hundredth) and outline.
     let mut loops: Vec<(usize, i64, solidcraft_scan::chain::Outline)> = Vec::new();
@@ -535,7 +537,7 @@ fn lean_slab(
     }
     if let (Some(foot), Some(top)) = (foot, top) {
         let by = solidcraft_scan::stack::past(foot, slab.low_box).max(solidcraft_scan::stack::past(top, slab.high_box)) - 0.5 * steepest * stack.step;
-        if by.max(alone) > WITHIN_SLICES * tolerance {
+        if by.max(alone) > WITHIN_SLICES * measures.guard {
             return Ok(LeanSlab::Past(by.max(alone)));
         }
     }
@@ -592,7 +594,7 @@ fn lean_slab(
                     .filter_map(|(outline, _)| outline_box(outline))
                     .map(|boxed| slab.loop_past(boxed, true))
                     .fold(0.0, f64::max);
-                if by > WITHIN_SLICES * tolerance {
+                if by > WITHIN_SLICES * measures.guard {
                     let made: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(|id| !had.contains(id)).collect();
                     for id in made.into_iter().rev() {
                         let _ = run(s, "timeline.delete", json!({"feature": id}));
@@ -656,9 +658,6 @@ const CUT_ABOVE_LOW: f64 = 0.1;
 /// The normals of this many of Find All's largest planes are tried as ways to stack a part with
 /// no axis, besides the ways its walls stand.
 const STACK_PLANES: usize = 3;
-
-/// A slab's profile smaller than this many tolerances squared is a speck, not built.
-const LEAST_PROFILE_TOLERANCES: f64 = 10.0;
 
 /// A piece apart from the body under this share of its volume is a speck, taken away.
 const SPECK_SHARE: f64 = 0.01;

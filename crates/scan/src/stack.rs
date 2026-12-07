@@ -10,6 +10,7 @@ use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;
+use crate::budget::Measures;
 use crate::profile::{area, contains};
 use crate::section::section_welded;
 
@@ -251,7 +252,8 @@ fn alike(run: &[Slice], s: &Slice, tolerance: f64) -> bool {
 /// The scan read as slabs along `direction` (any length; through `origin`), sliced every two
 /// `tolerance`s or [`MOST_SLICES`] from end to end. An error says why there is no stack: the scan
 /// too short along the direction, or no slice of it closed.
-pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Result<Stack, String> {
+pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, measures: &Measures) -> Result<Stack, String> {
+    let tolerance = measures.form;
     let d = direction.normalized().ok_or_else(|| "the direction has no length".to_string())?;
     if !(tolerance > 0.0) {
         return Err("the tolerance must be above 0".into());
@@ -265,25 +267,23 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
         .filter(|v| v.is_finite())
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
     let length = hi - lo;
-    if !(length > 4.0 * tolerance) {
+    if !(length > 4.0 * measures.step) {
         return Err(format!("the scan is only {length:.3} mm long along the direction"));
     }
-    let count = ((length / (2.0 * tolerance)) as usize).clamp(LEAST_SLICES, MOST_SLICES);
+    let count = ((length / (2.0 * measures.step)) as usize).clamp(LEAST_SLICES, MOST_SLICES);
     let step = length / count as f64;
     let weld = crate::welded(scan.positions);
-    let least = 10.0 * tolerance;
-    let slices: Vec<Option<Slice>> = (0..count)
-        .map(|k| {
-            let at = lo + (k as f64 + 0.5) * step;
-            let plane = Plane { origin: origin + d * at, x, y };
-            let rings: Vec<Vec<Vec2>> = section_welded(scan, &weld, &plane)
-                .into_iter()
-                .filter(|r| r.closed && r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() > least)
-                .map(|r| r.points)
-                .collect();
-            slice(&rings).map(|(area, loops, rings)| Slice { at, area, loops, rings })
-        })
-        .collect();
+    let least = measures.speck;
+    let slice_at = |at: f64| {
+        let plane = Plane { origin: origin + d * at, x, y };
+        let rings: Vec<Vec<Vec2>> = section_welded(scan, &weld, &plane)
+            .into_iter()
+            .filter(|r| r.closed && r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() > least)
+            .map(|r| r.points)
+            .collect();
+        slice(&rings).map(|(area, loops, rings)| Slice { at, area, loops, rings })
+    };
+    let slices: Vec<Option<Slice>> = (0..count).map(|k| slice_at(lo + (k as f64 + 0.5) * step)).collect();
     // Runs of alike slices; a gap (no closed slice) ends a slab.
     let mut groups: Vec<Vec<Slice>> = Vec::new();
     for s in slices {
@@ -329,9 +329,51 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
             }
         }
     }
+    // Where each slab ends: half a step past its last slice, or, where that is further from the
+    // end than a body may stand past the scan, found between the slices by halving ([`end_of`]).
+    let within =
+        |run: &[&Slice]| leaning(run).is_some_and(|(lines, worst)| worst <= tolerance && lines.iter().all(|(_, slope)| slope.abs() <= MOST_SLOPE));
+    let ends: Vec<(f64, f64)> = (0..groups.len())
+        .map(|k| {
+            let g = &groups[k];
+            let (Some(first), Some(last)) = (g.first(), g.last()) else { return (lo, hi) };
+            let own: Vec<&Slice> = g.iter().filter(|s| s.loops == first.loops).collect();
+            let whole = own.len() == g.len() && within(&own);
+            let belongs = |s: &Slice| {
+                whole && s.loops == first.loops && {
+                    let mut run = own.clone();
+                    run.push(s);
+                    run.sort_by(|a, b| a.at.total_cmp(&b.at));
+                    within(&run)
+                }
+            };
+            let low = end_of(first.at, first.at - step, measures.guard, &slice_at, &belongs).max(lo);
+            let high = end_of(last.at, last.at + step, measures.guard, &slice_at, &belongs).min(hi);
+            (low, high)
+        })
+        .collect();
+    // Two slabs that touch share one end: where the lower one was found to stop.
+    let touching =
+        |k: usize| k + 1 < groups.len() && matches!((groups[k].last(), groups[k + 1].first()), (Some(a), Some(b)) if (b.at - a.at) <= 1.5 * step);
+    let ends: Vec<(f64, f64)> = (0..ends.len())
+        .map(|k| {
+            let low = if k > 0 && touching(k - 1) {
+                shared(ends[k - 1].1, ends[k].0, groups[k - 1].last().map(|s| s.at), groups[k].first().map(|s| s.at))
+            } else {
+                ends[k].0
+            };
+            let high = if touching(k) {
+                shared(ends[k].1, ends[k + 1].0, groups[k].last().map(|s| s.at), groups[k + 1].first().map(|s| s.at))
+            } else {
+                ends[k].1
+            };
+            (low, high)
+        })
+        .collect();
     let slabs: Vec<Slab> = groups
         .iter()
-        .filter_map(|g| {
+        .zip(&ends)
+        .filter_map(|(g, &(low, high))| {
             let (first, last) = (g.first()?, g.last()?);
             let mid = &g[g.len() / 2];
             // A transition joined to it may have other loops: the lean is read on the slices
@@ -356,8 +398,8 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
                 })
             };
             Some(Slab {
-                low: (first.at - 0.5 * step).max(lo),
-                high: (last.at + 0.5 * step).min(hi),
+                low,
+                high,
                 middle: mid.at,
                 area: mid.area,
                 loops: mid.loops,
@@ -375,6 +417,40 @@ pub fn read(scan: &Scan, origin: Vec3, direction: Vec3, tolerance: f64) -> Resul
         return Err("no slice square to the direction is a closed outline".into());
     }
     Ok(Stack { origin, direction: d, x, y, slabs, step })
+}
+
+/// Where a slab ends between `inside` (the height of its last slice) and `outside` (a step past
+/// it, where the next slice is another slab's, or none): the middle of the two when that is no
+/// further from either than `guard` (a body may stand that far past the scan), else found by
+/// halving, slicing the scan between them and asking whether each slice still `belongs`, until
+/// the two are within two `guard`s. Half a step was up to 0.75 mm past a wheel's flange at each
+/// slab's end, where the model is judged at 0.2 mm.
+fn end_of(inside: f64, outside: f64, guard: f64, slice_at: &dyn Fn(f64) -> Option<Slice>, belongs: &dyn Fn(&Slice) -> bool) -> f64 {
+    let (mut inside, mut outside) = (inside, outside);
+    // At most this many halvings: a thousandth of a step.
+    for _ in 0..10 {
+        if !((outside - inside).abs() > 2.0 * guard) || !(guard > 0.0) {
+            break;
+        }
+        let middle = 0.5 * (inside + outside);
+        if slice_at(middle).is_some_and(|s| belongs(&s)) {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    0.5 * (inside + outside)
+}
+
+/// The end two touching slabs share: where the lower was found to stop (`lower_high`) and the
+/// upper to start (`upper_low`) when those agree or cross, else the middle of what lies between
+/// them (a transition neither holds), kept between their slices.
+fn shared(lower_high: f64, upper_low: f64, lower_last: Option<f64>, upper_first: Option<f64>) -> f64 {
+    let at = 0.5 * (lower_high + upper_low);
+    match (lower_last, upper_first) {
+        (Some(a), Some(b)) if a <= b => at.clamp(a, b),
+        _ => at,
+    }
 }
 
 /// A direction asked for to stack along, made unit length; `None` for zero.
@@ -450,11 +526,11 @@ const DIRECTION_SAMPLE: usize = 100_000;
 /// holds (a prism is one slab along its walls, many across them), through `origin`; the errors
 /// of each direction tried when none reads. Slabs of more slices count for more than slabs of
 /// one: a direction whose slices are mostly transitions is a poor stack.
-pub fn best(scan: &Scan, origin: Vec3, directions: &[Vec3], tolerance: f64) -> Result<Stack, String> {
+pub fn best(scan: &Scan, origin: Vec3, directions: &[Vec3], measures: &Measures) -> Result<Stack, String> {
     let mut chosen: Option<(f64, Stack)> = None;
     let mut why = Vec::new();
     for d in directions {
-        match read(scan, origin, *d, tolerance) {
+        match read(scan, origin, *d, measures) {
             Ok(stack) => {
                 let held: f64 = stack.slabs.iter().map(|s| s.high - s.low).sum();
                 let length = stack.slabs.iter().map(|s| s.high).fold(f64::NEG_INFINITY, f64::max)
@@ -511,7 +587,7 @@ mod tests {
         let (mut positions, mut triangles) = (Vec::new(), Vec::new());
         frustum(0.0, 20.0, 20.0, 30.0, &mut positions, &mut triangles);
         let scan = Scan::new(&positions, &triangles);
-        let stack = read(&scan, Vec3::ZERO, Vec3::Z, 0.1).unwrap();
+        let stack = read(&scan, Vec3::ZERO, Vec3::Z, &Measures::one(0.1)).unwrap();
         assert_eq!(stack.slabs.len(), 1, "{:?}", stack.slabs);
         let slab = &stack.slabs[0];
         assert!(slab.leans(0.1));
@@ -563,12 +639,35 @@ mod tests {
         block(Vec3::new(-30.0, -20.0, 0.0), Vec3::new(30.0, 20.0, 6.0), &mut positions, &mut triangles);
         block(Vec3::new(-10.0, -10.0, 6.0), Vec3::new(10.0, 10.0, 20.0), &mut positions, &mut triangles);
         let scan = Scan::new(&positions, &triangles);
-        let stack = read(&scan, Vec3::ZERO, Vec3::Z, 0.1).expect("a stack");
+        let stack = read(&scan, Vec3::ZERO, Vec3::Z, &Measures::one(0.1)).expect("a stack");
         let heights: Vec<(f64, f64)> = stack.slabs.iter().map(|s| (s.low, s.high)).collect();
         assert_eq!(stack.slabs.len(), 2, "{heights:?}");
         assert!((stack.slabs[0].high - 6.0).abs() <= stack.step && stack.slabs[0].low.abs() < 1e-9, "{heights:?}");
         assert!((stack.slabs[1].high - 20.0).abs() < 1e-9, "{heights:?}");
         assert!((stack.slabs[1].area - 400.0).abs() < 1.0, "{:?}", stack.slabs[1]);
+    }
+
+    /// A slab ends where the scan's does, however far apart the slices: a plate 6.3 mm thick under
+    /// a boss, sliced every 2 mm, ends within the guard (0.1 mm) of 6.3 with the end found between
+    /// the slices; taken as half a step past its last slice it ended at 6 or 8.
+    #[test]
+    fn a_slabs_end_is_found_between_the_slices() {
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        block(Vec3::new(-30.0, -20.0, 0.0), Vec3::new(30.0, 20.0, 6.3), &mut positions, &mut triangles);
+        block(Vec3::new(-10.0, -10.0, 6.3), Vec3::new(10.0, 10.0, 20.0), &mut positions, &mut triangles);
+        let scan = Scan::new(&positions, &triangles);
+        let coarse = Measures { step: 1.0, ..Measures::one(0.1) };
+        let stack = read(&scan, Vec3::ZERO, Vec3::Z, &coarse).expect("a stack");
+        let heights: Vec<(f64, f64)> = stack.slabs.iter().map(|s| (s.low, s.high)).collect();
+        assert!((stack.step - 2.0).abs() < 1e-9, "{}", stack.step);
+        assert_eq!(stack.slabs.len(), 2, "{heights:?}");
+        assert!((stack.slabs[0].high - 6.3).abs() <= 0.1, "{heights:?}");
+        assert_eq!(stack.slabs[0].high, stack.slabs[1].low, "they share the end: {heights:?}");
+        assert!(stack.slabs[0].low.abs() <= 0.1 && (stack.slabs[1].high - 20.0).abs() <= 0.1, "{heights:?}");
+        // With the guard as wide as the slices are apart, the end is the middle between them.
+        let loose = Measures { step: 1.0, guard: 1.0, ..Measures::one(0.1) };
+        let stack = read(&scan, Vec3::ZERO, Vec3::Z, &loose).expect("a stack");
+        assert!((stack.slabs[0].high - 6.0).abs() < 1e-9, "{:?}", stack.slabs[0].high);
     }
 
     /// A closed mesh of the closed profile `profile` ((radius, height) corners, no radius 0)
@@ -600,7 +699,7 @@ mod tests {
         let (mut positions, mut triangles) = (Vec::new(), Vec::new());
         turned(&[(20.0, 0.0), (30.0, 0.0), (25.0, 20.0), (22.0, 20.0)], 256, &mut positions, &mut triangles);
         let scan = Scan::new(&positions, &triangles);
-        let stack = read(&scan, Vec3::ZERO, Vec3::Z, 0.1).expect("a stack");
+        let stack = read(&scan, Vec3::ZERO, Vec3::Z, &Measures::one(0.1)).expect("a stack");
         let heights: Vec<(f64, f64)> = stack.slabs.iter().map(|s| (s.low, s.high)).collect();
         assert_eq!(stack.slabs.len(), 1, "{heights:?}");
         let slab = &stack.slabs[0];
@@ -625,7 +724,7 @@ mod tests {
         let scan = Scan::new(&positions, &triangles);
         let found = directions(&scan, &[]);
         assert!(found.iter().any(|d| d.dot(walls).abs() > 0.999), "{found:?}");
-        let stack = best(&scan, positions[0], &found, 0.1).expect("a stack");
+        let stack = best(&scan, positions[0], &found, &Measures::one(0.1)).expect("a stack");
         assert!(stack.direction.dot(walls).abs() > 0.999 && stack.slabs.len() == 1, "{:?} {:?}", stack.direction, stack.slabs);
     }
 
@@ -635,8 +734,8 @@ mod tests {
         let (mut positions, mut triangles) = (Vec::new(), Vec::new());
         block(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.1), &mut positions, &mut triangles);
         let scan = Scan::new(&positions, &triangles);
-        assert!(read(&scan, Vec3::ZERO, Vec3::Z, 0.1).is_err());
-        assert!(read(&scan, Vec3::ZERO, Vec3::ZERO, 0.1).is_err());
-        assert!(read(&scan, Vec3::ZERO, Vec3::Z, f64::NAN).is_err());
+        assert!(read(&scan, Vec3::ZERO, Vec3::Z, &Measures::one(0.1)).is_err());
+        assert!(read(&scan, Vec3::ZERO, Vec3::ZERO, &Measures::one(0.1)).is_err());
+        assert!(read(&scan, Vec3::ZERO, Vec3::Z, &Measures::one(f64::NAN)).is_err());
     }
 }
