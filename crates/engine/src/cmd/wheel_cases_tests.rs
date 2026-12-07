@@ -594,3 +594,171 @@ fn a_lofted_pocket_read_back_off_a_noisy_scan_rebuilds_the_wheel() {
         assert!(*worst <= 0.2, "{what}: {worst} mm, the target 0.2 both ways");
     }
 }
+
+/// A sculpted spoke's section in the half-plane through Z at `turn` degrees: a closed loop in
+/// (r, z) from r 115 (inside the hub, which ends at 125) to r 195 (inside the barrel, 190 to
+/// 200), its front face grooved by 8 mm down the spoke's middle and its back ribbed by 6 mm, both
+/// fading to nothing at the sector's ends. `mid` is the spoke's own angle.
+fn spoke_section(s: &mut Session, name: &str, turn: f64, mid: f64, half: f64) {
+    let t = (turn - mid) / half;
+    let (groove, rib) = (8.0 * (1.0 - t * t).powi(2), 6.0 * (1.0 - t * t).powi(2));
+    let front = |r: f64| -6.0 - groove - 0.05 * (r - 115.0);
+    let back = |r: f64| -30.0 - rib - 0.03 * (r - 115.0);
+    let radii = [115.0, 135.0, 155.0, 175.0, 195.0];
+    let mut points: Vec<[f64; 2]> = radii.iter().map(|&r| [r, front(r)]).collect();
+    points.extend(radii.iter().rev().map(|&r| [r, back(r)]));
+    let (c, n) = (turn.to_radians().cos(), turn.to_radians().sin());
+    run(s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, 0], "x_dir": [c, n, 0], "y_dir": [0, 0, 1]}}));
+    run(s, "sketch.spline.fit_point", json!({"points": points, "periodic": true}));
+    run(s, "sketch.finish", json!({}));
+}
+
+/// Can a sculpted spoke be lofted round the axis and joined to a turned hub and barrel? The hub
+/// (r 30 to 125, z −45 to 0) is turned first; one spoke is a loft through `stations` sections in
+/// half-planes through the axis, 60° wide about 36°, joined to the hub and patterned five times;
+/// the barrel (r 190 to 200, z −60 to 100) is then turned onto the spokes' outer ends; the lofted
+/// windows are cut last. Graded as the rig does at every stage; five spokes add five times one.
+fn lofted_spokes(stations: usize, half: f64) -> Result<(), String> {
+    let case = format!("lofted-spokes-{stations}-half-{half}");
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"name": "Profile", "plane": "XZ"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [30.0, 0.0], "p1": [125.0, 45.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    revolve(&mut s);
+    let hub = grade(&s, &format!("{case}: hub"));
+    let names: Vec<String> = (0..stations).map(|k| format!("Spoke {k}")).collect();
+    for (k, name) in names.iter().enumerate() {
+        spoke_section(&mut s, name, 36.0 - half + 2.0 * half * k as f64 / (stations - 1) as f64, 36.0, half);
+    }
+    let sections: Vec<Value> = names.iter().map(|n| json!({"sketch": n})).collect();
+    run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Wheel"], "name": "Spoke"}));
+    let one = grade(&s, &format!("{case}: one spoke"));
+    run(&mut s, "solid.pattern.circular", json!({"features": ["Spoke"], "axis": "Z", "count": 5, "name": "Spokes"}));
+    let five = grade(&s, &format!("{case}: five spokes"));
+    let (a1, a5) = (one.volume - hub.volume, five.volume - hub.volume);
+    eprintln!("{case}: one spoke adds {a1:.3} mm³, five {a5:.3} ({:.6}×)", a5 / a1);
+    assert!(a1 > 0.0, "{case}: the spoke added nothing");
+    assert_rel(&format!("{case}: five spokes add"), a5, 5.0 * a1, "5 × one spoke");
+    run(&mut s, "sketch.create", json!({"name": "Barrel", "plane": "XZ"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [190.0, -100.0], "p1": [200.0, 60.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "solid.revolve",
+        json!({"sketch": "Barrel", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "operation": "join", "targets": ["Wheel"], "name": "Barrel Turn"}),
+    );
+    let whole = grade(&s, &format!("{case}: barrel on"));
+    let barrel = PI * (200f64.powi(2) - 190f64.powi(2)) * 160.0;
+    eprintln!("{case}: the barrel adds {:.3} of its {barrel:.3} mm³; smlib {}", whole.volume - five.volume, whole.smlib);
+    assert!(whole.volume > five.volume && whole.volume < five.volume + barrel, "{case}: the barrel did not join the spokes' ends");
+    spline_sketch(&mut s, "Loft top", 0.0, &LOFT_TOP);
+    spline_sketch(&mut s, "Loft bottom", -60.0, &LOFT_BOTTOM);
+    s.execute("solid.loft", &json!({"sections": [{"sketch": "Loft top"}, {"sketch": "Loft bottom"}], "operation": "cut", "name": "Loft"}))
+        .map_err(|e| format!("{case}: window cut: {}", e.to_string().chars().take(900).collect::<String>()))?;
+    let cut1 = grade(&s, &format!("{case}: one window"));
+    run(&mut s, "solid.pattern.circular", json!({"features": ["Loft"], "axis": "Z", "count": 5, "name": "Round"}));
+    let cut5 = grade(&s, &format!("{case}: five windows"));
+    let (r1, r5) = (whole.volume - cut1.volume, whole.volume - cut5.volume);
+    eprintln!("{case}: one window removes {r1:.3} mm³, five {r5:.3} ({:.6}×); smlib {}", r5 / r1, cut5.smlib);
+    assert_rel(&format!("{case}: five windows remove"), r5, 5.0 * r1, "5 × one window");
+    Ok(())
+}
+
+/// A sculpted spoke's section square to its run (along world X) at `station`: a closed loop in
+/// (across, z), 132 wide growing to 149, 34 thick, its front grooved 8 mm down the middle, and
+/// held inside radius 197 so that its outer stations end inside the barrel's wall (190 to 200).
+fn run_section(s: &mut Session, name: &str, station: f64, points: usize) {
+    let wide = (66.0 + 0.1 * (station - 108.0)).min((197f64.powi(2) - station * station).sqrt());
+    let loop_: Vec<[f64; 2]> = (0..points)
+        .map(|k| {
+            let a = 2.0 * PI * k as f64 / points as f64;
+            let (x, up) = (wide * a.cos(), a.sin());
+            let groove = if up > 0.0 { 8.0 * up * (1.0 - (x / wide).powi(2)).powi(2) } else { 0.0 };
+            [x, -23.0 - 0.04 * (station - 108.0) + 17.0 * up.signum() * up.abs().sqrt() - groove]
+        })
+        .collect();
+    run(s, "sketch.create", json!({"name": name, "plane": {"origin": [station, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}}));
+    run(s, "sketch.spline.fit_point", json!({"points": loop_, "periodic": true}));
+    run(s, "sketch.finish", json!({}));
+}
+
+/// The same wheel with each spoke a loft along its own run: `stations` sections in parallel
+/// planes from 108 (inside the hub but for its corners) to 193 (inside the barrel's wall). The
+/// spokes' own sides are the windows' walls, so no window is cut.
+fn spokes_along_their_run(stations: usize, points: usize) -> Result<(), String> {
+    let case = format!("spokes-along-run-{stations}-sections-{points}-points");
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"name": "Profile", "plane": "XZ"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [30.0, 0.0], "p1": [125.0, 45.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    revolve(&mut s);
+    let hub = grade(&s, &format!("{case}: hub"));
+    let names: Vec<String> = (0..stations).map(|k| format!("Spoke {k}")).collect();
+    for (k, name) in names.iter().enumerate() {
+        run_section(&mut s, name, 108.0 + 85.0 * k as f64 / (stations - 1) as f64, points);
+    }
+    let sections: Vec<Value> = names.iter().map(|n| json!({"sketch": n})).collect();
+    run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Wheel"], "name": "Spoke"}));
+    let one = grade(&s, &format!("{case}: one spoke"));
+    run(&mut s, "solid.pattern.circular", json!({"features": ["Spoke"], "axis": "Z", "count": 5, "name": "Spokes"}));
+    let five = grade(&s, &format!("{case}: five spokes"));
+    let (a1, a5) = (one.volume - hub.volume, five.volume - hub.volume);
+    eprintln!("{case}: one spoke adds {a1:.3} mm³, five {a5:.3} ({:.6}×)", a5 / a1);
+    assert_rel(&format!("{case}: five spokes add"), a5, 5.0 * a1, "5 × one spoke");
+    run(&mut s, "sketch.create", json!({"name": "Barrel", "plane": "XZ"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [190.0, -100.0], "p1": [200.0, 60.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "solid.revolve",
+        json!({"sketch": "Barrel", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "operation": "join", "targets": ["Wheel"], "name": "Barrel Turn"}),
+    );
+    let whole = grade(&s, &format!("{case}: barrel on"));
+    let barrel = PI * (200f64.powi(2) - 190f64.powi(2)) * 160.0;
+    eprintln!("{case}: the barrel adds {:.3} of its {barrel:.3} mm³; smlib {}", whole.volume - five.volume, whole.smlib);
+    assert!(whole.volume > five.volume && whole.volume < five.volume + barrel, "{case}: the barrel did not join the spokes' ends");
+    Ok(())
+}
+
+/// A measurement, not yet a case: which ways of lofting a sculpted spoke the kernel takes.
+/// Measured 2026-12-07. Round the axis (sections in half-planes through it): 5 and 9 sections
+/// join the hub, pattern exactly five times and take the barrel; 11, 12 and 13 sections are
+/// refused by the loft (SMLib status 1001); a lofted window cut that touches the lofted spokes is
+/// refused by SMLib's check (near kinks, tangent sectors), and passes only clear of them. Along
+/// the run (parallel planes, the spoke's sides the windows' walls, no window cut): 5, 12, 13 and
+/// 18 sections of 12, 24 and 48 points all pass; 9 sections leave a body SMLib measures at no
+/// volume.
+#[test]
+#[ignore = "a measurement: prints what the kernel refuses, and fails while anything is refused"]
+fn sculpted_spokes_lofted_round_the_axis_join_a_turned_hub_and_barrel() {
+    let mut refused = Vec::new();
+    for half in [30.0, 18.0] {
+        for stations in [9, 11, 12] {
+            let ran = std::panic::catch_unwind(|| lofted_spokes(stations, half)).unwrap_or_else(|p| {
+                Err(format!(
+                    "{stations} sections, half {half}: {}",
+                    p.downcast_ref::<String>().cloned().unwrap_or_default().chars().take(900).collect::<String>()
+                ))
+            });
+            if let Err(e) = ran {
+                eprintln!("REFUSED {}", e.replace('\n', " / "));
+                refused.push(e);
+            }
+        }
+    }
+    for stations in [5, 9, 12, 13, 18] {
+        for points in [12, 24, 48] {
+            let ran = std::panic::catch_unwind(|| spokes_along_their_run(stations, points)).unwrap_or_else(|p| {
+                Err(format!(
+                    "along run, {stations} sections, {points} points: {}",
+                    p.downcast_ref::<String>().cloned().unwrap_or_default().chars().take(600).collect::<String>()
+                ))
+            });
+            if let Err(e) = ran {
+                eprintln!("REFUSED {}", e.replace('\n', " / "));
+                refused.push(e);
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{} refused", refused.len());
+}
