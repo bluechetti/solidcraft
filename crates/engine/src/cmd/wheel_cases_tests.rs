@@ -762,3 +762,62 @@ fn sculpted_spokes_lofted_round_the_axis_join_a_turned_hub_and_barrel() {
     }
     assert!(refused.is_empty(), "{} refused", refused.len());
 }
+
+/// Where the nine-section spoke goes wrong: the loft alone as its own body (its volume as SMLib
+/// measures it, and its validity), for 6 to 11 sections and for nine with the last station moved.
+/// Measured 2026-12-07: the loft alone fails (a body of no volume that SMLib's check still calls
+/// valid) whenever a section lands at 180.9 to 183.6, where the test spoke is widest, with the next
+/// at 193, where it is half as wide: the skin overshoots across the one span. One more section
+/// inside the narrowing cures every failing case. So: sections go where the loop changes, never
+/// evenly, and a loft's volume is measured before it is used.
+#[test]
+#[ignore = "a measurement: prints each loft's volume and validity"]
+fn the_spoke_loft_alone_by_section_count() {
+    let even = |n: usize, last: f64| -> Vec<f64> { (0..n).map(|k| 108.0 + (last - 108.0) * k as f64 / (n - 1) as f64).collect() };
+    let with = |mut at: Vec<f64>, more: &[f64]| {
+        at.extend_from_slice(more);
+        at.sort_by(f64::total_cmp);
+        at
+    };
+    let mut cases: Vec<Vec<f64>> = [6, 7, 8, 9, 10, 11].iter().map(|&n| even(n, 193.0)).collect();
+    cases.extend([even(9, 192.0), even(9, 190.0), even(9, 185.0)]);
+    // The narrowing into the barrel's wall sampled more closely, and left out altogether.
+    cases.extend([
+        with(even(9, 193.0), &[187.7]),
+        with(even(9, 193.0), &[186.0, 189.5]),
+        with(even(8, 182.4), &[186.0, 189.5, 193.0]),
+        even(8, 182.4),
+    ]);
+    cases.extend([with(even(8, 193.0), &[187.0]), with(even(10, 193.0), &[188.3])]);
+    for at in cases {
+        let (stations, last) = (at.len(), at[at.len() - 1]);
+        let mut s = Session::default();
+        let names: Vec<String> = (0..stations).map(|k| format!("Spoke {k}")).collect();
+        for (name, &station) in names.iter().zip(&at) {
+            run_section(&mut s, name, station, 24);
+        }
+        let sections: Vec<Value> = names.iter().map(|n| json!({"sketch": n})).collect();
+        let said = match s.execute("solid.loft", &json!({"sections": sections, "name": "Spoke"})) {
+            Err(e) => format!("loft refused: {}", e.to_string().chars().take(200).collect::<String>()),
+            Ok(_) => {
+                let world = s.world_state().unwrap();
+                let b = &world.bodies[0];
+                let v = validity(&b.body);
+                let smlib = match &v.smlib {
+                    Some(SmlibCheck::Valid) => "ok".to_string(),
+                    Some(SmlibCheck::Invalid(e)) => format!("INVALID {}", e.to_string().chars().take(200).collect::<String>()),
+                    _ => "no verdict".to_string(),
+                };
+                match measure(&b.body) {
+                    Ok(m) => format!("volume {:.1}, shells {}, record {}, smlib {smlib}", m.volume, m.shells, v.record.is_ok()),
+                    Err(e) => format!("measure: {e}; record {}, smlib {smlib}", v.record.is_ok()),
+                }
+            }
+        };
+        eprintln!(
+            "ALONE {stations} sections to {last}: stations {:?}: {}",
+            at.iter().map(|a| (a * 10.0).round() / 10.0).collect::<Vec<_>>(),
+            said.replace('\n', " / ")
+        );
+    }
+}
