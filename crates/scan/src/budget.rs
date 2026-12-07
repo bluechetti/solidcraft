@@ -92,7 +92,7 @@ impl Measures {
     /// Each question in `own` answered from what it is about, the rest from Find All's tolerance:
     /// the form from the scan's noise, no finer than its tolerance; the slices from its
     /// triangles (a slice closer than an edge reads nothing new); a speck as the verdict's
-    /// feature, [`FEATURE_EDGES`] edges wide; snapping and guards from the tolerance the model
+    /// feature, [`FEATURE_EDGES`] edges wide, where the triangles are fine enough to show one; snapping and guards from the tolerance the model
     /// is judged at.
     pub fn of(scan: Scanned, own: Own) -> Measures {
         let one = Measures::one(scan.find_all);
@@ -100,7 +100,9 @@ impl Measures {
         Measures {
             form: pick(own.form, (FORM_NOISE * scan.noise).max(scan.tolerance), one.form),
             step: pick(own.step, 0.5 * scan.edge, one.step),
-            speck: pick(own.speck, FEATURE_EDGES * scan.edge, one.speck),
+            // No wider than Find All's answer: an exact mesh with a point or two along each side
+            // (a CAD model's) has edges as long as the part, and all of it would be a speck.
+            speck: pick(own.speck, (FEATURE_EDGES * scan.edge).min(one.speck), one.speck),
             snap: pick(own.snap, scan.tolerance, one.snap),
             guard: pick(own.guard, scan.tolerance, one.guard),
         }
@@ -215,6 +217,23 @@ mod tests {
 
     use super::*;
     use crate::Scan;
+
+    /// Each question a builder asks is answered from what it is about when switched on, and from
+    /// Find All's tolerance when not; a speck is never wider than Find All's answer, so a mesh
+    /// with edges as long as the part still has something to build.
+    #[test]
+    fn a_builders_distances_come_from_what_each_is_about() {
+        let rim = Scanned { find_all: 0.745, noise: 0.04, tolerance: 0.2, edge: 0.8 };
+        assert_eq!(Measures::of(rim, Own::default()), Measures::one(0.745));
+        let own = Measures::of(rim, Own { form: true, step: true, speck: true, snap: true, guard: true });
+        assert_eq!((own.form, own.step, own.speck, own.snap, own.guard), (0.2, 0.4, 4.0, 0.2, 0.2));
+        let some = Measures::of(rim, Own { guard: true, ..Own::default() });
+        assert_eq!((some.guard, some.form, some.speck), (0.2, 0.745, 7.45));
+        let cad = Scanned { find_all: 0.1, noise: 0.0, tolerance: 0.1, edge: 40.0 };
+        assert_eq!(Measures::of(cad, Own { speck: true, ..Own::default() }).speck, 1.0);
+        let unread = Scanned { find_all: 0.3, noise: 0.0, tolerance: 0.1, edge: 0.0 };
+        assert_eq!(Measures::of(unread, Own { step: true, speck: true, ..Own::default() }), Measures::one(0.3));
+    }
 
     /// A flat grid of `n` by `n` squares, 1 mm each, two triangles a square.
     fn grid(n: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
