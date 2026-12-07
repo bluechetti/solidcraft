@@ -400,6 +400,346 @@ fn trace(cells: &[usize], n: usize, cell: f64, reach: f64) -> Option<Vec<Vec2>> 
     (points.len() >= 4).then_some(points)
 }
 
+/// A window's wall between the spokes, read through all the wheel's web: its outline low on the
+/// web and high on it (each [`WALL_POINTS`] points in the opening's plane directions, about the
+/// axis, at a height along the axis from its point), the wall between them straight at every
+/// angle: what a loft between the two cuts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowWall {
+    pub low: (f64, Vec<Vec2>),
+    pub high: (f64, Vec<Vec2>),
+    /// How far the scan's wall lies from the straight one, root mean square, mm.
+    pub rms: f64,
+    /// At how many heights the window was read.
+    pub heights: usize,
+}
+
+/// Heights a window's wall is read at through the web.
+const WALL_HEIGHTS: usize = 40;
+/// Angles about the window's middle each height is read at.
+const WALL_RAYS: usize = 256;
+/// The wall's shape round the window: a Fourier series up to this term.
+const WALL_HARMONICS: usize = 12;
+/// Points of each outline given.
+const WALL_POINTS: usize = 48;
+/// The fewest heights with the window's own loop that a wall is read from.
+const WALL_LEAST_HEIGHTS: usize = 6;
+/// A loop this many times the smallest one read is not the window's wall any more: the plane cuts
+/// the round or the crown the wall runs out into at the web's faces.
+const WALL_WIDEST: f64 = 1.6;
+/// How far past the web's faces the outlines are given, in shares of the web's thickness, so the
+/// cut leaves no skin on a face.
+const WALL_PAST: f64 = 0.05;
+
+/// Solves the symmetric positive definite `a x = b` (Cholesky); `None` when it is not.
+fn solve_spd(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for j in 0..n {
+        let d = a[j][j] - (0..j).map(|k| a[j][k] * a[j][k]).sum::<f64>();
+        if !(d > 0.0 && d.is_finite()) {
+            return None;
+        }
+        let d = d.sqrt();
+        a[j][j] = d;
+        for i in j + 1..n {
+            a[i][j] = (a[i][j] - (0..j).map(|k| a[i][k] * a[j][k]).sum::<f64>()) / d;
+        }
+    }
+    for i in 0..n {
+        b[i] = (b[i] - (0..i).map(|k| a[i][k] * b[k]).sum::<f64>()) / a[i][i];
+    }
+    for i in (0..n).rev() {
+        b[i] = (b[i] - (i + 1..n).map(|k| a[k][i] * b[k]).sum::<f64>()) / a[i][i];
+    }
+    Some(b)
+}
+
+/// How far from `o` a ray at angle `a` first meets the closed `ring`.
+fn ray_reach(ring: &[Vec2], o: Vec2, a: f64) -> Option<f64> {
+    let d = Vec2::new(a.cos(), a.sin());
+    let n = ring.len();
+    (0..n)
+        .filter_map(|k| {
+            let (p, q) = (ring[k], ring[(k + 1) % n]);
+            let e = q - p;
+            let den = d.cross(e);
+            if den.abs() < 1e-15 {
+                return None;
+            }
+            let w = p - o;
+            let (t, u) = (w.cross(e) / den, w.cross(d) / den);
+            (t > 0.0 && (0.0..=1.0).contains(&u)).then_some(t)
+        })
+        .min_by(f64::total_cmp)
+}
+
+/// The wall of the window `opening` shows ([`WindowWall`]). The web's own heights are where the
+/// scan lies at the middle half of the window's distances from the axis (the hub and the barrel
+/// stand nearer and farther); the scan is cut square to the axis at [`WALL_HEIGHTS`] heights
+/// through them, and at each the closed loop round the window's middle is the window there. Its
+/// distance from the middle at each angle is modelled straight along the axis and smooth round
+/// the window, r(θ, z) = Σ (a_k + b_k z) φ_k(θ) with φ the Fourier terms, fitted by least squares
+/// over every height at once (so the scan's noise averages out; the kernel's wheel cases read a
+/// lofted pocket back within 0.13 mm this way, two loops alone 0.32), samples over five times the
+/// root mean square off left out once. `None` when too few heights show the window closed.
+pub fn window_wall(scan: &Scan, axis: &Axis, opening: &Opening) -> Option<WindowWall> {
+    let direction = axis.direction.normalized()?;
+    let n = opening.outline.len();
+    let twice: f64 = (0..n).map(|k| opening.outline[k].cross(opening.outline[(k + 1) % n])).sum();
+    if n < 3 || twice.abs() <= 0.0 {
+        return None;
+    }
+    let middle = (0..n).fold(Vec2::ZERO, |s, k| {
+        let (a, b) = (opening.outline[k], opening.outline[(k + 1) % n]);
+        s + (a + b) * a.cross(b)
+    }) / (3.0 * twice);
+    let seen = 0.5 * twice.abs();
+    // The web's heights.
+    let (near, far) = opening.outline.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), p| (lo.min(p.len()), hi.max(p.len())));
+    let (inner, outer) = (near + 0.25 * (far - near), far - 0.25 * (far - near));
+    let mut heights: Vec<f64> = scan
+        .positions
+        .iter()
+        .filter_map(|&p| {
+            let v = p - axis.point;
+            let r = Vec2::new(v.dot(opening.x), v.dot(opening.y)).len();
+            (r >= inner && r <= outer).then(|| v.dot(direction))
+        })
+        .collect();
+    if heights.len() < DEPTH_LEAST {
+        return None;
+    }
+    heights.sort_by(f64::total_cmp);
+    let skip = heights.len() / 100;
+    let (low, high) = (*heights.get(skip)?, *heights.get(heights.len() - 1 - skip)?);
+    if !(high > low) {
+        return None;
+    }
+    // The window's loop at each height.
+    let mut loops: Vec<(f64, Vec<Vec2>, f64)> = Vec::new();
+    for i in 0..WALL_HEIGHTS {
+        let z = low + (high - low) * (i as f64 + 0.5) / WALL_HEIGHTS as f64;
+        let plane = solidcore_record::Plane { origin: axis.point + direction * z, x: opening.x, y: opening.y };
+        let found = crate::section::section(scan, &plane)
+            .into_iter()
+            .filter(|run| run.closed && run.points.len() >= 8 && crate::profile::contains(&run.points, middle))
+            .map(|run| (crate::profile::area(&run.points).abs(), run.points))
+            .filter(|(area, _)| *area >= 0.5 * seen)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((area, ring)) = found {
+            loops.push((z, ring, area));
+        }
+    }
+    let least = loops.iter().map(|l| l.2).fold(f64::INFINITY, f64::min);
+    loops.retain(|l| l.2 <= WALL_WIDEST * least);
+    if loops.len() < WALL_LEAST_HEIGHTS {
+        return None;
+    }
+    let terms = |th: f64| -> Vec<f64> {
+        let mut f = vec![1.0];
+        for k in 1..=WALL_HARMONICS {
+            f.push((k as f64 * th).cos());
+            f.push((k as f64 * th).sin());
+        }
+        f
+    };
+    let mean = loops.iter().map(|l| l.0).sum::<f64>() / loops.len() as f64;
+    let m = 2 * (2 * WALL_HARMONICS + 1);
+    let mut rows: Vec<(Vec<f64>, f64)> = Vec::new();
+    for (z, ring, _) in &loops {
+        for k in 0..WALL_RAYS {
+            let th = std::f64::consts::TAU * k as f64 / WALL_RAYS as f64;
+            let Some(r) = ray_reach(ring, middle, th) else { continue };
+            let f = terms(th);
+            rows.push((f.iter().copied().chain(f.iter().map(|x| x * (z - mean))).collect(), r));
+        }
+    }
+    let fit = |rows: &[&(Vec<f64>, f64)]| -> Option<Vec<f64>> {
+        let (mut ata, mut atb) = (vec![vec![0.0; m]; m], vec![0.0; m]);
+        for (row, r) in rows {
+            for i in 0..m {
+                atb[i] += row[i] * r;
+                for j in 0..m {
+                    ata[i][j] += row[i] * row[j];
+                }
+            }
+        }
+        solve_spd(ata, atb)
+    };
+    let off = |c: &[f64], (row, r): &(Vec<f64>, f64)| (row.iter().zip(c).map(|(x, y)| x * y).sum::<f64>() - r).abs();
+    let rms_of = |c: &[f64], rows: &[&(Vec<f64>, f64)]| (rows.iter().map(|s| off(c, s).powi(2)).sum::<f64>() / rows.len().max(1) as f64).sqrt();
+    let all: Vec<&(Vec<f64>, f64)> = rows.iter().collect();
+    let first = fit(&all)?;
+    let rms = rms_of(&first, &all);
+    let kept: Vec<&(Vec<f64>, f64)> = rows.iter().filter(|s| off(&first, s) <= 5.0 * rms).collect();
+    let c = fit(&kept)?;
+    let rms = rms_of(&c, &kept);
+    let outline = |z: f64| -> Option<Vec<Vec2>> {
+        (0..WALL_POINTS)
+            .map(|k| {
+                let th = std::f64::consts::TAU * k as f64 / WALL_POINTS as f64;
+                let f = terms(th);
+                let r: f64 = f.iter().enumerate().map(|(i, x)| x * (c[i] + c[i + f.len()] * (z - mean))).sum();
+                (r > 0.0 && r.is_finite()).then(|| middle + Vec2::new(th.cos(), th.sin()) * r)
+            })
+            .collect()
+    };
+    let past = WALL_PAST * (high - low);
+    let (below, above) = (low - past, high + past);
+    Some(WindowWall { low: (below, outline(below)?), high: (above, outline(above)?), rms, heights: loops.len() })
+}
+
+/// The most cells along a side of [`spliced_section`]'s grid.
+const SPLICE_MOST_CELLS: f64 = 6000.0;
+/// The grid's cell, as a share of the tolerance.
+const SPLICE_CELL_SHARE: f64 = 0.25;
+
+/// The cells of a `w` × `h` grid (cell `cell`, its first column at `x0`, its first row at the
+/// axis) inside the closed `rings`, even-odd, by each cell's middle.
+fn cells_inside(rings: &[Vec<Vec2>], x0: f64, cell: f64, w: usize, h: usize) -> Vec<bool> {
+    let mut inside = vec![false; w * h];
+    for j in 0..h {
+        let y = (j as f64 + 0.5) * cell;
+        let mut xs: Vec<f64> = rings
+            .iter()
+            .flat_map(|ring| {
+                let n = ring.len();
+                (0..n).filter_map(move |k| {
+                    let (a, b) = (ring[k], ring[(k + 1) % n]);
+                    ((a.y <= y) != (b.y <= y)).then(|| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+                })
+            })
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        for &[enter, leave] in xs.as_chunks::<2>().0 {
+            let first = (((enter - x0) / cell) - 0.5).ceil().max(0.0) as usize;
+            let last = (((leave - x0) / cell) - 0.5).floor();
+            if last < 0.0 {
+                continue;
+            }
+            for i in first..=(last as usize).min(w - 1) {
+                inside[j * w + i] = true;
+            }
+        }
+    }
+    inside
+}
+
+/// A wheel's half section to turn, spliced: the hub and the web from the scan's section in
+/// `plane` (through the axis and a spoke: its origin on the axis, its X along it, its Y out
+/// through the spoke), the barrel from the sections between the spokes (the same plane turned
+/// about the axis by each of `turns`, radians), where a cell of the half plane is the barrel's
+/// when it is inside at half of them or more. At each height the spoke's section is kept up to
+/// the barrel's inner skin and the barrel's own section from there out: one spoke's section draws
+/// the barrel as that one place has it, with the spoke's root and any mark or patch there swept
+/// all the way round. The outline of the whole as a closed run of points, a stretch of it along
+/// the axis where the section comes down to it; else why not.
+pub fn spliced_section(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], tolerance: f64) -> Result<Vec<Vec2>, &'static str> {
+    let halves = |plane: &solidcore_record::Plane| -> Vec<Vec<Vec2>> {
+        let runs = crate::section::section(scan, plane);
+        crate::section::half(&runs, 1.0, 2.0 * tolerance)
+            .into_iter()
+            .filter(|(points, closed)| *closed && points.len() >= 3)
+            .map(|(points, _)| points)
+            .collect()
+    };
+    let spoke = halves(plane);
+    let side = plane.x.cross(plane.y);
+    let between: Vec<Vec<Vec<Vec2>>> = turns
+        .iter()
+        .map(|t| halves(&solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * t.cos() + side * t.sin() }))
+        .filter(|rings| !rings.is_empty())
+        .collect();
+    if spoke.is_empty() {
+        return Err("the cut at `angle` has no closed loop on that side of the axis");
+    }
+    if between.is_empty() {
+        return Err("no cut at the `between` angles has a closed loop");
+    }
+    let (mut low, mut high, mut far) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
+    for p in spoke.iter().chain(between.iter().flatten()).flatten() {
+        (low, high, far) = (low.min(p.x), high.max(p.x), far.max(p.y));
+    }
+    let size = (high - low).max(far);
+    if !(size > 0.0 && size.is_finite()) {
+        return Err("the cuts have no size");
+    }
+    let cell = (SPLICE_CELL_SHARE * tolerance).max(size / SPLICE_MOST_CELLS).max(1e-6);
+    let x0 = low - cell;
+    let w = ((high - low) / cell).ceil() as usize + 3;
+    let h = (far / cell).ceil() as usize + 2;
+    let spoke = cells_inside(&spoke, x0, cell, w, h);
+    let mut count = vec![0u16; w * h];
+    for rings in &between {
+        for (c, inside) in count.iter_mut().zip(cells_inside(rings, x0, cell, w, h)) {
+            *c += u16::from(inside);
+        }
+    }
+    let most = between.len();
+    let median: Vec<bool> = count.iter().map(|&c| 2 * usize::from(c) >= most).collect();
+    // The barrel: the piece of the median section that reaches farthest from the axis, when it
+    // stands apart from the hub, the piece nearest the axis (a section with no window in it is
+    // one piece from hub to rim).
+    let top = (0..w * h).rev().find(|&i| median[i]).ok_or("the cuts at the `between` angles share no material")?;
+    let mut barrel = vec![false; w * h];
+    let mut queue = vec![top];
+    barrel[top] = true;
+    while let Some(i) = queue.pop() {
+        let (x, y) = (i % w, i / w);
+        for j in [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten() {
+            if median[j] && !barrel[j] {
+                barrel[j] = true;
+                queue.push(j);
+            }
+        }
+    }
+    let nearest = (0..w * h).find(|&i| median[i]).unwrap_or(top);
+    if barrel[nearest] {
+        return Err(
+            "the cuts at the `between` angles show no barrel apart from the hub: they pass through the spokes, or the wheel has no windows there",
+        );
+    }
+    // Each height's lowest row of the barrel: the spoke's section is kept below it.
+    let mut whole = barrel.clone();
+    for i in 0..w {
+        let skin = (0..h).find(|&j| barrel[j * w + i]).unwrap_or(h);
+        for j in 0..skin {
+            whole[j * w + i] = spoke[j * w + i];
+        }
+    }
+    let whole = crate::wall_outline::largest(&whole, w, h);
+    // The spoke must reach the barrel: the piece kept holds both the hub and the barrel.
+    let hub = (0..w * h).find(|&i| spoke[i]);
+    if !hub.is_some_and(|i| whole[i]) || !whole[top] {
+        return Err("the cut at `angle` does not reach from the hub to the barrel: it misses the spoke");
+    }
+    let area = |r: &[(usize, usize)]| {
+        let m = r.len();
+        (0..m).map(|k| r[k].0 as f64 * r[(k + 1) % m].1 as f64 - r[(k + 1) % m].0 as f64 * r[k].1 as f64).sum::<f64>().abs()
+    };
+    let outer = crate::wall_outline::boundaries(&whole, w, h)
+        .into_iter()
+        .max_by(|a, b| area(a).total_cmp(&area(b)))
+        .ok_or("the spliced section has no outline")?;
+    let stairs: Vec<Vec2> = outer.iter().map(|&(i, j)| Vec2::new(x0 + i as f64 * cell, j as f64 * cell)).collect();
+    // The cells' staircase taken off, then points every few cells along what is left, as a
+    // section's own points lie, for the fit to read each stretch from.
+    let corners = crate::wall_outline::simplify_ring(&stairs, 0.75 * cell);
+    let m = corners.len();
+    let mut points = Vec::new();
+    for k in 0..m {
+        let (a, b) = (corners[k], corners[(k + 1) % m]);
+        let steps = ((a.dist(b) / (4.0 * cell)).ceil() as usize).max(1);
+        for t in 0..steps {
+            points.push(a + (b - a) * (t as f64 / steps as f64));
+        }
+    }
+    if points.len() < 4 {
+        return Err("the spliced section is too small to outline");
+    }
+    Ok(points)
+}
+
 /// How far a plane through `axis` is turned to pass through the spoke at `angle` (radians, in
 /// [`crate::in_plane`]'s directions square to the axis, as [`crate::reconstruct::Spokes::angles`]
 /// are), in degrees, as Section to Sketch turns its half plane: from the direction square to the
@@ -513,5 +853,131 @@ mod tests {
         assert!(spokes_seen(&flange, &axis).is_none(), "round holes are no windows between spokes");
         let (positions, triangles) = flat_wheel(0);
         assert!(spokes_seen(&Scan::new(&positions, &triangles), &axis).is_none(), "a ring and a hub with nothing between: no spokes");
+    }
+
+    /// A web 20 thick (z 0 to 20) between a hub and a rim, with four round windows on a circle of
+    /// R 60 whose walls lean: R 12 at the bottom, 16 at the top. The wall read back runs straight
+    /// through them, a twentieth of the web past each face.
+    #[test]
+    fn a_windows_leaning_wall_is_read_through_the_web() {
+        let mut positions: Vec<Vec3> = Vec::new();
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let mut quad = |corners: [Vec3; 4]| {
+            let k = positions.len() as u32;
+            positions.extend(corners);
+            triangles.extend([[k, k + 1, k + 2], [k, k + 2, k + 3]]);
+        };
+        let holes: Vec<Vec3> = (0..4)
+            .map(|k| {
+                let (s, c) = (90.0 * f64::from(k)).to_radians().sin_cos();
+                Vec3::new(60.0 * c, 60.0 * s, 0.0)
+            })
+            .collect();
+        let (steps, rings) = (360u32, 170u32);
+        for (z, hole) in [(0.0, 12.0), (20.0, 16.0)] {
+            let at = |i: u32, j: u32| {
+                let (s, c) = (f64::from(i) * 360.0 / f64::from(steps)).to_radians().sin_cos();
+                let r = 15.0 + 85.0 * f64::from(j) / f64::from(rings);
+                Vec3::new(r * c, r * s, z)
+            };
+            for i in 0..steps {
+                for j in 0..rings {
+                    let corners = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                    let middle = corners.iter().fold(Vec3::ZERO, |s, p| s + *p) / 4.0;
+                    if holes.iter().all(|h| Vec3::new(h.x, h.y, z).dist(middle) >= hole) {
+                        quad(corners);
+                    }
+                }
+            }
+        }
+        for h in &holes {
+            for k in 0..72 {
+                let at = |k: i32, r: f64, z: f64| {
+                    let (s, c) = (5.0 * f64::from(k % 72)).to_radians().sin_cos();
+                    Vec3::new(h.x + r * c, h.y + r * s, z)
+                };
+                // Welded round: each quad's corners are its neighbours' own.
+                quad([at(k, 12.0, 0.0), at(k + 1, 12.0, 0.0), at(k + 1, 16.0, 20.0), at(k, 16.0, 20.0)]);
+            }
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let axis = Axis { point: Vec3::ZERO, direction: Vec3::Z };
+        let seen = opening(&scan, &axis, 4).expect("four windows");
+        let wall = window_wall(&scan, &axis, &seen).expect("the wall is read");
+        assert!(wall.heights >= 30, "{}", wall.heights);
+        assert!(wall.rms < 0.05, "{}", wall.rms);
+        assert!((wall.low.0 + 1.0).abs() < 0.2 && (wall.high.0 - 21.0).abs() < 0.2, "{} {}", wall.low.0, wall.high.0);
+        // Which window it is: the one its outline lies round.
+        let middle = wall.low.1.iter().fold(Vec2::ZERO, |s, p| s + *p) / wall.low.1.len() as f64;
+        let hole = holes.iter().map(|h| Vec2::new(h.dot(seen.x), h.dot(seen.y))).min_by(|a, b| a.dist(middle).total_cmp(&b.dist(middle))).unwrap();
+        for ((z, ring), want) in [(&wall.low, 12.0 - 0.2 * (0.0 - wall.low.0)), (&wall.high, 12.0 + 0.2 * wall.high.0)] {
+            for p in ring {
+                assert!((p.dist(hole) - want).abs() < 0.1, "at {z}: {} for {want}", p.dist(hole));
+            }
+        }
+    }
+
+    /// A wheel as closed pieces that touch: a hub ring (R 10 to 30, z 0 to 20), a barrel (R 80 to
+    /// 90, z -10 to 40), four spokes 10 wide between them (z 5 to 15), and on the barrel's outer
+    /// skin at the first spoke a lump (R 90 to 94, z 25 to 35), as a casting mark is. The section
+    /// through that spoke has the lump; spliced, the barrel is the one the sections between the
+    /// spokes have, the hub and the spoke are kept, and the window above the spoke stays open.
+    #[test]
+    fn a_spliced_section_takes_the_barrel_from_between_the_spokes() {
+        let mut positions: Vec<Vec3> = Vec::new();
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        // A rectangle turned about Z, in 360 steps that straddle the spokes' planes.
+        let mut ring = |r0: f64, r1: f64, z0: f64, z1: f64| {
+            let base = positions.len() as u32;
+            let corners = [(r0, z0), (r1, z0), (r1, z1), (r0, z1)];
+            for i in 0..360u32 {
+                let (s, c) = (f64::from(i) + 0.5).to_radians().sin_cos();
+                positions.extend(corners.iter().map(|&(r, z)| Vec3::new(r * c, r * s, z)));
+            }
+            for i in 0..360u32 {
+                let (a, b) = (base + 4 * i, base + 4 * ((i + 1) % 360));
+                for k in 0..4u32 {
+                    let n = (k + 1) % 4;
+                    triangles.extend([[a + k, b + k, b + n], [a + k, b + n, a + n]]);
+                }
+            }
+        };
+        ring(10.0, 30.0, 0.0, 20.0);
+        ring(80.0, 90.0, -10.0, 40.0);
+        // A box from `r0` to `r1` out along the direction at `turn` degrees, `half` wide each way.
+        let mut boxed = |turn: f64, r0: f64, r1: f64, half: f64, z0: f64, z1: f64| {
+            let (s, c) = turn.to_radians().sin_cos();
+            let (out, side) = (Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0));
+            let base = positions.len() as u32;
+            for z in [z0, z1] {
+                for (r, w) in [(r0, -half), (r1, -half), (r1, half), (r0, half)] {
+                    positions.push(out * r + side * w + Vec3::Z * z);
+                }
+            }
+            for [a, b, c, d] in [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]] {
+                triangles.extend([[base + a, base + b, base + c], [base + a, base + c, base + d]]);
+            }
+        };
+        for k in 0..4 {
+            boxed(90.0 * f64::from(k), 30.0, 80.0, 5.0, 5.0, 15.0);
+        }
+        boxed(0.0, 90.0, 94.0, 3.0, 25.0, 35.0);
+        let scan = Scan::new(&positions, &triangles);
+        // Through the first spoke: X along the axis, Y out along the spoke.
+        let plane = solidcore_record::Plane { origin: Vec3::ZERO, x: Vec3::Z, y: Vec3::X };
+        let turns: Vec<f64> = [40.0_f64, 45.0, 50.0, 130.0, 135.0, 140.0].iter().map(|a| a.to_radians()).collect();
+        let ring = spliced_section(&scan, &plane, &turns, 1.0).expect("spliced");
+        let has = |z: f64, r: f64| crate::profile::contains(&ring, Vec2::new(z, r));
+        assert!(has(10.0, 20.0), "the hub");
+        assert!(has(10.0, 55.0), "the spoke");
+        assert!(has(30.0, 85.0) && has(-5.0, 85.0), "the barrel");
+        assert!(!has(30.0, 92.0), "the lump at the spoke is not the barrel's");
+        assert!(!has(18.0, 55.0) && !has(30.0, 55.0), "the window above the spoke");
+        // The section through the spoke alone has the lump.
+        let alone = crate::section::half(&crate::section::section(&scan, &plane), 1.0, 2.0);
+        assert!(alone.iter().any(|(points, closed)| *closed && crate::profile::contains(points, Vec2::new(30.0, 92.0))));
+        // Planes that all pass through spokes show no barrel apart from the hub.
+        let through: Vec<f64> = [90.0_f64, 180.0].iter().map(|a| a.to_radians()).collect();
+        assert!(spliced_section(&scan, &plane, &through, 1.0).is_err());
     }
 }

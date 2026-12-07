@@ -2957,6 +2957,8 @@ fn the_rims_revolve_by_region_against_the_scan() {
     // Every third triangle's middle, weighed by its area, with how far its normal lies along the axis.
     let mut points = Vec::new();
     let mut facts: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+    // The same normal's share along the axis with its sign: which side of the wheel a face is on.
+    let mut ways: Vec<f64> = Vec::new();
     for t in mesh.triangles.iter().step_by(3) {
         let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
         let cross = (b - a).cross(c - a);
@@ -2968,6 +2970,7 @@ fn the_rims_revolve_by_region_against_the_scan() {
         let (h, r, turn) = about(&axis, x, y, middle);
         points.push(middle);
         facts.push((twice / 2.0, h, r, turn, (cross / twice).dot(axis.direction).abs()));
+        ways.push((cross / twice).dot(axis.direction));
     }
     let surface = {
         let state = s.model.state();
@@ -3031,6 +3034,150 @@ fn the_rims_revolve_by_region_against_the_scan() {
     for k in 0..6 {
         let (a, b) = (12.0 * f64::from(k), 12.0 * f64::from(k + 1));
         row(&format!("  turn mod 72 in {a:2.0}..{b:2.0}"), &|_, r, turn, _| (110.0..195.0).contains(&r) && (a..b).contains(&turn.rem_euclid(72.0)));
+    }
+    // The spokes' faces with the sign kept (the scan outside the body positive, inside negative),
+    // the wheel's two sides apart: a crown reads as the scan inside the body away from the spoke's
+    // middle line on one side, a pocket as the scan inside it in the middle of a face.
+    let signed = |name: &str, keep: &dyn Fn(f64, f64, f64, f64) -> bool| {
+        let mut of: Vec<(f64, f64, f64)> = d
+            .values
+            .iter()
+            .zip(&facts)
+            .zip(&ways)
+            .filter(|((v, f), way)| v.is_finite() && keep(f.1, f.2, f.3, **way))
+            .map(|((v, f), _)| (f64::from(*v), f.0, f.1))
+            .collect();
+        of.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let area: f64 = of.iter().map(|v| v.1).sum();
+        if area <= 0.0 {
+            return;
+        }
+        let at = |share: f64| {
+            let mut run = 0.0;
+            of.iter()
+                .find(|v| {
+                    run += v.1;
+                    run >= share * area
+                })
+                .map_or(f64::NAN, |v| v.0)
+        };
+        let mean = of.iter().map(|v| v.0 * v.1).sum::<f64>() / area;
+        let height = of.iter().map(|v| v.2 * v.1).sum::<f64>() / area;
+        let inside = of.iter().filter(|v| v.0 < -0.2).map(|v| v.1).sum::<f64>() / area;
+        let outside = of.iter().filter(|v| v.0 > 0.2).map(|v| v.1).sum::<f64>() / area;
+        println!(
+            "  {name:<36} {:5.1} % of scan | mean {mean:+6.2} | 10 % {:+6.2} | half {:+6.2} | 90 % {:+6.2} | inside over 0.2: {:5.1} % | outside over 0.2: {:5.1} % | mean height {height:7.2}",
+            100.0 * area / total,
+            at(0.1),
+            at(0.5),
+            at(0.9),
+            100.0 * inside,
+            100.0 * outside
+        );
+    };
+    for (side, sign) in [("up the axis", 1.0), ("down the axis", -1.0)] {
+        println!("spokes' faces {side}, signed, by 10 mm of radius:");
+        let mut from = 110.0;
+        while from < 195.0 {
+            let to = (from + 10.0_f64).min(195.0);
+            signed(&format!("  r {from:3.0}..{to:3.0}"), &|_, r, _, way| (from..to).contains(&r) && sign * way >= 0.7);
+            from += 10.0;
+        }
+        println!("spokes' faces {side}, signed, by angle (6° of each 72°):");
+        for k in 0..12 {
+            let (a, b) = (6.0 * f64::from(k), 6.0 * f64::from(k + 1));
+            signed(&format!("  turn mod 72 in {a:2.0}..{b:2.0}"), &|_, r, turn, way| {
+                (110.0..195.0).contains(&r) && sign * way >= 0.7 && (a..b).contains(&turn.rem_euclid(72.0))
+            });
+        }
+    }
+    println!("barrel's lips and flanges (normal along the axis), signed, by height:");
+    let mut from = (lowest / 20.0).floor() * 20.0;
+    while from < highest {
+        signed(&format!("  h {from:5.0}..{:5.0}", from + 20.0), &|h, r, _, way| r >= 195.0 && way.abs() >= 0.5 && h >= from && h < from + 20.0);
+        from += 20.0;
+    }
+    println!("barrel below height -20, signed, by angle (12° of each 72°):");
+    for k in 0..6 {
+        let (a, b) = (12.0 * f64::from(k), 12.0 * f64::from(k + 1));
+        signed(&format!("  turn mod 72 in {a:2.0}..{b:2.0}"), &|h, r, turn, _| r >= 195.0 && h < -20.0 && (a..b).contains(&turn.rem_euclid(72.0)));
+    }
+    // An axis a little off shows as the barrel's skin outside the body on one side of the wheel
+    // and inside it on the other, more the farther along the axis.
+    for (name, low, high) in [("0 to 40", 0.0, 40.0), ("60 to 100", 60.0, 100.0), ("120 to 160", 120.0, 160.0)] {
+        println!("barrel's skins at heights {name}, signed, by 45° of turn:");
+        for k in 0..8 {
+            let (a, b) = (45.0 * f64::from(k), 45.0 * f64::from(k + 1));
+            signed(&format!("  turn {a:3.0}..{b:3.0}"), &|h, r, turn, way| {
+                r >= 195.0 && way.abs() < 0.5 && (low..high).contains(&h) && (a..b).contains(&turn)
+            });
+        }
+    }
+    println!("hub, signed, by 20 mm of radius:");
+    for k in 0..6 {
+        let (a, b) = (20.0 * f64::from(k), 20.0 * f64::from(k + 1));
+        signed(&format!("  r {a:3.0}..{b:3.0}"), &|_, r, _, _| (a..b).contains(&r) && r < 110.0);
+    }
+    println!("barrel, signed, by height along the axis (skins: normal radial):");
+    let mut from = (lowest / 20.0).floor() * 20.0;
+    while from < highest {
+        signed(&format!("  h {from:5.0}..{:5.0}", from + 20.0), &|h, r, _, way| r >= 195.0 && way.abs() < 0.5 && h >= from && h < from + 20.0);
+        from += 20.0;
+    }
+}
+
+/// One spoke of the rim cut square to its own run (planes square to the line from the axis out
+/// along the spoke, every 5 mm between the window's nearest and farthest reach): how many loops
+/// each cut has, and the one round the spoke's middle line: closed or not, how wide, between what
+/// heights. What a loft of the spoke would be given.
+#[test]
+#[ignore = "a measurement on the corpus rim: needs SOLIDCRAFT_SCANS"]
+fn the_rims_spoke_cut_square_to_its_run() {
+    let Some((mut s, scan)) = rim_read(None) else { return eprintln!("no rim under SOLIDCRAFT_SCANS: not run") };
+    run(&mut s, "scan.reconstruct", json!({}));
+    let view = super::view(&mut s, &json!({"body": scan}), "probe", false).unwrap();
+    let reading = view.reading();
+    let axis = reading.revolve.as_ref().map(|r| r.axis).expect("the rim reads an axis");
+    let spokes = reading.spokes.clone().expect("the rim reads spokes");
+    println!("spokes {} at {:?}", spokes.count, spokes.angles.iter().map(|a| a.to_degrees()).collect::<Vec<_>>());
+    let mesh = super::super::shown_mesh(&s, &scan).unwrap();
+    let whole = solidcraft_scan::Scan::new(&mesh.positions, &mesh.triangles);
+    let opening = solidcraft_scan::wheel::opening(&whole, &axis, spokes.count).expect("the rim shows its windows");
+    let (near, far) = opening.outline.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), p| (lo.min(p.len()), hi.max(p.len())));
+    println!("window from r {near:.1} to {far:.1}; depth {:?}; front {:.1} back {:.1}", opening.depth, opening.front, opening.back);
+    use solidcraft_geom::prelude::*;
+    let (u, v) = {
+        let helper = if axis.direction.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+        let u = axis.direction.cross(helper).normalized().unwrap();
+        (u, axis.direction.cross(u))
+    };
+    for &angle in spokes.angles.iter().take(2) {
+        let out = u * angle.cos() + v * angle.sin();
+        let across = axis.direction.cross(out);
+        println!("spoke at {:.1}°:", angle.to_degrees());
+        let mut r = (near / 5.0).floor() * 5.0 - 10.0;
+        while r <= far + 10.0 {
+            let plane = solidcore_record::Plane { origin: axis.point + out * r, x: across, y: axis.direction };
+            let runs = solidcraft_scan::section::section(&whole, &plane);
+            let over: Vec<&solidcraft_scan::section::Run> =
+                runs.iter().filter(|run| run.points.iter().any(|p| p.x < 0.0) && run.points.iter().any(|p| p.x > 0.0)).collect();
+            let said: Vec<String> = over
+                .iter()
+                .map(|run| {
+                    let (mut t0, mut t1, mut h0, mut h1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+                    for p in &run.points {
+                        (t0, t1, h0, h1) = (t0.min(p.x), t1.max(p.x), h0.min(p.y), h1.max(p.y));
+                    }
+                    format!(
+                        "{} {} pts, across {t0:.1}..{t1:.1}, heights {h0:.1}..{h1:.1}",
+                        if run.closed { "closed" } else { "open" },
+                        run.points.len()
+                    )
+                })
+                .collect();
+            println!("  r {r:5.1}: {} loops, {} over the spoke's line: {}", runs.len(), over.len(), said.join(" | "));
+            r += 5.0;
+        }
     }
 }
 
@@ -3128,7 +3275,7 @@ fn revolve_it_names_the_spoke_it_sectioned_and_says_when_it_builds_the_barrel_al
     let mark = s.checkpoint();
     let made = run(&mut s, "scan.revolve_it", json!({}));
     let wheel = &made["wheel"];
-    assert_eq!(wheel["profile"], "section", "{made}");
+    assert_eq!(wheel["profile"], "spliced", "{made}");
     let angle = wheel["spoke_angle"].as_f64().expect("the spoke's angle");
     // The windows are at 0°, 72°, ... from the world's X: a spoke lies halfway between two, 36°
     // from each, whichever way the axis points.
@@ -3356,7 +3503,7 @@ fn revolve_it_keeps_the_spoke_whose_section_the_scan_lies_closest_to() {
     assert_eq!(read["spokes"]["count"].as_u64(), Some(5), "{read}");
     let made = run(&mut s, "scan.revolve_it", json!({}));
     let wheel = &made["wheel"];
-    assert_eq!(wheel["profile"], "section", "{made}");
+    assert_eq!(wheel["profile"], "spliced", "{made}");
     let spokes = wheel["spokes"].as_array().expect("each spoke tried");
     assert_eq!(spokes.len(), 5, "{made}");
     let held: Vec<(f64, f64)> = spokes.iter().filter_map(|k| Some((k["angle"].as_f64()?, k["within"].as_f64()?))).collect();

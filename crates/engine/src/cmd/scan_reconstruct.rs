@@ -100,7 +100,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("revolve")
         .contract(&REVOLVE_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
-        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); wall?: mm (one side of a skin, a profile open at both ends, `skin` in the reply: revolved as a surface and thickened this much away from the scanned side, not closed into a solid); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the turned part's profile sketched on a plane through its axis, each face held to the axis (cylinders level, ends upright, rounds tangent), and revolved all the way round, one undo step → sketch, feature, solid, operation, lines, arcs, tangents, count? and openings? (a wheel's windows), wheel? {profile: section|barrel_only, spoke_angle?, spokes [{angle, refused?, within?}], openings: kept|taken_back|not_cut|none, within_before?, within_after?} (a wheel whose spokes were seen as windows: the spoke sectioned, each section refused and why, and the windows judged as a step of their own), fallbacks? [barrel_only_profile | openings_taken_back] (each also said in note or openings), note?, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); wall?: mm (one side of a skin, a profile open at both ends, `skin` in the reply: revolved as a surface and thickened this much away from the scanned side, not closed into a solid); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the turned part's profile sketched on a plane through its axis, each face held to the axis (cylinders level, ends upright, rounds tangent), and revolved all the way round, one undo step → sketch, feature, solid, operation, lines, arcs, tangents, count? and openings? (a wheel's windows), wheel? {profile: spliced|section|barrel_only, spoke_angle?, spokes [{angle, refused?, within?}], openings: kept|taken_back|not_cut|none, within_before?, within_after?} (a wheel whose spokes were seen as windows: the spoke sectioned, each section refused and why, and the windows judged as a step of their own), fallbacks? [barrel_only_profile | openings_taken_back] (each also said in note or openings), note?, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.cut_it", "Cut It", crate::checked!("scan.cut_it", fitted_cut_it))
         .icon("hole")
         .contract(&CUT_IT_CONTRACT)
@@ -2146,7 +2146,12 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             (Some(count), Some(axis)) => Some(solidcraft_scan::wheel::opening(&scan, axis, count).ok_or(count)),
             _ => None,
         };
-        (profile, opening)
+        // The window's wall through the web, for a cut that follows it.
+        let wall = match (&opening, &axis) {
+            (Some(Ok(opening)), Some(axis)) => solidcraft_scan::wheel::window_wall(&scan, axis, opening),
+            _ => None,
+        };
+        (profile, opening.map(|o| o.map(|opening| Window { opening, wall })))
     };
     let wall = match p.get("wall").filter(|v| !v.is_null()) {
         None => None,
@@ -2171,17 +2176,36 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
         // spokes differ by a casting mark, a valve hole, a patch the scanner missed: 64.6 to
         // 66.1 % of the scan within 0.2 mm by the spoke, 2026-12-01). The first of equals.
         let (mut best, mut best_score) = (None, f64::NEG_INFINITY);
+        let mut not_spliced: Option<String> = None;
+        // Where the planes through the axis pass between the spokes: the middle of each window
+        // and a few degrees either side, for the barrel's own section.
+        let between: Vec<f64> = profile::between_spokes(&seen)
+            .iter()
+            .flat_map(|&window| BETWEEN_SPOKES.iter().map(move |off| window + off.to_radians()))
+            .map(|angle| solidcraft_scan::wheel::spoke_turn(axis, angle))
+            .collect();
         for &angle in &seen {
             // The spoke's angle as Section to Sketch takes it with this axis (`angle`), so the
             // section can be made again by hand.
             let turn = solidcraft_scan::wheel::spoke_turn(axis, angle);
-            match section_revolved(s, &found.scan, axis, angle, &operation) {
-                Ok(made) => {
+            // Spliced first; the spoke's own section whole where the splice is refused.
+            let spliced = section_revolved(s, &found.scan, axis, angle, &between, &operation);
+            let tried_one = match spliced {
+                Ok(made) => Ok((made, true)),
+                Err(e) => {
+                    not_spliced.get_or_insert_with(|| e.to_string());
+                    s.doc = before.clone();
+                    s.refresh();
+                    section_revolved(s, &found.scan, axis, angle, &[], &operation).map(|made| (made, false))
+                }
+            };
+            match tried_one {
+                Ok((made, spliced)) => {
                     let within = super::step_fit::sample(s, &found.scan, &solid).map(|fit| fit.within);
                     tried.push(ScanWheelSpoke { angle: turn, refused: None, within });
                     let score = within.unwrap_or(0.0);
                     if score > best_score {
-                        (best, best_score) = (Some((s.doc.clone(), made, turn)), score);
+                        (best, best_score) = (Some((s.doc.clone(), made, turn, spliced)), score);
                     }
                 }
                 Err(e) => tried.push(ScanWheelSpoke { angle: turn, refused: Some(e.to_string()), within: None }),
@@ -2189,17 +2213,17 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             s.doc = before.clone();
             s.refresh();
         }
-        if let Some((doc, made, turn)) = best {
+        if let Some((doc, made, turn, spliced)) = best {
             s.doc = doc;
             s.refresh();
-            sectioned = Some((made, turn));
+            sectioned = Some((made, turn, spliced.then_some(String::new()).ok_or(not_spliced.unwrap_or_default())));
         }
     }
-    if let Some(((sketch, feature, drawn), angle)) = sectioned {
+    if let Some(((sketch, feature, drawn), angle, spliced)) = sectioned {
         let cut = openings_judged(s, &found.scan, opening, axis, spokes, &solid);
         let (count, openings) = (cut.count, cut.said.clone());
         let fallbacks = cut.fallbacks();
-        let wheel = Some(cut.wheel("section", Some(angle), tried));
+        let wheel = Some(cut.wheel(if spliced.is_ok() { "spliced" } else { "section" }, Some(angle), tried));
         return reply(ScanBuildResult {
             body: found.scan.clone(),
             sketch: Some(sketch),
@@ -2216,8 +2240,12 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             allowance: None,
             changed: None,
             note: Some(format!(
-                "a wheel: its profile is the scan's own section through a spoke, the one at {angle:.1}° round the axis as scan.section_sketch takes `angle`{} (the hub and spokes have no face Find All reads)",
-                chosen_of(wheel.as_ref())
+                "a wheel: its profile is the scan's own section through a spoke, the one at {angle:.1}° round the axis as scan.section_sketch takes `angle`{}{} (the hub and spokes have no face Find All reads)",
+                chosen_of(wheel.as_ref()),
+                match &spliced {
+                    Ok(_) => ", its barrel from the sections between the spokes (`between`), joined at the barrel's inner skin".to_owned(),
+                    Err(why) => format!(", the barrel as that one section has it (not spliced with the sections between the spokes: {why})"),
+                }
             )),
             fit: None,
             wheel,
@@ -2316,6 +2344,13 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// The share of the scan's tolerance a wheel's sectioned profile is fitted within.
+const WHEEL_FIT_SHARE: f64 = 0.5;
+
+/// How far either side of a window's middle (degrees) a wheel's barrel is sectioned between the
+/// spokes: five planes to a window, clear of the spokes' flanks.
+const BETWEEN_SPOKES: [f64; 5] = [-5.0, -2.5, 0.0, 2.5, 5.0];
+
 /// How the spoke sectioned was chosen, for the note: of how many, and how the others held.
 fn chosen_of(wheel: Option<&ScanWheelBuilt>) -> String {
     let Some(wheel) = wheel else { return String::new() };
@@ -2388,7 +2423,7 @@ fn openings_hold(before: &ScanFitSample, after: &ScanFitSample) -> bool {
 fn openings_judged(
     s: &mut Session,
     scan: &str,
-    opening: Option<std::result::Result<solidcraft_scan::wheel::Opening, usize>>,
+    opening: Option<std::result::Result<Window, usize>>,
     axis: Option<solidcraft_scan::reconstruct::Axis>,
     spokes: Option<usize>,
     solid: &str,
@@ -2445,14 +2480,20 @@ fn judged(
 /// and what to say of them.
 fn openings_cut(
     s: &mut Session,
-    opening: Option<std::result::Result<solidcraft_scan::wheel::Opening, usize>>,
+    opening: Option<std::result::Result<Window, usize>>,
     axis: Option<solidcraft_scan::reconstruct::Axis>,
     spokes: Option<usize>,
     solid: &str,
 ) -> (Option<usize>, Option<String>) {
     match (opening, axis) {
-        (Some(Ok(opening)), Some(axis)) => match cut_openings(s, &opening, &axis, spokes.unwrap_or(opening.alike), solid) {
-            Ok(n) => (Some(n), Some(format!("{n} openings between the spokes cut through it and patterned round the axis"))),
+        (Some(Ok(window)), Some(axis)) => match cut_openings(s, &window, &axis, spokes.unwrap_or(window.opening.alike), solid) {
+            Ok((n, true)) => (
+                Some(n),
+                Some(format!(
+                    "{n} openings between the spokes cut through it, each a loft along the window's own wall as the scan has it through the web, and patterned round the axis"
+                )),
+            ),
+            Ok((n, false)) => (Some(n), Some(format!("{n} openings between the spokes cut through it and patterned round the axis"))),
             Err(e) => (None, Some(format!("the openings between the spokes were not cut: {e}"))),
         },
         (Some(Err(count)), _) => {
@@ -2464,7 +2505,9 @@ fn openings_cut(
 
 /// A wheel's turned body from the scan's own half section through the spoke at `angle` round
 /// `axis` (radians, as the reading's spokes give theirs): the section's
-/// largest closed outline on that side of the axis, sketched and revolved about it. The sketch,
+/// largest closed outline on that side of the axis, sketched and revolved about it; with
+/// `between` (degrees, as Section to Sketch takes `between`), spliced: the barrel from the
+/// sections there. The sketch,
 /// the revolve's reply and what was drawn; why not, with the design as it was left for the caller
 /// to put back.
 fn section_revolved(
@@ -2472,15 +2515,22 @@ fn section_revolved(
     scan: &str,
     axis: &solidcraft_scan::reconstruct::Axis,
     angle: f64,
+    between: &[f64],
     operation: &Value,
 ) -> Result<(u64, Value, Drawn)> {
     let cmd = "scan.revolve_it";
     let turn = solidcraft_scan::wheel::spoke_turn(axis, angle);
-    let cut = run(
-        s,
-        "scan.section_sketch",
-        json!({"body": scan, "axis": {"origin": at(axis.point), "dir": at(axis.direction)}, "angle": turn, "loops": "main"}),
-    )?;
+    // The profile's lines and arcs may stray half the scan's tolerance from the section, the
+    // other half left to the scan's own noise: fitted to within the whole of it, a barrel's
+    // gently curved skin was drawn straight, 0.2 to 0.4 mm inside the scan for a third of its
+    // height (a car rim, 2026-12-07).
+    let fit = WHEEL_FIT_SHARE * super::tolerance::of(s, scan);
+    let mut ask =
+        json!({"body": scan, "axis": {"origin": at(axis.point), "dir": at(axis.direction)}, "angle": turn, "loops": "main", "tolerance": fit});
+    if !between.is_empty() {
+        ask["between"] = json!(between);
+    }
+    let cut = run(s, "scan.section_sketch", ask)?;
     let sketch = cut.get("sketch").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "the section's sketch was not made"))?;
     // One closed outline and nothing beside it: at an angle that misses the spoke the hub and
     // the barrel are two outlines, and the larger alone is half a wheel.
@@ -2541,10 +2591,75 @@ fn skin(s: &mut Session, sketch: u64, ends: [Vec2; 2], wall: f64, solid: &str, o
     }
 }
 
-/// One opening between a wheel's spokes cut through `solid`: its outline fitted with lines and
-/// arcs in a sketch square to the axis at the scan's front, cut through the wheel, and patterned
-/// `count` times round the axis. How many there are after.
-fn cut_openings(
+/// A window between a wheel's spokes: its outline seen along the axis, and its wall through the
+/// web where the scan shows it.
+struct Window {
+    opening: solidcraft_scan::wheel::Opening,
+    wall: Option<solidcraft_scan::wheel::WindowWall>,
+}
+
+/// One opening between a wheel's spokes cut through `solid` and patterned `count` times round
+/// the axis: how many there are after, and whether each follows the window's wall. Where the
+/// scan shows the wall through the web, the cut is a loft between the wall's outline at the web's
+/// two faces (seen along the axis a window is only as wide as its narrowest height, and its wall
+/// near that outline a few millimetres of the web: a car rim's windows were cut 7 mm into a web
+/// 35 mm thick, 2026-12-07); else, or when the kernel refuses the loft, the outline seen along
+/// the axis is cut straight through.
+fn cut_openings(s: &mut Session, window: &Window, axis: &solidcraft_scan::reconstruct::Axis, count: usize, solid: &str) -> Result<(usize, bool)> {
+    if let Some(wall) = &window.wall {
+        let before = s.doc.clone();
+        if let Ok(n) = loft_openings(s, wall, &window.opening, axis, count, solid) {
+            return Ok((n, true));
+        }
+        s.doc = before;
+        s.refresh();
+    }
+    straight_openings(s, &window.opening, axis, count, solid).map(|n| (n, false))
+}
+
+/// [`cut_openings`]'s loft: the wall's two outlines, each a closed spline on its own sketch
+/// square to the axis at its height, lofted as a cut and patterned.
+fn loft_openings(
+    s: &mut Session,
+    wall: &solidcraft_scan::wheel::WindowWall,
+    opening: &solidcraft_scan::wheel::Opening,
+    axis: &solidcraft_scan::reconstruct::Axis,
+    count: usize,
+    solid: &str,
+) -> Result<usize> {
+    let mut sections = Vec::new();
+    for ((height, ring), name) in [(&wall.low, "Spoke Opening Low"), (&wall.high, "Spoke Opening High")] {
+        let origin = axis.point + axis.direction * *height;
+        let made = super::new_sketch(s, json!({"plane": {"origin": at(origin), "x_dir": at(opening.x), "y_dir": at(opening.y)}, "name": name}))?;
+        let sketch = made.get("sketch").and_then(Value::as_u64).ok_or_else(|| EngineError::Other("the sketch was not made".into()))?;
+        let points: Vec<[f64; 2]> = ring.iter().map(|q| [q.x, q.y]).collect();
+        if let Err(e) = run(s, "sketch.spline.fit_point", json!({"points": points, "periodic": true})) {
+            let _ = run(s, "sketch.cancel", json!({}));
+            return Err(e);
+        }
+        // Held where the wall's model has them, as Loft It holds a section's points.
+        super::super::sketch_store::update(s, sketch, |_, _, sk| {
+            for point in 1..sk.points.len() {
+                sk.add_constraint(solidcraft_sketch::ConstraintKind::Fix { p: point }, None)?;
+            }
+            Ok(())
+        })?;
+        run(s, "sketch.finish", json!({}))?;
+        sections.push(json!({"sketch": sketch}));
+    }
+    let cut = run(s, "solid.loft", json!({"sections": sections, "operation": "cut", "targets": [solid], "name": "Spoke Opening"}))?;
+    let name = cut.get("name").and_then(Value::as_str).unwrap_or("Spoke Opening").to_owned();
+    run(
+        s,
+        "solid.pattern.circular",
+        json!({"features": [name], "axis": {"origin": at(axis.point), "dir": at(axis.direction)}, "count": count, "name": "Spoke Openings"}),
+    )?;
+    Ok(count)
+}
+
+/// [`cut_openings`]'s straight cut: the outline seen along the axis fitted with lines and arcs in
+/// a sketch square to the axis, cut through the wheel, and patterned.
+fn straight_openings(
     s: &mut Session,
     opening: &solidcraft_scan::wheel::Opening,
     axis: &solidcraft_scan::reconstruct::Axis,

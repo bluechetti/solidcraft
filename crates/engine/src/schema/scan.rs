@@ -2396,6 +2396,13 @@ pub struct ScanSectionParams {
     /// level (to cut clear of a handle, a spoke or a keyway). Default: 0.
     #[serde(default)]
     pub angle: Option<f64>,
+    /// With `axis`, a spoked wheel's half profile spliced: angles in degrees, as `angle`, of
+    /// planes through the axis that pass between the spokes. The hub and the web are drawn from
+    /// the cut at `angle` (through a spoke), the barrel from the cuts at these angles (where half
+    /// of them or more have it), joined at the barrel's inner skin: one closed outline. Refused
+    /// when no cut between the spokes shows a barrel apart from the hub.
+    #[serde(default)]
+    pub between: Option<Vec<f64>>,
     /// Which loops of the cut are drawn: `all` (default); `main`, the largest closed loop and
     /// the loops right inside it (its holes), so what is seen through a hole (an impeller in a
     /// pump's opening) and loops apart from it (bosses elsewhere) are left out; or points

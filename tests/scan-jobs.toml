@@ -195,8 +195,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.6285
-recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
+now = 0.6816
+recorded = "2026-12-07: 2026-12-07: windows lofted along their wall, barrel spliced from between the spokes, profile fitted to half the tolerance"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]

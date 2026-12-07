@@ -517,8 +517,45 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         (runs, None)
     };
     let tolerance = outline_tolerance.unwrap_or_else(|| asked.unwrap_or_else(|| cut_tolerance(s, &scan, noise_tolerance(&runs))));
+    // A wheel's half profile spliced: the cut through the spoke up to the barrel, the barrel from
+    // the cuts between the spokes.
+    let between: Option<Vec<f64>> = match p.get("between").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(
+            v.as_array()
+                .and_then(|a| a.iter().map(|t| t.as_f64().filter(|t| t.is_finite() && t.abs() <= 360.0)).collect::<Option<Vec<f64>>>())
+                .filter(|a| !a.is_empty())
+                .ok_or_else(|| bad(cmd, "`between` is a list of angles in degrees, each at most 360"))?,
+        ),
+    };
+    if between.is_some() && half.is_none() {
+        return Err(bad(cmd, "`between` goes with `axis` (a spoked wheel's half profile)"));
+    }
+    let spliced = match (&between, &half) {
+        (Some(between), Some((_, side))) => {
+            let state = s.model.state();
+            let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+            let angle = p.get("angle").and_then(Value::as_f64).unwrap_or(0.0);
+            let turns: Vec<f64> = between.iter().map(|b| (b - angle).to_radians()).collect();
+            let plane = solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * *side };
+            let ring = super::with_shown(s, &scan, |p, t| solidcraft_scan::wheel::spliced_section(&Scan::new(p, t), &plane, &turns, tolerance))
+                .unwrap_or(Err("the body is not a scan"));
+            let points = match ring {
+                Ok(points) => points,
+                Err(why) => {
+                    if made {
+                        run(s, "sketch.cancel", json!({}))?;
+                    }
+                    return Err(bad(cmd, format!("the half profile could not be spliced: {why}")));
+                }
+            };
+            Some(solidcraft_scan::section::Run { triangles: vec![0; points.len()], points, closed: true })
+        }
+        _ => None,
+    };
     // About an axis: one side of the cut, closed along the axis where it comes down to it.
     let (runs, sides) = match &half {
+        Some(_) if spliced.is_some() => (spliced.into_iter().collect(), Some((1, 0))),
         Some((_, side)) => {
             let kept = solidcraft_scan::section::half(&runs, *side, 2.0 * tolerance);
             let (closed, open) = (kept.iter().filter(|k| k.1).count(), kept.iter().filter(|k| !k.1).count());

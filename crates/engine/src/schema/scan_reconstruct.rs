@@ -1051,7 +1051,9 @@ pub struct ScanBuildResult {
 /// What Revolve It built of a wheel ([`ScanBuildResult::wheel`]).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanWheelBuilt {
-    /// `section`: the scan's own section through a spoke, the hub and spokes in it;
+    /// `spliced`: the hub and web from the scan's own section through a spoke, the barrel from
+    /// its sections between the spokes; `section`: the section through a spoke alone, where the
+    /// splice was refused;
     /// `barrel_only`: Find All's faces alone (no spoke's section closed, or `wall` was given).
     pub profile: String,
     /// The spoke whose section is the profile: its angle round the axis, in degrees, as
