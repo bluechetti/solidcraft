@@ -67,7 +67,8 @@ struct Check {
     /// Which step's reply, and where in it (a JSON pointer).
     step: usize,
     value: String,
-    /// The job is done when the value is at least, or at most, this. One of the two.
+    /// The job is done when the value is at least, or at most, this. One of the two, or neither:
+    /// a check with no target is a record, measured and written down and never judged.
     at_least: Option<f64>,
     at_most: Option<f64>,
     /// The value recorded, absent until `--record`.
@@ -88,6 +89,8 @@ enum Outcome {
     Better,
     Worse,
     Unrecorded,
+    /// No target: the value is only written down.
+    Record,
 }
 
 /// How a check's `value` stands against its target and what was recorded.
@@ -97,7 +100,7 @@ fn judge(check: &Check, value: f64) -> Outcome {
     let (toward, target) = match (check.at_least, check.at_most) {
         (Some(t), _) => (1.0, t),
         (None, Some(t)) => (-1.0, t),
-        (None, None) => return Outcome::Unrecorded,
+        (None, None) => return Outcome::Record,
     };
     if toward * value >= toward * target {
         return Outcome::Met;
@@ -136,8 +139,8 @@ pub fn run(root: &Path, rest: &[&str]) -> Result<(), String> {
         if !scans.contains_key(job.scan.as_str()) {
             return Err(format!("{}: unknown scan '{}'", job.name, job.scan));
         }
-        if let Some(c) = job.check.iter().find(|c| c.at_least.is_some() == c.at_most.is_some()) {
-            return Err(format!("{}: check '{}' needs one of at_least and at_most", job.name, c.what));
+        if let Some(c) = job.check.iter().find(|c| c.at_least.is_some() && c.at_most.is_some()) {
+            return Err(format!("{}: check '{}' takes at_least or at_most, not both", job.name, c.what));
         }
     }
     let work = root.join(WORK_DIR);
@@ -185,8 +188,11 @@ pub fn run(root: &Path, rest: &[&str]) -> Result<(), String> {
             };
             measured.insert((job.name.clone(), index), value);
             let outcome = judge(check, value);
-            let target =
-                check.at_least.map(|t| format!("at least {t}")).or_else(|| check.at_most.map(|t| format!("at most {t}"))).unwrap_or_default();
+            let target = check
+                .at_least
+                .map(|t| format!("at least {t}"))
+                .or_else(|| check.at_most.map(|t| format!("at most {t}")))
+                .unwrap_or_else(|| "no target".into());
             let was = check.now.map_or(String::new(), |now| format!(", recorded {now}"));
             let label = match outcome {
                 Outcome::Met => "met",
@@ -194,6 +200,7 @@ pub fn run(root: &Path, rest: &[&str]) -> Result<(), String> {
                 Outcome::Better => "better",
                 Outcome::Worse => "WORSE",
                 Outcome::Unrecorded => "unrecorded",
+                Outcome::Record => "record",
             };
             println!("    {label:<10} {}: {value:.4} ({target}{was})", check.what);
             *counts.entry(label).or_default() += 1;
@@ -210,12 +217,13 @@ pub fn run(root: &Path, rest: &[&str]) -> Result<(), String> {
     }
     let count = |label: &str| counts.get(label).copied().unwrap_or(0);
     println!(
-        "scan-jobs: checks: {} met, {} short, {} better, {} worse, {} unrecorded; jobs: {} not run, {} with no script, {} failed",
+        "scan-jobs: checks: {} met, {} short, {} better, {} worse, {} unrecorded, {} records; jobs: {} not run, {} with no script, {} failed",
         count("met"),
         count("short"),
         count("better"),
         count("WORSE"),
         count("unrecorded"),
+        count("record"),
         count("not run"),
         count("no script"),
         failed.len()
@@ -390,6 +398,9 @@ mod tests {
         assert_eq!(judge(&check(Some(0.95), None, Some(0.972)), 0.949), Outcome::Worse);
         // Nothing recorded yet: short of the target is not judged.
         assert_eq!(judge(&check(Some(0.95), None, None), 0.5), Outcome::Unrecorded);
+        // No target: a record, whatever it was and is.
+        assert_eq!(judge(&check(None, None, Some(0.6)), 0.1), Outcome::Record);
+        assert_eq!(judge(&check(None, None, None), 0.9), Outcome::Record);
     }
 
     #[test]

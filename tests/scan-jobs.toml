@@ -7,7 +7,8 @@
 #
 # A check has a target (`at_least` or `at_most`: the job is done at or past it) and the value
 # recorded (`now`). A run reports each check as met, short (not there yet, no worse than
-# recorded), better, or WORSE, which fails the run. Record new values with a reason:
+# recorded), better, or WORSE, which fails the run. A check with no target is a record: what a
+# route gives, written down and never judged. Record new values with a reason:
 #
 #     cargo xtask scan-jobs --scans DIR --record "why the numbers moved"
 #
@@ -146,12 +147,39 @@ at_least = 0.1
 now = 0.4208
 recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
-# A cast wheel: a turned barrel, freeform spokes, drilled stud holes. The whole rim as a solid,
-# built by Stack It along its axis.
+# A cast wheel: a turned barrel, freeform spokes, drilled stud holes. The whole rim as a solid.
+# A turned part with spokes is not stacked: it goes the revolved way (Revolve It, windows cut
+# between the spokes), the same steps as rim-revolve, held to what a fitment check needs.
 [[job]]
 name = "rim-whole"
 scan = "car-rim"
 person = "A model of the whole rim, for a fitment check."
+seconds_max = 1800
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.quick_align", "params": {}},
+ {"command": "scan.tolerance", "params": {"tolerance": 0.2}},
+ {"command": "scan.find_all", "params": {"tolerance": 0.2}},
+ {"command": "scan.reconstruct", "params": {}},
+ {"command": "scan.revolve_it", "params": {}}
+]
+"""
+
+[[job.check]]
+what = "the scan within 0.2 mm of the rim built"
+step = 5
+value = "/fit/after/within"
+at_least = 0.9
+now = 0.6816
+recorded = "2026-12-07: rim-whole moved to the revolved route; the Stack It run kept as a record"
+
+# The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
+# as a record of what slabs give. No target.
+[[job]]
+name = "rim-stacked"
+scan = "car-rim"
+person = "The rim built by Stack It, to see what stacking a wheel gives."
 seconds_max = 1800
 steps = """
 [
@@ -164,16 +192,15 @@ steps = """
 """
 
 [[job.check]]
-what = "the scan within 0.2 mm of the rim built"
+what = "the scan within 0.2 mm of the rim stacked"
 step = 4
 value = "/fit/after/within"
-at_least = 0.9
 now = 0.5994
-recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
+recorded = "2026-12-07: rim-whole moved to the revolved route; the Stack It run kept as a record"
 
 # The same wheel by Revolve It: its turned body from the scan's own section through a spoke, the
-# windows between the spokes cut and patterned. The spokes are crowned, not turned, so a revolve
-# tops out near 75 % of this scan (SCAN-RESEARCH.md, rank 5).
+# windows between the spokes cut and patterned. The spokes are sculpted, not turned: about 15
+# points of this scan are out of a revolve's reach.
 [[job]]
 name = "rim-revolve"
 scan = "car-rim"
@@ -196,7 +223,7 @@ step = 5
 value = "/fit/after/within"
 at_least = 0.7
 now = 0.6816
-recorded = "2026-12-07: 2026-12-07: windows lofted along their wall, barrel spliced from between the spokes, profile fitted to half the tolerance"
+recorded = "2026-12-07: windows lofted along their wall, barrel spliced from between the spokes, profile fitted to half the tolerance"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
