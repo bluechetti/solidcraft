@@ -80,12 +80,35 @@ pub(crate) fn all_skill_files() -> Vec<String> {
     files
 }
 
-pub(crate) fn read(args: &Map<String, Value>) -> Result<Value, String> {
-    let name = args.get("skill").and_then(Value::as_str).ok_or("`skill` is required and must be a string")?;
-    let skill = SKILLS
+/// Every skill shipped in this build with the names of its files, in the order they are listed.
+/// For a caller outside MCP, such as the CLI's `skill` command.
+pub fn skills() -> Vec<(&'static str, Vec<&'static str>)> {
+    SKILLS.iter().map(|s| (s.name, s.files.iter().map(|(name, _)| *name).collect())).collect()
+}
+
+/// One file of one skill, by exact name. An unknown skill or file is refused with the names
+/// there are, worded as `skill_reference` words it.
+pub fn skill_file(skill: &str, file: &str) -> Result<&'static str, String> {
+    let skill = find(skill)?;
+    file_of(skill, file)
+}
+
+fn find(name: &str) -> Result<&'static Skill, String> {
+    SKILLS
         .iter()
         .find(|s| s.name == name)
-        .ok_or_else(|| format!("Unknown skill. Available skills: {}", SKILLS.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")))?;
+        .ok_or_else(|| format!("Unknown skill. Available skills: {}", SKILLS.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")))
+}
+
+fn file_of(skill: &'static Skill, file: &str) -> Result<&'static str, String> {
+    skill.files.iter().find(|(name, _)| *name == file).map(|(_, text)| *text).ok_or_else(|| {
+        format!("Unknown file for {}. Available files: {}", skill.name, skill.files.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "))
+    })
+}
+
+pub(crate) fn read(args: &Map<String, Value>) -> Result<Value, String> {
+    let name = args.get("skill").and_then(Value::as_str).ok_or("`skill` is required and must be a string")?;
+    let skill = find(name)?;
     let file = match args.get("file") {
         None | Some(Value::Null) => {
             if skill.files.iter().any(|(name, _)| *name == "reference.md") {
@@ -97,9 +120,7 @@ pub(crate) fn read(args: &Map<String, Value>) -> Result<Value, String> {
         Some(Value::String(file)) => file.as_str(),
         Some(_) => return Err("`file` must be a string".into()),
     };
-    let text = skill.files.iter().find(|(name, _)| *name == file).map(|(_, text)| *text).ok_or_else(|| {
-        format!("Unknown file for {}. Available files: {}", skill.name, skill.files.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "))
-    })?;
+    let text = file_of(skill, file)?;
     match args.get("section") {
         None | Some(Value::Null) => Ok(Value::String(text.into())),
         Some(Value::String(want)) => section(text, want).map(Value::String),

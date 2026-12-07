@@ -53,10 +53,14 @@ pub struct Options {
     /// Every tool result also carries its reply as `structuredContent` ([`STRUCTURED_FLAG`]).
     /// Off: only errors with a structured reason carry it, as before.
     pub structured: bool,
-    /// `tools/list` lists only [`crate::CORE_TOOLS`] (and plugin tools), and the instructions
-    /// speak of those; every tool still answers when called by name. Off (the library's default,
-    /// and `solidcraft-cli mcp --all-tools`): every tool is listed.
+    /// `tools/list` lists only [`crate::CORE_TOOLS`] (plus [`crate::ASSISTANT_TOOLS`] for external
+    /// desktop clients, and plugin tools), and the instructions speak of those; every tool still
+    /// answers when called by name. Off (the library's default, and `solidcraft-cli mcp --all-tools`):
+    /// every tool is listed.
     pub core_tools: bool,
+    /// Set by the in-app Assistant's gated control channel (`mcp.options`): external-only
+    /// [`crate::ASSISTANT_TOOLS`] are omitted from `tools/list`.
+    pub in_app_assistant: bool,
 }
 
 impl Options {
@@ -91,12 +95,12 @@ impl Options {
         }
     }
 
-    /// The options the app reports in its `mcp.options` reply (`{"compact": bool, "scx": bool}`);
-    /// a field missing or of another type is off. Structured results are the calling program's
+    /// The options the app reports in its `mcp.options` reply (`{"compact": bool, "scx": bool,
+    /// "in_app_assistant"?: bool}`); a field missing or of another type is off. Structured results are the calling program's
     /// choice, never the app's.
     pub fn from_app(reply: &serde_json::Value) -> Self {
         let on = |k: &str| reply.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
-        Self { compact: on("compact"), scx: on("scx"), ..Self::default() }
+        Self { compact: on("compact"), scx: on("scx"), in_app_assistant: on("in_app_assistant"), ..Self::default() }
     }
 
     /// Each option on when it is on in `self` or in `other`.
@@ -106,6 +110,7 @@ impl Options {
             scx: self.scx || other.scx,
             structured: self.structured || other.structured,
             core_tools: self.core_tools || other.core_tools,
+            in_app_assistant: self.in_app_assistant || other.in_app_assistant,
         }
     }
 }
@@ -181,6 +186,11 @@ mod tests {
         assert_eq!(off.or(off), off);
         assert_eq!(off.or(on), on);
         assert_eq!(on.or(off), on);
+
+        let in_app = Options { in_app_assistant: true, ..Options::default() };
+        assert_eq!(Options::from_app(&serde_json::json!({"in_app_assistant": true})), in_app);
+        assert!(!Options::from_app(&serde_json::json!({"in_app_assistant": "yes"})).in_app_assistant);
+        assert!(off.or(in_app).in_app_assistant && in_app.or(off).in_app_assistant);
         let scx = Options { scx: true, ..Options::default() };
         assert_eq!(Options::from_app(&serde_json::json!({"scx": true})), scx);
         assert_eq!(Options::from_app(&serde_json::json!({"scx": 1})), off);

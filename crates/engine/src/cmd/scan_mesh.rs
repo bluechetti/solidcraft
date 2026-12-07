@@ -352,6 +352,7 @@ pub(super) fn mesh_from_points(s: &mut Session, p: &Value) -> Result<Value> {
         triangles: made.triangles.iter().flatten().copied().collect::<Vec<u32>>().into(),
         corner_normals: Default::default(),
         color: None,
+        fan_diagonals: Default::default(),
     };
     let kind = solidcraft_doc::FeatureKind::MeshImport { file: format!("{cloud} (mesh from points)"), meshes: vec![data] };
     let feature = super::super::features::add_feature(s, &json!({ "body_name": name, "name": "Mesh from Points" }), kind)?;
