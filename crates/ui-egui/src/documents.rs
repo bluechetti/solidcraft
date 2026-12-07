@@ -765,6 +765,7 @@ fn swap_in(app: &mut SolveApp, mut slot: DocSlot, presenting: bool) -> DocSlot {
     // So does the host's pre-command check: every tab is held to it.
     app.session.set_command_check(out.session.command_check());
     app.session.set_single_surface_analysis(app.preferences.single_surface_analysis);
+    app.session.set_scan_tolerance_from_noise(app.preferences.scan_tolerance_from_noise);
     crate::print_face_ui::sync(&mut app.session, &app.preferences);
     // So do the plugin approvals, the plugins turned off and the plugin limits (#23499). The
     // incoming design's copy dates from when it was last shown, and after a control request the

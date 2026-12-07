@@ -1135,7 +1135,9 @@ fn a_drilled_disc_is_extruded_cut_and_patterned_back_from_its_scan() {
     // The same hole cut again changes nothing.
     let again = run(&mut s, "scan.cut_it", json!({"hole": 0}));
     assert_eq!(again["fit"]["verdict"], "same", "{again}");
-    assert!(again["fit"].get("note").is_none(), "{again}");
+    // It left the body as it was, and says so: a step to take back.
+    assert_eq!(again["fit"]["changed"], false, "{again}");
+    assert!(again["fit"]["note"].as_str().is_some_and(|n| n.contains("built nothing")), "{again}");
     // No round to fillet is nothing to do, not a failure: the body is as it was, and a batch of
     // steps with Fillet It among them goes on.
     let before = volume(&s, &solid);

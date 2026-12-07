@@ -21,7 +21,8 @@ pub struct ScanToleranceParams {
     /// The tolerance, a length above 0.
     #[serde(default)]
     pub tolerance: Option<LengthExpr>,
-    /// True takes the scan back to the default (0.1 mm). Not with `tolerance`.
+    /// True takes away the tolerance kept for the scan: it is then read from the scan's noise
+    /// (three times it, at least 0.1 mm). Not with `tolerance`.
     #[serde(default)]
     pub reset: Option<bool>,
 }
@@ -32,8 +33,14 @@ pub struct ScanToleranceResult {
     pub scan: String,
     /// The scan's tolerance now, in mm.
     pub tolerance: f64,
-    /// Whether it is one set for the scan (false: the default).
+    /// Whether it is one set for the scan (false: read from the scan, or the default).
     pub set: bool,
+    /// Where it comes from: kept (set for the scan) | from_noise (three times the scan's noise,
+    /// where that is above the default) | default (0.1 mm). Every scan command reads this one.
+    pub source: String,
+    /// The scan's noise in mm, when it was read for this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise: Option<f64>,
     /// Whether this call changed it.
     pub changed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

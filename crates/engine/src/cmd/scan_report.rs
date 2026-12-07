@@ -135,7 +135,7 @@ pub(super) fn report(s: &mut Session, p: &Value) -> Result<Value> {
             ("Against".to_owned(), map.body.clone()),
             ("Root mean square".to_owned(), mm(map.rms)),
             ("Within tolerance".to_owned(), format!("{:.1} % (±{})", 100.0 * map.within, mm(map.tolerance))),
-            ("Passes (95 % within)".to_owned(), if map.passes() { "yes".into() } else { "no".into() }),
+            (format!("Passes ({:.0} % within, each way)", 100.0 * map.needs), if map.passes() { "yes".into() } else { "no".into() }),
         ];
         sections.push(("Deviation".into(), table(&rows)));
     }

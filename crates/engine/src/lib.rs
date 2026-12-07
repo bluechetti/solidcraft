@@ -1389,6 +1389,9 @@ pub struct Session {
     /// Successful source activations, independently of row order and sharing policy.
     status_activation: Vec<status_items::StatusId>,
     single_surface_analysis: bool,
+    /// Whether a scan with no tolerance kept is read at three times its noise (the user's
+    /// preference; on unless turned off): `cmd::scan::tolerance::resolved`.
+    scan_tolerance_from_noise: bool,
     latest_analysis: Option<status_items::StatusId>,
     /// What is hidden or shown in the view (`browser.visibility`): saved with the design and an
     /// undo step of its own ([`Snapshot::visibility`]). A design brings its saved visibility when
@@ -2131,6 +2134,7 @@ impl Session {
             status_order: Vec::new(),
             status_activation: Vec::new(),
             single_surface_analysis: true,
+            scan_tolerance_from_noise: true,
             latest_analysis: None,
             checkpoints: Vec::new(),
             next_checkpoint: 1,
@@ -2178,6 +2182,7 @@ impl Session {
         let project_construction = self.project_construction;
         let validation = self.validation();
         let single_surface_analysis = self.single_surface_analysis;
+        let scan_tolerance_from_noise = self.scan_tolerance_from_noise;
         let disabled_plugins = self.disabled_plugins.clone();
         let plugin_limits = self.plugin_limits;
         let mut plugin_state = self.plugin_state.clone();
@@ -2222,6 +2227,7 @@ impl Session {
         // already (`Session::opened_validating`).
         self.set_validation(validation);
         self.set_single_surface_analysis(single_surface_analysis);
+        self.scan_tolerance_from_noise = scan_tolerance_from_noise;
         self.disabled_plugins = disabled_plugins;
         self.plugin_limits = plugin_limits;
         self.plugin_state = plugin_state;
@@ -5236,6 +5242,7 @@ impl Session {
             status_order: Vec::new(),
             status_activation: Vec::new(),
             single_surface_analysis: self.single_surface_analysis,
+            scan_tolerance_from_noise: self.scan_tolerance_from_noise,
             latest_analysis: None,
             checkpoints: Vec::new(),
             next_checkpoint: 1,

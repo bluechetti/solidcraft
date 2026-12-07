@@ -133,6 +133,16 @@ impl Session {
         self.single_surface_analysis
     }
 
+    /// Whether a scan with no tolerance kept is read at three times its noise.
+    pub fn scan_tolerance_from_noise(&self) -> bool {
+        self.scan_tolerance_from_noise
+    }
+
+    /// The user's preference: off, a scan with no tolerance kept reads the default alone.
+    pub fn set_scan_tolerance_from_noise(&mut self, on: bool) {
+        self.scan_tolerance_from_noise = on;
+    }
+
     /// Change the analysis policy without changing the design or undo history. Enabling a
     /// single slot keeps the latest successful analysis activation/replacement and retains the
     /// oldest analysis-group position relative to Section. Queries never perform this transition.

@@ -313,7 +313,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .contract(&DEVIATION_CONTRACT)
         .output(output_schema_for::<ScanDeviationResult>)
-        .params("selected?: bool (true: `region` in the reply, the part of the scan selected read alone: its size, the shapes it lies on, the deviation on it); scan?: mesh body (default: the selected or only one); body?: the model: a solid or surface body, or a mesh body (a CAD model that came as an STL) (default: the selected or only solid or surface body, else with none the only other mesh body); tolerance?: length (default: the scan's, see scan.tolerance, else 0.1 mm); limit?: length (default 0.5 mm, at least five tolerances); auto_limit?: bool (default false: true reads the limit from the scan, the distance 99 % of its measured points lie within; not with limit); bands?: 0 | 2–12 (default 0, a smooth scale: the colours in that many steps each side of within); pins?: [[x, y, z]] (places labelled with their distance, each read at the scan point nearest it); show?: bool (false takes the map away): colours the scan by its distance from the model in the viewport, its largest distance above and below labelled, a view and not an undo step; the model is measured against the scan too, since material the scan does not have (a hole filled, a boss made up) shows only that way round → shown, scan, body, rms, mean, max_above, max_below, max_above_at, max_below_at, within (of the points within reach), within_all (of all the scan's points), measured, unmatched, model_within, model_covered, model_max, model_farthest_at, far (three tolerances, at most the limit), far_off, model_far_off (the shares farther apart than `far`), passes (both ways: 95 % within the tolerance, and no more than 0.1 % far off), why_not?, model_mesh_off? {faces, worst, share} (the model's faces whose mesh lies farther off than a quarter of the tolerance: distances on them are that far out), tolerance, limit, bands, pins"),
+        .params("selected?: bool (true: `region` in the reply, the part of the scan selected read alone: its size, the shapes it lies on, the deviation on it); scan?: mesh body (default: the selected or only one); body?: the model: a solid or surface body, or a mesh body (a CAD model that came as an STL) (default: the selected or only solid or surface body, else with none the only other mesh body); tolerance?: length (default: the scan's, see scan.tolerance: the one kept, else three times its noise, at least 0.1 mm); limit?: length (default 0.5 mm, at least five tolerances); auto_limit?: bool (default false: true reads the limit from the scan, the distance 99 % of its measured points lie within; not with limit); bands?: 0 | 2–12 (default 0, a smooth scale: the colours in that many steps each side of within); pins?: [[x, y, z]] (places labelled with their distance, each read at the scan point nearest it); show?: bool (false takes the map away): colours the scan by its distance from the model in the viewport, its largest distance above and below labelled, a view and not an undo step; the model is measured against the scan too, since material the scan does not have (a hole filled, a boss made up) shows only that way round → shown, scan, body, rms, mean, max_above, max_below, max_above_at, max_below_at, within (of the points within reach), within_all (of all the scan's points), measured, unmatched, model_within, model_covered, model_max, model_farthest_at, far (three tolerances, at most the limit), far_off, model_far_off (the shares farther apart than `far`), passes (the fit both ways: `needs` within the tolerance, no more than 0.1 % far off, no region a feature wide beyond it), needs (the plan's target share, 0.90 with no plan), why_not?, tolerance_source (given|kept|from_noise|default), model_mesh_off? {faces, worst, share} (the model's faces whose mesh lies farther off than a quarter of the tolerance: distances on them are that far out), tolerance, limit, bands, pins"),
     CommandSpec::new("scan.deviation_pin", "Pin Deviation", crate::checked!("scan.deviation_pin", deviation_pin))
         .at("SCAN", "CHECK")
         .icon("curvature_map")
@@ -1201,6 +1201,8 @@ pub struct DeviationMap {
     pub limit: f64,
     pub rms: f64,
     pub within: f64,
+    /// The share that had to be within the tolerance, each way, to pass: the plan's target.
+    pub needs: f64,
     /// Why the scan and the model do not agree both ways, in words; `None` when they do.
     pub why_not: Option<String>,
     /// The colour steps each side of within, 0 for a smooth scale.
@@ -1217,8 +1219,11 @@ pub struct DeviationMap {
 /// The most labels a map keeps; a further one takes the place of the oldest.
 pub const MOST_PINS: usize = 50;
 
-/// The share of measured points that must lie within the tolerance for a fit to pass.
-pub const PASS_SHARE: f64 = 0.95;
+/// The share of the scan under a fitted surface that must lie within the tolerance for a Scan-tab
+/// tool's own result (Free Form, Fit Patches, Edit Surface, Flat Template) to read as faithful. A
+/// model of the scan is held to the plan's target instead ([`plan::target_of`]), by Scan
+/// Deviation and Scan Verdict alike.
+pub const SURFACE_FIT_SHARE: f64 = 0.95;
 /// The most of a scan, or of a model's surface, that may be far off (three tolerances) from the other
 /// for a fit to pass: a stray speck is let be, a hole or a boss is not.
 pub const STRAY_SHARE: f64 = 0.001;
@@ -1350,6 +1355,8 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         far_off: None,
         model_far_off: None,
         passes: None,
+        needs: None,
+        tolerance_source: None,
         why_not: None,
         rolled_back: None,
         measured: None,
@@ -1380,7 +1387,11 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     let scan_name = str_(p, "scan").filter(|b| !b.trim().is_empty()).map(str::to_owned).or_else(|| scan_beside_its_cad(s));
     let mesh = mesh(s, &json!({ "body": scan_name }), cmd)?;
     // The tolerance the design keeps for this scan, unless one is given.
-    let tolerance = length(s, p, "tolerance", tolerance::of(s, &mesh.body), cmd)?;
+    let scans = tolerance::resolved(s, &mesh.body);
+    let tolerance = length(s, p, "tolerance", scans.mm, cmd)?;
+    let tolerance_source = if crate::params::expr(p, "tolerance").is_some() { tolerance::Source::Given } else { scans.source };
+    // The share that must be within it, each way: the plan's target, as the verdict reads it.
+    let needs = plan::target_of(s, &mesh.body);
     let auto_limit = crate::params::bool_(p, "auto_limit") == Some(true);
     if auto_limit && crate::params::expr(p, "limit").is_some() {
         return Err(bad(cmd, "give `limit` or `auto_limit`, not both"));
@@ -1513,7 +1524,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         .filter(|r| r.area > (FEATURE_EDGES * edge).powi(2))
         .max_by(|a, b| a.area.total_cmp(&b.area))
         .and_then(|r| Some((r.area, *mesh.positions.get(r.at)?)));
-    let why_not = why_not(within_all, far_off, d.unmatched, d.measured + d.unmatched, borne.as_ref(), far, wide, &model_name);
+    let why_not = why_not(within_all, far_off, d.unmatched, d.measured + d.unmatched, borne.as_ref(), far, wide, &model_name, needs);
     let at = |i: Option<usize>| i.and_then(|i| Some((*mesh.positions.get(i)?, *d.values.get(i)?)));
     let (max_above_at, max_below_at) = (at(d.max_above_at), at(d.max_below_at));
     let regions: Vec<ScanDeviationRegion> = beyond
@@ -1545,6 +1556,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         limit,
         rms: d.rms,
         within: shares.within,
+        needs,
         why_not: why_not.clone(),
         bands,
         auto_limit,
@@ -1575,6 +1587,8 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         far_off: Some(far_off),
         model_far_off: borne.as_ref().map(|b| b.beyond),
         passes: Some(why_not.is_none()),
+        needs: Some(needs),
+        tolerance_source: Some(tolerance_source.name().into()),
         why_not,
         rolled_back: super::file::rolled_back_note(s),
         measured: Some(d.measured),
@@ -1601,7 +1615,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
 }
 
 /// Why a scan and its model do not agree both ways, in words; `None` when they do: at least
-/// [`PASS_SHARE`] of all the scan's points within the tolerance of the model and as much of the
+/// `needs` (the plan's target) of all the scan's points within the tolerance of the model and as much of the
 /// model's surface with the scan within the tolerance of it, and no more than [`STRAY_SHARE`] of
 /// either farther than `far` from the other.
 #[allow(clippy::too_many_arguments)]
@@ -1614,6 +1628,7 @@ fn why_not(
     far: f64,
     wide: Option<(f64, Vec3)>,
     model: &str,
+    needs: f64,
 ) -> Option<String> {
     let percent = |share: f64| format!("{:.1} %", 100.0 * share);
     let mut why = Vec::new();
@@ -1623,9 +1638,9 @@ fn why_not(
             at.x, at.y, at.z
         ));
     }
-    if !(within_all >= PASS_SHARE) {
+    if !(within_all >= needs) {
         let far = unmatched as f64 / points.max(1) as f64;
-        why.push(if far > 1.0 - PASS_SHARE {
+        why.push(if far > 1.0 - needs {
             format!("{} of the scan is too far from `{model}` to measure: the model is missing what the scan has there", percent(far))
         } else {
             format!("only {} of the scan is within the tolerance of `{model}`", percent(within_all))
@@ -1637,7 +1652,7 @@ fn why_not(
         ));
     }
     match borne {
-        Some(b) if !(b.within >= PASS_SHARE) => why.push(if 1.0 - b.covered - b.unchecked > 1.0 - PASS_SHARE {
+        Some(b) if !(b.within >= needs) => why.push(if 1.0 - b.covered - b.unchecked > 1.0 - needs {
             format!(
                 "{} of `{model}` has no scan near it: the scan does not cover it, or the model has material the scan does not (see model_farthest_at)",
                 percent(1.0 - b.covered)

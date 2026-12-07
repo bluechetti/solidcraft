@@ -384,8 +384,10 @@ pub(crate) mod tests {
         let expected = solidcraft_engine::cmd::scan::tolerance::for_noise(noise);
         assert!(expected > 0.15, "a noisy scan: {noise} → {expected}");
         h.app.preferences.scan_tolerance_from_noise = false;
+        crate::prefs::sync_scan_tolerance(&mut h.app);
         assert_eq!(crate::scan_fidelity::of(&h.app, Some(&scan)), 0.1, "off: as before");
         h.app.preferences.scan_tolerance_from_noise = true;
+        crate::prefs::sync_scan_tolerance(&mut h.app);
         assert_eq!(crate::scan_fidelity::of(&h.app, Some(&scan)), expected);
         h.app.run("select.clear", json!({})).unwrap();
         h.app.start("scan.fit_patches");
