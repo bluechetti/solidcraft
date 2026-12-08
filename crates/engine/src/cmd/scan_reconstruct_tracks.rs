@@ -1,0 +1,387 @@
+//! Stack It's features: the part built from its tracks ([`solidcraft_scan::tracks`]), one
+//! feature for each loop of the scan's slices for as long as it lasts. An outline is sketched
+//! once, where its walls run straight, and extruded both ways from there to its two ends,
+//! tapered by its draft; a hole or a pocket is the same, cut; a loop that is a circle whose
+//! radius is in no line (a dome, a spherical seat) is its radius at each height, revolved. The
+//! rounds its walls end in are fillets of the radius read, each kept where the kernel builds it.
+
+use serde_json::{Value, json};
+use solidcore_record::{Plane, Vec2, Vec3};
+use solidcraft_geom::prelude::*;
+use solidcraft_scan::chain::{Outline, Piece};
+use solidcraft_scan::stack::Stack;
+use solidcraft_scan::tracks::{Form, Track, Tracks};
+
+use super::shapes::{feature_or_take_back, open_sketch};
+use super::{View, at, merged, run};
+use crate::{Result, Session};
+
+/// What the tracks built.
+pub(super) struct Tracked {
+    pub sketch: u64,
+    pub feature: Value,
+    pub lines: usize,
+    pub arcs: usize,
+    /// The heights of the outlines built, together.
+    pub depth: f64,
+    pub note: String,
+}
+
+/// A round is at most this share of its wall's height: the two at a wall's ends leave some wall.
+const MOST_ROUND: f64 = 0.45;
+
+/// The closed run of the cut at a track's middle slice that is the track's loop: of its kind
+/// (inside as many others, odd or even), the nearest by its middle and its size.
+fn loop_of<'a>(runs: &'a [solidcraft_scan::section::Run], track: &Track, least: f64) -> Option<&'a solidcraft_scan::section::Run> {
+    let long = |r: &solidcraft_scan::section::Run| r.points.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>() > least;
+    let closed: Vec<&solidcraft_scan::section::Run> = runs.iter().filter(|r| r.closed && r.points.len() >= 3 && long(r)).collect();
+    let mut best: Option<(f64, &solidcraft_scan::section::Run)> = None;
+    for (i, run) in closed.iter().enumerate() {
+        let first = *run.points.first()?;
+        let inside = closed.iter().enumerate().filter(|&(j, other)| j != i && solidcraft_scan::profile::contains(&other.points, first)).count();
+        if inside % 2 != track.depth % 2 {
+            continue;
+        }
+        let centre = run.points.iter().fold(Vec2::new(0.0, 0.0), |sum, p| sum + *p) / run.points.len() as f64;
+        let area = 0.5 * solidcraft_scan::profile::area(&run.points).abs();
+        let unlike = centre.dist(track.centre) + (area.sqrt() - track.area.sqrt()).abs();
+        if best.as_ref().is_none_or(|(least, _)| unlike < *least) {
+            best = Some((unlike, run));
+        }
+    }
+    // The track's own loop, not the nearest other: within a tenth of its size.
+    best.filter(|(unlike, _)| *unlike <= 0.1 * track.area.sqrt()).map(|(_, run)| run)
+}
+
+/// A point on each piece of an outline, halfway along it.
+fn piece_middles(outline: &Outline) -> Vec<Vec2> {
+    match outline {
+        Outline::Circle { center, radius } => vec![*center + Vec2::new(*radius, 0.0)],
+        Outline::Chain(pieces) => pieces
+            .iter()
+            .map(|piece| match *piece {
+                Piece::Line { from, to } => (from + to) / 2.0,
+                Piece::Arc { center, radius, from, to, ccw } => {
+                    let (a, b) = ((from - center).angle(), (to - center).angle());
+                    let turn = if ccw { (b - a).rem_euclid(std::f64::consts::TAU) } else { -(a - b).rem_euclid(std::f64::consts::TAU) };
+                    let mid = a + 0.5 * turn;
+                    center + Vec2::new(mid.cos(), mid.sin()) * radius
+                }
+            })
+            .collect(),
+    }
+}
+
+/// One track built: its sketch, its feature's reply, what was drawn, and its outline in the
+/// stack's plane (none for a turned one).
+struct Built {
+    sketch: u64,
+    feature: Value,
+    lines: usize,
+    arcs: usize,
+    outline: Option<Outline>,
+}
+
+/// The sketch being drawn finished, dimensioned where it can be.
+fn finish(s: &mut Session) -> Result<()> {
+    if super::super::section::finish_dimensioned(s, true, None).is_err() && super::super::super::sketch_store::active(s).is_some() {
+        run(s, "sketch.finish", json!({}))?;
+    }
+    Ok(())
+}
+
+/// `outlines` drawn in a new sketch on `plane`; the sketch and what was drawn.
+fn sketched(s: &mut Session, plane: &Plane, name: &str, outlines: &[(Outline, bool)]) -> Result<(u64, usize, usize)> {
+    let id = open_sketch(s, plane, name)?;
+    let mut added = super::super::section::Added::default();
+    if let Err(e) = super::super::super::sketch_store::update(s, id, |_, _, sk| super::super::section::draw(sk, outlines, &mut added)) {
+        let _ = run(s, "sketch.cancel", json!({}));
+        return Err(e);
+    }
+    finish(s)?;
+    Ok((id, added.lines, added.arcs + added.circles))
+}
+
+/// A track whose walls run in a line: its loop cut at its middle slice, sketched there and
+/// extruded up to its high end and down to its low end, tapered each way by its draft (straight
+/// where the kernel will not taper it). `None` when the cut has no such loop or the kernel
+/// extrudes it neither way.
+#[allow(clippy::too_many_arguments)]
+fn straight(
+    s: &mut Session,
+    view: &View,
+    scan: &str,
+    stack: &Stack,
+    track: &Track,
+    slope: f64,
+    measures: &solidcraft_scan::budget::Measures,
+    name: &str,
+    operation: &Value,
+) -> Result<Option<Built>> {
+    let tolerance = measures.form;
+    let runs = super::super::with_shown(s, scan, |pos, tri| solidcraft_scan::section::section(&view.scan(pos, tri), &stack.plane_at(track.middle)))
+        .unwrap_or_default();
+    let Some(run_) = loop_of(&runs, track, measures.speck) else { return Ok(None) };
+    let Some((outline, closed)) = super::super::section::fitted(std::slice::from_ref(run_), tolerance).into_iter().next() else { return Ok(None) };
+    let (id, lines, arcs) = sketched(s, &stack.plane_at(track.middle), name, &[(outline.clone(), closed)])?;
+    let (up, down) = (track.high - track.middle, track.middle - track.low);
+    // A wall that leans less than the tolerance from end to end is built square.
+    let degrees = if (slope * (track.high - track.low)).abs() > tolerance { (slope.atan().to_degrees() * 100.0).round() / 100.0 } else { 0.0 };
+    let extrude = |degrees: f64| {
+        let mut ask = json!({"sketch": id, "distance": up.max(1e-6), "direction": "positive", "name": name});
+        if down > 1e-6 {
+            ask["distance2"] = json!(down);
+        }
+        if degrees != 0.0 {
+            ask["taper"] = json!(format!("{degrees} deg"));
+            ask["taper2"] = json!(format!("{} deg", -degrees));
+            ask["corner"] = json!("preserve_curvature");
+        }
+        merged(ask, operation.clone())
+    };
+    let feature = match feature_or_take_back(s, "solid.extrude", extrude(degrees)) {
+        Err(_) if degrees != 0.0 => feature_or_take_back(s, "solid.extrude", extrude(0.0)),
+        done => done,
+    };
+    match feature {
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline) })),
+        Err(_) => {
+            let _ = run(s, "timeline.delete", json!({"feature": id}));
+            Ok(None)
+        }
+    }
+}
+
+/// A turned track: its radius at each height as a closed profile against its axis, sketched on
+/// a plane through the axis and revolved. `None` when the profile fits no outline or the kernel
+/// will not revolve it.
+fn turned(
+    s: &mut Session,
+    stack: &Stack,
+    centre: Vec2,
+    profile: &[(f64, f64)],
+    tolerance: f64,
+    name: &str,
+    operation: &Value,
+) -> Result<Option<Built>> {
+    let (Some(&(low, _)), Some(&(high, _))) = (profile.first(), profile.last()) else { return Ok(None) };
+    if !(high > low) {
+        return Ok(None);
+    }
+    // Along the wall low to high, in to the axis, back along it, and out again: the straight
+    // sides walked in steps, so a fitter of the outline sees them as the straight runs they are.
+    let mut points: Vec<Vec2> = profile.iter().map(|&(at, r)| Vec2::new(at, r.max(0.0))).collect();
+    let walked = |from: Vec2, to: Vec2, points: &mut Vec<Vec2>| {
+        let steps = ((from.dist(to) / stack.step).ceil() as usize).clamp(2, 400);
+        for k in 1..steps {
+            points.push(from + (to - from) * (k as f64 / steps as f64));
+        }
+    };
+    let (Some(&top), Some(&foot)) = (points.last(), points.first()) else { return Ok(None) };
+    walked(top, Vec2::new(high, 0.0), &mut points);
+    points.push(Vec2::new(high, 0.0));
+    walked(Vec2::new(high, 0.0), Vec2::new(low, 0.0), &mut points);
+    points.push(Vec2::new(low, 0.0));
+    walked(Vec2::new(low, 0.0), foot, &mut points);
+    let triangles = vec![0; points.len()];
+    let profile = solidcraft_scan::section::Run { points, triangles, closed: true };
+    let Some((outline, _)) = super::super::section::fitted(std::slice::from_ref(&profile), tolerance).into_iter().next() else { return Ok(None) };
+    let plane = Plane { origin: stack.origin + stack.x * centre.x + stack.y * centre.y, x: stack.direction, y: stack.x };
+    let (id, lines, arcs) = sketched(s, &plane, name, &[(outline, true)])?;
+    match feature_or_take_back(s, "solid.revolve", merged(json!({"sketch": id, "axis": "x", "name": name}), operation.clone())) {
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None })),
+        Err(_) => {
+            let _ = run(s, "timeline.delete", json!({"feature": id}));
+            Ok(None)
+        }
+    }
+}
+
+/// The part built from `tracks` into `solid` (the first outline by `first`): outlines joined,
+/// then the holes in them cut, then outlines inside those joined, and so on inward; then the
+/// rounds. `None`, with everything it made taken out again, when the first outline or the join
+/// of the outlines is refused: the part is then built as slabs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build(
+    s: &mut Session,
+    view: &View,
+    scan: &str,
+    stack: &Stack,
+    tracks: &Tracks,
+    measures: &solidcraft_scan::budget::Measures,
+    first: &Value,
+    solid: &str,
+) -> Result<Option<Tracked>> {
+    let had: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
+    let give_up = |s: &mut Session| {
+        let made: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(|id| !had.contains(id)).collect();
+        for id in made.into_iter().rev() {
+            let _ = run(s, "timeline.delete", json!({"feature": id}));
+        }
+    };
+    let before: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
+    let created = |feature: &Value| -> Vec<String> {
+        feature
+            .get("created_bodies")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default()
+    };
+    let (mut made, mut last, mut lines, mut arcs, mut depth) = (0usize, None, 0usize, 0usize, 0.0);
+    let (mut outlines, mut pockets, mut holes, mut revolved) = (0usize, 0usize, 0usize, 0usize);
+    let mut pieces: Vec<String> = Vec::new();
+    let mut left: Vec<String> = Vec::new();
+    // Each track's outline where it was built, for its rounds.
+    let mut drawn: Vec<(usize, Outline)> = Vec::new();
+    let join = |s: &mut Session, pieces: &mut Vec<String>| -> Result<Option<Value>> {
+        if pieces.is_empty() {
+            return Ok(None);
+        }
+        let tools = std::mem::take(pieces);
+        run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": tools, "name": "Stack It Join"})).map(Some)
+    };
+    for (k, track) in tracks.tracks.iter().enumerate() {
+        let through = track.low <= tracks.tracks.iter().map(|t| t.low).fold(f64::INFINITY, f64::min) + stack.step
+            || track.high >= tracks.tracks.iter().map(|t| t.high).fold(f64::NEG_INFINITY, f64::max) - stack.step;
+        let name = match (&track.form, track.hole()) {
+            (Form::Turned { .. }, false) => format!("Stack Turned {}", k + 1),
+            (Form::Turned { .. }, true) => format!("Stack Bore {}", k + 1),
+            (_, false) => format!("Stack Outline {}", k + 1),
+            (_, true) if through => format!("Stack Hole {}", k + 1),
+            (_, true) => format!("Stack Pocket {}", k + 1),
+        };
+        // The outlines stand as bodies of their own until the first cut, then are one body.
+        let apart = track.depth == 0 && made > 0;
+        if !apart && made > 0 {
+            match join(s, &mut pieces) {
+                Ok(Some(feature)) => last = Some(feature),
+                Ok(None) => {}
+                Err(_) => {
+                    give_up(s);
+                    return Ok(None);
+                }
+            }
+        }
+        let operation = if made == 0 {
+            if track.hole() {
+                continue;
+            }
+            first.clone()
+        } else if apart {
+            json!({"operation": "new", "body_name": format!("{solid} {name}")})
+        } else if track.hole() {
+            json!({"operation": "cut", "targets": [solid]})
+        } else {
+            json!({"operation": "join", "targets": [solid]})
+        };
+        let built = match &track.form {
+            Form::Straight { slope } => straight(s, view, scan, stack, track, *slope, measures, &name, &operation)?,
+            Form::Turned { centre, profile } => turned(s, stack, *centre, profile, measures.form, &name, &operation)?,
+        };
+        let Some(built) = built else {
+            if made == 0 {
+                give_up(s);
+                return Ok(None);
+            }
+            left.push(name);
+            continue;
+        };
+        if apart {
+            pieces.extend(created(&built.feature).into_iter().filter(|b| b != solid));
+        }
+        match (&track.form, track.hole()) {
+            (Form::Turned { .. }, _) => revolved += 1,
+            (_, false) => outlines += 1,
+            (_, true) if through => holes += 1,
+            (_, true) => pockets += 1,
+        }
+        if !track.hole() {
+            depth += track.high - track.low;
+        }
+        if let Some(outline) = built.outline {
+            drawn.push((k, outline));
+        }
+        made += 1;
+        lines += built.lines;
+        arcs += built.arcs;
+        last = Some((built.sketch, built.feature)).map(|(sketch, feature)| {
+            // Kept as the reply's sketch and feature.
+            json!({"sketch": sketch, "feature": feature})
+        });
+    }
+    match join(s, &mut pieces) {
+        Ok(Some(feature)) => last = Some(json!({"sketch": last.as_ref().and_then(|l| l.get("sketch")).cloned(), "feature": feature})),
+        Ok(None) => {}
+        Err(_) => {
+            give_up(s);
+            return Ok(None);
+        }
+    }
+    // Bodies the outlines made that touch nothing of the part: said, not hidden.
+    let loose: Vec<String> =
+        s.model.state().bodies.iter().filter(|b| !before.contains(&b.name) && b.name != solid && !b.body.is_mesh()).map(|b| b.name.clone()).collect();
+
+    // The rounds: at each end of a wall that ends in one, the edges of its loop there filleted
+    // at the radius read, all at once, else piece by piece, each kept where the kernel builds it.
+    let (mut rounded, mut sharp) = (0usize, 0usize);
+    for (k, outline) in &drawn {
+        let Some(track) = tracks.tracks.get(*k) else { continue };
+        for (end, radius) in [(track.low, track.rounds[0]), (track.high, track.rounds[1])] {
+            let Some(radius) = radius else { continue };
+            let radius = ((radius.min(MOST_ROUND * (track.high - track.low))) * 100.0).round() / 100.0;
+            if !(radius > 0.0) {
+                continue;
+            }
+            let world = |p: Vec2| -> [f64; 3] {
+                let v: Vec3 = stack.origin + stack.direction * end + stack.x * p.x + stack.y * p.y;
+                at(v)
+            };
+            let points: Vec<[f64; 3]> = piece_middles(outline).into_iter().map(world).collect();
+            let fillet = |s: &mut Session, edges: &[[f64; 3]], n: usize| {
+                feature_or_take_back(
+                    s,
+                    "solid.fillet",
+                    json!({"edges": edges, "radius": radius, "body": solid, "name": format!("Stack Round {}.{n}", k + 1)}),
+                )
+            };
+            if fillet(s, &points, 0).is_ok() {
+                rounded += 1;
+                continue;
+            }
+            let kept = points.iter().enumerate().filter(|(n, p)| fillet(s, std::slice::from_ref(*p), n + 1).is_ok()).count();
+            if kept > 0 {
+                rounded += 1;
+            } else {
+                sharp += 1;
+            }
+        }
+    }
+
+    let Some(last) = last else {
+        give_up(s);
+        return Ok(None);
+    };
+    let Some(sketch) = last.get("sketch").and_then(Value::as_u64) else {
+        give_up(s);
+        return Ok(None);
+    };
+    let mut note = format!(
+        "{made} features by loop ({}): {outlines} outline(s), {pockets} pocket(s), {holes} hole(s), {revolved} turned; the loops hold {:.0} % of the slices",
+        solidcraft_scan::stack::describe(stack),
+        100.0 * tracks.held
+    );
+    if rounded + sharp > 0 {
+        note.push_str(&format!(". {rounded} rounded edge loop(s) filleted at the radius read; {sharp} the kernel would not round, left sharp"));
+    }
+    note.push_str(&format!(
+        ". The loops read: {}",
+        tracks.tracks.iter().enumerate().map(|(k, t)| format!("{}: {}", k + 1, t.describe())).collect::<Vec<_>>().join("; ")
+    ));
+    if !left.is_empty() {
+        note.push_str(&format!(". Not built (no loop in the cut, or refused by the kernel): {}", left.join(", ")));
+    }
+    if !loose.is_empty() {
+        note.push_str(&format!(". Apart from the body and kept: {}", loose.join(", ")));
+    }
+    Ok(Some(Tracked { sketch, feature: last.get("feature").cloned().unwrap_or(Value::Null), lines, arcs, depth, note }))
+}

@@ -2700,7 +2700,7 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
     let built = format!("{scan} Reconstructed");
     let v = volume(&s, &built);
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
-    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 slabs")), "one slab: {done}");
+    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("2 features by loop")), "its outline and its bore: {done}");
     for z in 1..20 {
         let z = f64::from(z);
         let (want_out, want_bore) = (30.0 - 0.25 * z, 20.0 + 0.1 * z);
@@ -2747,7 +2747,43 @@ fn stack_it_stacks_a_part_with_no_axis_along_its_walls() {
     let done = run(&mut s, "scan.stack_it", json!({"body": scan}));
     let v = volume(&s, &format!("{scan} Reconstructed"));
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 features by loop")), "one outline: {done}");
+    // Asked for slabs, it is the one slab it was.
+    let (mut s, scan) = scanned(&part, "Bracket", 1, "stacked-bracket-slabs");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan, "features": false}));
     assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 slabs")), "one slab: {done}");
+}
+
+/// A plate 60 x 40 x 8 with a pocket 5 mm deep, a hole through it and a block on top whose top
+/// edges are rounded by 2 mm: stacked, it is four features, one for each loop of its slices for
+/// as long as the loop lasts (the plate, the block, the pocket, the hole), and the block's round
+/// is a fillet. As slabs it is cut wherever any loop changes, each slab sketching every loop
+/// again, and the round is a slab for each slice (a cast flange 19 mm tall: 23 slabs, 11 of them
+/// steps 0.4 mm apart, 1,618 faces; by its loops 19 features and 278 faces, 2026-12-07).
+#[test]
+fn stack_it_builds_a_feature_for_each_loop_and_fillets_a_rounded_edge() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"corner": [0, 0, 0], "length": 60, "width": 40, "height": 8, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [6, 8, 3], "length": 20, "width": 12, "height": 5, "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.cylinder", json!({"base": [50, 30, -1], "radius": 4, "height": 10, "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.box", json!({"corner": [32, 6, 8], "length": 16, "width": 14, "height": 6, "operation": "join", "targets": ["Part"]}));
+    run(&mut part, "solid.fillet", json!({"edges": [[40, 6, 14], [40, 20, 14], [32, 13, 14], [48, 13, 14]], "radius": 2, "body": "Part"}));
+    let truth = volume(&part, "Part");
+    let (mut s, scan) = scanned(&part, "Part", 1, "stacked-features");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan, "direction": [0, 0, 1]}));
+    let built = format!("{scan} Reconstructed");
+    let note = done["note"].as_str().unwrap_or_default();
+    assert!(note.starts_with("4 features by loop"), "the plate, the block, the pocket and the hole: {done}");
+    let v = volume(&s, &built);
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    let names: Vec<&str> = s.doc.features.iter().map(|f| f.name.as_str()).collect();
+    assert!(names.iter().any(|n| n.starts_with("Stack Round")), "the block's round is a fillet: {names:?}");
+    assert_eq!(names.iter().filter(|n| n.starts_with("Stack Pocket")).count(), 2, "the pocket's sketch and its cut: {names:?}");
+    assert!(s.doc.features.iter().all(|f| s.model.result(f.id).is_none_or(|r| r.error.is_none())), "no failed feature left");
+    // The pocket's floor is where the part's is, and the block's top.
+    let floor = super::entry_on_body(&s, &built, Vec3::new(16.0, 14.0, 6.0), Vec3::new(0.0, 0.0, -1.0), 5.0).expect("the pocket's floor");
+    let top = super::entry_on_body(&s, &built, Vec3::new(40.0, 13.0, 16.0), Vec3::new(0.0, 0.0, -1.0), 5.0).expect("the block's top");
+    assert!((floor.z - 3.0).abs() < 0.1 && (top.z - 14.0).abs() < 0.1, "floor {} top {}: {done}", floor.z, top.z);
 }
 
 /// A plate with a hole, a pin standing in the hole clear of its wall (a pump's impeller seen
