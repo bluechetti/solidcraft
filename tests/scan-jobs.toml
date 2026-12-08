@@ -171,8 +171,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 5
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.8125
-recorded = "2026-12-08: a wheel's hub from the cuts all round the axis, not the one down a spoke's groove"
+now = 0.8135
+recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
 
 # The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
 # as a record of what slabs give. No target.
@@ -195,8 +195,8 @@ steps = """
 what = "the scan within 0.2 mm of the rim stacked"
 step = 4
 value = "/fit/after/within"
-now = 0.5994
-recorded = "2026-12-07: rim-whole moved to the revolved route; the Stack It run kept as a record"
+now = 0.6
+recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
 
 # The same wheel by Revolve It: its turned body from the scan's own section through a spoke, the
 # windows between the spokes cut and patterned. The spokes are sculpted, not turned: about 15
@@ -222,8 +222,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.8125
-recorded = "2026-12-08: a wheel's hub from the cuts all round the axis, not the one down a spoke's groove"
+now = 0.8135
+recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
@@ -389,21 +389,21 @@ what = "the model's faces (features, not a step for each slice)"
 step = 2
 value = "/bodies/0/faces"
 at_most = 400.0
-now = 278
-recorded = "2026-12-08: 2026-12-07: Stack It builds a feature for each loop, not a slab for each change: 19 features and 278 faces for 23 slabs and 1,618; the shares are lower by what steps held of the rounds"
+now = 274
+recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
 
 [[job.check]]
 what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.8782
-recorded = "2026-12-08: 2026-12-07: Stack It builds a feature for each loop, not a slab for each change: 19 features and 278 faces for 23 slabs and 1,618; the shares are lower by what steps held of the rounds"
+now = 0.8846
+recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8403
-recorded = "2026-12-08: 2026-12-07: Stack It builds a feature for each loop, not a slab for each change: 19 features and 278 faces for 23 slabs and 1,618; the shares are lower by what steps held of the rounds"
+now = 0.8491
+recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"

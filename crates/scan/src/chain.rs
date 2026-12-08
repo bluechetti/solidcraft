@@ -383,6 +383,163 @@ fn joint(a: Fit, b: Fit, at: Vec2, near: f64) -> Vec2 {
         .unwrap_or_else(|| (a.nearest(at) + b.nearest(at)) / 2.0)
 }
 
+/// A circle held tangent to a line may be this many times larger or smaller than the one fitted
+/// freely: past that it is another shape than the points showed.
+const TANGENT_RESIZE: f64 = 2.0;
+
+/// The rounds of the chain made tangent to the straight sides they run into, where the scan
+/// allows it: each arc beside a line is fitted again as a circle that touches the line (both
+/// lines, for a round between two sides), and takes that circle where every point of its run is
+/// still within `tolerance` of it. A round is drawn tangent to its sides; fitted on its own few
+/// points it meets them a few degrees off, a corner no designer drew and one a drafted wall
+/// cannot be built through (a cast flange, 2026-12-08: ten drafted loops of nineteen built
+/// square for it). Where the scan does not allow it the corner stays.
+fn tangent_arcs(spans: &mut [Span], points: &[Vec2], closed: bool, tolerance: f64) {
+    let n = spans.len();
+    for k in 0..n {
+        let Fit::Circle { center, radius } = spans[k].fit else { continue };
+        let line = |j: Option<usize>| match j.and_then(|j| spans.get(j)).map(|s| s.fit) {
+            Some(Fit::Line { point, direction }) => Some((point, direction)),
+            _ => None,
+        };
+        let around = closed && n > 2;
+        let before = if k > 0 { Some(k - 1) } else { around.then(|| n - 1) };
+        let after = if k + 1 < n { Some(k + 1) } else { around.then_some(0) };
+        let Some(run) = points.get(spans[k].from..=spans[k].to) else { continue };
+        let taken = |fit: Option<(Vec2, f64)>| {
+            let (c, r) = fit?;
+            let sound = c.x.is_finite() && c.y.is_finite() && r.is_finite() && r >= radius / TANGENT_RESIZE && r <= radius * TANGENT_RESIZE;
+            let off = run.iter().map(|p| (p.dist(c) - r).abs()).fold(0.0, f64::max);
+            (sound && off <= tolerance).then_some((c, r, off))
+        };
+        let (a, b) = (line(before), line(after));
+        let both = a.zip(b).and_then(|(a, b)| taken(touching_two(run, a, b, center, radius)));
+        let one =
+            || a.and_then(|a| taken(touching_one(run, a, center, radius))).or_else(|| b.and_then(|b| taken(touching_one(run, b, center, radius))));
+        if let Some((c, r, off)) = both.or_else(one) {
+            spans[k].fit = Fit::Circle { center: c, radius: r };
+            spans[k].off = off;
+        }
+    }
+}
+
+/// Rounds of Gauss–Newton a tangent circle settles in.
+const TANGENT_ROUNDS: usize = 20;
+
+/// The circle touching the line `(point, direction)` on the side `center` is, that fits `run`
+/// best: its touch point along the line and its radius settled from `center` and `radius`.
+fn touching_one(run: &[Vec2], (point, direction): (Vec2, Vec2), center: Vec2, radius: f64) -> Option<(Vec2, f64)> {
+    let normal = direction.perp();
+    let side = (center - point).dot(normal);
+    let normal = if side >= 0.0 { normal } else { -normal };
+    let (mut along, mut r) = ((center - point).dot(direction), radius);
+    for _ in 0..TANGENT_ROUNDS {
+        let c = point + direction * along + normal * r;
+        let (mut aa, mut ab, mut bb, mut fa, mut fb) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for p in run {
+            let q = *p - c;
+            let len = q.len();
+            if !(len > 1e-12) {
+                continue;
+            }
+            let (f, ja, jb) = (len - r, -q.dot(direction) / len, -q.dot(normal) / len - 1.0);
+            aa += ja * ja;
+            ab += ja * jb;
+            bb += jb * jb;
+            fa += ja * f;
+            fb += jb * f;
+        }
+        let det = aa * bb - ab * ab;
+        if !(det.abs() > 1e-12) {
+            return None;
+        }
+        let (da, db) = ((bb * fa - ab * fb) / det, (aa * fb - ab * fa) / det);
+        along -= da;
+        r -= db;
+        if !(r > 0.0) || !along.is_finite() {
+            return None;
+        }
+        if da.abs() + db.abs() < 1e-12 {
+            break;
+        }
+    }
+    Some((point + direction * along + normal * r, r))
+}
+
+/// The circle touching both lines, in the corner between them `center` is in, that fits `run`
+/// best: its radius settled from `radius` (between parallel lines, a slot's end, its place
+/// along them: its radius is half their distance apart).
+fn touching_two(run: &[Vec2], (p1, u1): (Vec2, Vec2), (p2, u2): (Vec2, Vec2), center: Vec2, radius: f64) -> Option<(Vec2, f64)> {
+    let facing = |p: Vec2, u: Vec2| {
+        let n = u.perp();
+        if (center - p).dot(n) >= 0.0 { n } else { -n }
+    };
+    let (n1, n2) = (facing(p1, u1), facing(p2, u2));
+    let across = u1.cross(u2);
+    if across.abs() < 1.0f64.to_radians().sin() {
+        // Parallel: between them, or not at all.
+        let gap = (p2 - p1).dot(n1);
+        if !(gap > 0.0) || n1.dot(n2) > 0.0 {
+            return None;
+        }
+        let (r, base) = (gap / 2.0, p1 + n1 * (gap / 2.0));
+        let mut along = (center - base).dot(u1);
+        for _ in 0..TANGENT_ROUNDS {
+            let c = base + u1 * along;
+            let (mut jj, mut jf) = (0.0, 0.0);
+            for p in run {
+                let q = *p - c;
+                let len = q.len();
+                if len > 1e-12 {
+                    let j = -q.dot(u1) / len;
+                    jj += j * j;
+                    jf += j * (len - r);
+                }
+            }
+            if !(jj > 1e-12) {
+                return None;
+            }
+            along -= jf / jj;
+            if (jf / jj).abs() < 1e-12 {
+                break;
+            }
+        }
+        return along.is_finite().then(|| (base + u1 * along, r));
+    }
+    // The corner, and the way the centre runs from it as the radius grows: a radius from each line.
+    let corner = p1 + u1 * ((p2 - p1).cross(u2) / across);
+    let det = n1.cross(n2);
+    if !(det.abs() > 1e-12) {
+        return None;
+    }
+    let way = Vec2::new((n2.y - n1.y) / det, (n1.x - n2.x) / det);
+    let mut r = radius;
+    for _ in 0..TANGENT_ROUNDS {
+        let c = corner + way * r;
+        let (mut jj, mut jf) = (0.0, 0.0);
+        for p in run {
+            let q = *p - c;
+            let len = q.len();
+            if len > 1e-12 {
+                let j = -q.dot(way) / len - 1.0;
+                jj += j * j;
+                jf += j * (len - r);
+            }
+        }
+        if !(jj > 1e-12) {
+            return None;
+        }
+        r -= jf / jj;
+        if !(r > 0.0) {
+            return None;
+        }
+        if (jf / jj).abs() < 1e-12 {
+            break;
+        }
+    }
+    Some((corner + way * r, r))
+}
+
 /// The span made a piece from `from` to `to`: a line, or the arc round its circle's centre moved
 /// square onto the chord between them, the way its points go round.
 fn piece(span: &Span, points: &[Vec2], from: Vec2, to: Vec2) -> Piece {
@@ -565,6 +722,7 @@ pub fn chain(raw: &[Vec2], closed: bool, tolerance: f64) -> Option<Outline> {
     if closed && spans.len() == 1 {
         return None;
     }
+    tangent_arcs(&mut spans, &points, closed, tolerance);
     // Each joint where the fits either side meet; an open chain's ends where its first and last
     // points fall on their fits.
     let near = |r: &Span| points[r.from].dist(points[r.to]).max(4.0 * tolerance);
@@ -732,6 +890,27 @@ mod tests {
     /// A short arc whose ends, moved onto its neighbours' fits, have passed each other is the line
     /// between them, not the arc the long way round (a cast flange's section, 2026-11-29: a
     /// 0.004 mm speck drawn as a 260 mm circle); with its ends in order it stays an arc.
+    /// A noisy rounded rectangle's rounds touch their sides: each arc's centre is its radius from
+    /// both lines it runs into, so the walls built on it can be drafted.
+    #[test]
+    fn a_rounds_arc_is_tangent_to_the_sides_it_runs_into() {
+        let Some(Outline::Chain(pieces)) = chain(&rounded(60.0, 40.0, 4.0, 2.5, 0.03), true, 0.1) else { panic!("a chain") };
+        let count = pieces.len();
+        let mut arcs = 0;
+        for (k, piece) in pieces.iter().enumerate() {
+            let Piece::Arc { center, radius, .. } = *piece else { continue };
+            arcs += 1;
+            for side in [pieces[(k + count - 1) % count], pieces[(k + 1) % count]] {
+                let Piece::Line { from, to } = side else { panic!("a round between two sides: {pieces:?}") };
+                let direction = (to - from).normalized().unwrap();
+                let off = (center - from).cross(direction).abs();
+                assert!((off - radius).abs() < 1e-9, "tangent: the centre {off} from the side, the radius {radius}");
+            }
+            assert!((radius - 4.0).abs() < 0.15, "{radius}");
+        }
+        assert_eq!(arcs, 4, "{pieces:?}");
+    }
+
     #[test]
     fn a_short_arc_whose_ends_crossed_is_a_line_not_a_whole_circle() {
         let r = 129.0;

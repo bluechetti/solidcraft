@@ -80,6 +80,8 @@ struct Built {
     lines: usize,
     arcs: usize,
     outline: Option<Outline>,
+    /// A drafted track the kernel would not taper, built square: the draft read and why not.
+    square: Option<(f64, String)>,
 }
 
 /// The sketch being drawn finished, dimensioned where it can be.
@@ -139,12 +141,16 @@ fn straight(
         }
         merged(ask, operation.clone())
     };
+    let mut square = None;
     let feature = match feature_or_take_back(s, "solid.extrude", extrude(degrees)) {
-        Err(_) if degrees != 0.0 => feature_or_take_back(s, "solid.extrude", extrude(0.0)),
+        Err(e) if degrees != 0.0 => {
+            square = Some((degrees, e.to_string()));
+            feature_or_take_back(s, "solid.extrude", extrude(0.0))
+        }
         done => done,
     };
     match feature {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline) })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline), square })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -189,12 +195,53 @@ fn turned(
     let plane = Plane { origin: stack.origin + stack.x * centre.x + stack.y * centre.y, x: stack.direction, y: stack.x };
     let (id, lines, arcs) = sketched(s, &plane, name, &[(outline, true)])?;
     match feature_or_take_back(s, "solid.revolve", merged(json!({"sketch": id, "axis": "x", "name": name}), operation.clone())) {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
         }
     }
+}
+
+/// The walls of a track extruded square leant by a Draft feature about the plane it was sketched
+/// on (`middle` along the stack), by the draft read: the walls picked at the middle of each piece
+/// of its outline. Which way the feature's angle leans a wall depends on whether it is an outside
+/// wall or a pocket's, so both ways are built and the scan chooses: the draft is kept the way the
+/// scan lies nearer the body, and only where that is nearer than with the walls square. Whether
+/// one was kept.
+#[allow(clippy::too_many_arguments)]
+fn drafted(s: &mut Session, scan: &str, body: &str, stack: &Stack, middle: f64, outline: &Outline, degrees: f64, name: &str) -> bool {
+    let within = |s: &mut Session| super::super::step_fit::sample(s, scan, body).map(|fit| fit.within);
+    let Some(square) = within(s) else { return false };
+    let origin = stack.origin + stack.direction * middle;
+    let faces: Vec<[f64; 3]> = piece_middles(outline).into_iter().map(|p| at(origin + stack.x * p.x + stack.y * p.y)).collect();
+    let mut best: Option<(f64, f64)> = None;
+    for angle in [degrees, -degrees] {
+        let ask = json!({
+            "faces": faces,
+            "angle": format!("{angle} deg"),
+            "neutral": {"origin": at(origin), "normal": at(stack.direction)},
+            "body": body,
+            "name": format!("{name} Draft"),
+        });
+        let Ok(feature) = feature_or_take_back(s, "solid.draft", ask) else { continue };
+        let held = within(s);
+        if let Some(id) = feature.get("feature").and_then(Value::as_u64).or_else(|| s.doc.features.last().map(|f| f.id)) {
+            let _ = run(s, "timeline.delete", json!({"feature": id}));
+        }
+        if let Some(held) = held.filter(|h| *h > square && best.is_none_or(|(_, b)| *h > b)) {
+            best = Some((angle, held));
+        }
+    }
+    let Some((angle, _)) = best else { return false };
+    let ask = json!({
+        "faces": faces,
+        "angle": format!("{angle} deg"),
+        "neutral": {"origin": at(origin), "normal": at(stack.direction)},
+        "body": body,
+        "name": format!("{name} Draft"),
+    });
+    feature_or_take_back(s, "solid.draft", ask).is_ok()
 }
 
 /// The part built from `tracks` into `solid` (the first outline by `first`): outlines joined,
@@ -231,6 +278,9 @@ pub(super) fn build(
     let (mut outlines, mut pockets, mut holes, mut revolved) = (0usize, 0usize, 0usize, 0usize);
     let mut pieces: Vec<String> = Vec::new();
     let mut left: Vec<String> = Vec::new();
+    // Drafted tracks built square, and why.
+    let mut squared: Vec<(String, f64, String)> = Vec::new();
+    let mut leaning = 0usize;
     // Each track's outline where it was built, for its rounds.
     let mut drawn: Vec<(usize, Outline)> = Vec::new();
     let join = |s: &mut Session, pieces: &mut Vec<String>| -> Result<Option<Value>> {
@@ -286,6 +336,17 @@ pub(super) fn build(
             left.push(name);
             continue;
         };
+        if let Some((degrees, why)) = built.square.clone() {
+            // The walls leant by a Draft feature instead, about the plane they were sketched on.
+            let body =
+                if apart { created(&built.feature).into_iter().find(|b| b != solid).unwrap_or_else(|| solid.to_owned()) } else { solid.to_owned() };
+            let leant = built.outline.as_ref().is_some_and(|outline| drafted(s, scan, &body, stack, track.middle, outline, degrees, &name));
+            if leant {
+                leaning += 1;
+            } else {
+                squared.push((name.clone(), degrees, why));
+            }
+        }
         if apart {
             pieces.extend(created(&built.feature).into_iter().filter(|b| b != solid));
         }
@@ -377,6 +438,18 @@ pub(super) fn build(
         ". The loops read: {}",
         tracks.tracks.iter().enumerate().map(|(k, t)| format!("{}: {}", k + 1, t.describe())).collect::<Vec<_>>().join("; ")
     ));
+    if leaning > 0 {
+        note.push_str(&format!(
+            ". {leaning} drafted loop(s) the kernel would not extrude tapered were extruded square and their walls leant by a Draft feature"
+        ));
+    }
+    if let Some((_, _, why)) = squared.first() {
+        note.push_str(&format!(
+            ". Built square though drafted, the taper refused ({}): {}",
+            why,
+            squared.iter().map(|(name, degrees, _)| format!("{name} ({degrees}°)")).collect::<Vec<_>>().join(", ")
+        ));
+    }
     if !left.is_empty() {
         note.push_str(&format!(". Not built (no loop in the cut, or refused by the kernel): {}", left.join(", ")));
     }

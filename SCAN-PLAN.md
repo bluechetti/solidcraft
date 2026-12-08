@@ -399,9 +399,26 @@ Order (the user's "go ahead", 2026-12-08):
    rounds (tori) up to 0.7 mm off. A torus has many freedoms: "another torus holds it" says less
    than it does of a cylinder. Not built: the verdict counting `shape_off` apart from the model's
    share (it only reads it); a best shape for revolved and swept faces (`unread`).
-   **Proposed from these numbers, not yet agreed:** a step after the build that fits each built
-   face's size and place to the scan again (the bracket is 2.2 points short with 8.3 on such
-   faces), ahead of the wheel's own work.
+   **What the bracket's faces said (2026-12-08, branch `face-refit`):** Stack It read a draft on
+   17 of its 19 loops (1.1° to 5.1°) and built every one square. Seven lean less than the
+   tolerance end to end. For the other ten the kernel refused the tapered extrude ("tapered
+   profiles where an arc meets another edge at a corner", upstream #831: an arc must meet its
+   neighbours tangent to 1e-6) and the builder went on square without a word.
+   - Said now: Stack It's note names each drafted loop built square, and why.
+   - `chain`: a round beside a straight side is fitted as a circle touching it (both sides for a
+     round between two), kept where its points stay within the tolerance. Files:
+     `crates/scan/src/chain.rs`. **Test:** `cargo test -p solidcraft-scan --lib chain::`
+   - A loop the kernel will not taper is extruded square and its walls leant by a Draft feature
+     about its sketch plane, the way the scan lies nearer, kept only where nearer than square.
+     Files: `crates/engine/src/cmd/scan_reconstruct_tracks.rs`. Four of the ten are drafted so.
+   - `bracket-editable`: 0.8782 / 0.8403 to **0.8846 / 0.8491**, 274 faces, 238 s (155 s);
+     `rim-whole` 0.8135. Every other job as recorded (`cargo xtask scan-jobs`, 22 met, 3 short).
+   - **Open:** six loops still square (Outlines 1 and 4, Pockets 12, 13, 17, 18): whether Draft
+     refused them or the scan lay no nearer is not told apart yet. Their outlines have real
+     corners at arcs (40° to 97°), so the lasting fix is the kernel's (#831). No engine test yet
+     holds the Draft fallback: the real-scan job is its only check.
+   - Not done: fitting each built face's size and place again after the build (the first idea);
+     the faces' own best shapes disagree too much on small faces to drive it.
 2. **More real scans as jobs** with targets (the pump, the helmet), so a fix is held by more than
    two parts.
 3. **The builders' tolerance on the other routes** (`scan_reconstruct.rs`, `profile.rs`,
