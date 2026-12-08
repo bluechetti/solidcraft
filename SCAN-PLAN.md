@@ -375,8 +375,33 @@ Every other job meets its target. Only these two parts drive the builders.
 
 Order (the user's "go ahead", 2026-12-08):
 
-1. **The verdict tells "model wrong" from "part deviates".** Not built. First, because every
-   later number is read through it.
+1. **The verdict tells "model wrong" from "part deviates".** Built 2026-12-08 (branch
+   `verdict-form`): `scan.verdict`'s `form`, and `scan.deviation {form: true}`. Each scan point is
+   read against the model face nearest it and the least-squares plane, cylinder, cone, sphere or
+   torus of that face's kind on the scan. A reading only: the verdict is judged as before.
+   Files: `crates/scan/src/form.rs` (new), `deviation.rs`; `crates/engine/src/cmd/scan_form.rs`
+   (new), `scan.rs`, `scan_plan.rs`, `schema/scan.rs`, `schema/scan_plan.rs`.
+   **Test:** `cargo test -p solidcraft-scan --lib form::`;
+   `cargo test -p solidcraft-engine --lib the_verdict_tells`
+
+   | Share of the scan | `rim-whole` | `bracket-editable` |
+   |---|---|---|
+   | within 0.2 mm | 0.812 | 0.878 |
+   | `model_off`: a face of that kind placed or sized otherwise holds it | 0.060 | 0.083 |
+   | `shape_off`: beyond even the best such face, within 0.6 mm | 0.022 | 0.035 |
+   | `shape_far_off`: farther (a feature the model lacks) | 0.032 | 0.003 |
+   | `extent_off`: on the face's own surface past its edge | 0.003 | 0.001 |
+   | `unread`: on a face with no such shape | 0.031 | 0.000 |
+   | `unmatched`: too far to measure | 0.040 | 0.000 |
+
+   Scripts and replies: `/Volumes/ProFixesBuild/runs/form/`. The bracket's worst: a cone 36.5°
+   in the model, 40.0° on the scan; a cylinder of radius 30.05, 29.91 on the scan. The rim's: its
+   rounds (tori) up to 0.7 mm off. A torus has many freedoms: "another torus holds it" says less
+   than it does of a cylinder. Not built: the verdict counting `shape_off` apart from the model's
+   share (it only reads it); a best shape for revolved and swept faces (`unread`).
+   **Proposed from these numbers, not yet agreed:** a step after the build that fits each built
+   face's size and place to the scan again (the bracket is 2.2 points short with 8.3 on such
+   faces), ahead of the wheel's own work.
 2. **More real scans as jobs** with targets (the pump, the helmet), so a fix is held by more than
    two parts.
 3. **The builders' tolerance on the other routes** (`scan_reconstruct.rs`, `profile.rs`,
