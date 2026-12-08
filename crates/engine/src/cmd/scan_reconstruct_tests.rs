@@ -3915,8 +3915,11 @@ fn revolve_it_keeps_the_spoke_whose_section_the_scan_lies_closest_to() {
     let best = held.iter().copied().fold((0.0, f64::NEG_INFINITY), |best, k| if k.1 > best.1 { k } else { best });
     let angle = wheel["spoke_angle"].as_f64().expect("the spoke kept");
     assert!((angle - best.0).abs() < 1e-9, "the spoke kept is the one that held most: {made}");
-    assert!(held[0].1 < best.1 - 0.005, "which is not the first one tried: {held:?}");
-    assert!(held.iter().filter(|k| k.1 < best.1 - 0.005).count() >= 3, "the padded spokes' sections hold clearly less: {held:?}");
+    // Every other spoke carries a pad and holds clearly less. (Which spoke is tried first follows
+    // where the look along the axis starts, which moved with the axis once it was held to the
+    // wheel's own skin: the padless spoke is now the first tried, so "not the first" no longer
+    // tells the kept one from the first; four holding less does, wherever the look starts.)
+    assert_eq!(held.iter().filter(|k| k.1 < best.1 - 0.005).count(), held.len() - 1, "the padded spokes' sections hold clearly less: {held:?}");
     assert!(made["note"].as_str().is_some_and(|n| n.contains("the one of 5 the scan lies closest to")), "{made}");
     // The body kept is that spoke's: measured before its windows it held what the reply says of it.
     let before = wheel["within_before"].as_f64().expect("measured before the windows");

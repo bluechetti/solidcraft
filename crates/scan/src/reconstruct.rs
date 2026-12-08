@@ -1164,6 +1164,127 @@ pub fn axis_on_scan(scan: &Scan, axis: &Axis, triangles: &[usize]) -> Axis {
     if off <= AXIS_MOVE * radius && leaned <= AXIS_LEAN { now } else { *axis }
 }
 
+/// Slices along the axis the outer skin is read in.
+const SKIN_BINS: usize = 100;
+/// A triangle whose normal lies this close to square to the axis (a sine) and this far out from
+/// it (a cosine) is skin facing out.
+const SKIN_SQUARE: f64 = 0.3;
+const SKIN_OUT: f64 = 0.7;
+/// In a slice, the skin is the triangles within this share of the radius, and at least this many
+/// tolerances, of the slice's outermost ones (its ninth tenth by radius).
+const SKIN_BAND: f64 = 0.01;
+const SKIN_BAND_TOLERANCES: f64 = 4.0;
+/// The skin has to be this much rounder about a new axis (its rms off round, as a share) for the
+/// axis to be moved: an axis that is right already stays where it is to the last digit.
+const SKIN_ROUNDER: f64 = 0.9;
+
+/// The triangles of the part's outer skin about `axis`: in each of [`SKIN_BINS`] slices along it,
+/// those facing out from the axis that lie with the outermost. What a lathe or a mould turned
+/// last: the surface a turned part is round about.
+fn outer_skin(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<usize> {
+    let (across, other) = crate::in_plane(axis.direction);
+    // Each triangle facing out: its number, its height along the axis and how far from it.
+    let facing: Vec<(usize, f64, f64)> = (0..scan.triangle_count())
+        .filter_map(|t| {
+            let [a, b, c] = scan.corners(t)?;
+            let cross = (b - a).cross(c - a);
+            let twice = cross.len();
+            if !(twice > 0.0 && twice.is_finite()) {
+                return None;
+            }
+            let v = (a + b + c) / 3.0 - axis.point;
+            let (x, y) = (v.dot(across), v.dot(other));
+            let r = x.hypot(y);
+            let normal = cross / twice;
+            let out = (normal.dot(across) * x + normal.dot(other) * y) / r;
+            (r > 0.0 && normal.dot(axis.direction).abs() < SKIN_SQUARE && out > SKIN_OUT).then(|| (t, v.dot(axis.direction), r))
+        })
+        .collect();
+    let (low, high) = facing.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), f| (lo.min(f.1), hi.max(f.1)));
+    if !(high > low) {
+        return Vec::new();
+    }
+    let mut bins: Vec<Vec<(usize, f64)>> = vec![Vec::new(); SKIN_BINS];
+    for &(t, h, r) in &facing {
+        let k = (((h - low) / (high - low) * SKIN_BINS as f64) as usize).min(SKIN_BINS - 1);
+        if let Some(bin) = bins.get_mut(k) {
+            bin.push((t, r));
+        }
+    }
+    let mut skin = Vec::new();
+    for bin in &mut bins {
+        if bin.len() < AXIS_BAND_LEAST {
+            continue;
+        }
+        bin.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let Some(&(_, outer)) = bin.get(bin.len() * 9 / 10) else { continue };
+        let band = (SKIN_BAND * outer).max(SKIN_BAND_TOLERANCES * tolerance);
+        skin.extend(bin.iter().filter(|(_, r)| (r - outer).abs() <= band).map(|(t, _)| *t));
+    }
+    skin
+}
+
+/// How far `triangles` lie from round about `axis` (rms, mm, weighed by area): in each of
+/// [`SKIN_BINS`] slices along it, each one's distance from the axis against the slice's own, which
+/// goes in a line with height. `None` when no slice holds enough of them.
+fn off_round(scan: &Scan, axis: &Axis, triangles: &[usize]) -> Option<f64> {
+    let (across, other) = crate::in_plane(axis.direction);
+    let seen: Vec<(f64, f64, f64)> = triangles
+        .iter()
+        .filter_map(|&t| scan.corners(t))
+        .map(|[a, b, c]| {
+            let v = (a + b + c) / 3.0 - axis.point;
+            (v.dot(axis.direction), v.dot(across).hypot(v.dot(other)), 0.5 * (b - a).cross(c - a).len())
+        })
+        .filter(|s| s.2 > 0.0)
+        .collect();
+    let (low, high) = seen.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s.0), hi.max(s.0)));
+    if !(high > low) {
+        return None;
+    }
+    // For each slice: the sums of a weighted line of radius against height.
+    let mut sums = vec![[0.0f64; 6]; SKIN_BINS];
+    let bin_of = |h: f64| (((h - low) / (high - low) * SKIN_BINS as f64) as usize).min(SKIN_BINS - 1);
+    for &(h, r, w) in &seen {
+        if let Some(s) = sums.get_mut(bin_of(h)) {
+            for (cell, add) in s.iter_mut().zip([w, w * h, w * r, w * h * h, w * h * r, w * r * r]) {
+                *cell += add;
+            }
+        }
+    }
+    let (mut square, mut weight) = (0.0, 0.0);
+    for [w, wh, wr, whh, whr, wrr] in sums {
+        if !(w > 0.0) {
+            continue;
+        }
+        let (mh, mr) = (wh / w, wr / w);
+        let (shh, shr, srr) = (whh - w * mh * mh, whr - w * mh * mr, wrr - w * mr * mr);
+        // What is left of the radii's spread once the line with height is taken out.
+        let left = if shh > 1e-12 * w { srr - shr * shr / shh } else { srr };
+        square += left.max(0.0);
+        weight += w;
+    }
+    (weight > 0.0).then(|| (square / weight).sqrt())
+}
+
+/// `axis` held to the part's own outer skin ([`outer_skin`]), as [`axis_on_scan`] holds it to
+/// the turned faces, and kept only where that skin is rounder about it ([`off_round`], by
+/// [`SKIN_ROUNDER`]); else the same axis back.
+pub fn axis_on_skin(scan: &Scan, axis: &Axis, tolerance: f64) -> Axis {
+    let Some(direction) = axis.direction.normalized() else { return *axis };
+    let start = Axis { point: axis.point, direction };
+    let skin = outer_skin(scan, &start, tolerance);
+    let Some(before) = off_round(scan, &start, &skin) else { return *axis };
+    // The skin is picked about the axis it is to correct: picked again about the corrected one.
+    let mut now = axis_on_scan(scan, &start, &skin);
+    let again = outer_skin(scan, &now, tolerance);
+    now = axis_on_scan(scan, &now, &again);
+    match off_round(scan, &now, &skin) {
+        Some(after) if after < SKIN_ROUNDER * before => now,
+        _ => *axis,
+    }
+}
+
 /// One pass of [`axis_on_scan`]: how far to move the axis's point (square to it) and what to add
 /// to its direction, and the triangles' mean radius. `None` when too few bands go round the axis.
 fn axis_step(middles: &[(Vec3, f64)], axis: &Axis) -> Option<(Vec3, Vec3, f64)> {
@@ -2707,6 +2828,11 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
             .flat_map(|&k| whole(k).triangles.clone())
             .collect();
         r.axis = axis_on_scan(scan, &r.axis, &round);
+        // And to the part's own outer skin, where that leaves the skin rounder: the faces Find
+        // All fits cover what it could fit, and on a car rim as scanned the axis they gave still
+        // stood 0.71 mm and 0.44° off the one its barrel's circles give, 63 % of the barrel's
+        // skin within 0.2 mm of round about it where 98 % is about the skin's own (2026-12-07).
+        r.axis = axis_on_skin(scan, &r.axis, outcome.tolerance);
     }
     // A wheel whose barrel and hub hold most of the shapes reads as turned all through, and its
     // spokes (freeform, no faces Find All reads) were never looked for: Revolve It filled its

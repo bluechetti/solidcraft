@@ -187,6 +187,11 @@ fn run(s: &mut Session, id: &str, p: Value) -> Result<Value> {
     super::super::find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.into()))?.run_nested(s, &p)
 }
 
+/// How far the end of a sketch's longest line may move for the line to be held level or upright,
+/// where no rounding distance is given (mm), and the least angle that is held (degrees).
+const LEVEL_MOVE: f64 = 0.02;
+const LEVEL_LEAST: f64 = 0.001;
+
 /// How [`finish_dimensioned`] left the sketch.
 #[derive(Debug, Default)]
 pub(super) struct Finished {
@@ -208,10 +213,34 @@ pub(super) fn finish_dimensioned(s: &mut Session, dimensions: bool, round: Optio
         run(s, "sketch.finish", json!({}))?;
         return Ok(Finished::default());
     }
-    let asked = match round {
+    let mut asked = match round {
         Some(reach) => json!({"round": reach}),
         None => json!({}),
     };
+    // A line is held level or upright only where that moves its ends no farther than a size is
+    // rounded: AutoConstrain holds any line within 1° of level, whatever its length, and a wheel
+    // barrel's 0.7° cone 24 mm long was drawn a cylinder, the 100 mm cone joined to it 0.2 to
+    // 0.3 mm inside the scan all the way up (2026-12-07: the barrel's skin 71 % within 0.2 mm
+    // there, where the scan is round to 100 %).
+    let longest = super::super::sketch_store::active(s).and_then(|id| {
+        let mut longest = 0.0f64;
+        super::super::sketch_store::update(s, id, |_, _, sk| {
+            for curve in &sk.curves {
+                if let solidcraft_sketch::CurveKind::Line { a, b } = curve.kind
+                    && let (Some(from), Some(to)) = (sk.point(a), sk.point(b))
+                {
+                    longest = longest.max(from.dist(to));
+                }
+            }
+            Ok(())
+        })
+        .ok()?;
+        (longest > 0.0).then_some(longest)
+    });
+    if let Some(longest) = longest {
+        let level = (round.unwrap_or(LEVEL_MOVE) / longest).atan().to_degrees().clamp(LEVEL_LEAST, 1.0);
+        asked["angle_tolerance"] = json!(level);
+    }
     let why = match run(s, "sketch.finish_auto_constrain", asked) {
         Ok(reply) => return Ok(Finished { dof: reply.get("dof").and_then(Value::as_u64).and_then(|d| usize::try_from(d).ok()), warning: None }),
         Err(e) => e.to_string(),

@@ -171,8 +171,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 5
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.7634
-recorded = "2026-12-08: 2026-12-07: a wheel's spokes lofted along their run, each from its own sections"
+now = 0.8026
+recorded = "2026-12-08: 2026-12-08: a sketch's line is held level only where its ends stay put: the barrel's skin as the scan has it"
 
 # The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
 # as a record of what slabs give. No target.
@@ -222,8 +222,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.7634
-recorded = "2026-12-08: 2026-12-07: a wheel's spokes lofted along their run, each from its own sections"
+now = 0.8026
+recorded = "2026-12-08: 2026-12-08: a sketch's line is held level only where its ends stay put: the barrel's skin as the scan has it"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
