@@ -199,15 +199,28 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     // loops that last hold the slices. A cast flange 19 mm tall was 23 slabs, each sketching
     // every loop again, with a seam round the part at each; by its loops it is 18 features
     // (2026-12-07). Slabs are for the part whose walls are in no line (a wheel's spokes).
+    // Kept where it holds the scan: a wheel reads well by its loops (barrel, bore, windows, stud
+    // holes) and builds 23 % within 0.2 mm, where its slabs hold 60 % (2026-12-07); what the
+    // loops built is then taken out and the slabs built, the note saying so.
+    let mut by_loops: Option<String> = None;
     if crate::params::bool_(p, "features").unwrap_or(true) {
         let tracks = super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::tracks::read(&view.scan(pos, tri), &stack, &measures));
+        let had: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
         if let Some(Ok(tracks)) = tracks
             && tracks.held >= TRACKS_HOLD
             && let Some(done) = super::tracks::build(s, &view, &scan, &stack, &tracks, &measures, &first_operation, &solid)?
         {
-            let mut reply = built(&view, Some(done.sketch), done.feature, solid, how, Some(done.depth), done.lines, done.arcs)?;
-            reply["note"] = json!(done.note);
-            return Ok(reply);
+            let within = super::super::step_fit::sample(s, &scan, &solid).map(|fit| fit.within);
+            if within.is_none_or(|within| within >= TRACKS_WITHIN) {
+                let mut reply = built(&view, Some(done.sketch), done.feature, solid, how, Some(done.depth), done.lines, done.arcs)?;
+                reply["note"] = json!(done.note);
+                return Ok(reply);
+            }
+            let made: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(|id| !had.contains(id)).collect();
+            for id in made.into_iter().rev() {
+                let _ = run(s, "timeline.delete", json!({"feature": id}));
+            }
+            by_loops = within.map(|within| format!("Built a feature for each loop of its slices, the part held {:.0} % of the scan within the tolerance: taken out, and built as slabs. ", 100.0 * within));
         }
     }
     let before: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
@@ -359,6 +372,9 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|(k, sl)| format!("{}: {:.2} to {:.2} mm, {} loop(s), {:.0} mm²", k + 1, sl.low, sl.high, sl.loops, sl.area))
         .collect();
     let mut note = format!("{} slabs along the axis ({}): {}", stack.slabs.len(), solidcraft_scan::stack::describe(&stack), slabs.join("; "));
+    if let Some(why) = &by_loops {
+        note.push_str(&format!(". {}", why.trim_end().trim_end_matches('.')));
+    }
     if leaned > 0 {
         note.push_str(&format!(". {leaned} slab(s) lean and are built loop by loop, each tapered by its own draft"));
     }
@@ -414,6 +430,10 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
 /// The loops that last hold at least this share of the slices' loops, by length, for the part to
 /// be built by its loops; under it too much of the part is walls in no line, and slabs hold more.
 const TRACKS_HOLD: f64 = 0.85;
+
+/// ... and what they built holds at least this share of the scan within the tolerance; under it
+/// the slabs are built instead.
+const TRACKS_WITHIN: f64 = 0.75;
 
 /// What Stack It builds for a slab may stand this many tolerances past the box of the scan's own
 /// slice at either end of the slab; past that a tapered slab is not tapered, and a straight one is
