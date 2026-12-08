@@ -74,6 +74,7 @@ pub mod face_options;
 pub mod fillet;
 pub mod fit;
 pub mod flatten;
+pub mod form;
 pub mod free_form;
 pub mod furring;
 pub mod handles;

@@ -158,12 +158,16 @@ pub struct ScanVerdictParams {
     /// not changed; the reply's `tolerance_source` is then `given` and `scan_tolerance` the scan's.
     #[serde(default)]
     pub tolerance: Option<LengthExpr>,
+    /// False leaves `form` (why the scan is off the model) out of the reply. Default: true.
+    #[serde(default)]
+    pub form: Option<bool>,
 }
 
 /// One reason the model is not done (or a note: no_plan, unseen).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanVerdictIssue {
-    /// out_of_tolerance | not_on_the_scan | region_open | feature_failed | rolled_back | no_plan | unseen | unchecked.
+    /// out_of_tolerance | not_on_the_scan | region_open | feature_failed | rolled_back | no_plan | unseen | unchecked |
+    /// face_off (a note: a face of the model in the wrong place or of the wrong size, see `form`).
     pub code: String,
     pub detail: String,
 }
@@ -213,6 +217,10 @@ pub struct ScanVerdictResult {
     /// the scan cannot check it. Absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_unchecked: Option<f64>,
+    /// Why the scan is off the model: the model's faces misplaced or missized, against what no
+    /// face of that kind holds. A reading: it does not change `verdict`. Absent against a mesh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<super::scan::ScanForm>,
     pub issues: Vec<ScanVerdictIssue>,
     pub places: Vec<ScanVerdictPlace>,
     pub next: Vec<ScanVerdictStep>,
@@ -233,7 +241,7 @@ mod tests {
             input_schema_for::<ScanPlanRegionParams>(),
             &["at", "body", "feature", "hold", "hold_at", "name", "reason", "role", "scan", "selected", "state"],
         );
-        assert_keys(input_schema_for::<ScanVerdictParams>(), &["body", "model", "scan", "tolerance"]);
+        assert_keys(input_schema_for::<ScanVerdictParams>(), &["body", "form", "model", "scan", "tolerance"]);
     }
 }
 

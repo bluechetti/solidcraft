@@ -80,14 +80,28 @@ pub fn measure_on(points: &[Vec3], model: &Model, tolerance: f64, reach: f64) ->
     measure_with(points, &model.mesh, &model.tree, tolerance, reach)
 }
 
+/// [`measure_on`], and with it the model face each point is nearest ([`NO_FACE`] for a point too
+/// far to measure, or a model mesh that names no faces): what [`crate::form`] reads.
+pub fn measure_on_faces(points: &[Vec3], model: &Model, tolerance: f64, reach: f64) -> (Deviation, Vec<u32>) {
+    measured_with(points, &model.mesh, &model.tree, tolerance, reach)
+}
+
+/// The face of a point no model face was read for.
+pub const NO_FACE: u32 = u32::MAX;
+
 fn measure_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f64, reach: f64) -> Deviation {
+    measured_with(points, model, tree, tolerance, reach).0
+}
+
+fn measured_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f64, reach: f64) -> (Deviation, Vec<u32>) {
     // A whole scan's points (tens of millions when a selection reads every triangle) are measured
     // across the threads; each point on its own, so the order and the answer do not change.
-    let values: Vec<f32> = crate::par::map(points.len(), |i| {
-        let Some(&p) = points.get(i) else { return f32::NAN };
-        let Some((distance, t)) = tree.nearest(p) else { return f32::NAN };
+    let read: Vec<(f32, u32)> = crate::par::map(points.len(), |i| {
+        let none = (f32::NAN, NO_FACE);
+        let Some(&p) = points.get(i) else { return none };
+        let Some((distance, t)) = tree.nearest(p) else { return none };
         if !(distance <= reach) {
-            return f32::NAN;
+            return none;
         }
         let sign = model
             .triangles
@@ -99,8 +113,9 @@ fn measure_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f
                 Some(if off.dot(normal) < 0.0 { -1.0 } else { 1.0 })
             })
             .unwrap_or(1.0);
-        (sign * distance) as f32
+        ((sign * distance) as f32, model.tri_face.get(t as usize).copied().unwrap_or(NO_FACE))
     });
+    let (values, faces): (Vec<f32>, Vec<u32>) = read.into_iter().unzip();
     let measured: Vec<f64> = values.iter().filter(|v| v.is_finite()).map(|&v| f64::from(v)).collect();
     let n = measured.len().max(1) as f64;
     let extreme = |side: f32| {
@@ -112,7 +127,7 @@ fn measure_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f
             .map(|(i, _)| i)
     };
     let (max_above_at, max_below_at) = (extreme(1.0), extreme(-1.0));
-    Deviation {
+    let deviation = Deviation {
         rms: (measured.iter().map(|v| v * v).sum::<f64>() / n).sqrt(),
         mean: measured.iter().sum::<f64>() / n,
         max_above: measured.iter().copied().fold(0.0, f64::max),
@@ -123,7 +138,8 @@ fn measure_with(points: &[Vec3], model: &Mesh, tree: &TriangleTree, tolerance: f
         measured: measured.len(),
         unmatched: values.len() - measured.len(),
         values,
-    }
+    };
+    (deviation, faces)
 }
 
 /// A scan point and a model face are the same side of the part when their normals are within this
@@ -562,10 +578,10 @@ pub struct Shares {
     pub far_off: f64,
 }
 
-/// [`Shares`] of the scan `positions`/`triangles` from its distances `values` (as [`measure`] gives
-/// them, NaN where too far to measure).
-pub fn shares(positions: &[Vec3], triangles: &[[u32; 3]], values: &[f32], tolerance: f64, far: f64) -> Shares {
-    let n = positions.len().min(values.len());
+/// The area each of the scan's first `n` points stands for: a third of its triangles'. A scan
+/// with no triangles (a point cloud) counts its points, 1 each.
+pub(crate) fn point_areas(positions: &[Vec3], triangles: &[[u32; 3]], n: usize) -> Vec<f64> {
+    let n = n.min(positions.len());
     let mut area = vec![0.0f64; n];
     for t in triangles {
         let [a, b, c] = t.map(|i| i as usize);
@@ -582,6 +598,14 @@ pub fn shares(positions: &[Vec3], triangles: &[[u32; 3]], values: &[f32], tolera
     if !(area.iter().sum::<f64>() > 0.0) {
         area.iter_mut().for_each(|a| *a = 1.0);
     }
+    area
+}
+
+/// [`Shares`] of the scan `positions`/`triangles` from its distances `values` (as [`measure`] gives
+/// them, NaN where too far to measure).
+pub fn shares(positions: &[Vec3], triangles: &[[u32; 3]], values: &[f32], tolerance: f64, far: f64) -> Shares {
+    let n = positions.len().min(values.len());
+    let area = point_areas(positions, triangles, n);
     let (mut all, mut measured, mut within, mut off) = (0.0, 0.0, 0.0, 0.0);
     for (v, a) in values[..n].iter().zip(&area) {
         let v = f64::from(*v);

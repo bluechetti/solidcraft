@@ -698,6 +698,43 @@ fn scan_deviation_measures_the_scan_against_the_model() {
     assert!(err.contains("more than"), "{err}");
 }
 
+/// The verdict says why the scan is off: a boss modelled 0.4 mm too small in radius is the model's
+/// to mend (a cylinder of another size holds the scan there), named with the radius the scan has;
+/// modelled right, nothing is. The reading changes no verdict, and `form: false` leaves it out.
+#[test]
+fn the_verdict_tells_a_face_of_the_wrong_size_from_a_part_off_its_shape() {
+    let (mut s, scan) = session_with_a_plate_and_boss("form");
+    run(&mut s, "solid.box", json!({"body_name": "Plate", "operation": "new", "length": 60, "width": 40, "height": 8}));
+    run(&mut s, "solid.cylinder", json!({"base": [30, 20, 8], "diameter": 19.2, "height": 15, "operation": "join", "targets": ["Plate"]}));
+    let ask = json!({"body": scan, "model": "Plate", "tolerance": "0.1 mm"});
+    let verdict = run(&mut s, "scan.verdict", ask.clone());
+    let form = &verdict["form"];
+    let share = |k: &str| form[k].as_f64().unwrap_or(f64::NAN);
+    // The boss's wall is 942 mm² of the scan's 7,342.
+    assert!((share("model_off") - 942.0 / 7342.0).abs() < 0.01, "{verdict}");
+    assert!(share("shape_off") + share("shape_far_off") < 0.005, "{verdict}");
+    let whole: f64 = ["within", "model_off", "extent_off", "shape_off", "shape_far_off", "unread", "unmatched"].iter().map(|k| share(k)).sum();
+    assert!((whole - 1.0).abs() < 1e-9, "{verdict}");
+    let face = &form["faces"][0];
+    assert_eq!(face["kind"], "cylinder", "{verdict}");
+    assert!((face["radius"].as_f64().unwrap() - 10.0).abs() < 0.01, "{verdict}");
+    assert!((face["model_radius"].as_f64().unwrap() - 9.6).abs() < 1e-9, "{verdict}");
+    assert!((face["off"].as_f64().unwrap() - 0.4).abs() < 0.01, "{verdict}");
+    let note = verdict["issues"].as_array().unwrap().iter().find(|i| i["code"] == "face_off").unwrap_or_else(|| panic!("{verdict}"));
+    assert!(note["detail"].as_str().unwrap().contains("radius 10.000 mm on the scan, 9.600 in the model"), "{note}");
+    let without = run(&mut s, "scan.verdict", json!({"body": scan, "model": "Plate", "tolerance": "0.1 mm", "form": false}));
+    assert!(without.get("form").is_none(), "{without}");
+    assert_eq!(without["verdict"], verdict["verdict"]);
+    assert_eq!(without["scan_within"], verdict["scan_within"]);
+
+    // Modelled at the scan's own radius: nothing of it is the model's to mend.
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "solid.cylinder", json!({"base": [30, 20, 8], "radius": 10, "height": 15, "operation": "join", "targets": ["Plate"]}));
+    let verdict = run(&mut s, "scan.verdict", ask);
+    assert!(verdict["form"]["model_off"].as_f64().unwrap() < 0.001, "{verdict}");
+    assert!(verdict["issues"].as_array().unwrap().iter().all(|i| i["code"] != "face_off"), "{verdict}");
+}
+
 /// A design rolled back is measured and exported as of the history marker: Scan Deviation's
 /// `rolled_back` and the export's warnings say so (two agents in trials took a rolled-back model
 /// for the built one), and say nothing once the marker is back at the end.

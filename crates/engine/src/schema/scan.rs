@@ -506,6 +506,10 @@ pub struct ScanDeviationParams {
     /// nearest it (`scan.deviation_pin` adds them by clicking). Default: none.
     #[serde(default)]
     pub pins: Option<Vec<Point3>>,
+    /// True: the reply also says why the scan is off the model, face by face of the model
+    /// (`form`). Against a solid or surface body only. Default: false.
+    #[serde(default)]
+    pub form: Option<bool>,
     /// True: the reply also reads the part of the scan selected (`region`): its size, the shapes
     /// it lies on and the deviation on it alone. Default: false.
     #[serde(default)]
@@ -695,6 +699,61 @@ pub struct ScanRemoveFillResult {
     pub param_warnings: Vec<String>,
 }
 
+/// Why a scan is off its model, as shares of the scan's area that add up to 1. Each scan point is
+/// read against the model face nearest it and against the best plane, cylinder, cone, sphere or
+/// torus of that face's own kind, placed and sized freely on the scan there.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanForm {
+    /// Within the tolerance of the model.
+    pub within: f64,
+    /// Beyond the tolerance of the model, within it of the best shape of the face's kind: the
+    /// model's face is in the wrong place or of the wrong size (`faces` says which and by how much).
+    pub model_off: f64,
+    /// Beyond the tolerance of the model, yet on the model face's own surface carried past its
+    /// edge: the face ends short there (a hole, a cut or a neighbour the part does not have).
+    pub extent_off: f64,
+    /// Beyond the tolerance of even that best shape, by no more than `far`: the part itself is off
+    /// the shape there (out of round, bowed), or the model's face is of the wrong kind.
+    pub shape_off: f64,
+    /// Farther than `far` from that best shape: a feature the model lacks, or another shape.
+    pub shape_far_off: f64,
+    /// Beyond the tolerance on a model face no shape is read for: a spline, a swept or revolved
+    /// face, or one with too little of the scan on it.
+    pub unread: f64,
+    /// Too far from the model to measure.
+    pub unmatched: f64,
+    /// The model's faces in the wrong place or of the wrong size, the largest area first (five
+    /// at most).
+    pub faces: Vec<ScanFormFace>,
+}
+
+/// A model face in the wrong place or of the wrong size.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanFormFace {
+    /// The face's index in the model.
+    pub face: u32,
+    /// plane | cylinder | cone | sphere | torus.
+    pub kind: String,
+    /// The scan's area on it (mm²) beyond the tolerance of the model that the best shape holds.
+    pub area: f64,
+    /// The farthest such scan point from the model, and how far (mm, outside the model positive).
+    pub at: [f64; 3],
+    pub off: f64,
+    /// A cylinder's or sphere's radius (mm): the best shape's, and the model's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_radius: Option<f64>,
+    /// A cone's half angle (degrees): the best shape's, and the model's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub half_angle: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_half_angle: Option<f64>,
+    /// The angle (degrees) between the best shape's axis, or a plane's normal, and the model's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<f64>,
+}
+
 /// What `scan.deviation` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanDeviationResult {
@@ -826,6 +885,9 @@ pub struct ScanDeviationResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub region: Option<serde_json::Value>,
+    /// With `form`: why the scan is off the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<ScanForm>,
     /// The labelled places, each with its distance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<ScanDeviationPin>,

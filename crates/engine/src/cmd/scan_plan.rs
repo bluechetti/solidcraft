@@ -50,7 +50,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("curvature_map")
         .contract(&VERDICT)
         .output(output_schema_for::<ScanVerdictResult>)
-        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it); tolerance?: length (judge this once at another tolerance; the scan's own is not changed, and `scan_tolerance` says what it is): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, tolerance_source (kept|from_noise|default|given), scan_within, model_within, issues [{code, detail}] (model_mesh_off among them does not fail the verdict: it says how far the measurement itself is out; nor does region_stale: a region whose kept extent no longer fits the scan, so an ignored one is judged with the rest until it is marked again), places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
+        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it); tolerance?: length (judge this once at another tolerance; the scan's own is not changed, and `scan_tolerance` says what it is); form?: bool (default true: false leaves `form` out): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, tolerance_source (kept|from_noise|default|given), scan_within, model_within, form? (why the scan is off the model, as scan.deviation's `form`: the model's faces misplaced or missized against what no face of that kind holds; a reading that does not change the verdict, with the note `face_off` when half a hundredth of the scan or more is on such faces), issues [{code, detail}] (model_mesh_off among them does not fail the verdict: it says how far the measurement itself is out; nor does region_stale: a region whose kept extent no longer fits the scan, so an ignored one is judged with the rest until it is marked again), places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
 ];
 
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value> {
@@ -413,6 +413,10 @@ impl KeptVerdict {
     }
 }
 
+/// The share of the scan on misplaced or missized faces of the model from which the verdict says
+/// so (`face_off`): half a hundredth, above what noise at a face's edges reads.
+const FACE_OFF_SHARE: f64 = 0.005;
+
 pub(crate) fn verdict(s: &mut Session, p: &Value) -> Result<Value> {
     let reply = read_verdict(s, p)?;
     // A verdict read once at another tolerance is not the design's: the card keeps the scan's own.
@@ -440,7 +444,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
     // Scan Deviation's reading, the map shown left as it was.
     let shown = s.scan_deviation.take();
     let judged = given.map_or_else(|| tolerance::resolved(s, &scan), tolerance::Resolved::given);
-    let mut ask = json!({"scan": scan, "body": model});
+    let mut ask = json!({"scan": scan, "body": model, "form": bool_(p, "form") != Some(false)});
     if let Some(mm) = given {
         ask["tolerance"] = json!(format!("{mm} mm"));
     }
@@ -531,10 +535,20 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
             ),
         });
     }
+    // Why the scan is off: a face of the model misplaced or missized is said, the verdict as judged.
+    let form: Option<crate::schema::scan::ScanForm> = read.get("form").cloned().and_then(|f| serde_json::from_value(f).ok());
+    if let Some(detail) = form.as_ref().filter(|f| f.model_off >= FACE_OFF_SHARE).and_then(super::form::said) {
+        v.issues.push(solidcraft_scan::verdict::Issue { code: "face_off", detail });
+    }
     let mut next = Vec::new();
     for issue in &v.issues {
         let step = match issue.code {
             "out_of_tolerance" => Some(("scan.reconstruct_rest", "read and build what the model does not hold yet", json!({"body": scan}))),
+            "face_off" => Some((
+                "parameters.list",
+                "set the size or place of the feature that makes that face to what the scan has (`form.faces`), then read the verdict again",
+                json!({"filter": "feature"}),
+            )),
             "hold_off" | "hold_unmeasured" => Some((
                 "parameters.list",
                 "set the size the region holds on the feature that makes it (parameters.change, or timeline.edit), then read the verdict again",
@@ -578,6 +592,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
         scan_within: reading.scan_within,
         model_within: reading.model_within,
         model_unchecked: reading.model_unchecked,
+        form,
         issues: v.issues.into_iter().map(|i| ScanVerdictIssue { code: i.code.into(), detail: i.detail }).collect(),
         places: v
             .places
