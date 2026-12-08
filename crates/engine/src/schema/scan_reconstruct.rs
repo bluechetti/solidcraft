@@ -579,6 +579,10 @@ pub struct ScanStackItParams {
     /// the part's walls stand or its largest planes face reads it in fewest slabs.
     #[serde(default)]
     pub direction: Option<[f64; 3]>,
+    /// Build one feature for each loop of the slices for as long as it lasts, where those loops
+    /// hold the slices. Default: true; false builds slabs always.
+    #[serde(default)]
+    pub features: Option<bool>,
 }
 
 /// Reconstruct the Rest: what the body Reconstruct built leaves of the scan unexplained, read and

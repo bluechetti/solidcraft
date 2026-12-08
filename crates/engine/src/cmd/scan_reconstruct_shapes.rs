@@ -21,7 +21,7 @@ fn in_plane(plane: &Plane, p: Vec3) -> [f64; 2] {
 }
 
 /// A new sketch on `plane`, left open for drawing; its id.
-fn open_sketch(s: &mut Session, plane: &Plane, name: &str) -> Result<u64> {
+pub(super) fn open_sketch(s: &mut Session, plane: &Plane, name: &str) -> Result<u64> {
     let made = super::super::new_sketch(s, json!({"plane": {"origin": at(plane.origin), "x_dir": at(plane.x), "y_dir": at(plane.y)}, "name": name}))?;
     made.get("sketch").and_then(Value::as_u64).ok_or_else(|| EngineError::Other("the sketch was not made".into()))
 }
@@ -195,6 +195,21 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
     .map_err(|e| bad(cmd, format!("the part cannot be read as slabs: {e}")))?;
     let (first_operation, solid, how) = into_params(s, &scan, p, cmd)?;
+    // By its loops first: each loop of the slices one feature for as long as it lasts, when the
+    // loops that last hold the slices. A cast flange 19 mm tall was 23 slabs, each sketching
+    // every loop again, with a seam round the part at each; by its loops it is 18 features
+    // (2026-12-07). Slabs are for the part whose walls are in no line (a wheel's spokes).
+    if crate::params::bool_(p, "features").unwrap_or(true) {
+        let tracks = super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::tracks::read(&view.scan(pos, tri), &stack, &measures));
+        if let Some(Ok(tracks)) = tracks
+            && tracks.held >= TRACKS_HOLD
+            && let Some(done) = super::tracks::build(s, &view, &scan, &stack, &tracks, &measures, &first_operation, &solid)?
+        {
+            let mut reply = built(&view, Some(done.sketch), done.feature, solid, how, Some(done.depth), done.lines, done.arcs)?;
+            reply["note"] = json!(done.note);
+            return Ok(reply);
+        }
+    }
     let before: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
     let (mut feature, mut sketch, mut made, mut lines, mut arcs, mut depth) = (Value::Null, None, 0usize, 0usize, 0usize, 0.0);
     let (mut empty, mut straight, mut leaned): (Vec<usize>, Vec<usize>, usize) = (Vec::new(), Vec::new(), 0);
@@ -395,6 +410,10 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     }
     Ok(reply)
 }
+
+/// The loops that last hold at least this share of the slices' loops, by length, for the part to
+/// be built by its loops; under it too much of the part is walls in no line, and slabs hold more.
+const TRACKS_HOLD: f64 = 0.85;
 
 /// What Stack It builds for a slab may stand this many tolerances past the box of the scan's own
 /// slice at either end of the slab; past that a tapered slab is not tapered, and a straight one is
