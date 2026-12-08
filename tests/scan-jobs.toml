@@ -171,8 +171,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 5
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.806
-recorded = "2026-12-08: 2026-12-08: the hub's stud holes cut, one hole and a pattern of six"
+now = 0.8125
+recorded = "2026-12-08: a wheel's hub from the cuts all round the axis, not the one down a spoke's groove"
 
 # The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
 # as a record of what slabs give. No target.
@@ -222,8 +222,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.806
-recorded = "2026-12-08: 2026-12-08: the hub's stud holes cut, one hole and a pattern of six"
+now = 0.8125
+recorded = "2026-12-08: a wheel's hub from the cuts all round the axis, not the one down a spoke's groove"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]

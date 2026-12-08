@@ -649,7 +649,14 @@ pub struct Splice {
     spoke: Vec<bool>,
     barrel: Vec<bool>,
     top: usize,
+    /// The hub as the wheel has it all round: inside at half or more of [`HUB_TURNS`] cuts evenly
+    /// round the axis.
+    hub: Vec<bool>,
 }
+
+/// Cuts evenly round the axis the hub's own section is read from. Twelve fall at twelve places
+/// of a five-spoke wheel's 72°, and of a six-spoke wheel's 60° at two.
+const HUB_TURNS: usize = 12;
 
 /// [`spliced_section`]'s cuts, read and laid on their grid; else why not.
 pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], tolerance: f64) -> Result<Splice, &'static str> {
@@ -695,6 +702,30 @@ pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], toler
     }
     let most = between.len();
     let median: Vec<bool> = count.iter().map(|&c| 2 * usize::from(c) >= most).collect();
+    // The hub, where every angle has material: what half or more of the cuts all round the axis
+    // hold. The cut down a spoke's middle runs along the groove in its face, and a hub turned
+    // from it is the groove's floor all the way round (a car rim, 2026-12-08: the scan up to
+    // 4 mm outside the hub's rim in a ring).
+    let weld = crate::welded(scan.positions);
+    let mut round = vec![0u16; w * h];
+    let mut cuts = 0usize;
+    for k in 0..HUB_TURNS {
+        let turn = std::f64::consts::TAU * k as f64 / HUB_TURNS as f64;
+        let turned = solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * turn.cos() + side * turn.sin() };
+        let rings: Vec<Vec<Vec2>> = crate::section::half(&crate::section::section_welded(scan, &weld, &turned), 1.0, 2.0 * tolerance)
+            .into_iter()
+            .filter(|(points, closed)| *closed && points.len() >= 3)
+            .map(|(points, _)| points)
+            .collect();
+        if rings.is_empty() {
+            continue;
+        }
+        cuts += 1;
+        for (c, inside) in round.iter_mut().zip(cells_inside(&rings, x0, cell, w, h)) {
+            *c += u16::from(inside);
+        }
+    }
+    let hub: Vec<bool> = if cuts > 0 { round.iter().map(|&c| 2 * usize::from(c) >= cuts).collect() } else { spoke.clone() };
     // The barrel: the piece of the median section that reaches farthest from the axis, when it
     // stands apart from the hub, the piece nearest the axis (a section with no window in it is
     // one piece from hub to rim).
@@ -717,7 +748,7 @@ pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], toler
             "the cuts at the `between` angles show no barrel apart from the hub: they pass through the spokes, or the wheel has no windows there",
         );
     }
-    Ok(Splice { x0, cell, w, h, spoke, barrel, top })
+    Ok(Splice { x0, cell, w, h, spoke, barrel, top, hub })
 }
 
 impl Splice {
@@ -746,14 +777,14 @@ impl Splice {
         Ok(whole)
     }
 
-    /// The hub alone, with the spoke's web out to `within` of the axis: the cut through the spoke
-    /// no farther out than that, the piece nearest the axis, its outer end square across.
+    /// The hub alone, out to `within` of the axis: what the cuts all round the axis hold no
+    /// farther out than that, the piece nearest the axis, its outer end square across.
     pub fn hub(&self, within: f64) -> Result<Vec<Vec2>, &'static str> {
         let (w, h) = (self.w, self.h);
         let rows = ((within / self.cell).floor().max(0.0) as usize).min(h);
         let mut kept = vec![false; w * h];
-        kept[..rows * w].copy_from_slice(&self.spoke[..rows * w]);
-        let nearest = (0..rows * w).find(|&i| kept[i]).ok_or("the cut through the spoke has nothing that near the axis")?;
+        kept[..rows * w].copy_from_slice(&self.hub[..rows * w]);
+        let nearest = (0..rows * w).find(|&i| kept[i]).ok_or("the cuts round the axis hold nothing that near it")?;
         let piece = self.piece(&kept, nearest);
         self.outline(&piece)
     }
