@@ -160,7 +160,7 @@ impl Loop {
         let out = self.out_from(last);
         let sides = [last.low.x - self.low.x, last.low.y - self.low.y, self.high.x - last.high.x, self.high.y - last.high.y];
         let even = sides.iter().all(|side| (side - out).abs() <= (3.0 * tolerance).max(0.5 * out.abs()));
-        self.depth % 2 == last.depth % 2 && inside && even && share >= STILL_AREA && share <= 1.0 / STILL_AREA
+        self.depth % 2 == last.depth % 2 && inside && even && (STILL_AREA..=1.0 / STILL_AREA).contains(&share)
     }
 
     fn round(&self) -> bool {
