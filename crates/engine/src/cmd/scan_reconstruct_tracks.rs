@@ -385,3 +385,147 @@ pub(super) fn build(
     }
     Ok(Some(Tracked { sketch, feature: last.get("feature").cloned().unwrap_or(Value::Null), lines, arcs, depth, note }))
 }
+
+/// Holes alike are within this share of each other's area ...
+const ALIKE_AREA: f64 = 0.1;
+/// ... and evenly round the axis when each step between neighbours is within this share of an
+/// even one.
+const EVEN_STEP: f64 = 0.1;
+/// A slice of the hub at least every this share of its height.
+const HUB_SLICES: f64 = 60.0;
+
+/// The holes in a wheel's hub, cut into `solid`: the hole loops of the scan's slices square to
+/// `axis` ([`solidcraft_scan::tracks`]) that lie inside `near` of it and off it (the bore is the
+/// turned profile's own), each cut as Stack It cuts a hole. Holes alike at one distance from the
+/// axis and evenly round it are one cut and a pattern of it round the axis: a wheel's stud holes
+/// are one hole and how many, not six holes. What to say of them in the note comes back, empty
+/// when none was cut. Each group is kept only where the scan lies no
+/// farther from the body with it. Revolve It's wheel cut none: a tenth of a car rim's scan is
+/// its hub, 45 % of that over 1 mm from a hub with no hole in it (2026-12-07).
+pub(super) fn hub_holes(
+    s: &mut Session,
+    view: &View,
+    scan: &str,
+    solid: &str,
+    axis: &solidcraft_scan::reconstruct::Axis,
+    near: f64,
+    measures: &solidcraft_scan::budget::Measures,
+) -> Result<String> {
+    let none = String::new();
+    let Some(direction) = axis.direction.normalized() else { return Ok(none) };
+    let Some(x) = direction.any_perp().normalized() else { return Ok(none) };
+    let y = direction.cross(x);
+    // The hub's own heights: where the scan lies nearer the axis than the windows begin.
+    let span = super::super::with_shown(s, scan, |pos, _| {
+        pos.iter()
+            .map(|p| *p - axis.point)
+            .filter(|v| (*v - direction * v.dot(direction)).len() < near)
+            .map(|v| v.dot(direction))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)))
+    });
+    let Some((low, high)) = span.filter(|(lo, hi)| hi > lo) else { return Ok(none) };
+    let step = (2.0 * measures.step).max((high - low) / HUB_SLICES);
+    let stack = Stack { origin: axis.point, direction, x, y, slabs: Vec::new(), step };
+    let read = super::super::with_shown(s, scan, |pos, tri| solidcraft_scan::tracks::read(&view.scan(pos, tri), &stack, measures, Some((low, high))));
+    let Some(Ok(read)) = read else { return Ok(none) };
+    let tolerance = measures.form;
+    // A hole of the hub: inside the windows' near edge all round, and not about the axis.
+    let holes: Vec<&Track> = read
+        .tracks
+        .iter()
+        .filter(|t| t.hole())
+        .filter(|t| {
+            let reach = t.centre.dist(Vec2::new(0.0, 0.0));
+            let radius = (t.area / std::f64::consts::PI).sqrt();
+            reach + radius < near && reach > radius
+        })
+        .collect();
+    // Groups of holes alike: one size, one distance from the axis, one span along it.
+    let mut groups: Vec<Vec<&Track>> = Vec::new();
+    for hole in holes {
+        let reach = |t: &Track| t.centre.dist(Vec2::new(0.0, 0.0));
+        let alike = |g: &Vec<&Track>| {
+            g.first().is_some_and(|f| {
+                (hole.area / f.area - 1.0).abs() <= ALIKE_AREA
+                    && (reach(hole) - reach(f)).abs() <= (2.0 * tolerance).max(0.01 * reach(f))
+                    && (hole.low - f.low).abs() <= 1.5 * step
+                    && (hole.high - f.high).abs() <= 1.5 * step
+            })
+        };
+        match groups.iter_mut().find(|g| alike(g)) {
+            Some(group) => group.push(hole),
+            None => groups.push(vec![hole]),
+        }
+    }
+    let about = json!({"origin": at(axis.point), "dir": at(direction)});
+    let cut = json!({"operation": "cut", "targets": [solid]});
+    let mut said = Vec::new();
+    for (g, group) in groups.iter().enumerate() {
+        let n = group.len();
+        // Evenly round the axis: the holes' turns, sorted, each a full turn over their number on.
+        let mut turns: Vec<(f64, &Track)> = group.iter().map(|t| (t.centre.angle(), *t)).collect();
+        turns.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let even = std::f64::consts::TAU / n as f64;
+        let patterned = n >= 3
+            && (0..n).all(|k| {
+                let gap = (turns[(k + 1) % n].0 - turns[k].0).rem_euclid(std::f64::consts::TAU);
+                (gap - even).abs() <= EVEN_STEP * even
+            });
+        let before = super::super::step_fit::sample(s, scan, solid).map(|fit| fit.within);
+        let had: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
+        let mut made = 0usize;
+        let first_name = if patterned { format!("Hub Hole {}", g + 1) } else { String::new() };
+        let to_cut: Vec<(&Track, String)> = if patterned {
+            // The one nearest where an even ring through all of them puts it.
+            let phase = turns.iter().enumerate().map(|(k, (a, _))| (a - even * k as f64).rem_euclid(even)).sum::<f64>() / n as f64;
+            let off = |k: usize| ((turns[k].0 - even * k as f64).rem_euclid(even) - phase).abs();
+            // Of those read with their seat (turned) where any is: the pattern repeats the one cut.
+            let seated = |k: usize| matches!(turns[k].1.form, Form::Turned { .. });
+            let any_seated = (0..n).any(seated);
+            let best = (0..n).filter(|k| !any_seated || seated(*k)).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0);
+            vec![(turns[best].1, first_name.clone())]
+        } else {
+            group.iter().enumerate().map(|(k, t)| (*t, format!("Hub Hole {}.{}", g + 1, k + 1))).collect()
+        };
+        let mut built_name = None;
+        for (track, name) in &to_cut {
+            // A hole whose wall is in no line (a stud hole with its seat) is its own profile,
+            // turned about its own middle.
+            let built = match &track.form {
+                Form::Straight { slope } => straight(s, view, scan, &stack, track, *slope, measures, name, &cut)?,
+                Form::Turned { centre, profile } => turned(s, &stack, *centre, profile, tolerance, name, &cut)?,
+            };
+            if let Some(built) = built {
+                made += 1;
+                built_name = built.feature.get("name").and_then(Value::as_str).map(str::to_owned);
+            }
+        }
+        if patterned && made == 1 {
+            let pattern = built_name.and_then(|name| {
+                feature_or_take_back(
+                    s,
+                    "solid.pattern.circular",
+                    json!({"features": [name], "axis": about, "count": n, "name": format!("Hub Holes {}", g + 1)}),
+                )
+                .ok()
+            });
+            made = if pattern.is_some() { n } else { 0 };
+        }
+        let after = super::super::step_fit::sample(s, scan, solid).map(|fit| fit.within);
+        let holds = made > 0 && matches!((before, after), (Some(b), Some(a)) if a >= b - 0.002);
+        if !holds {
+            let added: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(|id| !had.contains(id)).collect();
+            for id in added.into_iter().rev() {
+                let _ = run(s, "timeline.delete", json!({"feature": id}));
+            }
+            continue;
+        }
+        let size = group.first().map_or(0.0, |t| 2.0 * (t.area / std::f64::consts::PI).sqrt());
+        said.push(if patterned {
+            format!("{n} holes about {size:.1} mm across, one cut and a pattern of it round the axis")
+        } else {
+            format!("{made} hole(s) about {size:.1} mm across")
+        });
+    }
+    Ok(if said.is_empty() { String::new() } else { format!("; in its hub {}", said.join(", ")) })
+}

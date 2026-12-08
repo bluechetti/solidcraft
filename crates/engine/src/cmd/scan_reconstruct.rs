@@ -2295,6 +2295,13 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
                 refused,
             });
         }
+        // The hub's holes, whichever body was kept: stud holes and the like, off the scan's slices.
+        let near = reach.map(|(near, _)| near);
+        if let (Some(near), Some(axis)) = (near, axis.as_ref()) {
+            let measures = view.measures(s);
+            let holes = tracks::hub_holes(s, &view, &found.scan, &solid, axis, near, &measures)?;
+            lofted_said.push_str(&holes);
+        }
         let wheel = Some(built);
         return reply(ScanBuildResult {
             body: found.scan.clone(),
@@ -2685,6 +2692,7 @@ fn lofted_spokes(s: &mut Session, scan: &str, solid: &str, operation: &Value, wh
     let (sketch, feature, drawn) = turned(s, "hub", "Revolve It", operation.clone())?;
     let mut size = volume(s);
     let mut counts = Vec::new();
+    let mut used: Vec<u64> = Vec::new();
     for (index, spoke) in spokes.iter().enumerate() {
         let mut sections = Vec::new();
         for (k, section) in spoke.sections.iter().enumerate() {
@@ -2733,6 +2741,7 @@ fn lofted_spokes(s: &mut Session, scan: &str, solid: &str, operation: &Value, wh
         let name = if form == SpokesForm::Patterned { "Spoke".to_owned() } else { format!("Spoke {}", index + 1) };
         let loft = run(s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": [solid], "name": name}))
             .map_err(|e| bad(cmd, format!("spoke {}, lofted onto the hub: {e}", index + 1)))?;
+        used.extend(sections.iter().filter_map(|k| k.get("sketch").and_then(Value::as_u64)));
         size = grown(s, size, "a lofted spoke")?;
         if form == SpokesForm::Patterned {
             let name = loft.get("name").and_then(Value::as_str).unwrap_or("Spoke").to_owned();
@@ -2743,6 +2752,14 @@ fn lofted_spokes(s: &mut Session, scan: &str, solid: &str, operation: &Value, wh
     }
     turned(s, "barrel", "Barrel", join)?;
     grown(s, size, "the barrel turned onto the spokes' ends")?;
+    // The sections are the lofts' now: left shown, their 18 loops a spoke draw lines across every
+    // spoke, and the wheel looks built of slices (2026-12-08). Hidden last: a sketch opened after
+    // shows the others again.
+    for id in used {
+        if !s.visibility.hidden_sketches.contains(&id) {
+            s.visibility.hidden_sketches.push(id);
+        }
+    }
     Ok(LoftedSpokes { sketch, feature, drawn, sections: counts })
 }
 

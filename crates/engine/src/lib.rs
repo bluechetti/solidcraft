@@ -5938,6 +5938,9 @@ impl Session {
         merge_hidden(&mut self.visibility.hidden_occurrences, &start.hidden_occurrences, &computed.visibility.hidden_occurrences);
         merge_hidden(&mut self.visibility.disabled_occurrences, &start.disabled_occurrences, &computed.visibility.disabled_occurrences);
         merge_hidden(&mut self.visibility.hidden_folders, &start.hidden_folders, &computed.visibility.hidden_folders);
+        // And the sketches it hid: a scan tool hides the sections a loft was drawn through, which
+        // no later feature takes from view as an Extrude takes its profile's sketch.
+        merge_hidden(&mut self.visibility.hidden_sketches, &start.hidden_sketches, &computed.visibility.hidden_sketches);
         self.body_renames = computed.body_renames;
         self.body_name_change = computed.body_name_change;
         // Only committed source reads cross back from the worker. A no-op read must not

@@ -204,7 +204,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     // loops built is then taken out and the slabs built, the note saying so.
     let mut by_loops: Option<String> = None;
     if crate::params::bool_(p, "features").unwrap_or(true) {
-        let tracks = super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::tracks::read(&view.scan(pos, tri), &stack, &measures));
+        let tracks = super::super::with_shown(s, &scan, |pos, tri| solidcraft_scan::tracks::read(&view.scan(pos, tri), &stack, &measures, None));
         let had: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
         if let Some(Ok(tracks)) = tracks
             && tracks.held >= TRACKS_HOLD

@@ -312,9 +312,9 @@ fn flats(scan: &Scan, stack: &Stack, least: f64) -> Vec<f64> {
     levels
 }
 
-/// The scan read as tracks along `stack`'s direction, sliced as the stack was. An error says why
-/// there is none.
-pub fn read(scan: &Scan, stack: &Stack, measures: &Measures) -> Result<Tracks, String> {
+/// The scan read as tracks along `stack`'s direction, sliced as the stack was, between the heights
+/// `within` when given. An error says why there is none.
+pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64, f64)>) -> Result<Tracks, String> {
     let tolerance = measures.form;
     let step = stack.step;
     if !(tolerance > 0.0 && step > 0.0) {
@@ -326,6 +326,8 @@ pub fn read(scan: &Scan, stack: &Stack, measures: &Measures) -> Result<Tracks, S
         .map(|p| (*p - stack.origin).dot(stack.direction))
         .filter(|v| v.is_finite())
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+    // Only between two heights, when asked (a wheel's hub, a fifth of the wheel's own height).
+    let (lo, hi) = within.map_or((lo, hi), |(from, to)| (lo.max(from), hi.min(to)));
     if !(hi - lo > 2.0 * step) {
         return Err("the scan is shorter along the direction than two slices".into());
     }
@@ -577,7 +579,7 @@ mod tests {
         let scan = Scan::new(&positions, &triangles);
         let measures = Measures::one(0.1);
         let stack = crate::stack::read(&scan, Vec3::ZERO, Vec3::Z, &measures).unwrap();
-        read(&scan, &stack, &measures).unwrap()
+        read(&scan, &stack, &measures, None).unwrap()
     }
 
     /// An oval boss 10 mm tall, its top edge rounded by 2 mm (2.8 along its length), is one
