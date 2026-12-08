@@ -334,6 +334,31 @@ trimmed face be built from loops in the surface's own (u, v)? Report:
 
 No hot file is touched.
 
+### A cast part as features, not slabs (Pro, branch `bracket-features`, 2026-12-07)
+
+Found by looking at `bracket-editable`'s model close up: it met its numbers as 23 slabs, 11 of them
+steps 0.4 mm apart standing in for rounds, every loop sketched again in each slab (49 timeline
+steps, 1,618 faces). Find All reads 31 % of this casting as shapes and no prism, so Stack It builds
+it, and Stack It cut a slab wherever any loop changed.
+
+| Part | Files | Status |
+|---|---|---|
+| The reading: each loop of the slices followed for as long as it lasts (a track), its middle in a line (draft), its ends as rounds, a circle in no line as a turned profile, ends on the scan's flats | `crates/scan/src/tracks.rs` (new), `crates/scan/src/lib.rs` | done: the bracket reads as 19 loops holding 96 % of its slices. **Test:** `cargo test -p solidcraft-scan --lib tracks::` |
+| The build: one sketch and one extrude (both ways from its middle, tapered), cut or revolve for each track; the rounds filleted, each kept where the kernel builds it; `features: false` for slabs | `crates/engine/src/cmd/scan_reconstruct_tracks.rs` (new), `scan_reconstruct_shapes.rs`, `scan_reconstruct.rs`, `schema/scan_reconstruct.rs` | done: 19 features, 17 of 18 edge loops filleted, 278 faces. **Test:** `cargo test -p solidcraft-engine --lib -- stack_it scan_to_cad reconstruct_the_rest` |
+
+`bracket-editable` by its loops: scan within 87.8 %, model within 84.0 % (as slabs 91.1 and 88.4 %).
+Short of 90 by what a constant fillet and a straight wall cannot hold: the cast lettering, the
+ribs' run-outs into the boss (580 mm²), the wide blend round the boss's foot.
+
+**Open:** a rib whose top slopes (the run-outs); a blend whose radius changes round a loop; whether
+`bracket-editable`'s recorded numbers move down to these (the user's decision: the target stays 0.9).
+
+Status of the rows above, 2026-12-05 to 12-07 (`scan-gaps` at 933ed961d2): ranks 6, 18 and 35
+built; Stack It's guards, steps and slab ends at the judged tolerance; the wheel's windows follow
+their wall and its barrel comes from between the spokes (`rim-revolve` 68.2 %); ranks 22, 24 and 33
+built on `left-correctness`, picked onto `left-fixes`, not merged. The newest
+`~/Projects/scan-audit/RESEARCH-*.md` holds what is open.
+
 ## Who edits what: own tasks, not files
 
 Decided 2026-12-02 (the user): the Pro/Air file lists are replaced by task ownership. Each row in

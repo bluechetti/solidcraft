@@ -4,6 +4,14 @@
 //! fit what was done by hand since (the surface's control points against that baseline), so a
 //! re-scan, or a change earlier in the timeline that moved or cleaned the scan, costs a click and
 //! not the hand work.
+//!
+//! Three frames meet here. The recipe's places (the corners or the point clicked) and its baseline
+//! are where things were when the surface was fitted. The scan may have been moved since (Align,
+//! Stand on Base, the Move tool): the recipe's places are carried by the scan's own Moves made
+//! after the surface (`scan_moved_since`), so the fit is run where the scan is now. The surface
+//! is kept as it was made, with what moved it laid on top (`EditableSurface::placed`): the new
+//! fit is brought back into that frame (`unmoved`) before the hand edits are laid on it and it is
+//! written, so it lands on the scan however either was moved.
 
 use serde_json::{Value, json};
 use solidcore_record::Vec3;
@@ -26,7 +34,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("scan_refit")
         .contract(&CONTRACT)
         .output(output_schema_for::<ScanRefitResult>)
-        .params("surface?: the surface body (default: the selected one, else the one made last); discard_edits?: bool (default false: fit afresh and drop the hand edits; needed when a face or a row of the net was added or taken away by hand): the command that made the surface (New Free Form, Fit Patches) runs again with its parameters on the scan as it is now, and the control points moved by hand are moved the same on the new fit; one undo step → surface, scan, faces, carried, discarded, feature"),
+        .params("surface?: the surface body (default: the selected one, else the one made last); discard_edits?: bool (default false: fit afresh and drop the hand edits; needed when a face or a row of the net was added or taken away by hand): the command that made the surface (New Free Form, Fit Patches) runs again with its parameters on the scan as it is and where it is now (a scan moved since, by Align, Stand on Base or Move, is followed), and the control points moved by hand are moved the same on the new fit; one undo step → surface, scan, faces, carried, discarded, feature"),
 ];
 
 /// The recipe for `faces` just fitted to `scan` by `command` with `params`: the baseline is where
@@ -44,8 +52,55 @@ pub fn recipe_of(s: &Session, id: u64) -> Option<ScanRecipe> {
     }
 }
 
-/// The faces the recipe's command makes now.
-fn fresh(s: &Session, r: &ScanRecipe, cmd: &str) -> Result<Vec<solidcraft_geom::bspline::NurbsSurface>> {
+/// The move the scan `scan` has made since the feature `since` (a surface fitted to it): its
+/// Moves later in the timeline, in effect, one after another. `None` when it has not moved; an
+/// error when one of its Moves cannot be read.
+fn scan_moved_since(s: &Session, scan: &str, since: u64, cmd: &str) -> Result<Option<solidcraft_doc::Mat>> {
+    let limit = s.doc.marker.unwrap_or(s.doc.features.len()).min(s.doc.features.len());
+    let Some(from) = s.doc.features.iter().position(|f| f.id == since) else { return Ok(None) };
+    let mut all: Option<solidcraft_doc::Mat> = None;
+    for f in s.doc.features.iter().take(limit).skip(from + 1).filter(|f| !f.suppressed) {
+        let solidcraft_doc::FeatureKind::Move { bodies, copy: false, .. } = &f.kind else { continue };
+        if !bodies.iter().any(|b| b.0 == scan) {
+            continue;
+        }
+        let by = super::made_from::world_move(s, f.id)
+            .ok_or_else(|| bad(cmd, format!("`{}` moved `{scan}` in a way that cannot be read, so the fit's place on it is not known", f.name)))?;
+        all = Some(match all {
+            Some(before) => solidcraft_doc::mat_mul(&by, &before),
+            None => by,
+        });
+    }
+    Ok(all)
+}
+
+/// A recipe's parameters with their places (a Free Form's `corners` or `curves`, a Fit Patches
+/// `point`) carried by `by`.
+fn moved_params(params: &Value, by: &solidcraft_doc::Mat) -> Value {
+    fn carried(v: &Value, by: &solidcraft_doc::Mat) -> Value {
+        match crate::params::vec3(v) {
+            Some(p) => {
+                let q = solidcraft_doc::apply_point(by, p);
+                json!([q.x, q.y, q.z])
+            }
+            None => match v.as_array() {
+                Some(list) => Value::Array(list.iter().map(|x| carried(x, by)).collect()),
+                None => v.clone(),
+            },
+        }
+    }
+    let mut out = params.clone();
+    for key in ["corners", "curves", "point"] {
+        if let Some(v) = out.get_mut(key).filter(|v| !v.is_null()) {
+            *v = carried(v, by);
+        }
+    }
+    out
+}
+
+/// The faces the recipe's command makes now, where the scan is now; `own` takes a point of them
+/// into the frame the surface is kept in (where the recipe's baseline is).
+fn fresh(s: &Session, r: &ScanRecipe, own: &dyn Fn(Vec3) -> Vec3, cmd: &str) -> Result<Vec<solidcraft_geom::bspline::NurbsSurface>> {
     match r.command.as_str() {
         "scan.free_form" => {
             // Turned as the face it fits again was (a face made before new faces were turned out of
@@ -53,7 +108,7 @@ fn fresh(s: &Session, r: &ScanRecipe, cmd: &str) -> Result<Vec<solidcraft_geom::
             let fit = super::free_form::made_from_params(s, &r.params)?.surface;
             let first = r.baseline.first().and_then(|b| b.first()).map(|p| Vec3::new(p[0], p[1], p[2]));
             let over = solidcraft_scan::free_form::turned_over(&fit);
-            let start = |f: &solidcraft_geom::bspline::NurbsSurface| points(f).first().copied();
+            let start = |f: &solidcraft_geom::bspline::NurbsSurface| points(f).first().copied().map(own);
             Ok(vec![match (first, over) {
                 (Some(b), Some(o)) if start(&o).zip(start(&fit)).is_some_and(|(po, pf)| po.dist(b) < pf.dist(b)) => o,
                 _ => fit,
@@ -176,7 +231,28 @@ fn refit(s: &mut Session, p: &Value) -> Result<Value> {
         )
     })?;
     let discard = bool_(p, "discard_edits") == Some(true);
-    let fit = fresh(s, &recipe, cmd)?;
+    // A Free Form's recipe makes its first face only: faces added to it by hand have none, so a
+    // fit can neither carry them over nor stand in for them.
+    if recipe.command == "scan.free_form" && target.faces.len() > 1 {
+        return Err(bad(
+            cmd,
+            format!(
+                "`{}` has {} faces, the ones after the first added by hand: only its first face has a recipe, and fitting again would leave that one face and throw the rest away; edit it by hand, or make a new Free Form on the scan",
+                target.body,
+                target.faces.len()
+            ),
+        ));
+    }
+    // The recipe's places where the scan has them now; the fit there; then the fit in the frame
+    // the surface is kept in, where its baseline and its hand edits are.
+    let since = scan_moved_since(s, &recipe.scan, target.feature, cmd)?;
+    let here = match &since {
+        Some(by) => ScanRecipe { params: moved_params(&recipe.params, by), ..recipe.clone() },
+        None => recipe.clone(),
+    };
+    let back = target.placed.as_ref().map(|by| by.inverse());
+    let own = |p: Vec3| back.as_ref().map_or(p, |b| b.apply(p));
+    let fit: Vec<_> = fresh(s, &here, &own, cmd)?.iter().map(|f| unmoved(&target, f, cmd)).collect::<Result<_>>()?;
     let current: Vec<_> = target.faces.iter().map(|f| unmoved(&target, f, cmd)).collect::<Result<_>>()?;
     let (faces, carried) = if discard { (fit.clone(), 0) } else { laid(&fit, &recipe, &current, cmd)? };
     let step = match faces.as_slice() {
@@ -243,6 +319,67 @@ mod tests {
     fn centre_z(s: &Session, body: &str) -> f64 {
         let t = super::editable(s, Some(body), "test").unwrap();
         t.surface.eval(0.5, 0.5).unwrap().z
+    }
+
+    use solidcraft_geom::prelude::*;
+
+    fn centre(s: &Session, body: &str) -> Vec3 {
+        super::editable(s, Some(body), "test").unwrap().surface.eval(0.5, 0.5).unwrap()
+    }
+
+    /// Refit after the scan has been moved lands on the scan (it used to run the recipe's corners
+    /// where the scan had been, and write the result into the surface's frame of before the
+    /// move). A Free Form on a dome, a control point dragged up 2 mm by hand; the scan moved by
+    /// (100, 0, 5), which takes the surface along; Refit fits the same dome where it is now, so
+    /// the surface is where it was on the scan, the hand edit kept: its centre where the move
+    /// alone put it. Then the scan turned a quarter turn about Z, (x, y) to (−y, x): the same.
+    /// Discarding the edits gives the first fit, moved and turned with the scan. A surface moved
+    /// off the scan on its own (50 up) is put back on the scan by a refit.
+    #[test]
+    fn refit_lands_on_a_scan_that_was_moved_since_the_fit() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-scan-refit-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let low = dir.join("low.stl");
+        std::fs::write(&low, dome_stl(40, 8.0)).unwrap();
+        let mut s = Session::new(solidcraft_doc::Document::new("t"));
+        run(&mut s, "file.insert_mesh", json!({"path": low.to_string_lossy()}));
+        let made = run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 0], [50, 10, 0], [50, 50, 0], [10, 50, 0]], "count": 5}));
+        let surface = made["surface"].as_str().unwrap().to_owned();
+        let scan = super::recipe_of(&s, made["feature"]["feature"].as_u64().unwrap()).unwrap().scan;
+        let fitted = centre(&s, &surface);
+        let now = super::editable(&s, Some(&surface), "test").unwrap().surface;
+        let up = solidcraft_scan::surface_edit::points(&now)[12] + Vec3::new(0.0, 0.0, 2.0);
+        run(&mut s, "scan.edit_surface", json!({"moves": [{"point": [2, 2], "to": [up.x, up.y, up.z]}]}));
+        let edited = centre(&s, &surface);
+        assert!(edited.z > fitted.z + 0.3, "{fitted:?} -> {edited:?}");
+
+        // The scan moved: the surface goes with it, and a refit leaves it there.
+        run(&mut s, "solid.move", json!({"bodies": [scan], "translate": [100, 0, 5]}));
+        let shift = Vec3::new(100.0, 0.0, 5.0);
+        assert!(centre(&s, &surface).dist(edited + shift) < 1e-6, "the surface follows its scan");
+        let reply = run(&mut s, "scan.refit", json!({"surface": surface}));
+        assert_eq!((reply["carried"].as_u64(), reply["faces"].as_u64()), (Some(1), Some(1)), "{reply}");
+        let after = centre(&s, &surface);
+        assert!(after.dist(edited + shift) < 0.02, "on the moved scan, the hand edit kept: {:?}, not {after:?}", edited + shift);
+
+        // Turned a quarter turn about Z as well.
+        run(&mut s, "solid.move", json!({"bodies": [scan], "axis": [0, 0, 1], "angle": "90 deg"}));
+        let turned = |p: Vec3| Vec3::new(-p.y, p.x, p.z);
+        run(&mut s, "scan.refit", json!({"surface": surface}));
+        let after = centre(&s, &surface);
+        assert!(after.dist(turned(edited + shift)) < 0.02, "on the turned scan: {:?}, not {after:?}", turned(edited + shift));
+        run(&mut s, "scan.refit", json!({"surface": surface, "discard_edits": true}));
+        let after = centre(&s, &surface);
+        assert!(after.dist(turned(fitted + shift)) < 0.02, "the first fit, where the scan is now: {:?}, not {after:?}", turned(fitted + shift));
+
+        // The surface moved off the scan on its own (50 up): Refit to Scan puts it back on the scan.
+        run(&mut s, "solid.move", json!({"bodies": [surface], "translate": [0, 0, 50]}));
+        assert!(centre(&s, &surface).dist(turned(fitted + shift) + Vec3::new(0.0, 0.0, 50.0)) < 0.02);
+        run(&mut s, "scan.refit", json!({"surface": surface}));
+        let after = centre(&s, &surface);
+        assert!(after.dist(turned(fitted + shift)) < 0.02, "back on the scan: {:?}, not {after:?}", turned(fitted + shift));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A Free Form fitted to a dome keeps its recipe; a control point dragged by hand; the scan

@@ -376,22 +376,34 @@ seconds_max = 1800
 steps = """
 [
  {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
- {"command": "scan.to_cad", "params": {"tolerance": 0.2, "want": "editable"}}
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2, "want": "editable"}},
+ {"command": "inspect.measure", "params": {"bodies": ["Group20242 Reconstructed"]}}
 ]
 """
+
+# Features a person can edit, not a slab for each slice: the same model met both shares as 23
+# slabs with 1,618 faces, every round a run of steps 0.4 mm apart (2026-12-07). By its loops it is
+# 19 features and their fillets.
+[[job.check]]
+what = "the model's faces (features, not a step for each slice)"
+step = 2
+value = "/bodies/0/faces"
+at_most = 400.0
+now = 278
+recorded = "2026-12-08: 2026-12-07: Stack It builds a feature for each loop, not a slab for each change: 19 features and 278 faces for 23 slabs and 1,618; the shares are lower by what steps held of the rounds"
 
 [[job.check]]
 what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.9115
-recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
+now = 0.8782
+recorded = "2026-12-08: 2026-12-07: Stack It builds a feature for each loop, not a slab for each change: 19 features and 278 faces for 23 slabs and 1,618; the shares are lower by what steps held of the rounds"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8843
-recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
+now = 0.8403
+recorded = "2026-12-08: 2026-12-07: Stack It builds a feature for each loop, not a slab for each change: 19 features and 278 faces for 23 slabs and 1,618; the shares are lower by what steps held of the rounds"

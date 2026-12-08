@@ -123,3 +123,86 @@ fn a_plan_measures_each_check_on_the_scan() {
     assert_eq!(run(&mut s, "inspect.check_remove", json!({"all": true}))["left"], 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A check holds the part to what the model read when the check was added, not to what the
+/// model reads after a later edit (it used to: a bore checked at Ø10 ± 0.2 and then modelled at
+/// Ø12 was measured against Ø12, and the part as drawn failed). The scan of the block as made
+/// (hole Ø10.16, 0.02 off; top 0.05 high) against checks added at Ø10 and 10 high:
+/// - the hole edited to Ø12: the bore is still held to Ø10 (10.16 passes ± 0.2), found where the
+///   check kept it, and the row says the model now has Ø12; its position is unchanged (same axis);
+/// - the hole taken away: the bore is still measured, and the row says the model has no face there;
+/// - the block edited to 10.5 high: the height is still held to 10 (10.05 passes ± 0.2), the top's
+///   point to where it was (0.05 off, not 0.45), and each says the face is 0.5 mm away;
+/// - Take Nominal from Model: the height is held to 10.5 from then on (10.05 fails), one undo step;
+/// - a check that kept nothing (a design saved before checks did) follows the model and says so.
+#[test]
+fn a_check_holds_what_it_read_when_added_whatever_the_model_reads_later() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-plan-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"body_name": "Block", "name": "Base", "operation": "new", "length": 60, "width": 40, "height": 10}));
+    run(&mut s, "solid.hole", json!({"position": [20, 20, 0], "direction": [0, 0, 1], "diameter": 10, "name": "H"}));
+    let face = |p: [f64; 3]| json!({"body": "Block", "point": p});
+    let bore = run(&mut s, "inspect.check_add", json!({"kind": "diameter", "face": face([25.0, 20.0, 5.0]), "tolerance": 0.2}));
+    assert!(bore["nominal"] == 10.0 && bore["nominal_from"] == "kept" && bore.get("changed").is_none() && bore.get("model").is_none(), "{bore}");
+    run(&mut s, "inspect.check_add", json!({"kind": "position", "face": face([25.0, 20.0, 5.0])}));
+    run(&mut s, "inspect.check_add", json!({"kind": "distance", "face": face([50.0, 30.0, 10.0]), "face2": face([50.0, 30.0, 0.0])}));
+    run(&mut s, "inspect.check_add", json!({"kind": "point", "face": face([50.0, 30.0, 10.0]), "tolerance": 0.1}));
+    let path = dir.join("made.stl");
+    std::fs::write(&path, made_stl()).unwrap();
+    run(&mut s, "file.insert_mesh", json!({"path": path}));
+    let measured = |s: &mut Session| run(s, "inspect.check_measure", json!({}))["checks"].as_array().unwrap().clone();
+    let actual = |rows: &[Value], i: usize| rows[i]["actual"].as_f64().unwrap_or_else(|| panic!("check {i} unmeasured: {}", rows[i]));
+
+    // The hole modelled at Ø12: the check still holds Ø10.
+    run(&mut s, "timeline.edit", json!({"feature": "H", "set": {"diameter": "12"}}));
+    let rows = measured(&mut s);
+    assert!(rows[0]["nominal"] == 10.0 && rows[0]["model"] == 12.0, "{}", rows[0]);
+    let said = rows[0]["changed"].as_str().unwrap();
+    assert!(said.contains("Ø10.000") && said.contains("Ø12.000"), "{said}");
+    assert!((actual(&rows, 0) - 10.16).abs() < 0.01 && rows[0]["pass"] == true, "Ø10.16 against Ø10 ± 0.2: {}", rows[0]);
+    assert!(rows[1].get("changed").is_none() && (actual(&rows, 1) - 0.04).abs() < 0.01, "the axis is where it was: {}", rows[1]);
+
+    // The hole taken away: still measured where the check kept it.
+    run(&mut s, "timeline.suppress", json!({"feature": "H", "suppressed": true}));
+    let rows = measured(&mut s);
+    assert!(rows[0]["changed"].as_str().unwrap().contains("no such face"), "{}", rows[0]);
+    assert!((actual(&rows, 0) - 10.16).abs() < 0.01 && rows[0]["pass"] == true && rows[0].get("problem").is_none(), "{}", rows[0]);
+    run(&mut s, "timeline.suppress", json!({"feature": "H", "suppressed": false}));
+    run(&mut s, "timeline.edit", json!({"feature": "H", "set": {"diameter": "10"}}));
+    assert!(measured(&mut s)[0].get("changed").is_none(), "the model reads Ø10 again");
+
+    // The block modelled 10.5 high: the height and the top's point are held where they were.
+    run(&mut s, "timeline.edit", json!({"feature": "Base", "set": {"height": "10.5"}}));
+    let rows = measured(&mut s);
+    assert!(rows[2]["nominal"] == 10.0 && rows[2]["model"] == 10.5, "{}", rows[2]);
+    assert!((actual(&rows, 2) - 10.05).abs() < 0.005 && rows[2]["pass"] == true, "10.05 against 10 ± 0.2: {}", rows[2]);
+    assert!(rows[3]["changed"].as_str().unwrap().contains("0.500 mm"), "{}", rows[3]);
+    assert!((actual(&rows, 3) - 0.05).abs() < 0.005 && rows[3]["pass"] == true, "0.05 off where the top was: {}", rows[3]);
+
+    // Taken from the model on purpose: 10.5 from now on, the tolerance as it was.
+    let height = s.doc.checks[2].id;
+    let up = run(&mut s, "inspect.check_update", json!({"check": height}));
+    assert!(up["updated"][0]["nominal"] == 10.5 && up["updated"][0]["was"] == 10.0 && up["updated"][0].get("changed").is_none(), "{up}");
+    let rows = measured(&mut s);
+    assert!(rows[2]["pass"] == false && (rows[2]["deviation"].as_f64().unwrap() + 0.45).abs() < 0.005, "10.05 against 10.5 ± 0.2: {}", rows[2]);
+    assert!(rows[3]["changed"].is_string(), "the point's check was not asked for");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.checks[2].nominal.map(|k| k.size), Some(10.0), "one undo step");
+    let all = run(&mut s, "inspect.check_update", json!({"all": true, "class": "fine"}));
+    assert_eq!((all["updated"].as_array().unwrap().len(), all["skipped"].as_array().unwrap().len()), (4, 0), "{all}");
+    assert!((s.doc.checks[2].plus - 0.1).abs() < 1e-12, "fine for 10.5 mm is ± 0.1: {:?}", s.doc.checks[2]);
+    assert!(s.execute("inspect.check_update", &json!({})).is_err() && s.execute("inspect.check_update", &json!({"check": 1, "all": true})).is_err());
+
+    // A check that kept nothing follows the model, as it did before checks kept theirs, and says so.
+    s.doc_mut().checks[0].nominal = None;
+    run(&mut s, "timeline.edit", json!({"feature": "H", "set": {"diameter": "12"}}));
+    let old = &run(&mut s, "inspect.check_list", json!({}))["checks"][0];
+    assert!(old["nominal"] == 12.0 && old["nominal_from"] == "model" && old.get("changed").is_none(), "{old}");
+    // Saved and read again, a kept nominal is what it was.
+    let kept = s.doc.checks[2].clone();
+    let again: solidcraft_doc::inspection::Check = serde_json::from_value(serde_json::to_value(&kept).unwrap()).unwrap();
+    assert_eq!(again, kept);
+    let _ = std::fs::remove_dir_all(&dir);
+}

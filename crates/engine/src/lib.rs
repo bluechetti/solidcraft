@@ -4506,6 +4506,9 @@ impl Session {
         }
         // The scan a scan command works on, so what it makes is noted as made from it.
         let made_from = if outermost { cmd::scan::made_from::source(self, spec.id, params) } else { None };
+        // The scans with kept selections, as they are before it, so the selections follow a
+        // scan the command cleans or reduces.
+        let kept_scans = if outermost && !self.doc.scan_selections.is_empty() { cmd::scan::select::kept_scans(self) } else { Vec::new() };
         // Whoever watches this work (an MCP client waiting on it, a control request) hears which
         // command it is on and how far a scan command's long step is.
         let watch = if outermost { solidcraft_kernel::watch::current() } else { None };
@@ -4621,6 +4624,9 @@ impl Session {
             && !Arc::ptr_eq(&self.doc, &before.doc)
         {
             cmd::scan::made_from::note(self, &before.doc, scan);
+        }
+        if r.is_ok() && !kept_scans.is_empty() && self.replacements == replacements && !Arc::ptr_eq(&self.doc, &before.doc) {
+            cmd::scan::select::carry_kept(self, &kept_scans);
         }
         // New/open/recover can replace the Session. Device ownership belongs to the host,
         // so its capability metadata survives those document lifecycle commands.

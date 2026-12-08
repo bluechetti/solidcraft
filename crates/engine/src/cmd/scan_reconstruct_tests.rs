@@ -914,6 +914,69 @@ fn regions_marked_by_the_user_steer_the_verdict_and_what_an_agent_may_change() {
     assert!(s.execute("scan.plan_region", &json!({"scan": scan, "name": "X", "at": [0, 0, 0], "role": "hold"})).is_err(), "hold needs a size");
 }
 
+/// A region's extent follows the scan through a clean-up: the boss marked to ignore is still left
+/// out of the verdict after the scan is reduced to half its triangles (the kept selection is
+/// laid on the new ones, in Reduce's own undo step). An extent that could not follow (here made
+/// stale by hand) is said, not dropped in silence: the verdict names the region and judges it
+/// with the rest, and a don't-touch region whose extent is stale is no longer assumed apart
+/// from a selection.
+#[test]
+fn a_regions_extent_follows_the_scan_through_a_clean_up_and_a_stale_one_is_said() {
+    let mut part = Session::default();
+    let made = run(&mut part, "solid.box", json!({"length": 40, "width": 30, "height": 10}));
+    let body = made["created_bodies"][0].as_str().unwrap().to_owned();
+    run(&mut part, "solid.cylinder", json!({"radius": 5, "height": 8, "base": [20, 15, 10], "operation": "join"}));
+    let (mut s, scan) = scanned(&part, &body, 3, "carried");
+    let model = run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10}))["created_bodies"][0].as_str().unwrap().to_owned();
+    let whole = run(&mut s, "scan.verdict", json!({"scan": scan, "model": model}))["scan_within"].as_f64().unwrap();
+    run(&mut s, "scan.select", json!({"body": scan, "brush": {"points": [[20, 15, 18]], "radius": "9 mm"}}));
+    run(&mut s, "scan.plan_region", json!({"scan": scan, "name": "Boss", "selected": true, "role": "ignore"}));
+    run(&mut s, "scan.select", json!({"body": scan, "brush": {"points": [[0, 0, 10]], "radius": "4 mm"}}));
+    run(&mut s, "scan.plan_region", json!({"scan": scan, "name": "Corner", "selected": true, "role": "keep"}));
+    let ignored = run(&mut s, "scan.verdict", json!({"scan": scan, "model": model}))["scan_within"].as_f64().unwrap();
+    assert!(ignored > whole + 0.02 && ignored > 0.97, "ignoring the boss: {whole} -> {ignored}");
+    let count = |s: &Session| s.model.state().body(&scan).and_then(|b| b.body.triangle_mesh().map(|(_, t)| t.len())).unwrap();
+    let kept_of = |s: &Session| s.doc.scan_selections.iter().map(|k| k.of()).collect::<Vec<usize>>();
+    let before = count(&s);
+    assert_eq!(kept_of(&s), vec![before, before]);
+
+    // Reduced: the triangles are other ones, the regions the same places.
+    run(&mut s, "scan.reduce", json!({"body": scan, "ratio": 0.5}));
+    let after = count(&s);
+    assert!(after < before * 6 / 10, "{before} -> {after}");
+    assert_eq!(kept_of(&s), vec![after, after], "the kept selections are of the scan as it is now");
+    let v = run(&mut s, "scan.verdict", json!({"scan": scan, "model": model}));
+    assert!(!v["issues"].to_string().contains("region_stale"), "{v}");
+    let reduced = v["scan_within"].as_f64().unwrap();
+    assert!(reduced > whole + 0.02 && reduced > 0.97, "the boss is still ignored after the reduction: {whole}, {ignored} -> {reduced}");
+    // The corner is still known: a selection apart from it may be changed, one on it not.
+    run(&mut s, "scan.select", json!({"body": scan, "brush": {"points": [[40, 30, 10]], "radius": "4 mm"}}));
+    assert_eq!(crate::cmd::scan::plan::kept_from_agent(&s, "scan.denoise", &json!({"body": scan, "selected": true})), None, "apart from it");
+    run(&mut s, "scan.select", json!({"body": scan, "brush": {"points": [[0, 0, 10]], "radius": "4 mm"}}));
+    assert!(crate::cmd::scan::plan::kept_from_agent(&s, "scan.denoise", &json!({"body": scan, "selected": true})).is_some(), "on the corner");
+
+    // One undo step takes the reduction and the carried selections back together.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!((count(&s), kept_of(&s)), (before, vec![before, before]));
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!((count(&s), kept_of(&s)), (after, vec![after, after]));
+
+    // Extents that did not follow (kept of a scan with other triangles): said, and nothing assumed.
+    for k in &mut s.doc_mut().scan_selections {
+        k.triangles += 1;
+    }
+    let v = run(&mut s, "scan.verdict", json!({"scan": scan, "model": model}));
+    let issues = v["issues"].to_string();
+    assert!(issues.contains("region_stale") && issues.contains("`Boss`") && issues.contains("mark it again"), "{v}");
+    let stale = v["scan_within"].as_f64().unwrap();
+    assert!(stale < reduced - 0.02, "the boss is judged with the rest: {reduced} -> {stale}");
+    run(&mut s, "scan.select", json!({"body": scan, "brush": {"points": [[40, 30, 10]], "radius": "4 mm"}}));
+    assert!(
+        crate::cmd::scan::plan::kept_from_agent(&s, "scan.denoise", &json!({"body": scan, "selected": true})).is_some(),
+        "a stale don't-touch extent is not assumed apart from the selection"
+    );
+}
+
 /// A size held on the scan is placed where it is (a boss: its diameter; the block's top and
 /// bottom: the distance between) and the verdict measures it on the model's exact faces: a boss
 /// built 10.4 wide fails "holds 10", one built 10 passes.
@@ -2637,7 +2700,7 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
     let built = format!("{scan} Reconstructed");
     let v = volume(&s, &built);
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
-    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 slabs")), "one slab: {done}");
+    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("2 features by loop")), "its outline and its bore: {done}");
     for z in 1..20 {
         let z = f64::from(z);
         let (want_out, want_bore) = (30.0 - 0.25 * z, 20.0 + 0.1 * z);
@@ -2684,7 +2747,43 @@ fn stack_it_stacks_a_part_with_no_axis_along_its_walls() {
     let done = run(&mut s, "scan.stack_it", json!({"body": scan}));
     let v = volume(&s, &format!("{scan} Reconstructed"));
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 features by loop")), "one outline: {done}");
+    // Asked for slabs, it is the one slab it was.
+    let (mut s, scan) = scanned(&part, "Bracket", 1, "stacked-bracket-slabs");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan, "features": false}));
     assert!(done["note"].as_str().is_some_and(|n| n.starts_with("1 slabs")), "one slab: {done}");
+}
+
+/// A plate 60 x 40 x 8 with a pocket 5 mm deep, a hole through it and a block on top whose top
+/// edges are rounded by 2 mm: stacked, it is four features, one for each loop of its slices for
+/// as long as the loop lasts (the plate, the block, the pocket, the hole), and the block's round
+/// is a fillet. As slabs it is cut wherever any loop changes, each slab sketching every loop
+/// again, and the round is a slab for each slice (a cast flange 19 mm tall: 23 slabs, 11 of them
+/// steps 0.4 mm apart, 1,618 faces; by its loops 19 features and 278 faces, 2026-12-07).
+#[test]
+fn stack_it_builds_a_feature_for_each_loop_and_fillets_a_rounded_edge() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"corner": [0, 0, 0], "length": 60, "width": 40, "height": 8, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [6, 8, 3], "length": 20, "width": 12, "height": 5, "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.cylinder", json!({"base": [50, 30, -1], "radius": 4, "height": 10, "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.box", json!({"corner": [32, 6, 8], "length": 16, "width": 14, "height": 6, "operation": "join", "targets": ["Part"]}));
+    run(&mut part, "solid.fillet", json!({"edges": [[40, 6, 14], [40, 20, 14], [32, 13, 14], [48, 13, 14]], "radius": 2, "body": "Part"}));
+    let truth = volume(&part, "Part");
+    let (mut s, scan) = scanned(&part, "Part", 1, "stacked-features");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan, "direction": [0, 0, 1]}));
+    let built = format!("{scan} Reconstructed");
+    let note = done["note"].as_str().unwrap_or_default();
+    assert!(note.starts_with("4 features by loop"), "the plate, the block, the pocket and the hole: {done}");
+    let v = volume(&s, &built);
+    assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
+    let names: Vec<&str> = s.doc.features.iter().map(|f| f.name.as_str()).collect();
+    assert!(names.iter().any(|n| n.starts_with("Stack Round")), "the block's round is a fillet: {names:?}");
+    assert_eq!(names.iter().filter(|n| n.starts_with("Stack Pocket")).count(), 2, "the pocket's sketch and its cut: {names:?}");
+    assert!(s.doc.features.iter().all(|f| s.model.result(f.id).is_none_or(|r| r.error.is_none())), "no failed feature left");
+    // The pocket's floor is where the part's is, and the block's top.
+    let floor = super::entry_on_body(&s, &built, Vec3::new(16.0, 14.0, 6.0), Vec3::new(0.0, 0.0, -1.0), 5.0).expect("the pocket's floor");
+    let top = super::entry_on_body(&s, &built, Vec3::new(40.0, 13.0, 16.0), Vec3::new(0.0, 0.0, -1.0), 5.0).expect("the block's top");
+    assert!((floor.z - 3.0).abs() < 0.1 && (top.z - 14.0).abs() < 0.1, "floor {} top {}: {done}", floor.z, top.z);
 }
 
 /// A plate with a hole, a pin standing in the hole clear of its wall (a pump's impeller seen

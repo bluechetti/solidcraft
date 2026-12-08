@@ -43,6 +43,39 @@ impl CheckKind {
     }
 }
 
+/// What a check holds the part to: read off the model's exact faces when the check was added
+/// (or taken from the model again on purpose), and kept, so a later edit of the model does not
+/// move the check's own target. A scan is measured where this says, against the size it says.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Nominal {
+    /// The size, mm: a diameter (also of a position check's hole, where its points are looked
+    /// for), a distance; 0 for flatness and a point.
+    pub size: f64,
+    /// A point on the round face's axis; a point on the flat face (the first, of a distance);
+    /// the point of a point check.
+    pub point: Vec3,
+    /// The axis's direction; the flat face's outward normal; the normal at the point.
+    pub direction: Vec3,
+    /// A point on a distance's second face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point2: Option<Vec3>,
+    /// How far along its axis from `point` a round face starts and ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<[f64; 2]>,
+}
+
+impl Nominal {
+    pub fn is_valid(&self) -> bool {
+        let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        self.size.is_finite()
+            && self.size >= 0.0
+            && finite(self.point)
+            && finite(self.direction)
+            && self.point2.is_none_or(finite)
+            && self.span.is_none_or(|[a, b]| a.is_finite() && b.is_finite())
+    }
+}
+
 /// One check of the plan.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Check {
@@ -61,6 +94,10 @@ pub struct Check {
     /// The user's name for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What it holds the part to, kept when it was added. None in a design saved before checks
+    /// kept it: such a check reads the model each time, as it did then, and says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nominal: Option<Nominal>,
 }
 
 impl Check {
@@ -77,6 +114,7 @@ impl Check {
             && self.plus + self.minus > 0.0
             && !self.body.trim().is_empty()
             && self.name.as_ref().is_none_or(|n| n.chars().count() <= 200)
+            && self.nominal.is_none_or(|n| n.is_valid())
     }
 }
 
@@ -137,6 +175,7 @@ mod tests {
             plus: 0.1,
             minus: 0.1,
             name: None,
+            nominal: None,
         }
     }
 

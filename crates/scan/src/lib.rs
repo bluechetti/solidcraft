@@ -125,6 +125,7 @@ pub mod survey;
 pub mod symmetric;
 pub mod symmetry;
 pub mod template;
+pub mod tracks;
 pub mod tubes;
 pub mod unseen;
 pub mod uv_ring;
