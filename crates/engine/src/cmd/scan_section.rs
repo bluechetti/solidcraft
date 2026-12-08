@@ -531,6 +531,9 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     if between.is_some() && half.is_none() {
         return Err(bad(cmd, "`between` goes with `axis` (a spoked wheel's half profile)"));
     }
+    if between.is_none() && ["part", "within"].iter().any(|key| p.get(*key).is_some_and(|v| !v.is_null())) {
+        return Err(bad(cmd, "`part` and `within` go with `between` (a part of a spoked wheel's spliced half profile)"));
+    }
     let spliced = match (&between, &half) {
         (Some(between), Some((_, side))) => {
             let state = s.model.state();
@@ -538,8 +541,26 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
             let angle = p.get("angle").and_then(Value::as_f64).unwrap_or(0.0);
             let turns: Vec<f64> = between.iter().map(|b| (b - angle).to_radians()).collect();
             let plane = solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * *side };
-            let ring = super::with_shown(s, &scan, |p, t| solidcraft_scan::wheel::spliced_section(&Scan::new(p, t), &plane, &turns, tolerance))
-                .unwrap_or(Err("the body is not a scan"));
+            // The whole spliced profile, or one part of it: a wheel whose spokes are lofted is
+            // turned as its hub and its barrel apart.
+            let part = match crate::params::str_(p, "part").map(str::trim) {
+                None | Some("whole") => None,
+                Some("hub") => {
+                    let within = p.get("within").and_then(Value::as_f64).filter(|w| w.is_finite() && *w > 0.0);
+                    Some(Some(within.ok_or_else(|| bad(cmd, "`part: hub` needs `within`: how far from the axis the hub is kept, in mm"))?))
+                }
+                Some("barrel") => Some(None),
+                Some(_) => return Err(bad(cmd, "`part` is whole, hub or barrel")),
+            };
+            let ring = super::with_shown(s, &scan, |p, t| {
+                let splice = solidcraft_scan::wheel::splice(&Scan::new(p, t), &plane, &turns, tolerance)?;
+                match part {
+                    None => splice.whole(),
+                    Some(Some(within)) => splice.hub(within),
+                    Some(None) => splice.barrel(),
+                }
+            })
+            .unwrap_or(Err("the body is not a scan"));
             let points = match ring {
                 Ok(points) => points,
                 Err(why) => {

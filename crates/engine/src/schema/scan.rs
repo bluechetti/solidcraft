@@ -2403,6 +2403,15 @@ pub struct ScanSectionParams {
     /// when no cut between the spokes shows a barrel apart from the hub.
     #[serde(default)]
     pub between: Option<Vec<f64>>,
+    /// With `between`, one part of the spliced half profile: `whole` (default); `hub`, the cut at
+    /// `angle` no farther from the axis than `within`, its outer end square across; `barrel`, the
+    /// barrel alone as the cuts between the spokes have it. A wheel whose spokes are lofted is
+    /// turned as its hub and its barrel apart.
+    #[serde(default)]
+    pub part: Option<String>,
+    /// With `part: hub`: how far from the axis the hub is kept, in mm.
+    #[serde(default)]
+    pub within: Option<f64>,
     /// Which loops of the cut are drawn: `all` (default); `main`, the largest closed loop and
     /// the loops right inside it (its holes), so what is seen through a hole (an impeller in a
     /// pump's opening) and loops apart from it (bosses elsewhere) are left out; or points

@@ -29,7 +29,7 @@ use crate::schema::scan_reconstruct::{
     ScanExtrudeItParams, ScanFilletItParams, ScanFilletItResult, ScanFilleted, ScanFindAllParams, ScanFindAllResult, ScanHole, ScanHoleForm,
     ScanHoleItParams, ScanNestParams, ScanPatternItParams, ScanPrism, ScanReconstructParams, ScanReconstructResult, ScanReconstructSelectionParams,
     ScanRepeat, ScanRestParams, ScanRestResult, ScanRevolveItParams, ScanRotational, ScanShapeFound, ScanShapeItParams, ScanShell, ScanShellItParams,
-    ScanSpokes, ScanStackItParams, ScanToCadParams, ScanToCadResult, ScanTurned, ScanWheelBuilt, ScanWheelSpoke,
+    ScanSpokes, ScanStackItParams, ScanToCadParams, ScanToCadResult, ScanTurned, ScanWheelBuilt, ScanWheelLofted, ScanWheelSpoke,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
@@ -100,7 +100,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("revolve")
         .contract(&REVOLVE_IT_CONTRACT)
         .output(output_schema_for::<ScanBuildResult>)
-        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); wall?: mm (one side of a skin, a profile open at both ends, `skin` in the reply: revolved as a surface and thickened this much away from the scanned side, not closed into a solid); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the turned part's profile sketched on a plane through its axis, each face held to the axis (cylinders level, ends upright, rounds tangent), and revolved all the way round, one undo step → sketch, feature, solid, operation, lines, arcs, tangents, count? and openings? (a wheel's windows), wheel? {profile: spliced|section|barrel_only, spoke_angle?, spokes [{angle, refused?, within?}], openings: kept|taken_back|not_cut|none, within_before?, within_after?} (a wheel whose spokes were seen as windows: the spoke sectioned, each section refused and why, and the windows judged as a step of their own), fallbacks? [barrel_only_profile | openings_taken_back] (each also said in note or openings), note?, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
+        .params("body?: mesh body; selected?: bool (default false; true: the reading of the part of the scan selected, as scan.reconstruct with selected gave it); wall?: mm (one side of a skin, a profile open at both ends, `skin` in the reply: revolved as a surface and thickened this much away from the scanned side, not closed into a solid); spokes?: turned|patterned|each (a wheel: the web turned and its windows cut; one spoke lofted along its run and patterned; every spoke lofted from its own sections; lofted spokes kept only where the scan lies closer to them; default by the plan's want, editable: patterned, else each); into?: body to join (default: `<scan> Reconstructed`, made new when there is none): the turned part's profile sketched on a plane through its axis, each face held to the axis (cylinders level, ends upright, rounds tangent), and revolved all the way round, one undo step → sketch, feature, solid, operation, lines, arcs, tangents, count? and openings? (a wheel's windows), wheel? {profile: spliced|section|barrel_only, spoke_angle?, spokes [{angle, refused?, within?}], openings: kept|taken_back|not_cut|none, within_before?, within_after?, lofted? {form: patterned|each, kept, count?, sections?, within_turned?, within_lofted?, refused?}} (a wheel whose spokes were seen as windows: the spoke sectioned, each section refused and why, and the windows judged as a step of their own), fallbacks? [barrel_only_profile | openings_taken_back | spokes_not_lofted] (each also said in note or openings), note?, fit {solid, before?, after: {within, explained, rms, points}, verdict: first|better|same|worse, note?} (the body measured against a sample of the scan before and after the step)"),
     CommandSpec::new("scan.cut_it", "Cut It", crate::checked!("scan.cut_it", fitted_cut_it))
         .icon("hole")
         .contract(&CUT_IT_CONTRACT)
@@ -2158,6 +2158,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => Some(v.as_f64().filter(|w| w.is_finite() && *w > 0.0).ok_or_else(|| bad(cmd, "`wall` is a thickness in mm, above 0"))?),
     };
     let (operation, solid, how) = into_params(s, &found.scan, p, cmd)?;
+    let form = spokes_form(s, &found.scan, p, cmd)?;
     // A wheel whose spokes were only seen as the windows between them: Find All read no face on
     // its spokes, nor on the hub they run to, so the faces' profile is the barrel alone (a car
     // rim, 2026-12-01: 35 % of the scan within 0.2 mm). Its profile is the scan's own section
@@ -2165,6 +2166,9 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     // spoke's section closes or turns.
     let seen: Vec<f64> = view.reading().spokes.as_ref().filter(|sp| sp.faces.is_empty()).map(|sp| sp.angles.clone()).unwrap_or_default();
     let mut sectioned = None;
+    // The design before the wheel was built, and where the planes between the spokes are (radians
+    // round the axis; degrees as Section to Sketch turns its plane): what lofted spokes start from.
+    let mut lofting: Option<(_, Vec<f64>, Vec<f64>)> = None;
     // Each spoke's section tried, and why it was refused: a wheel built from its faces alone
     // says so, with the first refusal (the errors were dropped, and the barrel built with no word:
     // scan audit of 2026-12-02).
@@ -2179,11 +2183,10 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
         let mut not_spliced: Option<String> = None;
         // Where the planes through the axis pass between the spokes: the middle of each window
         // and a few degrees either side, for the barrel's own section.
-        let between: Vec<f64> = profile::between_spokes(&seen)
-            .iter()
-            .flat_map(|&window| BETWEEN_SPOKES.iter().map(move |off| window + off.to_radians()))
-            .map(|angle| solidcraft_scan::wheel::spoke_turn(axis, angle))
-            .collect();
+        let between_round: Vec<f64> =
+            profile::between_spokes(&seen).iter().flat_map(|&window| BETWEEN_SPOKES.iter().map(move |off| window + off.to_radians())).collect();
+        let between: Vec<f64> = between_round.iter().map(|&angle| solidcraft_scan::wheel::spoke_turn(axis, angle)).collect();
+        lofting = Some((before.clone(), between_round, between.clone()));
         for &angle in &seen {
             // The spoke's angle as Section to Sketch takes it with this axis (`angle`), so the
             // section can be made again by hand.
@@ -2205,7 +2208,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
                     tried.push(ScanWheelSpoke { angle: turn, refused: None, within });
                     let score = within.unwrap_or(0.0);
                     if score > best_score {
-                        (best, best_score) = (Some((s.doc.clone(), made, turn, spliced)), score);
+                        (best, best_score) = (Some((s.doc.clone(), made, turn, spliced, angle)), score);
                     }
                 }
                 Err(e) => tried.push(ScanWheelSpoke { angle: turn, refused: Some(e.to_string()), within: None }),
@@ -2213,17 +2216,81 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             s.doc = before.clone();
             s.refresh();
         }
-        if let Some((doc, made, turn, spliced)) = best {
+        if let Some((doc, made, turn, spliced, round)) = best {
             s.doc = doc;
             s.refresh();
-            sectioned = Some((made, turn, spliced.then_some(String::new()).ok_or(not_spliced.unwrap_or_default())));
+            sectioned = Some((made, turn, spliced.then_some(String::new()).ok_or(not_spliced.unwrap_or_default()), round));
         }
     }
-    if let Some(((sketch, feature, drawn), angle, spliced)) = sectioned {
+    if let Some(((mut sketch, mut feature, mut drawn), angle, spliced, round)) = sectioned {
+        // How far from the axis the windows begin and end: where a lofted spoke leaves the hub
+        // and meets the barrel.
+        let reach = opening
+            .as_ref()
+            .and_then(|o| o.as_ref().ok())
+            .map(|window| window.opening.outline.iter().fold((f64::INFINITY, 0.0_f64), |(near, far), p| (near.min(p.len()), far.max(p.len()))));
         let cut = openings_judged(s, &found.scan, opening, axis, spokes, &solid);
-        let (count, openings) = (cut.count, cut.said.clone());
-        let fallbacks = cut.fallbacks();
-        let wheel = Some(cut.wheel(if spliced.is_ok() { "spliced" } else { "section" }, Some(angle), tried));
+        let (mut count, mut openings) = (cut.count, cut.said.clone());
+        let mut fallbacks = cut.fallbacks();
+        let mut built = cut.wheel(if spliced.is_ok() { "spliced" } else { "section" }, Some(angle), tried);
+        // The spokes lofted along their run, the hub and the barrel turned apart: kept where the
+        // scan lies closer to that body than to the turned web with its windows.
+        let mut lofted_said = String::new();
+        if let (true, true, Some((start, between_round, between)), Some((near, far)), Some(axis)) =
+            (form != SpokesForm::Turned, spliced.is_ok(), lofting, reach, axis.as_ref())
+        {
+            let turned = s.doc.clone();
+            let within_turned = super::step_fit::sample(s, &found.scan, &solid).map(|fit| fit.within);
+            s.doc = start;
+            s.refresh();
+            let wheel = WheelRead { axis, round, seen: &seen, between_round: &between_round, between: &between, near, far };
+            let made = lofted_spokes(s, &found.scan, &solid, &operation, &wheel, form);
+            let within_lofted = made.as_ref().ok().and_then(|_| super::step_fit::sample(s, &found.scan, &solid)).map(|fit| fit.within);
+            let kept = matches!((within_turned, within_lofted), (Some(t), Some(l)) if l > t + WITHIN_STEP);
+            let form_name = if form == SpokesForm::Patterned { "patterned" } else { "each" };
+            let percent = |w: Option<f64>| w.map_or_else(|| "an unmeasured share".to_owned(), |w| format!("{:.1} %", 100.0 * w));
+            let (sections, refused) = match made {
+                Ok(lofted) if kept => {
+                    lofted_said = format!(
+                        "; its spokes are lofted along their run through the scan's own sections ({}), joined to the hub and the barrel turned apart: {} of the scan within tolerance, {} with the web turned and its windows cut",
+                        if form == SpokesForm::Patterned { "one spoke, patterned round the axis" } else { "each spoke from its own" },
+                        percent(within_lofted),
+                        percent(within_turned)
+                    );
+                    (sketch, feature, drawn) = (lofted.sketch, lofted.feature, lofted.drawn);
+                    count = Some(seen.len());
+                    openings = Some(format!("the {} windows are the gaps between the lofted spokes: none is cut", seen.len()));
+                    (lofted.sections, None)
+                }
+                Ok(lofted) => {
+                    lofted_said = format!(
+                        "; lofted spokes were built and not kept: {} of the scan within tolerance with them, {} with the web turned",
+                        percent(within_lofted),
+                        percent(within_turned)
+                    );
+                    (lofted.sections, None)
+                }
+                Err(e) => {
+                    lofted_said = format!("; its spokes were not lofted along their run ({e}): the web is turned and its windows cut");
+                    (Vec::new(), Some(e.to_string()))
+                }
+            };
+            if !kept {
+                s.doc = turned;
+                s.refresh();
+                fallbacks.push("spokes_not_lofted".to_owned());
+            }
+            built.lofted = Some(ScanWheelLofted {
+                form: form_name.to_owned(),
+                kept,
+                count: (!sections.is_empty()).then_some(seen.len()),
+                sections,
+                within_turned,
+                within_lofted,
+                refused,
+            });
+        }
+        let wheel = Some(built);
         return reply(ScanBuildResult {
             body: found.scan.clone(),
             sketch: Some(sketch),
@@ -2240,7 +2307,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             allowance: None,
             changed: None,
             note: Some(format!(
-                "a wheel: its profile is the scan's own section through a spoke, the one at {angle:.1}° round the axis as scan.section_sketch takes `angle`{}{} (the hub and spokes have no face Find All reads)",
+                "a wheel: its profile is the scan's own section through a spoke, the one at {angle:.1}° round the axis as scan.section_sketch takes `angle`{}{}{lofted_said} (the hub and spokes have no face Find All reads)",
                 chosen_of(wheel.as_ref()),
                 match &spliced {
                     Ok(_) => ", its barrel from the sections between the spokes (`between`), joined at the barrel's inner skin".to_owned(),
@@ -2398,6 +2465,7 @@ impl OpeningsJudged {
             openings: self.state.to_owned(),
             within_before: self.within.map(|w| w.0),
             within_after: self.within.map(|w| w.1),
+            lofted: None,
         }
     }
 }
@@ -2501,6 +2569,172 @@ fn openings_cut(
         }
         _ => (None, None),
     }
+}
+
+/// How a wheel's spokes are built (`spokes`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpokesForm {
+    Turned,
+    Patterned,
+    Each,
+}
+
+/// `spokes` as given, else by the kind of model the plan asks for: one spoke patterned is one
+/// feature to edit; each spoke from its own sections holds a cast wheel's spokes as they are.
+fn spokes_form(s: &Session, scan: &str, p: &Value, cmd: &str) -> Result<SpokesForm> {
+    match str_(p, "spokes").map(str::trim) {
+        Some("turned") => Ok(SpokesForm::Turned),
+        Some("patterned") => Ok(SpokesForm::Patterned),
+        Some("each") => Ok(SpokesForm::Each),
+        Some(_) => Err(bad(cmd, "`spokes` is turned, patterned or each")),
+        None if s.doc.scan_plans.get(scan).and_then(|plan| plan.want) == Some(solidcraft_doc::scan_plan::Want::Editable) => Ok(SpokesForm::Patterned),
+        None => Ok(SpokesForm::Each),
+    }
+}
+
+/// What a wheel's lofted spokes are read from: its axis, the spoke its profile was sectioned
+/// through (`round`, radians round the axis), every spoke seen, the planes between them (radians,
+/// and degrees as Section to Sketch turns its plane), and how far from the axis the windows begin
+/// and end.
+struct WheelRead<'a> {
+    axis: &'a solidcraft_scan::reconstruct::Axis,
+    round: f64,
+    seen: &'a [f64],
+    between_round: &'a [f64],
+    between: &'a [f64],
+    near: f64,
+    far: f64,
+}
+
+/// [`lofted_spokes`]'s body: the hub's sketch and revolve, what was drawn, and each spoke's
+/// sections.
+struct LoftedSpokes {
+    sketch: u64,
+    feature: Value,
+    drawn: Drawn,
+    sections: Vec<usize>,
+}
+
+/// The share of the scan's tolerance a spoke's section may stray from the spline fitted to it.
+const SPOKE_FIT_SHARE: f64 = 0.25;
+
+/// A wheel with its spokes lofted: the hub turned from the spliced profile no farther out than
+/// the windows' near edge, each spoke a loft through the scan's own sections square to its run
+/// ([`solidcraft_scan::spoke`]) joined to it (one spoke patterned, or each from its own), and the
+/// barrel, as the sections between the spokes have it, turned onto the spokes' ends. The windows
+/// are what is left between the spokes: a window cut through lofted faces is what the kernel
+/// refuses (`wheel_cases_tests`). Every loft's and the barrel's gain in volume is measured: a
+/// loft whose skin folds leaves a body the kernel's check passes with nothing added. Why not,
+/// with the design as it was left for the caller to put back.
+fn lofted_spokes(s: &mut Session, scan: &str, solid: &str, operation: &Value, wheel: &WheelRead, form: SpokesForm) -> Result<LoftedSpokes> {
+    let cmd = "scan.revolve_it";
+    let axis = wheel.axis;
+    let tolerance = super::tolerance::of(s, scan);
+    let fit = WHEEL_FIT_SHARE * tolerance;
+    let angles: Vec<f64> = if form == SpokesForm::Each { wheel.seen.to_vec() } else { vec![wheel.round] };
+    let spokes = super::with_shown(s, scan, |p, t| {
+        let scan = Scan::new(p, t);
+        let turns: Vec<f64> = wheel.between_round.iter().map(|b| b - wheel.round).collect();
+        let splice = solidcraft_scan::wheel::splice(&scan, &solidcraft_scan::spoke::through(axis, wheel.round), &turns, fit)?;
+        solidcraft_scan::spoke::spokes(&scan, axis, &angles, wheel.near, wheel.far, &|height| splice.wall(height), tolerance)
+    })
+    .unwrap_or(Err("the body is not a scan"))
+    .map_err(|why| bad(cmd, why))?;
+    let about = json!({"origin": at(axis.point), "dir": at(axis.direction)});
+    let turn = solidcraft_scan::wheel::spoke_turn(axis, wheel.round);
+    // A part of the spliced profile sketched and turned: its sketch, the revolve's reply, what
+    // was drawn.
+    let turned = |s: &mut Session, part: &str, name: &str, operation: Value| -> Result<(u64, Value, Drawn)> {
+        let mut ask = json!({"body": scan, "axis": about, "angle": turn, "loops": "main", "tolerance": fit, "between": wheel.between, "part": part});
+        if part == "hub" {
+            ask["within"] = json!(wheel.near);
+        }
+        let cut = run(s, "scan.section_sketch", ask).map_err(|e| bad(cmd, format!("the wheel's {part}: {e}")))?;
+        let sketch = cut.get("sketch").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "the section's sketch was not made"))?;
+        let read = |key: &str| cut.get(key).and_then(Value::as_u64);
+        if read("outlines") != Some(1) || read("left_out") != Some(0) {
+            return Err(bad(cmd, format!("the wheel's {part} is not one closed outline")));
+        }
+        let count = |key: &str| cut.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        let drawn = Drawn { lines: count("lines"), arcs: count("arcs"), tangents: count("tangents"), ..Drawn::default() };
+        let feature = run(s, "solid.revolve", merged(json!({"sketch": sketch, "axis": "x", "name": name}), operation))
+            .map_err(|e| bad(cmd, format!("the wheel's {part}, turned: {e}")))?;
+        Ok((sketch, feature, drawn))
+    };
+    let volume = |s: &Session| -> Option<f64> {
+        let state = s.model.state();
+        crate::kernel::measure(&state.body(solid)?.body).ok().map(|m| m.volume)
+    };
+    let grown = |s: &Session, before: Option<f64>, what: &str| -> Result<Option<f64>> {
+        let after = volume(s);
+        match (before, after) {
+            (Some(before), Some(after)) if after > before => Ok(Some(after)),
+            _ => Err(bad(cmd, format!("{what} added nothing to the body"))),
+        }
+    };
+    let join = json!({"operation": "join", "targets": [solid]});
+    let (sketch, feature, drawn) = turned(s, "hub", "Revolve It", operation.clone())?;
+    let mut size = volume(s);
+    let mut counts = Vec::new();
+    for (index, spoke) in spokes.iter().enumerate() {
+        let mut sections = Vec::new();
+        for (k, section) in spoke.sections.iter().enumerate() {
+            let origin = axis.point + spoke.out * section.station;
+            let name = format!("Spoke {} Section {}", index + 1, k + 1);
+            let made =
+                super::new_sketch(s, json!({"plane": {"origin": at(origin), "x_dir": at(spoke.across), "y_dir": at(axis.direction)}, "name": name}))?;
+            let id = made.get("sketch").and_then(Value::as_u64).ok_or_else(|| EngineError::Other("the sketch was not made".into()))?;
+            let points: Vec<[f64; 2]> = section.ring.iter().map(|q| [q.x, q.y]).collect();
+            // As close as a quarter of the tolerance; looser, up to the whole of it, where a loop
+            // is too sharp for that.
+            let mut fitted = Ok(Value::Null);
+            for loose in [1.0, 2.0, 4.0] {
+                fitted = run(
+                    s,
+                    "sketch.spline.fit_tolerance",
+                    json!({"points": points, "tolerance": loose * SPOKE_FIT_SHARE * tolerance, "periodic": true}),
+                );
+                if fitted.is_ok() {
+                    break;
+                }
+            }
+            if let Err(e) = fitted {
+                let _ = run(s, "sketch.cancel", json!({}));
+                return Err(bad(
+                    cmd,
+                    format!(
+                        "section {} of spoke {} (at {:.1} mm from the axis) is not a loop a spline follows: {e}",
+                        k + 1,
+                        index + 1,
+                        section.station
+                    ),
+                ));
+            }
+            // Held where the scan has them, as Loft It holds a section's points.
+            super::super::sketch_store::update(s, id, |_, _, sk| {
+                for point in 1..sk.points.len() {
+                    sk.add_constraint(solidcraft_sketch::ConstraintKind::Fix { p: point }, None)?;
+                }
+                Ok(())
+            })?;
+            run(s, "sketch.finish", json!({}))?;
+            sections.push(json!({"sketch": id}));
+        }
+        counts.push(sections.len());
+        let name = if form == SpokesForm::Patterned { "Spoke".to_owned() } else { format!("Spoke {}", index + 1) };
+        let loft = run(s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": [solid], "name": name}))
+            .map_err(|e| bad(cmd, format!("spoke {}, lofted onto the hub: {e}", index + 1)))?;
+        size = grown(s, size, "a lofted spoke")?;
+        if form == SpokesForm::Patterned {
+            let name = loft.get("name").and_then(Value::as_str).unwrap_or("Spoke").to_owned();
+            run(s, "solid.pattern.circular", json!({"features": [name], "axis": about, "count": wheel.seen.len(), "name": "Spokes"}))
+                .map_err(|e| bad(cmd, format!("the lofted spoke, patterned: {e}")))?;
+            size = grown(s, size, "the pattern of the lofted spoke")?;
+        }
+    }
+    turned(s, "barrel", "Barrel", join)?;
+    grown(s, size, "the barrel turned onto the spokes' ends")?;
+    Ok(LoftedSpokes { sketch, feature, drawn, sections: counts })
 }
 
 /// A wheel's turned body from the scan's own half section through the spoke at `angle` round

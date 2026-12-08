@@ -2944,6 +2944,7 @@ fn the_rims_revolve_by_region_against_the_scan() {
     let done = run(&mut s, "scan.revolve_it", json!({}));
     println!("revolve_it {:.0} s; fit {}", started.elapsed().as_secs_f64(), done["fit"]);
     println!("note: {}; count {}; openings: {}; skin: {}", done["note"], done["count"], done["openings"], done["skin"]);
+    println!("lofted: {}; fallbacks: {}", done["wheel"]["lofted"], done["fallbacks"]);
     let solid = format!("{scan} Reconstructed");
     let axis = {
         let view = super::view(&mut s, &json!({"body": scan}), "probe", false).unwrap();
@@ -3252,6 +3253,26 @@ fn the_rims_spoke_lofted_along_its_run() {
             })
             .collect()
     };
+    // Toward the hub: each station's loops over the spoke's line, their boxes and how far from the axis they reach.
+    for k in 0..=16 {
+        let station = 130.0 - 3.0 * f64::from(k);
+        let plane = solidcore_record::Plane { origin: axis.point + out * station, x: across, y: axis.direction };
+        let said: Vec<String> = solidcraft_scan::section::section(&whole, &plane)
+            .iter()
+            .filter(|r| r.closed && r.points.iter().any(|p| p.x < 0.0) && r.points.iter().any(|p| p.x > 0.0))
+            .map(|r| {
+                let (mut a, mut b, mut c, mut d, mut far) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
+                for p in &r.points {
+                    (a, b, c, d, far) = (a.min(p.x), b.max(p.x), c.min(p.y), d.max(p.y), far.max((station * station + p.x * p.x).sqrt()));
+                }
+                format!("across {a:.1}..{b:.1} heights {c:.1}..{d:.1} reaching r {far:.1}")
+            })
+            .collect();
+        println!("  station {station:5.1}: {}", said.join(" | "));
+    }
+    let opening = solidcraft_scan::wheel::opening(&whole, &axis, spokes.count).expect("the rim shows its windows");
+    let (near, far) = opening.outline.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), p| (lo.min(p.len()), hi.max(p.len())));
+    println!("windows from r {near:.1} to {far:.1}");
     let (first, last) = (115.0, 175.0);
     let loops: Vec<(f64, Vec<[f64; 2]>)> = (0..=24).map(|k| first + 2.5 * f64::from(k)).filter_map(|st| loop_at(st).map(|l| (st, l))).collect();
     println!("{} stations of 25 give a loop", loops.len());
@@ -3321,7 +3342,7 @@ fn the_rims_spoke_lofted_along_its_run() {
     let at = |p: Vec3| json!([p.x, p.y, p.z]);
     // (every nth station, the loop's points before fitting (0: as cut), the spline's tolerance
     // (0: a fit point spline through each point)).
-    for (every, count, tolerance) in [(2usize, 96usize, 0.0), (2, 300, 0.05), (4, 300, 0.05)] {
+    for (every, count, tolerance) in [(4usize, 300usize, 0.05)] {
         let mut l = Session::default();
         let mut sections = Vec::new();
         let (mut through, mut refused) = (0, None);
@@ -3371,6 +3392,98 @@ fn the_rims_spoke_lofted_along_its_run() {
         "Revolve It's body, the same points",
         &state.body(&format!("{scan} Reconstructed")).unwrap().body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.05)).unwrap(),
     );
+}
+
+/// One spoke of the rim as Revolve It reads it ([`solidcraft_scan::spoke`]), lofted alone in a
+/// few ways, each graded as the kernel's check grades a body: which sections, smoothed how and
+/// fitted how closely, give a loft the kernel will join.
+#[test]
+#[ignore = "a measurement on the corpus rim: needs SOLIDCRAFT_SCANS, about 4 minutes"]
+fn the_rims_spoke_as_read_lofts_into_a_body_the_kernel_takes() {
+    use solidcraft_geom::prelude::*;
+    let Some((mut s, scan)) = rim_read(None) else { return eprintln!("no rim under SOLIDCRAFT_SCANS: not run") };
+    run(&mut s, "scan.reconstruct", json!({}));
+    let view = super::view(&mut s, &json!({"body": scan}), "probe", false).unwrap();
+    let reading = view.reading();
+    let axis = reading.revolve.as_ref().map(|r| r.axis).expect("the rim reads an axis");
+    let spokes = reading.spokes.clone().expect("the rim reads spokes");
+    let mesh = super::super::shown_mesh(&s, &scan).unwrap();
+    let whole = solidcraft_scan::Scan::new(&mesh.positions, &mesh.triangles);
+    let opening = solidcraft_scan::wheel::opening(&whole, &axis, spokes.count).expect("the rim shows its windows");
+    let (near, far) = opening.outline.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), p| (lo.min(p.len()), hi.max(p.len())));
+    let round = spokes.angles[0];
+    let turns: Vec<f64> = solidcraft_scan::profile::between_spokes(&spokes.angles)
+        .iter()
+        .flat_map(|&w| [-5.0f64, -2.5, 0.0, 2.5, 5.0].map(|off| w + off.to_radians() - round))
+        .collect();
+    let splice = solidcraft_scan::wheel::splice(&whole, &solidcraft_scan::spoke::through(&axis, round), &turns, 0.1).expect("the rim splices");
+    let started = std::time::Instant::now();
+    let spoke = solidcraft_scan::spoke::spoke(&whole, &axis, round, near, far, &|h| splice.wall(h), 0.2).expect("the spoke reads");
+    println!("read in {:.1} s: {} sections", started.elapsed().as_secs_f64(), spoke.sections.len());
+    for (k, section) in spoke.sections.iter().enumerate() {
+        let (a, b, c, d) = section.ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY), |(a, b, c, d), p| {
+            (a.min(p.x), b.max(p.x), c.min(p.y), d.max(p.y))
+        });
+        println!("  section {k:2} at {:6.1}: {:4} points, across {a:.1}..{b:.1}, heights {c:.1}..{d:.1}", section.station, section.ring.len());
+    }
+    let at = |p: Vec3| json!([p.x, p.y, p.z]);
+    let n = spoke.sections.len();
+    // (which sections, each loop smoothed over this many mm either way (0: as read), the spline's tolerance)
+    let ways: Vec<(&str, Vec<usize>, f64, f64)> = vec![
+        ("the first 8", (0..8).collect(), 0.0, 0.05),
+        ("the first 9", (0..9).collect(), 0.0, 0.05),
+        ("the first 10", (0..10).collect(), 0.0, 0.05),
+        ("the first 11", (0..11).collect(), 0.0, 0.05),
+        ("the first 12", (0..12).collect(), 0.0, 0.05),
+        ("the first 14", (0..14).collect(), 0.0, 0.05),
+        ("the first 16", (0..16).collect(), 0.0, 0.05),
+        ("all", (0..n).collect(), 0.0, 0.05),
+        ("8 and the last 4", (7..9).chain(n - 4..n).collect(), 0.0, 0.05),
+    ];
+    for (name, which, smooth, tolerance) in ways {
+        let mut l = Session::default();
+        let (mut sections, mut through, mut refused) = (Vec::new(), Vec::new(), None);
+        for &k in &which {
+            let section = &spoke.sections[k];
+            let name = format!("Spoke {k}");
+            run(
+                &mut l,
+                "sketch.create",
+                json!({"name": name, "plane": {"origin": at(axis.point + spoke.out * section.station), "x_dir": at(spoke.across), "y_dir": at(axis.direction)}}),
+            );
+            let ring = if smooth > 0.0 { solidcraft_scan::spoke::rounded(&section.ring, 0.1, smooth) } else { section.ring.clone() };
+            let points: Vec<[f64; 2]> = ring.iter().map(|q| [q.x, q.y]).collect();
+            match l.execute("sketch.spline.fit_tolerance", &json!({"points": points, "tolerance": tolerance, "periodic": true})) {
+                Ok(v) => through.push(
+                    v.to_string().chars().take(0).count()
+                        + v.as_object().map_or(0, |o| o.values().filter_map(Value::as_u64).max().unwrap_or(0) as usize),
+                ),
+                Err(e) => refused = Some(format!("section {k}: {}", e.to_string().chars().take(120).collect::<String>())),
+            }
+            run(&mut l, "sketch.finish", json!({}));
+            sections.push(json!({"sketch": name}));
+        }
+        if let Some(why) = refused {
+            println!("  {name:<42} spline refused: {why}");
+            continue;
+        }
+        if let Err(e) = l.execute("solid.loft", &json!({"sections": sections, "name": "Spoke"})) {
+            println!("  {name:<42} loft refused: {}", e.to_string().chars().take(160).collect::<String>());
+            continue;
+        }
+        let world = l.world_state().unwrap();
+        let body = &world.bodies[0].body;
+        let v = crate::kernel::validity(body);
+        let smlib = match &v.smlib {
+            Some(crate::kernel::SmlibCheck::Valid) => "ok".to_owned(),
+            Some(crate::kernel::SmlibCheck::Invalid(e)) => {
+                format!("INVALID: {}", e.to_string().replace('\n', " / ").chars().take(170).collect::<String>())
+            }
+            _ => "no verdict".to_owned(),
+        };
+        let volume = crate::kernel::measure(body).map(|m| format!("{:.0}", m.volume)).unwrap_or_else(|e| e.to_string().chars().take(60).collect());
+        println!("  {name:<42} {} sections, volume {volume}, record {}, smlib {smlib}", which.len(), v.record.is_ok());
+    }
 }
 
 /// The corpus block (`families/scanlike/block.ply`) rebuilt by Reconstruct's own proposals in

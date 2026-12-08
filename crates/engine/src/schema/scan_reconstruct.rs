@@ -409,6 +409,14 @@ pub struct ScanRevolveItParams {
     /// by this much away from the scanned side, instead of closed straight across into a solid.
     #[serde(default)]
     pub wall: Option<f64>,
+    /// A wheel's spokes: `turned` (the web turned with the profile, the windows cut from it);
+    /// `patterned` (one spoke lofted along its run through the scan's own sections and patterned
+    /// round the axis: one feature to edit); `each` (every spoke lofted from its own sections: a
+    /// cast wheel's spokes differ by a few tenths of a mm). Lofted spokes are kept only where the
+    /// scan lies closer to them than to the turned web; `wheel.lofted` says. Default: the plan's
+    /// `want` (editable: patterned; else each).
+    #[serde(default)]
+    pub spokes: Option<String>,
 }
 
 /// Cut It: a round hole Reconstruct reads, cut into the body it builds: a circle sketched square
@@ -1072,6 +1080,34 @@ pub struct ScanWheelBuilt {
     pub within_before: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within_after: Option<f64>,
+    /// The spokes lofted along their run, tried after the turned web (absent when not tried:
+    /// `spokes: turned`, or the profile was not spliced).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lofted: Option<ScanWheelLofted>,
+}
+
+/// A wheel's spokes lofted along their run ([`ScanWheelBuilt::lofted`]).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanWheelLofted {
+    /// `patterned` (one spoke, patterned) or `each` (every spoke from its own sections).
+    pub form: String,
+    /// Whether the body is the one with lofted spokes: the scan lies closer to it than to the
+    /// turned web with its windows.
+    pub kept: bool,
+    /// How many spokes were lofted, and the sections of each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<usize>,
+    /// The share of the scan within its tolerance of the body with the turned web, and with the
+    /// lofted spokes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_turned: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_lofted: Option<f64>,
+    /// Why the lofted spokes were not built (the first step refused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// One spoke's section tried for a wheel's profile.

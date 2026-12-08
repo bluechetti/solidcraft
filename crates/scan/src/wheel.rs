@@ -635,6 +635,24 @@ fn cells_inside(rings: &[Vec<Vec2>], x0: f64, cell: f64, w: usize, h: usize) -> 
 /// all the way round. The outline of the whole as a closed run of points, a stretch of it along
 /// the axis where the section comes down to it; else why not.
 pub fn spliced_section(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], tolerance: f64) -> Result<Vec<Vec2>, &'static str> {
+    splice(scan, plane, turns, tolerance)?.whole()
+}
+
+/// A wheel's half sections on one grid ([`spliced_section`]): the cut through a spoke and the
+/// barrel as the cuts between the spokes have it. A cell's column is its place along the axis
+/// (the plane's X), its row its distance from the axis.
+pub struct Splice {
+    x0: f64,
+    cell: f64,
+    w: usize,
+    h: usize,
+    spoke: Vec<bool>,
+    barrel: Vec<bool>,
+    top: usize,
+}
+
+/// [`spliced_section`]'s cuts, read and laid on their grid; else why not.
+pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], tolerance: f64) -> Result<Splice, &'static str> {
     let halves = |plane: &solidcore_record::Plane| -> Vec<Vec<Vec2>> {
         let runs = crate::section::section(scan, plane);
         crate::section::half(&runs, 1.0, 2.0 * tolerance)
@@ -699,45 +717,113 @@ pub fn spliced_section(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f6
             "the cuts at the `between` angles show no barrel apart from the hub: they pass through the spokes, or the wheel has no windows there",
         );
     }
-    // Each height's lowest row of the barrel: the spoke's section is kept below it.
-    let mut whole = barrel.clone();
-    for i in 0..w {
-        let skin = (0..h).find(|&j| barrel[j * w + i]).unwrap_or(h);
-        for j in 0..skin {
-            whole[j * w + i] = spoke[j * w + i];
+    Ok(Splice { x0, cell, w, h, spoke, barrel, top })
+}
+
+impl Splice {
+    /// The spliced half section whole ([`spliced_section`]).
+    pub fn whole(&self) -> Result<Vec<Vec2>, &'static str> {
+        self.outline(&self.whole_cells()?)
+    }
+
+    fn whole_cells(&self) -> Result<Vec<bool>, &'static str> {
+        let Splice { w, h, spoke, barrel, top, .. } = self;
+        let (w, h, top) = (*w, *h, *top);
+        // Each height's lowest row of the barrel: the spoke's section is kept below it.
+        let mut whole = barrel.clone();
+        for i in 0..w {
+            let skin = (0..h).find(|&j| barrel[j * w + i]).unwrap_or(h);
+            for j in 0..skin {
+                whole[j * w + i] = spoke[j * w + i];
+            }
         }
-    }
-    let whole = crate::wall_outline::largest(&whole, w, h);
-    // The spoke must reach the barrel: the piece kept holds both the hub and the barrel.
-    let hub = (0..w * h).find(|&i| spoke[i]);
-    if !hub.is_some_and(|i| whole[i]) || !whole[top] {
-        return Err("the cut at `angle` does not reach from the hub to the barrel: it misses the spoke");
-    }
-    let area = |r: &[(usize, usize)]| {
-        let m = r.len();
-        (0..m).map(|k| r[k].0 as f64 * r[(k + 1) % m].1 as f64 - r[(k + 1) % m].0 as f64 * r[k].1 as f64).sum::<f64>().abs()
-    };
-    let outer = crate::wall_outline::boundaries(&whole, w, h)
-        .into_iter()
-        .max_by(|a, b| area(a).total_cmp(&area(b)))
-        .ok_or("the spliced section has no outline")?;
-    let stairs: Vec<Vec2> = outer.iter().map(|&(i, j)| Vec2::new(x0 + i as f64 * cell, j as f64 * cell)).collect();
-    // The cells' staircase taken off, then points every few cells along what is left, as a
-    // section's own points lie, for the fit to read each stretch from.
-    let corners = crate::wall_outline::simplify_ring(&stairs, 0.75 * cell);
-    let m = corners.len();
-    let mut points = Vec::new();
-    for k in 0..m {
-        let (a, b) = (corners[k], corners[(k + 1) % m]);
-        let steps = ((a.dist(b) / (4.0 * cell)).ceil() as usize).max(1);
-        for t in 0..steps {
-            points.push(a + (b - a) * (t as f64 / steps as f64));
+        let whole = crate::wall_outline::largest(&whole, w, h);
+        // The spoke must reach the barrel: the piece kept holds both the hub and the barrel.
+        let hub = (0..w * h).find(|&i| spoke[i]);
+        if !hub.is_some_and(|i| whole[i]) || !whole[top] {
+            return Err("the cut at `angle` does not reach from the hub to the barrel: it misses the spoke");
         }
+        Ok(whole)
     }
-    if points.len() < 4 {
-        return Err("the spliced section is too small to outline");
+
+    /// The hub alone, with the spoke's web out to `within` of the axis: the cut through the spoke
+    /// no farther out than that, the piece nearest the axis, its outer end square across.
+    pub fn hub(&self, within: f64) -> Result<Vec<Vec2>, &'static str> {
+        let (w, h) = (self.w, self.h);
+        let rows = ((within / self.cell).floor().max(0.0) as usize).min(h);
+        let mut kept = vec![false; w * h];
+        kept[..rows * w].copy_from_slice(&self.spoke[..rows * w]);
+        let nearest = (0..rows * w).find(|&i| kept[i]).ok_or("the cut through the spoke has nothing that near the axis")?;
+        let piece = self.piece(&kept, nearest);
+        self.outline(&piece)
     }
-    Ok(points)
+
+    /// The barrel alone, as the cuts between the spokes have it.
+    pub fn barrel(&self) -> Result<Vec<Vec2>, &'static str> {
+        self.outline(&self.barrel)
+    }
+
+    /// How far from the axis the barrel's wall begins and ends at `x` along it (the plane's X):
+    /// its inner skin and the far side of the material behind it; `None` where the barrel does
+    /// not reach.
+    pub fn wall(&self, x: f64) -> Option<(f64, f64)> {
+        let i = ((x - self.x0) / self.cell).floor();
+        if !(i >= 0.0 && (i as usize) < self.w) {
+            return None;
+        }
+        let i = i as usize;
+        let inner = (0..self.h).find(|&j| self.barrel[j * self.w + i])?;
+        let outer = (inner..self.h).find(|&j| !self.barrel[j * self.w + i]).unwrap_or(self.h);
+        Some((inner as f64 * self.cell, outer as f64 * self.cell))
+    }
+
+    /// The set cells of `mask` joined side to side to `from`.
+    fn piece(&self, mask: &[bool], from: usize) -> Vec<bool> {
+        let (w, h) = (self.w, self.h);
+        let mut piece = vec![false; w * h];
+        let mut queue = vec![from];
+        piece[from] = true;
+        while let Some(i) = queue.pop() {
+            let (x, y) = (i % w, i / w);
+            for j in [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten() {
+                if mask[j] && !piece[j] {
+                    piece[j] = true;
+                    queue.push(j);
+                }
+            }
+        }
+        piece
+    }
+
+    /// The outer boundary of `mask` as a closed run of points, the cells' staircase taken off.
+    fn outline(&self, mask: &[bool]) -> Result<Vec<Vec2>, &'static str> {
+        let (x0, cell, w, h) = (self.x0, self.cell, self.w, self.h);
+        let area = |r: &[(usize, usize)]| {
+            let m = r.len();
+            (0..m).map(|k| r[k].0 as f64 * r[(k + 1) % m].1 as f64 - r[(k + 1) % m].0 as f64 * r[k].1 as f64).sum::<f64>().abs()
+        };
+        let outer = crate::wall_outline::boundaries(mask, w, h)
+            .into_iter()
+            .max_by(|a, b| area(a).total_cmp(&area(b)))
+            .ok_or("the spliced section has no outline")?;
+        let stairs: Vec<Vec2> = outer.iter().map(|&(i, j)| Vec2::new(x0 + i as f64 * cell, j as f64 * cell)).collect();
+        // The cells' staircase taken off, then points every few cells along what is left, as a
+        // section's own points lie, for the fit to read each stretch from.
+        let corners = crate::wall_outline::simplify_ring(&stairs, 0.75 * cell);
+        let m = corners.len();
+        let mut points = Vec::new();
+        for k in 0..m {
+            let (a, b) = (corners[k], corners[(k + 1) % m]);
+            let steps = ((a.dist(b) / (4.0 * cell)).ceil() as usize).max(1);
+            for t in 0..steps {
+                points.push(a + (b - a) * (t as f64 / steps as f64));
+            }
+        }
+        if points.len() < 4 {
+            return Err("the spliced section is too small to outline");
+        }
+        Ok(points)
+    }
 }
 
 /// How far a plane through `axis` is turned to pass through the spoke at `angle` (radians, in
