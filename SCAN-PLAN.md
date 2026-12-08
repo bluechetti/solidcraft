@@ -359,6 +359,46 @@ their wall and its barrel comes from between the spokes (`rim-revolve` 68.2 %); 
 built on `left-correctness`, picked onto `left-fixes`, not merged. The newest
 `~/Projects/scan-audit/RESEARCH-*.md` holds what is open.
 
+### What is open, and the order (2026-12-08, `scan-gaps` at 77d6b4e24c)
+
+Read from the commits and `tests/scan-jobs.toml`, not run again. Ranks 22, 24 and 33 are merged.
+The rule for every row (the user, 2026-12-07): build the ideal feature, keep it only where it fits
+the scan, report the part's own deviation apart from the model's; a target is never lowered and
+never met by steps.
+
+| Job | Target | Now | Left |
+|---|---|---|---|
+| `rim-whole` | 0.9 | 0.8125 | the spokes' inner ends at the hub (about 3 points), the spokes' roots into the barrel, the barrel's lips; `~/Projects/scan-audit/RESEARCH-2026-12-07-rim-to-90.md` |
+| `bracket-editable` | 0.9 / 0.9, at most 400 faces | 0.8782 / 0.8403, 278 | cast lettering, the ribs' run-outs, the blend round the boss's foot |
+
+Every other job meets its target. Only these two parts drive the builders.
+
+Order (the user's "go ahead", 2026-12-08):
+
+1. **The verdict tells "model wrong" from "part deviates".** Not built. First, because every
+   later number is read through it.
+2. **More real scans as jobs** with targets (the pump, the helmet), so a fix is held by more than
+   two parts.
+3. **The builders' tolerance on the other routes** (`scan_reconstruct.rs`, `profile.rs`,
+   `chain.rs`, `scan_section.rs`); Stack It has it.
+4. **The wheel**, then **the bracket**, as in the table.
+5. **Wrap:** cancel first, then the other six (12-05 research §5). None built.
+6. **Speed with the same results:** ranks 40, 42, 43's slices, 44, 41, after Wrap's cancel (both
+   rewrite `Reducer::run`).
+7. **Fit Surface's `trim_in_uv`:** its own check, report only, the helmet as a job; the default
+   flips only once that stays clean.
+8. **Air:** rank 25 (Esc clears the scan selection), rank 38 (quarter turns, as buttons in the
+   tool options after Quick Align and Stand on Base), 16a, 16c, Bolt Pattern's help and labels, the
+   overnight tour.
+
+Upstream: Scan to CAD goes in as a workspace behind a `scan` feature that is on by default (the
+user, again on 2026-12-08). The release and wasm sizes with and without it are not measured yet.
+Parked until both jobs meet 0.9: the 37 tool ideas
+(`~/Projects/scan-audit/RESEARCH-2026-12-07-missing-tools.md`).
+
+Not checked: whether c87f7a61f3 (`left-correctness`, the median section's barrel) is still wanted
+after 72377f3a08; rank 44's state.
+
 ## Who edits what: own tasks, not files
 
 Decided 2026-12-02 (the user): the Pro/Air file lists are replaced by task ownership. Each row in
