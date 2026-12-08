@@ -2236,11 +2236,16 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
         // The spokes lofted along their run, the hub and the barrel turned apart: kept where the
         // scan lies closer to that body than to the turned web with its windows.
         let mut lofted_said = String::new();
+        // Not where the turned web already holds the scan (a wheel whose spokes are a plain web
+        // with windows: 97.9 % within tolerance turned): there is nothing for a loft to gain, and
+        // a refused loft would be said as a fallback from a body that needs none.
+        let within_turned =
+            if form != SpokesForm::Turned && spliced.is_ok() { super::step_fit::sample(s, &found.scan, &solid).map(|fit| fit.within) } else { None };
+        let web_holds = within_turned.is_some_and(|within| within >= TURNED_WEB_HOLDS);
         if let (true, true, Some((start, between_round, between)), Some((near, far)), Some(axis)) =
-            (form != SpokesForm::Turned, spliced.is_ok(), lofting, reach, axis.as_ref())
+            (form != SpokesForm::Turned && !web_holds, spliced.is_ok(), lofting, reach, axis.as_ref())
         {
             let turned = s.doc.clone();
-            let within_turned = super::step_fit::sample(s, &found.scan, &solid).map(|fit| fit.within);
             s.doc = start;
             s.refresh();
             let wheel = WheelRead { axis, round, seen: &seen, between_round: &between_round, between: &between, near, far };
@@ -2469,6 +2474,10 @@ impl OpeningsJudged {
         }
     }
 }
+
+/// A wheel's turned web with its windows holding at least this share of the scan within its
+/// tolerance (the verdict's default target) is the wheel: its spokes are not lofted.
+const TURNED_WEB_HOLDS: f64 = 0.9;
 
 /// A fall in the share of the scan within its tolerance smaller than this is no fall: the two
 /// measurements read the same places, and a mesh of the body made again moves a share by less.

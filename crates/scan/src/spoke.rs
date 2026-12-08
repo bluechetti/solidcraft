@@ -140,7 +140,7 @@ pub fn rounded(ring: &[Vec2], step: f64, reach: f64) -> Vec<Vec2> {
         .map(|i| {
             let mut sum = Vec2::new(0.0, 0.0);
             for d in 0..=2 * half {
-                sum = sum + fine[(i + m + d - half) % m];
+                sum += fine[(i + m + d - half) % m];
             }
             sum * (1.0 / (2 * half + 1) as f64)
         })
