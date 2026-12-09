@@ -180,6 +180,12 @@ pub const SECTIONS: usize = 8;
 /// How near the curve a cut must come to be kept, as a share of the scan's size.
 const ALONG_REACH: f64 = 0.1;
 
+/// A turned part's half profile is fitted again to the part within this many of the cut's
+/// tolerances of it. The cut is fitted at half the scan's tolerance, and a profile read off a few
+/// cuts stands up to three of the scan's from where the whole part puts it (a car rim's barrel:
+/// its rounds 0.7 mm off at 0.2).
+const REFIT_REACH: f64 = 6.0;
+
 /// Joins whose directions differ by less than this are held tangent.
 const SMOOTH: f64 = 3.0 * std::f64::consts::PI / 180.0;
 
@@ -647,6 +653,36 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let mut outlines = fitted(&runs, tolerance);
+    // A turned part's half profile, read off a cut or two, fitted again to the whole part folded
+    // about its axis: kept where it holds more of the part ([`solidcraft_scan::turned_fit`]).
+    let mut refits: Vec<String> = Vec::new();
+    if let Some((_, side)) = &half {
+        let plane = s.model.state().sketch(sketch).map(|ss| ss.plane);
+        if let Some(plane) = plane {
+            for (outline, closed) in &mut outlines {
+                let again = super::with_shown(s, &scan, |p, t| {
+                    solidcraft_scan::turned_fit::refit_said(
+                        &Scan::new(p, t),
+                        plane.origin,
+                        plane.x,
+                        *side,
+                        outline,
+                        *closed,
+                        tolerance,
+                        REFIT_REACH * tolerance,
+                    )
+                });
+                match again {
+                    Some(Ok((fitted, said))) => {
+                        *outline = fitted;
+                        refits.push(said);
+                    }
+                    Some(Err(why)) => refits.push(format!("as cut ({why})")),
+                    None => {}
+                }
+            }
+        }
+    }
     if half.is_some() {
         for (outline, _) in &mut outlines {
             held_to_axis(outline, tolerance);
@@ -713,6 +749,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         closed_on_axis: sides.map(|(closed, _)| closed),
         left_open: sides.map(|(_, open)| open),
         left_out,
+        refit: refits,
         param_warnings: Vec::new(),
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))

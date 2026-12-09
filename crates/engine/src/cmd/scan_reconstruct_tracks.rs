@@ -84,6 +84,8 @@ struct Built {
     square: Option<(f64, String)>,
     /// A drafted track built as two tapered extrudes from its sketch, one each way.
     in_halves: bool,
+    /// A turned track's profile: fitted again to the whole part, or why not.
+    refit: Option<String>,
 }
 
 /// The sketch being drawn finished, dimensioned where it can be.
@@ -189,7 +191,7 @@ fn straight(
         done => done,
     };
     match feature {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline), square, in_halves })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline), square, in_halves, refit: None })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -200,8 +202,11 @@ fn straight(
 /// A turned track: its radius at each height as a closed profile against its axis, sketched on
 /// a plane through the axis and revolved. `None` when the profile fits no outline or the kernel
 /// will not revolve it.
+#[allow(clippy::too_many_arguments)]
 fn turned(
     s: &mut Session,
+    view: &View,
+    scan: &str,
     stack: &Stack,
     centre: Vec2,
     profile: &[(f64, f64)],
@@ -232,9 +237,19 @@ fn turned(
     let profile = solidcraft_scan::section::Run { points, triangles, closed: true };
     let Some((outline, _)) = super::super::section::fitted(std::slice::from_ref(&profile), tolerance).into_iter().next() else { return Ok(None) };
     let plane = Plane { origin: stack.origin + stack.x * centre.x + stack.y * centre.y, x: stack.direction, y: stack.x };
+    // The profile read off the slices' radii, fitted again to the whole part folded about its
+    // axis: kept where it holds more of the part.
+    let again = super::super::with_shown(s, scan, |pos, tri| {
+        solidcraft_scan::turned_fit::refit_said(&view.scan(pos, tri), plane.origin, stack.direction, 1.0, &outline, true, tolerance, 3.0 * tolerance)
+    });
+    let (outline, refit) = match again {
+        Some(Ok((fitted, said))) => (fitted, format!("its profile fitted again to the whole part: {said}")),
+        Some(Err(why)) => (outline, format!("its profile as the slices gave it: {why}")),
+        None => (outline, "its profile as the slices gave it: the scan could not be read".to_owned()),
+    };
     let (id, lines, arcs) = sketched(s, &plane, name, &[(outline, true)])?;
     match feature_or_take_back(s, "solid.revolve", merged(json!({"sketch": id, "axis": "x", "name": name}), operation.clone())) {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None, in_halves: false })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None, in_halves: false, refit: Some(refit) })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -362,6 +377,7 @@ pub(super) fn build(
     let mut squared: Vec<(String, f64, String)> = Vec::new();
     let mut leaning = 0usize;
     let mut halved = 0usize;
+    let mut refits: Vec<String> = Vec::new();
     // Which way a Draft's angle leans an outside wall and a hole's, once the scan has chosen.
     let mut same_way: [Option<bool>; 2] = [None, None];
     // Each track's outline where it was built, for its rounds.
@@ -409,7 +425,7 @@ pub(super) fn build(
         };
         let built = match &track.form {
             Form::Straight { slope } => straight(s, view, scan, stack, track, *slope, measures, &name, &operation)?,
-            Form::Turned { centre, profile } => turned(s, stack, *centre, profile, measures.form, &name, &operation)?,
+            Form::Turned { centre, profile } => turned(s, view, scan, stack, *centre, profile, measures.form, &name, &operation)?,
         };
         let Some(built) = built else {
             if made == 0 {
@@ -421,6 +437,9 @@ pub(super) fn build(
         };
         if built.in_halves {
             halved += 1;
+        }
+        if let Some(said) = &built.refit {
+            refits.push(format!("{name}, {said}"));
         }
         if let Some((degrees, why)) = built.square.clone() {
             // The walls leant by a Draft feature instead, about the plane they were sketched on.
@@ -527,6 +546,9 @@ pub(super) fn build(
         ". The loops read: {}",
         tracks.tracks.iter().enumerate().map(|(k, t)| format!("{}: {}", k + 1, t.describe())).collect::<Vec<_>>().join("; ")
     ));
+    if !refits.is_empty() {
+        note.push_str(&format!(". Turned: {}", refits.join("; ")));
+    }
     if halved > 0 {
         note.push_str(&format!(
             ". {halved} drafted loop(s) the kernel would not extrude tapered both ways at once were built as two tapered extrudes from one sketch, one each way"
@@ -659,7 +681,7 @@ pub(super) fn hub_holes(
             // turned about its own middle.
             let built = match &track.form {
                 Form::Straight { slope } => straight(s, view, scan, &stack, track, *slope, measures, name, &cut)?,
-                Form::Turned { centre, profile } => turned(s, &stack, *centre, profile, tolerance, name, &cut)?,
+                Form::Turned { centre, profile } => turned(s, view, scan, &stack, *centre, profile, tolerance, name, &cut)?,
             };
             if let Some(built) = built {
                 made += 1;

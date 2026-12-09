@@ -128,6 +128,7 @@ pub mod symmetry;
 pub mod template;
 pub mod tracks;
 pub mod tubes;
+pub mod turned_fit;
 pub mod unseen;
 pub mod uv_ring;
 pub mod verdict;

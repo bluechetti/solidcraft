@@ -540,6 +540,306 @@ fn touching_two(run: &[Vec2], (p1, u1): (Vec2, Vec2), (p2, u2): (Vec2, Vec2), ce
     Some((corner + way * r, r))
 }
 
+/// A point of a scan beside an outline: where it is, and which way the scan faces there, both in
+/// the outline's plane (the direction either way round, of any length).
+pub type Beside = (Vec2, Vec2);
+
+/// Rounds of assigning and fitting [`refit`] makes.
+const REFIT_ROUNDS: usize = 3;
+/// An outline is fitted again only to this many points or more.
+const REFIT_LEAST: usize = 12;
+/// A point belongs to a piece only where the scan faces within this of the piece's normal there
+/// (a cosine: 40°): a wall's points are not a floor's, however near its corner they lie.
+const REFIT_FACING: f64 = 0.766;
+/// A piece fitted again may be this many times longer or shorter than it was, no more.
+const REFIT_RESIZE: f64 = 2.0;
+/// Gauss-Newton steps a round of [`refit`] takes at the most.
+const REFIT_STEPS: usize = 8;
+/// How much each number of the outline is held to where it started, as a share of the points a
+/// number has to speak for it on average.
+const REFIT_HOLD: f64 = 0.01;
+/// The step a number is nudged by to read how a point's distance follows it (mm).
+const REFIT_NUDGE: f64 = 1e-6;
+
+/// The solution of the `n` by `n` equations `m` (row by row) with right side `r`, by elimination
+/// with pivoting; `None` when they are singular.
+fn solved(m: &mut [f64], r: &mut [f64], n: usize) -> Option<Vec<f64>> {
+    for col in 0..n {
+        let pivot = (col..n).max_by(|&a, &b| m[a * n + col].abs().total_cmp(&m[b * n + col].abs()))?;
+        if !(m[pivot * n + col].abs() > 1e-14) {
+            return None;
+        }
+        if pivot != col {
+            for k in 0..n {
+                m.swap(col * n + k, pivot * n + k);
+            }
+            r.swap(col, pivot);
+        }
+        for row in col + 1..n {
+            let factor = m[row * n + col] / m[col * n + col];
+            if factor != 0.0 {
+                for k in col..n {
+                    m[row * n + k] -= factor * m[col * n + k];
+                }
+                r[row] -= factor * r[col];
+            }
+        }
+    }
+    let mut out = vec![0.0; n];
+    for row in (0..n).rev() {
+        let rest: f64 = (row + 1..n).map(|k| m[row * n + k] * out[k]).sum();
+        out[row] = (r[row] - rest) / m[row * n + row];
+    }
+    Some(out)
+}
+
+/// How far `p` is from a piece (its own extent, not the line or circle it lies on), and the
+/// piece's unit normal at the nearest place on it.
+fn beside(piece: &Piece, p: Vec2) -> (f64, Vec2) {
+    match *piece {
+        Piece::Line { from, to } => {
+            let along = to - from;
+            let length2 = along.len2();
+            let t = if length2 > 0.0 { ((p - from).dot(along) / length2).clamp(0.0, 1.0) } else { 0.0 };
+            (p.dist(from + along * t), along.perp().normalized().unwrap_or(Vec2::new(0.0, 1.0)))
+        }
+        Piece::Arc { center, radius, from, to, ccw } => {
+            let way = if ccw { 1.0 } else { -1.0 };
+            let swept = |q: Vec2| (way * ((q - center).angle() - (from - center).angle())).rem_euclid(TAU);
+            let out = (p - center).normalized().unwrap_or(Vec2::new(1.0, 0.0));
+            if swept(p) <= swept(to) {
+                ((p.dist(center) - radius).abs(), out)
+            } else if p.dist(from) <= p.dist(to) {
+                (p.dist(from), (from - center).normalized().unwrap_or(out))
+            } else {
+                (p.dist(to), (to - center).normalized().unwrap_or(out))
+            }
+        }
+    }
+}
+
+/// How many of `points` lie within `tolerance` of the outline, of those within `reach` of it and
+/// facing as it does there.
+fn holds(pieces: &[Piece], points: &[Beside], tolerance: f64, reach: f64) -> usize {
+    points
+        .iter()
+        .filter(|(p, facing)| {
+            pieces
+                .iter()
+                .map(|piece| beside(piece, *p))
+                .filter(|(d, normal)| *d <= reach && facing.normalized().is_some_and(|f| f.dot(*normal).abs() >= REFIT_FACING))
+                .any(|(d, _)| d <= tolerance)
+        })
+        .count()
+}
+
+/// An outline fitted again to all of a scan's points beside it: `points` is every point near it
+/// with the way the scan faces there, in the outline's plane (a turned part's points folded
+/// about its axis, or a wall's seen along its extrusion), in no order. An outline read off one
+/// cut holds that cut; the part's surface is thousands of points more, and a piece fitted to
+/// its own few hundred of them lies where their noise averages out (a car rim's barrel: the
+/// rounds of its profile up to 0.7 mm from where a round holds the scan, 2026-12-08).
+///
+/// Each point goes to the piece it lies nearest, within three tolerances and facing as the piece
+/// does. The outline is then its joints and each arc's bow off its chord, and those numbers are
+/// settled together by least squares on the points' distances from their pieces (Gauss-Newton),
+/// so the pieces meet end to end whatever they come to, and a piece no point speaks for moves
+/// only with the joints it shares; and so again, three times. The outline keeps its pieces, their
+/// kinds and their order; a joint on the axis stays on it. `None` when the outline fitted again
+/// does not hold more of the points within `tolerance` than the one given, leaves it anywhere
+/// by more than the three tolerances, or turns a piece round: the outline given stands.
+pub fn refit(outline: &Outline, closed: bool, points: &[Beside], tolerance: f64) -> Option<Outline> {
+    refit_said(outline, closed, points, tolerance, 3.0 * tolerance).ok().map(|(outline, _)| outline)
+}
+
+/// [`refit`], with what it did in words: how many of the points beside the outline it holds
+/// within the tolerance before and after, or (`Err`) why the outline given stands. `reach` is how
+/// far from the outline a point is looked for, and how far the outline may move ([`refit`]:
+/// three tolerances).
+pub fn refit_said(outline: &Outline, closed: bool, points: &[Beside], tolerance: f64, reach: f64) -> Result<(Outline, String), String> {
+    let reach = reach.max(tolerance);
+    let facing = |facing: Vec2, normal: Vec2| facing.normalized().is_some_and(|f| f.dot(normal).abs() >= REFIT_FACING);
+    let given = match outline {
+        Outline::Circle { center, radius } => {
+            let on: Vec<Vec2> = points
+                .iter()
+                .filter(|(p, f)| (p.dist(*center) - radius).abs() <= reach && (*p - *center).normalized().is_some_and(|out| facing(*f, out)))
+                .map(|(p, _)| *p)
+                .collect();
+            let Some((c, r)) = best_circle(&on, tolerance).filter(|_| on.len() >= REFIT_LEAST) else {
+                return Err(format!("{} points beside the circle: too few to fit", on.len()));
+            };
+            let held = |c: Vec2, r: f64| on.iter().filter(|p| (p.dist(c) - r).abs() <= tolerance).count();
+            let sound = r >= radius / REFIT_RESIZE && r <= radius * REFIT_RESIZE && c.dist(*center) <= reach;
+            let (before, after) = (held(*center, *radius), held(c, r));
+            return if sound && after > before {
+                Ok((Outline::Circle { center: c, radius: r }, format!("{after} of {} points within the tolerance ({before})", on.len())))
+            } else {
+                Err(format!("the circle fitted again holds {after} of {} points, as drawn {before}", on.len()))
+            };
+        }
+        Outline::Chain(pieces) => pieces,
+    };
+    let n = given.len();
+    if n == 0 {
+        return Err("no pieces".into());
+    }
+    // Only the points anywhere near the outline are read, each round.
+    let near: Vec<Beside> = points.iter().copied().filter(|(p, _)| given.iter().any(|piece| beside(piece, *p).0 <= 2.0 * reach)).collect();
+    // The outline as its joints and, for each arc, how far it bows off its chord (to the left of
+    // its run positive): whatever the numbers, the pieces meet end to end, and a piece with no
+    // points of its own is moved only by the joints it shares.
+    let joints_count = if closed { n } else { n + 1 };
+    let mut x: Vec<f64> = Vec::with_capacity(2 * joints_count + n);
+    for piece in given {
+        x.extend([piece.from().x, piece.from().y]);
+    }
+    if !closed {
+        x.extend([given[n - 1].to().x, given[n - 1].to().y]);
+    }
+    let mut bow_at: Vec<Option<usize>> = Vec::with_capacity(n);
+    for piece in given {
+        match *piece {
+            Piece::Line { .. } => bow_at.push(None),
+            Piece::Arc { center, radius, from, to, ccw } => {
+                let way = if ccw { 1.0 } else { -1.0 };
+                let swept = (way * ((to - center).angle() - (from - center).angle())).rem_euclid(TAU);
+                bow_at.push(Some(x.len()));
+                x.push(-way * radius * (1.0 - (swept / 2.0).cos()));
+            }
+        }
+    }
+    let ends_of = |k: usize| (2 * k, 2 * ((k + 1) % joints_count));
+    let piece_at = |x: &[f64], k: usize| -> Piece {
+        let (a, b) = ends_of(k);
+        let (from, to) = (Vec2::new(x[a], x[a + 1]), Vec2::new(x[b], x[b + 1]));
+        match bow_at[k].map(|at| x[at]) {
+            Some(bow) if bow.abs() > 1e-9 && from.dist(to) > 1e-9 => {
+                let chord = from.dist(to);
+                let radius = (chord * chord / 4.0 + bow * bow) / (2.0 * bow.abs());
+                let left = (to - from).perp() / chord;
+                let center = (from + to) / 2.0 + left * (bow - bow.signum() * radius);
+                Piece::Arc { center, radius, from, to, ccw: bow < 0.0 }
+            }
+            _ => Piece::Line { from, to },
+        }
+    };
+    // How far `p` is off piece `k`'s own line or circle (signed), for the numbers `x`.
+    let off = |x: &[f64], k: usize, p: Vec2| -> f64 {
+        match piece_at(x, k) {
+            Piece::Line { from, to } => (to - from).normalized().map_or(0.0, |along| (p - from).cross(along)),
+            Piece::Arc { center, radius, .. } => p.dist(center) - radius,
+        }
+    };
+    let start = x.clone();
+    let count = x.len();
+    // A joint on the axis (Y exactly 0, a turned profile's) stays on it.
+    let held: Vec<f64> = (0..count).map(|i| if i < 2 * joints_count && i % 2 == 1 && start[i] == 0.0 { 1e9 } else { 0.0 }).collect();
+    let mut current: Vec<Piece> = given.clone();
+    for _ in 0..REFIT_ROUNDS {
+        let mut mine: Vec<(usize, Vec2)> = Vec::new();
+        for (p, f) in &near {
+            let nearest = current
+                .iter()
+                .enumerate()
+                .map(|(k, piece)| (k, beside(piece, *p)))
+                .filter(|(_, (d, normal))| *d <= reach && facing(*f, *normal))
+                .min_by(|a, b| a.1.0.total_cmp(&b.1.0));
+            if let Some((k, _)) = nearest {
+                mine.push((k, *p));
+            }
+        }
+        if mine.len() < REFIT_LEAST {
+            return Err(format!("{} points beside the outline: too few to fit", mine.len()));
+        }
+        // Each number is held a little to where it started, so that what no point speaks for
+        // stays put.
+        let soft = REFIT_HOLD * (mine.len() as f64 / count as f64).max(1.0);
+        for _ in 0..REFIT_STEPS {
+            let mut normal = vec![0.0f64; count * count];
+            let mut right = vec![0.0f64; count];
+            for &(k, p) in &mine {
+                let (a, b) = ends_of(k);
+                let vary = [Some(a), Some(a + 1), Some(b), Some(b + 1), bow_at[k]];
+                let here = off(&x, k, p);
+                let mut slope = [0.0f64; 5];
+                for (slot, i) in vary.iter().enumerate() {
+                    let Some(i) = *i else { continue };
+                    let kept = x[i];
+                    x[i] = kept + REFIT_NUDGE;
+                    slope[slot] = (off(&x, k, p) - here) / REFIT_NUDGE;
+                    x[i] = kept;
+                }
+                for (s1, i) in vary.iter().enumerate() {
+                    let Some(i) = *i else { continue };
+                    right[i] += slope[s1] * here;
+                    for (s2, j) in vary.iter().enumerate() {
+                        if let Some(j) = *j {
+                            normal[i * count + j] += slope[s1] * slope[s2];
+                        }
+                    }
+                }
+            }
+            for i in 0..count {
+                let weight = soft + held[i];
+                normal[i * count + i] += weight;
+                right[i] += weight * (x[i] - start[i]);
+            }
+            let Some(step) = solved(&mut normal, &mut right, count) else { return Err("the fit could not be solved".into()) };
+            let mut largest = 0.0f64;
+            for i in 0..count {
+                x[i] -= step[i];
+                largest = largest.max(step[i].abs());
+            }
+            if !x.iter().all(|v| v.is_finite()) {
+                return Err("the fit ran away".into());
+            }
+            if largest < 1e-6 {
+                break;
+            }
+        }
+        current = (0..n).map(|k| piece_at(&x, k)).collect();
+    }
+    // Every piece still runs the way it ran.
+    for (k, (piece, was)) in current.iter().zip(given).enumerate() {
+        if !((piece.to() - piece.from()).dot(was.to() - was.from()) > 0.0) {
+            return Err(format!("piece {} of {n} turned round", k + 1));
+        }
+    }
+    let (before, after) = (holds(given, &near, tolerance, reach), holds(&current, &near, tolerance, reach));
+    // A fit again is a nearer copy of the same outline: nowhere may it leave the one given by
+    // more than the points were looked for (a piece with no points of its own, dragged by its
+    // neighbours' joints, is held by nothing else).
+    let along = |piece: &Piece, t: f64| match *piece {
+        Piece::Line { from, to } => from + (to - from) * t,
+        Piece::Arc { center, radius, from, to, ccw } => {
+            let way = if ccw { 1.0 } else { -1.0 };
+            let start = (from - center).angle();
+            let swept = (way * ((to - center).angle() - start)).rem_euclid(TAU);
+            center + Vec2::from_angle(start + way * swept * t) * radius
+        }
+    };
+    let (moved, where_) = current
+        .iter()
+        .enumerate()
+        .flat_map(|(k, piece)| (0..=8).map(move |step| (k, along(piece, f64::from(step) / 8.0))))
+        .map(|(k, p)| (given.iter().map(|old| beside(old, p).0).fold(f64::INFINITY, f64::min), (k, p)))
+        .fold((0.0, (0, Vec2::new(0.0, 0.0))), |most, here| if here.0 > most.0 { here } else { most });
+    if !(moved <= reach) {
+        return Err(format!(
+            "fitted again it leaves the outline by {moved:.2} mm at [{:.1}, {:.1}] (piece {} of {n}), more than the {reach:.2} its points were looked for within",
+            where_.1.x,
+            where_.1.y,
+            where_.0 + 1
+        ));
+    }
+    if after > before {
+        Ok((Outline::Chain(current), format!("{after} of {} points within the tolerance ({before}), moved at most {moved:.2} mm", near.len())))
+    } else {
+        Err(format!("fitted again it holds {after} of {} points within the tolerance, as drawn {before}", near.len()))
+    }
+}
+
 /// The span made a piece from `from` to `to`: a line, or the arc round its circle's centre moved
 /// square onto the chord between them, the way its points go round.
 fn piece(span: &Span, points: &[Vec2], from: Vec2, to: Vec2) -> Piece {
@@ -909,6 +1209,54 @@ mod tests {
             assert!((radius - 4.0).abs() < 0.15, "{radius}");
         }
         assert_eq!(arcs, 4, "{pieces:?}");
+    }
+
+    /// A turned wall's profile, a side at r 10 up to a round of r 5 and across at z 25, read off
+    /// one cut 0.3 mm out and its round 0.4 too large. Fitted again to the whole part's points
+    /// (4,000 of them along the true profile, 0.05 mm of noise, each facing as its surface
+    /// does), it lies on the true profile: the side at r 10, the round of r 5 touching both.
+    #[test]
+    fn an_outline_off_its_part_is_fitted_again_to_all_the_parts_points() {
+        let truth = |t: f64| -> (Vec2, Vec2) {
+            // 20 mm up the side, a quarter round (7.854 mm), 15 mm across.
+            if t < 20.0 {
+                (Vec2::new(t, 10.0), Vec2::new(0.0, 1.0))
+            } else if t < 20.0 + 5.0 * FRAC_PI_2 {
+                let a = (t - 20.0) / 5.0;
+                let out = Vec2::new(a.sin(), a.cos());
+                (Vec2::new(20.0, 5.0) + out * 5.0, out)
+            } else {
+                (Vec2::new(25.0, 5.0 - (t - 20.0 - 5.0 * FRAC_PI_2)), Vec2::new(1.0, 0.0))
+            }
+        };
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut noise = || {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            0.05 * (((state >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0)
+        };
+        let whole = 35.0 + 5.0 * FRAC_PI_2;
+        let points: Vec<Beside> = (0..4000)
+            .map(|k| {
+                let (p, normal) = truth(whole * (f64::from(k) + 0.5) / 4000.0);
+                (p + normal * noise(), normal)
+            })
+            .collect();
+        let off = Outline::Chain(vec![
+            Piece::Line { from: Vec2::new(0.0, 10.3), to: Vec2::new(19.7, 10.3) },
+            Piece::Arc { center: Vec2::new(19.7, 4.9), radius: 5.4, from: Vec2::new(19.7, 10.3), to: Vec2::new(25.1, 4.9), ccw: false },
+            Piece::Line { from: Vec2::new(25.1, 4.9), to: Vec2::new(25.1, -10.0) },
+        ]);
+        let Some(Outline::Chain(pieces)) = refit(&off, false, &points, 0.1) else { panic!("fitted again") };
+        let [Piece::Line { from, to }, Piece::Arc { center, radius, .. }, Piece::Line { from: down, to: foot }] = pieces.as_slice() else {
+            panic!("a side, a round and a side: {pieces:?}")
+        };
+        assert!((from.y - 10.0).abs() < 0.02 && (to.y - 10.0).abs() < 0.02, "the side at r 10: {pieces:?}");
+        assert!((radius - 5.0).abs() < 0.05 && center.dist(Vec2::new(20.0, 5.0)) < 0.05, "the round: {pieces:?}");
+        assert!((down.x - 25.0).abs() < 0.02 && (foot.x - 25.0).abs() < 0.02, "the side across at z 25: {pieces:?}");
+        // The round touches both sides: its centre its radius from each.
+        assert!(((10.0 - center.y) - radius).abs() < 0.03 && ((25.0 - center.x) - radius).abs() < 0.03, "{pieces:?}");
+        // An outline already on its points is left as it is.
+        assert!(refit(&Outline::Chain(pieces.clone()), false, &points, 0.1).is_none());
     }
 
     #[test]

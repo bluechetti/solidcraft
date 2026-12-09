@@ -2586,6 +2586,11 @@ pub struct ScanSectionResult {
     /// With `loops`: how many loops of the cut were left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<usize>,
+    /// A turned part's half profile: what fitting each outline again to the whole part folded
+    /// about the axis did (how many of the points beside it it holds, and held before), or
+    /// `as cut` with why the outline stands as the cut gave it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refit: Vec<String>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,

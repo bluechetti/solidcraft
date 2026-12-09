@@ -454,6 +454,30 @@ Order (the user's "go ahead", 2026-12-08):
      the five spokes 0.009 each, Hub Hole 1 0.008; one barrel torus has 14,100 mm² with no scan
      within reach, up to 14 mm off. `cargo xtask scan-jobs`: 24 met, 3 short, 0 worse, the times
      as before. Not built of step 1: per-face statistics and `weak`; the relief `detail` class.
+   - **2026-12-09, a turned profile fitted again to the whole part (the report's step 3b, a
+     first stage).** `chain::refit`: an outline as its joints and each arc's bow, settled
+     together by least squares on every scan point beside it (Gauss-Newton), so its pieces meet
+     whatever they come to; kept only where it holds more of the points, leaves the outline
+     nowhere by more than its points were looked for, and turns no piece round. `turned_fit`
+     folds the scan about the axis and keeps what goes round over half the turn (a spoke, a rib
+     or a pocket's wall does not). Used by Stack It's turned tracks and by
+     `scan.section_sketch {axis}` (its reply's `refit` says what it did, or why not). Files:
+     `crates/scan/src/chain.rs`, `turned_fit.rs` (new); `crates/engine/src/cmd/scan_section.rs`,
+     `scan_reconstruct_tracks.rs`, `schema/scan.rs`. **Test:**
+     `cargo test -p solidcraft-scan --lib -- chain:: turned_fit::`
+     - `bracket-editable` 0.8933 / 0.8582 (0.8909 / 0.8574): the boss's profile, 27,784 of
+       48,138 points within the tolerance (24,203), moved at most 0.35 mm. `rim-whole` 0.8151
+       (0.8135): the hub's, 16,050 of 16,854 (14,812), and three of the spliced profiles.
+       `cargo xtask scan-jobs`: 24 met, 3 short, 0 worse.
+     - **The barrel is not fitted again:** it would leave its outline by 0.71 mm, past the
+       0.6 its points are looked for within, and the refusal now says where. Whether that is
+       the 0.7 mm its rounds are off or a piece no point holds is not known.
+     - Tried first and replaced: each piece fitted alone and the joints put where the fits
+       meet. On the rim's 60 to 78 pieces a piece with no points ran 1.8 mm off with its
+       neighbours' joints, and the rim built on it read 0.790 for 0.813.
+     - Not built of 3b: the axis in the same solve; tangency held in the solve (rounds are
+       tangent where the cut's fit made them so, and the solve may part them); pieces split or
+       merged under the tolerance; the part's own out-of-round by height.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
