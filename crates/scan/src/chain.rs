@@ -595,7 +595,7 @@ fn solved(m: &mut [f64], r: &mut [f64], n: usize) -> Option<Vec<f64>> {
 
 /// How far `p` is from a piece (its own extent, not the line or circle it lies on), and the
 /// piece's unit normal at the nearest place on it.
-fn beside(piece: &Piece, p: Vec2) -> (f64, Vec2) {
+pub(crate) fn beside(piece: &Piece, p: Vec2) -> (f64, Vec2) {
     match *piece {
         Piece::Line { from, to } => {
             let along = to - from;

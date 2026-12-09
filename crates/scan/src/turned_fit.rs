@@ -16,6 +16,11 @@ use crate::chain::{self, Beside, Outline, Piece};
 /// The most folded points a profile is fitted to (an even sample of more).
 const MOST_POINTS: usize = 200_000;
 
+/// A profile is fitted again this many times over, each from where the last came to. Once: a
+/// car rim's hub and web fitted four times over left the rim built on them with less of its
+/// model on the scan (0.804 for 0.812, 2026-12-09).
+const PASSES: usize = 1;
+
 /// The turn is read in this many steps round the axis ...
 const ROUND_STEPS: u32 = 72;
 /// ... and a place along and out from the axis is the turned body's where the scan has surface
@@ -45,17 +50,13 @@ pub fn folded(scan: &Scan, origin: Vec3, axis: Vec3, along: (f64, f64), out: f64
     crate::thinned(&points, MOST_POINTS)
 }
 
-/// [`folded`], of the turned body alone: only the triangles at places (cells `cell` wide along
-/// and out from the axis) where the scan has surface over [`ROUND_SHARE`] of the turn. What is
-/// there over a few degrees only (a spoke where it meets the barrel, a rib running into a boss, a
-/// pocket's wall) is not the turned body's, and a profile fitted to it would be drawn towards it.
-pub fn folded_round(scan: &Scan, origin: Vec3, axis: Vec3, along: (f64, f64), out: f64, cell: f64) -> Vec<Beside> {
+/// The scan's triangles folded about the axis as [`folded`] folds them, each with the step of the
+/// turn it lies in (of [`ROUND_STEPS`]), all of them.
+fn folded_steps(scan: &Scan, origin: Vec3, axis: Vec3, along: (f64, f64), out: f64) -> Vec<(Beside, u32)> {
     // Any two directions square to the axis and to each other, to tell the angle round it by.
     let aside = if axis.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
     let Some(u) = (aside - axis * aside.dot(axis)).normalized() else { return Vec::new() };
     let v = axis.cross(u);
-    let cell = cell.max(1e-6);
-    let key = |p: Vec2| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64);
     let mut read: Vec<(Beside, u32)> = Vec::new();
     for t in 0..scan.triangle_count() {
         let Some([a, b, c]) = scan.corners(t) else { continue };
@@ -72,18 +73,97 @@ pub fn folded_round(scan: &Scan, origin: Vec3, axis: Vec3, along: (f64, f64), ou
         let step = ((angle / std::f64::consts::TAU * f64::from(ROUND_STEPS)) as u32).min(ROUND_STEPS - 1);
         read.push(((Vec2::new(z, r), Vec2::new(normal.dot(axis), outward)), step));
     }
+    read
+}
+
+/// Which steps of the turn the scan has surface in, by place: cells `cell` wide along and out
+/// from the axis.
+fn steps_by_place(read: &[(Beside, u32)], cell: f64) -> std::collections::HashMap<(i64, i64), u128> {
     let mut seen: std::collections::HashMap<(i64, i64), u128> = std::collections::HashMap::new();
-    for ((p, _), step) in &read {
-        *seen.entry(key(*p)).or_default() |= 1u128 << step;
+    for ((p, _), step) in read {
+        *seen.entry(((p.x / cell).floor() as i64, (p.y / cell).floor() as i64)).or_default() |= 1u128 << step;
     }
+    seen
+}
+
+/// Of what was folded, the turned body's alone: the triangles at places (cells `cell` wide) where
+/// the scan has surface over [`ROUND_SHARE`] of the turn. What is there over a few degrees only
+/// (a spoke where it meets the barrel, a rib running into a boss, a pocket's wall) is not the
+/// turned body's, and a profile fitted to it would be drawn towards it.
+fn all_round(read: &[(Beside, u32)], cell: f64) -> Vec<Beside> {
+    let cell = cell.max(1e-6);
+    let seen = steps_by_place(read, cell);
+    let key = |p: Vec2| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64);
     // Near the axis a turn is shorter than its steps are wide: as many steps as cells go round.
     let needed = |p: Vec2| ROUND_SHARE * (std::f64::consts::TAU * p.y / cell).clamp(1.0, f64::from(ROUND_STEPS));
     let points: Vec<Beside> = read
-        .into_iter()
+        .iter()
         .filter(|((p, _), _)| seen.get(&key(*p)).is_some_and(|steps| f64::from(steps.count_ones()) >= needed(*p)))
-        .map(|(beside, _)| beside)
+        .map(|(beside, _)| *beside)
         .collect();
     crate::thinned(&points, MOST_POINTS)
+}
+
+/// [`folded`], of the turned body alone ([`all_round`]).
+pub fn folded_round(scan: &Scan, origin: Vec3, axis: Vec3, along: (f64, f64), out: f64, cell: f64) -> Vec<Beside> {
+    all_round(&folded_steps(scan, origin, axis, along, out), cell)
+}
+
+/// A profile judged against the scan folded about its axis as a verdict judges a model, both
+/// ways: the share of the scan beside it that lies within the tolerance of it, and the share of
+/// the surface it turns that has the scan within the tolerance, round the turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Judged {
+    pub scan: f64,
+    pub model: f64,
+}
+
+/// `pieces` judged ([`Judged`]) at `tolerance`. The scan's side is read on `beside`, the folded
+/// points to count (the same for every profile compared: those within reach of any of them); the
+/// model's on `seen`, the steps of the turn the scan has surface in by place (cells `tolerance`
+/// wide): each short run of the profile counts by the surface it turns (its length times how far
+/// out it is) and holds the share of the turn's steps the scan is within a cell of it in.
+fn judged(pieces: &[Piece], beside: &[Vec2], seen: &std::collections::HashMap<(i64, i64), u128>, tolerance: f64) -> Judged {
+    let within = beside.iter().filter(|p| pieces.iter().any(|piece| chain::beside(piece, **p).0 <= tolerance)).count();
+    let (mut turned, mut held) = (0.0, 0.0);
+    for piece in pieces {
+        let (from, to) = (piece.from(), piece.to());
+        let length = match *piece {
+            Piece::Line { .. } => from.dist(to),
+            Piece::Arc { center, radius, ccw, .. } => {
+                let way = if ccw { 1.0 } else { -1.0 };
+                radius * (way * ((to - center).angle() - (from - center).angle())).rem_euclid(std::f64::consts::TAU)
+            }
+        };
+        let runs = ((length / (0.5 * tolerance)).ceil() as usize).clamp(1, 2000);
+        for k in 0..runs {
+            let t = (k as f64 + 0.5) / runs as f64;
+            let at = match *piece {
+                Piece::Line { .. } => from + (to - from) * t,
+                Piece::Arc { center, radius, ccw, .. } => {
+                    let way = if ccw { 1.0 } else { -1.0 };
+                    let start = (from - center).angle();
+                    let swept = (way * ((to - center).angle() - start)).rem_euclid(std::f64::consts::TAU);
+                    center + Vec2::from_angle(start + way * swept * t) * radius
+                }
+            };
+            let weight = at.y.abs() * length / runs as f64;
+            if !(weight > 0.0) {
+                continue;
+            }
+            let (i, j) = ((at.x / tolerance).floor() as i64, (at.y.abs() / tolerance).floor() as i64);
+            let mut steps = 0u128;
+            for di in -1..=1 {
+                for dj in -1..=1 {
+                    steps |= seen.get(&(i + di, j + dj)).copied().unwrap_or(0);
+                }
+            }
+            let round = (std::f64::consts::TAU * at.y.abs() / tolerance).clamp(1.0, f64::from(ROUND_STEPS));
+            turned += weight;
+            held += weight * (f64::from(steps.count_ones()) / round).min(1.0);
+        }
+    }
+    Judged { scan: if beside.is_empty() { 0.0 } else { within as f64 / beside.len() as f64 }, model: if turned > 0.0 { held / turned } else { 0.0 } }
 }
 
 /// `outline`, a turned part's profile drawn with X along the axis from `origin` and Y out from
@@ -134,11 +214,51 @@ pub fn refit_said(
         return Err("a profile of no length".into());
     }
     let margin = 2.0 * reach.max(tolerance);
-    let points: Vec<Beside> = folded_round(scan, origin, axis, (low - margin, high + margin), out + margin, 2.0 * tolerance)
+    let read: Vec<(Beside, u32)> = folded_steps(scan, origin, axis, (low - margin, high + margin), out + margin)
         .into_iter()
-        .map(|(p, facing)| (Vec2::new(p.x, side * p.y), Vec2::new(facing.x, side * facing.y)))
+        .map(|((p, facing), step)| ((Vec2::new(p.x, side * p.y), Vec2::new(facing.x, side * facing.y)), step))
         .collect();
-    chain::refit_said(outline, closed, &points, tolerance, reach)
+    let points = all_round(&read.iter().map(|((p, f), step)| ((Vec2::new(p.x, p.y.abs()), *f), *step)).collect::<Vec<_>>(), 2.0 * tolerance)
+        .into_iter()
+        .map(|(p, f)| (Vec2::new(p.x, side * p.y), f))
+        .collect::<Vec<Beside>>();
+    // A fit moves no farther than the part was looked for: where it asked for more, again from
+    // where it came to, the part there now within reach.
+    let mut fitted = outline.clone();
+    let mut said: Vec<String> = Vec::new();
+    for _ in 0..PASSES {
+        match chain::refit_said(&fitted, closed, &points, tolerance, reach) {
+            Ok((again, words)) => {
+                fitted = again;
+                said.push(words);
+            }
+            Err(why) if said.is_empty() => return Err(why),
+            Err(_) => break,
+        }
+    }
+    // What the fit did, judged as the verdict judges: on all the scan beside either profile, at
+    // the scan's own tolerance (a third of the reach), both ways. Said, and not yet what decides:
+    // holding more of the all-round points within the fit's tolerance does not always say the
+    // body turned from the profile is nearer the scan (a car rim's barrel, 2026-12-09), and this
+    // judgement alone did not either (its hub fitted four times over: judged nearer both ways,
+    // the rim built on it further), for the spokes and holes are built to meet the profile as cut.
+    if let (Outline::Chain(was), Outline::Chain(now)) = (outline, &fitted) {
+        let judging = reach.max(tolerance) / 3.0;
+        let all: Vec<Vec2> = crate::thinned(&read, MOST_POINTS).into_iter().map(|((p, _), _)| p).collect();
+        let near = |pieces: &[Piece], p: Vec2| pieces.iter().any(|piece| chain::beside(piece, p).0 <= 3.0 * judging);
+        let beside: Vec<Vec2> = all.into_iter().filter(|p| near(was, *p) || near(now, *p)).collect();
+        let seen = steps_by_place(&read.iter().map(|((p, f), step)| ((Vec2::new(p.x, p.y.abs()), *f), *step)).collect::<Vec<_>>(), judging);
+        let (before, after) = (judged(was, &beside, &seen, judging), judged(now, &beside, &seen, judging));
+        let words = format!(
+            "judged at {judging:.2} mm, the scan on it {:.1} % ({:.1}), it on the scan {:.1} % ({:.1})",
+            100.0 * after.scan,
+            100.0 * before.scan,
+            100.0 * after.model,
+            100.0 * before.model
+        );
+        said.push(words);
+    }
+    Ok((fitted, said.join("; ")))
 }
 
 #[cfg(test)]
