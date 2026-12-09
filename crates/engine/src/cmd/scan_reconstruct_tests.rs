@@ -2714,12 +2714,12 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
 
 /// A D-shaped pad (a disc of r 30 cut flat at x 15) whose walls lean 4° about its middle height,
 /// scanned and stacked. Its round wall meets its flat one at a corner, which the kernel will not
-/// extrude tapered, and Stack It built such a loop square without a word (a cast flange,
-/// 2026-12-08: ten drafted loops of nineteen). It is extruded square and its walls leant by a
-/// Draft feature, the way the scan lies nearer: the walls are the part's at every height, where
-/// square ones stand up to 0.7 mm off.
+/// extrude tapered both ways from one sketch, and Stack It built such a loop square without a
+/// word (a cast flange, 2026-12-08: ten drafted loops of nineteen). The kernel does taper it one
+/// way from the sketch, so it is built as two tapered extrudes from the one sketch, up and down:
+/// the walls are the part's at every height, where square ones stand up to 0.7 mm off.
 #[test]
-fn stack_it_leans_a_loop_the_kernel_will_not_taper_with_a_draft_feature() {
+fn stack_it_builds_a_loop_the_kernel_will_not_taper_both_ways_as_two_tapered_halves() {
     let mut part = Session::default();
     run(&mut part, "sketch.create", json!({"plane": "XY"}));
     run(&mut part, "sketch.circle.center", json!({"center": [0, 0], "radius": 30}));
@@ -2734,7 +2734,8 @@ fn stack_it_leans_a_loop_the_kernel_will_not_taper_with_a_draft_feature() {
     let (mut s, scan) = scanned(&part, "Pad", 1, "stacked-drafted-d");
     let done = run(&mut s, "scan.stack_it", json!({"body": scan}));
     let built = format!("{scan} Reconstructed");
-    assert!(done["note"].as_str().is_some_and(|n| n.contains("leant by a Draft feature")), "{done}");
+    let note = done["note"].as_str().unwrap_or_default();
+    assert!(note.contains("two tapered extrudes from one sketch") && !note.contains("Built square"), "{done}");
     let wall = |s: &Session, body: &str, from: f64, way: f64, z: f64| {
         super::entry_on_body(s, body, Vec3::new(from, 0.0, z), Vec3::new(way, 0.0, 0.0), 3.0).map(|p| p.x)
     };

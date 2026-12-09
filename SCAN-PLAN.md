@@ -420,8 +420,20 @@ Order (the user's "go ahead", 2026-12-08):
      leans alone was tried and dropped: three more loops leant on 2 or 3 walls of 7 to 10, and the
      bracket held less (0.8838 / 0.8467, 288 s). The lasting fix is the kernel's: a tapered
      profile through an arc's corner (#831), and Draft's refusal above.
-   - The Draft fallback is held by an engine test (a D-shaped pad leaning 4°). **Test:**
-     `cargo test -p solidcraft-engine --lib stack_it_leans`
+   - **2026-12-09, the taper's cause confirmed and an interim built.** As
+     `reports/Scan to CAD open work fixes.md` reads it, the refusal is not a limit on arcs at
+     corners: a D profile extrudes tapered one way from its sketch and is refused only with
+     `distance2` (`solid.extrude` run both ways on the Pro). Until the kernel tapers both ways at
+     once (the report's step 3a), Stack It builds a refused loop as two tapered extrudes from
+     the one sketch, up and down; the Draft fallback stays behind it. All ten refused loops
+     build drafted, all 18 edge loops are filleted: `bracket-editable` **0.8909 / 0.8574**, 277
+     faces, 143 s (238 s). `cargo xtask scan-jobs`: 24 met, 3 short, 0 worse; 352 scan and
+     inspection tests pass, the known blade test fails. The draft was worth 0.6 and 0.8 points:
+     the bracket is still short, on its model side most. **Test:**
+     `cargo test -p solidcraft-engine --lib stack_it_builds_a_loop_the_kernel_will_not_taper`
+   - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
+     18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
+     the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
    - Not done: fitting each built face's size and place again after the build (the first idea);
      the faces' own best shapes disagree too much on small faces to drive it.
 2. **More real scans as jobs** with targets (the pump, the helmet), so a fix is held by more than

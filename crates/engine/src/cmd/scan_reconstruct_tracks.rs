@@ -82,6 +82,8 @@ struct Built {
     outline: Option<Outline>,
     /// A drafted track the kernel would not taper, built square: the draft read and why not.
     square: Option<(f64, String)>,
+    /// A drafted track built as two tapered extrudes from its sketch, one each way.
+    in_halves: bool,
 }
 
 /// The sketch being drawn finished, dimensioned where it can be.
@@ -141,16 +143,53 @@ fn straight(
         }
         merged(ask, operation.clone())
     };
-    let mut square = None;
-    let feature = match feature_or_take_back(s, "solid.extrude", extrude(degrees)) {
-        Err(e) if degrees != 0.0 => {
-            square = Some((degrees, e.to_string()));
-            feature_or_take_back(s, "solid.extrude", extrude(0.0))
+    // The same walls as two extrudes from the sketch, one each way, each tapered from its own
+    // start: the kernel tapers a profile with a corner at an arc from the profile's plane, and
+    // refuses it only where one extrude runs both ways from it (a cast flange, 2026-12-08: ten
+    // drafted loops of nineteen). The second half joins or cuts what the first did.
+    let halves = |s: &mut Session| -> Result<Value> {
+        let one = |distance: f64, direction: &str, degrees: f64, name: String, operation: Value| {
+            merged(
+                json!({"sketch": id, "distance": distance, "direction": direction, "name": name, "taper": format!("{degrees} deg"), "corner": "preserve_curvature"}),
+                operation,
+            )
+        };
+        let first = feature_or_take_back(s, "solid.extrude", one(up.max(1e-6), "positive", degrees, name.to_owned(), operation.clone()))?;
+        let again = match operation.get("operation").and_then(Value::as_str) {
+            Some("new") => first
+                .get("created_bodies")
+                .and_then(Value::as_array)
+                .and_then(|made| made.first())
+                .map(|body| json!({"operation": "join", "targets": [body]})),
+            _ => Some(operation.clone()),
+        };
+        let second = again
+            .ok_or_else(|| crate::EngineError::Other("the first half made no body".into()))
+            .and_then(|again| feature_or_take_back(s, "solid.extrude", one(down, "negative", -degrees, format!("{name} Down"), again)));
+        if let Err(e) = second {
+            if let Some(feature) = first.get("feature").and_then(Value::as_u64) {
+                let _ = run(s, "timeline.delete", json!({"feature": feature}));
+            }
+            return Err(e);
         }
+        Ok(first)
+    };
+    let (mut square, mut in_halves) = (None, false);
+    let feature = match feature_or_take_back(s, "solid.extrude", extrude(degrees)) {
+        Err(e) if degrees != 0.0 => match if down > 1e-6 { halves(s) } else { Err(crate::EngineError::Other("one way only".into())) } {
+            Ok(feature) => {
+                in_halves = true;
+                Ok(feature)
+            }
+            Err(_) => {
+                square = Some((degrees, e.to_string()));
+                feature_or_take_back(s, "solid.extrude", extrude(0.0))
+            }
+        },
         done => done,
     };
     match feature {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline), square })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline), square, in_halves })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -195,7 +234,7 @@ fn turned(
     let plane = Plane { origin: stack.origin + stack.x * centre.x + stack.y * centre.y, x: stack.direction, y: stack.x };
     let (id, lines, arcs) = sketched(s, &plane, name, &[(outline, true)])?;
     match feature_or_take_back(s, "solid.revolve", merged(json!({"sketch": id, "axis": "x", "name": name}), operation.clone())) {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None, in_halves: false })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -322,6 +361,7 @@ pub(super) fn build(
     // Drafted tracks built square, and why.
     let mut squared: Vec<(String, f64, String)> = Vec::new();
     let mut leaning = 0usize;
+    let mut halved = 0usize;
     // Which way a Draft's angle leans an outside wall and a hole's, once the scan has chosen.
     let mut same_way: [Option<bool>; 2] = [None, None];
     // Each track's outline where it was built, for its rounds.
@@ -379,6 +419,9 @@ pub(super) fn build(
             left.push(name);
             continue;
         };
+        if built.in_halves {
+            halved += 1;
+        }
         if let Some((degrees, why)) = built.square.clone() {
             // The walls leant by a Draft feature instead, about the plane they were sketched on.
             let body =
@@ -484,6 +527,11 @@ pub(super) fn build(
         ". The loops read: {}",
         tracks.tracks.iter().enumerate().map(|(k, t)| format!("{}: {}", k + 1, t.describe())).collect::<Vec<_>>().join("; ")
     ));
+    if halved > 0 {
+        note.push_str(&format!(
+            ". {halved} drafted loop(s) the kernel would not extrude tapered both ways at once were built as two tapered extrudes from one sketch, one each way"
+        ));
+    }
     if leaning > 0 {
         note.push_str(&format!(
             ". {leaning} drafted loop(s) the kernel would not extrude tapered were extruded square and their walls leant by a Draft feature"

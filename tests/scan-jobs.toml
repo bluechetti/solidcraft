@@ -396,24 +396,24 @@ what = "the model's faces (features, not a step for each slice)"
 step = 2
 value = "/bodies/0/faces"
 at_most = 400.0
-now = 274
-recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
+now = 277
+recorded = "2026-12-09: a drafted loop the kernel will not taper both ways is built as two tapered extrudes from one sketch"
 
 [[job.check]]
 what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.8846
-recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
+now = 0.8909
+recorded = "2026-12-09: a drafted loop the kernel will not taper both ways is built as two tapered extrudes from one sketch"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8491
-recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
+now = 0.8574
+recorded = "2026-12-09: a drafted loop the kernel will not taper both ways is built as two tapered extrudes from one sketch"
 
 # A water pump's housing: a thin-walled casting, 8.1 million triangles, no prism and no turned
 # part, so its model is a wrap. Until 2026-12-08 it got none: the wrap's pieces meet at one
