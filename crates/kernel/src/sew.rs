@@ -2112,6 +2112,9 @@ mod tests {
         let body = sew_network_touching(&faces).unwrap();
         assert_eq!(body.face_count(), 12);
         assert!((crate::measure(&body).unwrap().volume - 48.0).abs() < 1e-9);
+        let validity = crate::validity(&body);
+        assert!(validity.record.is_ok(), "{:?}", validity.record);
+        assert!(matches!(validity.smlib, Some(crate::SmlibCheck::Valid) | None), "the kernel's own check passes it");
     }
 
     /// The top of that box lifted into a dome (inner points 0.5 up): still one solid, its volume

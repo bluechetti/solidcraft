@@ -440,9 +440,31 @@ Order (the user's "go ahead", 2026-12-08):
      24 met, 3 short, 0 worse.
    - **Open on the pump:** the wrap is bound by the most patches (the tolerance asks for about
      30,000); the verdict is not done for eight places a feature wide (the worst 51 mm², 2.8 mm);
-     the wrapped body fails the kernel's validity check (27 edges up to 0.002 mm off their
-     surfaces, tolerance 0.00018), cause not looked at: whether the touching sew or any capped
-     wrap gives it is not known.
+     the wrapped body fails the kernel's validity check (below).
+   - **A capped wrap fails the kernel's validity check (looked at 2026-12-08, not mended).** The
+     rim's wrap (10,992 patches) fails on one edge, 0.0008 mm off its surface; the pump's on
+     about sixteen, up to 0.002 mm; the bracket's (3,972, not capped) passes. It is not the
+     touching sew: the rim's and the pump's own wraps never used it, and two boxes sewn corner
+     to corner pass the check (`two_boxes_of_patches…`).
+     - What Wrap hands the sew is clean: every shared side is the same on both its patches to
+       the last digit (47,016 sides on the pump), no side is shorter than 0.015 mm, and each
+       short-sided patch passes alone and with its neighbours.
+     - Halving the rim's patches and then leaving them out one by one
+       (`cargo run -p solidcraft-kernel --example net_group -- nets.txt`, new) ends at **one
+       patch that fails alone**, of ordinary size (sides 11.5, 1.2, 5.4 and 8.7 mm). One corner
+       of it is 17° wide and its normal there is 169° from the other three: the patch curls
+       over within that corner. Its short side drawn a tenth of the way towards straight, it
+       passes. The kernel's `regular` certifies it and Wrap's `checks_out` takes it.
+     - Tried and taken out again: a rule that a net's corners must face the way the net does.
+       In the layout it cost the pump its fit (0.984 to 0.929 of the scan within 0.2 mm, 49
+       findings for 27); in the fit alone the pump still lost (0.977, 56 findings) and the rim
+       still failed. The rule fires on more than the bad patches, and the mending it sets off
+       (sides straightened, nets laid as before the fit) does not mend them.
+     - Kept: the example above, and the reproducers in `~/Projects/scan-audit/runs/`
+       (`ring-rim-80.txt`, 80 patches; `least-rim.txt`, 12, the seventh of which fails alone).
+       **Next:** read off the failing patches on the pump (sixteen, not one) what they share
+       before any rule; whether the kernel should refuse such a patch at the sew is the
+       kernel's question.
    The helmet waits for step 7: its job is the trim's own check, and its clicks are read off the
    mesh by a test today (`the_helmets_fit_surface_trims_click_by_click`), not written as points a
    job can take.
