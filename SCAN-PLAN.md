@@ -431,6 +431,29 @@ Order (the user's "go ahead", 2026-12-08):
      inspection tests pass, the known blade test fails. The draft was worth 0.6 and 0.8 points:
      the bracket is still short, on its model side most. **Test:**
      `cargo test -p solidcraft-engine --lib stack_it_builds_a_loop_the_kernel_will_not_taper`
+   - **2026-12-09, the model side by face and cause (the report's step 1, first reading).**
+     `form.model` in `scan.verdict` and `scan.deviation {form: true}`: the model's surface as
+     shares that add up to 1 (`within`, `near_off` the scan beyond the tolerance and within
+     `far`, `far_off` farther but within reach, `no_scan` none within reach, `unchecked` past
+     the open rim), the features whose faces hold what is off, and the worst faces. The same
+     places and distances as `model_within`. Files: `crates/scan/src/deviation.rs`;
+     `crates/engine/src/cmd/scan_form.rs`, `scan.rs`, `schema/scan.rs`. **Test:**
+     `cargo test -p solidcraft-scan --lib the_model_side`;
+     `cargo test -p solidcraft-engine --lib the_verdict_tells`
+
+     | Model side | `bracket-editable` | `rim-whole` |
+     |---|---|---|
+     | within | 0.857 | 0.809 |
+     | near_off | 0.116 | 0.081 |
+     | far_off | 0.027 | 0.071 |
+     | no_scan | 0.000 | 0.040 |
+
+     The bracket, by feature: Stack Turned 5 (the boss) 0.046 on six faces, Outline 3 0.025
+     (one plane of 409 mm² up to 0.8 mm off), Outline 4 0.011, Outline 1 0.008, Outline 2 0.007,
+     each drafted pocket 0.003 to 0.005. The rim: Barrel 0.090, Revolve It (hub and web) 0.052,
+     the five spokes 0.009 each, Hub Hole 1 0.008; one barrel torus has 14,100 mm² with no scan
+     within reach, up to 14 mm off. `cargo xtask scan-jobs`: 24 met, 3 short, 0 worse, the times
+     as before. Not built of step 1: per-face statistics and `weak`; the relief `detail` class.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

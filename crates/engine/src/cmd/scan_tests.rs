@@ -705,7 +705,11 @@ fn scan_deviation_measures_the_scan_against_the_model() {
 fn the_verdict_tells_a_face_of_the_wrong_size_from_a_part_off_its_shape() {
     let (mut s, scan) = session_with_a_plate_and_boss("form");
     run(&mut s, "solid.box", json!({"body_name": "Plate", "operation": "new", "length": 60, "width": 40, "height": 8}));
-    run(&mut s, "solid.cylinder", json!({"base": [30, 20, 8], "diameter": 19.2, "height": 15, "operation": "join", "targets": ["Plate"]}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"base": [30, 20, 8], "diameter": 19.2, "height": 15, "operation": "join", "targets": ["Plate"], "name": "Boss"}),
+    );
     let ask = json!({"body": scan, "model": "Plate", "tolerance": "0.1 mm"});
     let verdict = run(&mut s, "scan.verdict", ask.clone());
     let form = &verdict["form"];
@@ -722,6 +726,22 @@ fn the_verdict_tells_a_face_of_the_wrong_size_from_a_part_off_its_shape() {
     assert!((face["off"].as_f64().unwrap() - 0.4).abs() < 0.01, "{verdict}");
     let note = verdict["issues"].as_array().unwrap().iter().find(|i| i["code"] == "face_off").unwrap_or_else(|| panic!("{verdict}"));
     assert!(note["detail"].as_str().unwrap().contains("radius 10.000 mm on the scan, 9.600 in the model"), "{note}");
+    // The other way round: the model's boss wall, 2π · 9.6 · 15 = 904.8 mm² of its 7,304.8 (the
+    // plate's 6,400 less the boss's foot, with its wall and its top), has the scan 0.4 mm off it,
+    // past `far` (0.3) and within reach: far off, and the feature that made it is named. The top
+    // has no scan over it but the boss's open rim: the scan cannot say.
+    let side = &form["model"];
+    let part = |k: &str| side[k].as_f64().unwrap_or(f64::NAN);
+    assert!((part("far_off") - 904.8 / 7304.8).abs() < 0.01, "{verdict}");
+    assert!(part("near_off") < 0.005 && part("no_scan") < 0.005, "{verdict}");
+    assert!((part("unchecked") - 289.5 / 7304.8).abs() < 0.01, "{verdict}");
+    let whole: f64 = ["within", "near_off", "far_off", "no_scan", "unchecked"].iter().map(|k| part(k)).sum();
+    assert!((whole - 1.0).abs() < 1e-9, "{verdict}");
+    assert_eq!(side["features"][0]["feature"], "Boss", "{verdict}");
+    assert!((side["features"][0]["far_off"].as_f64().unwrap() - 904.8 / 7304.8).abs() < 0.01, "{verdict}");
+    let worst = &side["faces"][0];
+    assert!(worst["kind"] == "cylinder" && worst["feature"] == "Boss", "{verdict}");
+    assert!((worst["off"].as_f64().unwrap() - 0.4).abs() < 0.01, "{verdict}");
     let without = run(&mut s, "scan.verdict", json!({"body": scan, "model": "Plate", "tolerance": "0.1 mm", "form": false}));
     assert!(without.get("form").is_none(), "{without}");
     assert_eq!(without["verdict"], verdict["verdict"]);

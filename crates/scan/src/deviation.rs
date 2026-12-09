@@ -554,6 +554,80 @@ impl<'a> Against<'a> {
 /// The most places a model is measured at.
 pub const MOST_PLACES: usize = 200_000;
 
+/// A model's surface by how the scan bears it out, in mm² or as shares of the whole: the model
+/// side of a verdict, which [`Borne`] gives as one share.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Side {
+    /// The scan within the tolerance of it.
+    pub within: f64,
+    /// The scan near but off: beyond the tolerance, no farther than `far`. A face in the wrong
+    /// place or of the wrong size, a round of another radius, a wall that should lean.
+    pub near_off: f64,
+    /// The scan farther than `far`, within reach: material of another shape than the part's.
+    pub far_off: f64,
+    /// No scan within reach at all: material the part does not have.
+    pub no_scan: f64,
+    /// Beyond the tolerance with the scan's nearest place on its open rim: the scan cannot say.
+    pub unchecked: f64,
+}
+
+/// One face of the model read against the scan: [`Side`] in mm², and its place farthest from
+/// the scan among those the scan can check, with how far.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceSide {
+    pub face: u32,
+    pub side: Side,
+    pub worst_at: Vec3,
+    pub worst: f64,
+}
+
+/// The model's surface (`places`, each with its face and the area it stands for) read against
+/// the scan: the whole as shares that add up to 1, and each face in mm², the face with the most
+/// area beyond the tolerance first. Read as [`borne_out`] reads it: the same places, the same
+/// distances, the open rim's the same.
+pub fn model_side(places: &[(Vec3, f64, u32)], scan: Against, tolerance: f64, far: f64, reach: f64) -> (Side, Vec<FaceSide>) {
+    let open = scan.rim.any();
+    let read: Vec<(f64, bool)> = crate::par::map(places.len(), |i| {
+        let Some((d, t)) = places.get(i).and_then(|(p, _, _)| scan.tree.nearest(*p)) else { return (f64::INFINITY, false) };
+        let past = open
+            && d > tolerance
+            && places.get(i).zip(scan.triangles.get(t as usize)).is_some_and(|((p, _, _), tri)| scan.rim.holds(scan.positions, *tri, t as usize, *p));
+        (d, past)
+    });
+    let mut whole = Side::default();
+    let mut faces: std::collections::BTreeMap<u32, FaceSide> = std::collections::BTreeMap::new();
+    for ((at, area, face), (d, past)) in places.iter().zip(&read) {
+        let entry = faces.entry(*face).or_insert(FaceSide { face: *face, side: Side::default(), worst_at: *at, worst: 0.0 });
+        for side in [&mut whole, &mut entry.side] {
+            let slot = if *past {
+                &mut side.unchecked
+            } else if *d <= tolerance {
+                &mut side.within
+            } else if *d <= far {
+                &mut side.near_off
+            } else if *d <= reach {
+                &mut side.far_off
+            } else {
+                &mut side.no_scan
+            };
+            *slot += area;
+        }
+        if !*past && *d > entry.worst {
+            (entry.worst_at, entry.worst) = (*at, *d);
+        }
+    }
+    let all = whole.within + whole.near_off + whole.far_off + whole.no_scan + whole.unchecked;
+    if all > 0.0 {
+        for share in [&mut whole.within, &mut whole.near_off, &mut whole.far_off, &mut whole.no_scan, &mut whole.unchecked] {
+            *share /= all;
+        }
+    }
+    let off = |f: &FaceSide| f.side.near_off + f.side.far_off + f.side.no_scan;
+    let mut faces: Vec<FaceSide> = faces.into_values().collect();
+    faces.sort_by(|a, b| off(b).total_cmp(&off(a)).then(a.face.cmp(&b.face)));
+    (whole, faces)
+}
+
 /// The share of `values` (a scan's distances from its model, NaN where too far to measure) that
 /// are farther than `limit` or too far to measure, 0 to 1: what the model does not have, however
 /// small beside the whole scan.
@@ -633,6 +707,11 @@ pub fn shares(positions: &[Vec3], triangles: &[[u32; 3]], values: &[f32], tolera
 /// evenly spaced triangles, each standing for its own area alone, read a share a point apart on
 /// two meshes of one model). The same model gives the same places.
 pub fn places(model: &Mesh, most: usize) -> Vec<(Vec3, f64)> {
+    places_on_faces(model, most).into_iter().map(|(at, area, _)| (at, area)).collect()
+}
+
+/// [`places`], each with the model face it lies on ([`NO_FACE`] for a mesh that names none).
+pub fn places_on_faces(model: &Mesh, most: usize) -> Vec<(Vec3, f64, u32)> {
     let most = most.max(1);
     let corners =
         |t: &[u32; 3]| Some([*model.positions.get(t[0] as usize)?, *model.positions.get(t[1] as usize)?, *model.positions.get(t[2] as usize)?]);
@@ -648,14 +727,14 @@ pub fn places(model: &Mesh, most: usize) -> Vec<(Vec3, f64)> {
     let mut out = Vec::with_capacity(2 * most);
     // The run of small triangles being gathered: its area, its triangles' middles and areas, its face.
     let mut run: (f64, Vec<(Vec3, f64)>, Option<u32>) = (0.0, Vec::new(), None);
-    let close = |run: &mut (f64, Vec<(Vec3, f64)>, Option<u32>), out: &mut Vec<(Vec3, f64)>| {
+    let close = |run: &mut (f64, Vec<(Vec3, f64)>, Option<u32>), out: &mut Vec<(Vec3, f64, u32)>| {
         let mut so_far = 0.0;
         let half = run.1.iter().find(|(_, a)| {
             so_far += a;
             so_far >= run.0 / 2.0
         });
         if let Some((middle, _)) = half.or(run.1.last()) {
-            out.push((*middle, run.0));
+            out.push((*middle, run.0, run.2.unwrap_or(NO_FACE)));
         }
         run.0 = 0.0;
         run.1.clear();
@@ -682,9 +761,9 @@ pub fn places(model: &Mesh, most: usize) -> Vec<(Vec3, f64)> {
             for j in 0..n - i {
                 // The piece standing on the lattice point (i, j), and the one upside down beside it.
                 let corner = a + u * i as f64 + v * j as f64;
-                out.push((corner + (u + v) / 3.0, piece));
+                out.push((corner + (u + v) / 3.0, piece, face.unwrap_or(NO_FACE)));
                 if i + j + 1 < n {
-                    out.push((corner + (u + v) * (2.0 / 3.0), piece));
+                    out.push((corner + (u + v) * (2.0 / 3.0), piece, face.unwrap_or(NO_FACE)));
                 }
             }
         }
@@ -781,6 +860,40 @@ pub fn share_on_faces(surface: &solidcraft_geom::Mesh, on: impl Fn(u32) -> bool)
 
 #[cfg(test)]
 mod tests {
+    /// A model of four squares of 4 mm² each over a closed box 10 across as the scan: one on its
+    /// top, one 0.2 above it, one 0.6 above and one 5 above. At a tolerance of 0.1, far 0.3 and
+    /// reach 2 they are within, near but off, far off and with no scan near: a quarter each, and
+    /// each face its own 4 mm².
+    #[test]
+    fn the_model_side_is_read_by_face_and_by_how_far_the_scan_is() {
+        use super::*;
+        let corner =
+            |i: usize| Vec3::new(if i & 1 == 0 { 0.0 } else { 10.0 }, if i & 2 == 0 { 0.0 } else { 10.0 }, if i & 4 == 0 { 0.0 } else { 10.0 });
+        let scan_positions: Vec<Vec3> = (0..8).map(corner).collect();
+        let scan_triangles: Vec<[u32; 3]> =
+            vec![[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]];
+        let scan = Mesh { positions: scan_positions, triangles: scan_triangles, ..Default::default() };
+        let mut model = Mesh::default();
+        for (face, up) in [10.0, 10.2, 10.6, 15.0].into_iter().enumerate() {
+            let base = model.positions.len() as u32;
+            model.positions.extend([Vec3::new(4.0, 4.0, up), Vec3::new(6.0, 4.0, up), Vec3::new(6.0, 6.0, up), Vec3::new(4.0, 6.0, up)]);
+            model.triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]]);
+            model.tri_face.extend([face as u32, face as u32]);
+        }
+        let places = places_on_faces(&model, 64);
+        let (tree, rim) = (TriangleTree::new(&scan), Rim::of_mesh(&scan));
+        let (whole, faces) = model_side(&places, Against::of(&scan, &tree, &rim), 0.1, 0.3, 2.0);
+        for share in [whole.within, whole.near_off, whole.far_off, whole.no_scan] {
+            assert!((share - 0.25).abs() < 1e-9, "{whole:?}");
+        }
+        assert_eq!(whole.unchecked, 0.0);
+        let of = |face: u32| faces.iter().find(|f| f.face == face).map(|f| f.side).unwrap();
+        assert!((of(0).within - 4.0).abs() < 1e-9 && (of(1).near_off - 4.0).abs() < 1e-9, "{faces:?}");
+        assert!((of(2).far_off - 4.0).abs() < 1e-9 && (of(3).no_scan - 4.0).abs() < 1e-9, "{faces:?}");
+        assert_eq!(faces.last().map(|f| f.face), Some(0), "the face with nothing off comes last");
+        assert!((faces.iter().find(|f| f.face == 2).unwrap().worst - 0.6).abs() < 1e-9);
+    }
+
     /// A plate of two triangles beside a fan of a hundred tiny ones the same area all told, the
     /// fan's points off the model: by points, nearly all of the scan is off; by area, half.
     #[test]

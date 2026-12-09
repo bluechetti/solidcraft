@@ -725,6 +725,64 @@ pub struct ScanForm {
     /// The model's faces in the wrong place or of the wrong size, the largest area first (five
     /// at most).
     pub faces: Vec<ScanFormFace>,
+    /// The other way round: the model's surface by how the scan bears it out, and which features
+    /// made what the scan does not bear out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ScanModelSide>,
+}
+
+/// The model's surface by how the scan bears it out, as shares of its area that add up to 1, and
+/// the features and faces that hold what is beyond the tolerance.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanModelSide {
+    /// The scan within the tolerance of it.
+    pub within: f64,
+    /// The scan near but off: beyond the tolerance, no farther than `far`. A face in the wrong
+    /// place or of the wrong size, a round of another radius, a wall that should lean.
+    pub near_off: f64,
+    /// The scan farther than `far` but within reach: material of another shape than the part's.
+    pub far_off: f64,
+    /// No scan within reach: material the part does not have.
+    pub no_scan: f64,
+    /// Past the scan's open rim: the scan cannot say (left out of the verdict's `model_within`).
+    pub unchecked: f64,
+    /// The features whose faces hold the most of the model beyond the tolerance, the most first
+    /// (eight at most), each with what it holds as shares of the model's whole surface.
+    pub features: Vec<ScanModelSideFeature>,
+    /// The faces that hold the most, the most first (five at most), in mm².
+    pub faces: Vec<ScanModelSideFace>,
+}
+
+/// What one feature's faces hold of the model's surface beyond the tolerance of the scan.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanModelSideFeature {
+    /// The feature's name; `(unnamed faces)` for faces no feature's name is read from.
+    pub feature: String,
+    /// How many of its faces have any area beyond the tolerance.
+    pub faces: usize,
+    /// Shares of the model's whole surface.
+    pub near_off: f64,
+    pub far_off: f64,
+    pub no_scan: f64,
+}
+
+/// One face of the model with area beyond the tolerance of the scan.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanModelSideFace {
+    /// The face's index in the model.
+    pub face: u32,
+    /// plane | cylinder | cone | sphere | torus | other.
+    pub kind: String,
+    /// The feature that made it, where its name says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// Its area (mm²) near but off, far off and with no scan near.
+    pub near_off: f64,
+    pub far_off: f64,
+    pub no_scan: f64,
+    /// Its place farthest from the scan, and how far (mm).
+    pub at: [f64; 3],
+    pub off: f64,
 }
 
 /// A model face in the wrong place or of the wrong size.
