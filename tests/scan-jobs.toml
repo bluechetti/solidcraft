@@ -34,6 +34,13 @@ from = "tools/scan-corpus/fetch-artec-corpus.sh"
 licence = "Artec Group inc., CC BY (see tools/scan-corpus/README.md); used unmodified"
 
 [[scan]]
+name = "water-pump"
+paths = ["water-pump.ply", "artec-open/water-pump.ply"]
+sha256 = "789be32cff90c1d3c5ad9d15d44c22e0800b341efb2b805946fbc900fc5aa661"
+from = "tools/scan-corpus/fetch-artec-corpus.sh"
+licence = "Artec Group inc., CC BY (see tools/scan-corpus/README.md); used unmodified"
+
+[[scan]]
 name = "car-door"
 paths = ["rigil-exscan/g20-car-door-with-frame/cloud.ply"]
 sha256 = "876c17d4449a730e85a4fbf06e119538ead538bb613c3555de91a05532e1ddd4"
@@ -407,3 +414,14 @@ value = "/verdict/model_within"
 at_least = 0.9
 now = 0.8491
 recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
+
+# A water pump's housing: a thin-walled casting, 8.1 million triangles, no prism and no turned
+# part. Nothing builds it yet, so it has no steps (2026-12-08: `scan.to_cad {tolerance: 0.2}`,
+# with `want: editable` and without, 330 s each, kept nothing: Find All's shapes make no prism
+# and no turned part, and Wrap was refused, "the 11748 patches could not be sewn: sew: bodies
+# touch only at a vertex"). When a route gives a body, its steps are those two commands and its
+# checks the bracket's: the scan and the model each 0.9 within 0.2 mm of the other.
+[[job]]
+name = "pump-copy"
+scan = "water-pump"
+person = "Copy this as scanned."

@@ -425,7 +425,12 @@ Order (the user's "go ahead", 2026-12-08):
    - Not done: fitting each built face's size and place again after the build (the first idea);
      the faces' own best shapes disagree too much on small faces to drive it.
 2. **More real scans as jobs** with targets (the pump, the helmet), so a fix is held by more than
-   two parts.
+   two parts. The pump is written down (2026-12-08, `pump-copy`, no steps): Scan to CAD builds
+   nothing of it either way in 330 s. Find All's shapes make no prism and no turned part, and Wrap
+   is refused ("the 11748 patches could not be sewn: sew: bodies touch only at a vertex"). That
+   refusal is the first thing to look at for a thin-walled casting. The helmet waits for step 7:
+   its job is the trim's own check, and its clicks are read off the mesh by a test today
+   (`the_helmets_fit_surface_trims_click_by_click`), not written as points a job can take.
 3. **The builders' tolerance on the other routes** (`scan_reconstruct.rs`, `profile.rs`,
    `chain.rs`, `scan_section.rs`); Stack It has it.
 4. **The wheel**, then **the bracket**, as in the table.
