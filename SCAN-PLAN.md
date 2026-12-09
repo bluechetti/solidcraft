@@ -470,8 +470,19 @@ Order (the user's "go ahead", 2026-12-08):
        (0.8135): the hub's, 16,050 of 16,854 (14,812), and three of the spliced profiles.
        `cargo xtask scan-jobs`: 24 met, 3 short, 0 worse.
      - **The barrel is not fitted again:** it would leave its outline by 0.71 mm, past the
-       0.6 its points are looked for within, and the refusal now says where. Whether that is
-       the 0.7 mm its rounds are off or a piece no point holds is not known.
+       0.6 its points are looked for within, and the refusal says where. Looked at on
+       2026-12-09: 35 of its 37 pieces move under 0.3 mm; the two that ask for 0.71 are the
+       front lip's tip, a round of r 2.45 at [z -64.1, r 248.4] with 1,649 points, and the
+       lip's end face beside it with none (it lies beyond the reach of the scan's own).
+     - **Following it made the rim worse, twice, and is not kept** (stashed on the Pro,
+       `git stash list` in `wrap-wt`): the move taken nine tenths of the reach and fitted
+       again, up to four passes, each holding more of the folded points, read 0.8091 / 0.7963;
+       with smooth joints held smooth in the solve as well, 0.8112 / 0.7980 (0.8146 / 0.8119
+       as pushed). So "more of the all-round folded points within the fit's tolerance" does
+       not say the built rim is nearer the scan: the barrel's `near_off` rose (0.054 to 0.058)
+       and a hub hole's doubled. Not known why. To find out before any more fitting: the
+       candidate profile judged as the verdict judges, both ways, on all the scan beside it at
+       the scan's tolerance (not the fit's, not the all-round points alone), before it is drawn.
      - Tried first and replaced: each piece fitted alone and the joints put where the fits
        meet. On the rim's 60 to 78 pieces a piece with no points ran 1.8 mm off with its
        neighbours' joints, and the rim built on it read 0.790 for 0.813.
