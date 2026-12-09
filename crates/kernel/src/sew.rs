@@ -580,6 +580,19 @@ pub fn sew(faces: &[FaceSpec]) -> Result<Body> {
 /// surface a face can lie on, and no tessellation of it settles.
 pub fn sew_network(faces: &[FaceSpec]) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "sew_network");
+    network(faces, false)
+}
+
+/// [`sew_network`] of a network that may touch itself at a point: where faces meet at a point in
+/// fans joined by no side (two pieces of a scan's wrap that a thin neck reduced to one corner),
+/// each fan gets a vertex of its own, as [`sew_touching`] gives two caps touching at a corner.
+/// [`sew_network`] refuses such a network ("bodies touch only at a vertex").
+pub fn sew_network_touching(faces: &[FaceSpec]) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "sew_network_touching");
+    network(faces, true)
+}
+
+fn network(faces: &[FaceSpec], touching: bool) -> Result<Body> {
     let patches: Vec<(usize, b::Surface)> = faces
         .iter()
         .enumerate()
@@ -595,7 +608,7 @@ pub fn sew_network(faces: &[FaceSpec]) -> Result<Body> {
             return Err(KernelError::Invalid(format!("sew: patch {fi} folds over itself (its normal vanishes inside it)")));
         }
     }
-    sew_impl(faces, false, None, true).map(|(body, _)| body)
+    sew_impl(faces, touching, None, true).map(|(body, _)| body)
 }
 
 /// A bicubic patch's net (u fastest) as the record's surface: one Bézier patch on [0, 1]².
@@ -2071,6 +2084,34 @@ mod tests {
         let body = sew_network(&faces).unwrap();
         assert_eq!(body.face_count(), 6);
         assert!((crate::measure(&body).unwrap().volume - 24.0).abs() < 1e-9);
+    }
+
+    /// Two such boxes corner to corner, the second moved by (2, 3, 4): they share the one point
+    /// (2, 3, 4) and no side. A plain network sew refuses them by name; sewn as a network that may
+    /// touch itself they are one body of twelve faces and volume 2 × 24.
+    #[test]
+    fn two_boxes_of_patches_touching_at_a_corner_sew_as_a_network_that_touches_itself() {
+        let boxed = |shift: Vec3| {
+            let p = |x: f64, y: f64, z: f64| Vec3::new(2.0 * x, 3.0 * y, 4.0 * z) + shift;
+            let (a, b, c, d) = (p(0., 0., 0.), p(1., 0., 0.), p(1., 1., 0.), p(0., 1., 0.));
+            let (e, f, g, h) = (p(0., 0., 1.), p(1., 0., 1.), p(1., 1., 1.), p(0., 1., 1.));
+            let z = Vec3::ZERO;
+            vec![
+                patch(a, d, c, b, z, 0.0),
+                patch(e, f, g, h, z, 0.0),
+                patch(a, b, f, e, z, 0.0),
+                patch(b, c, g, f, z, 0.0),
+                patch(c, d, h, g, z, 0.0),
+                patch(d, a, e, h, z, 0.0),
+            ]
+        };
+        let mut faces = boxed(Vec3::ZERO);
+        faces.extend(boxed(Vec3::new(2.0, 3.0, 4.0)));
+        let refused = sew_network(&faces).unwrap_err().to_string();
+        assert!(refused.contains("bodies touch only at a vertex"), "{refused}");
+        let body = sew_network_touching(&faces).unwrap();
+        assert_eq!(body.face_count(), 12);
+        assert!((crate::measure(&body).unwrap().volume - 48.0).abs() < 1e-9);
     }
 
     /// The top of that box lifted into a dome (inner points 0.5 up): still one solid, its volume

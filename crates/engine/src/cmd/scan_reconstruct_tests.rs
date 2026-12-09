@@ -2894,6 +2894,57 @@ fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
     assert!(s.execute("scan.to_cad", &json!({"second_try": "yes"})).is_err_and(|e| e.to_string().contains("`second_try`")));
 }
 
+/// A freeform part (a pebble: an ellipsoid 60 × 40 × 30 with shallow waves over it, no plane,
+/// no axis) through Scan to CAD. Its route is the wrap alone, and the wrap is the model: named
+/// in `solid`, judged by the verdict, with the loss saying it is freeform. It was answered
+/// "nothing was built", with no model and no verdict, beside the wrap just kept (a water pump's
+/// housing, 2026-12-08).
+#[test]
+fn scan_to_cad_names_the_wrap_its_route_made_as_the_model() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-pebble-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (round, up) = (96u32, 48u32);
+    let at = |i: u32, j: u32| {
+        let (a, b) = (std::f64::consts::TAU * f64::from(i % round) / f64::from(round), std::f64::consts::PI * f64::from(j) / f64::from(up));
+        let wave = 1.0 + 0.04 * (3.0 * a).sin() * (2.0 * b).sin() + 0.03 * (5.0 * b).cos() * (2.0 * a).cos();
+        Vec3::new(30.0 * wave * b.sin() * a.cos(), 20.0 * wave * b.sin() * a.sin(), 15.0 * wave * b.cos())
+    };
+    let mut stl = String::from("solid pebble\n");
+    let mut facet = |t: [Vec3; 3]| {
+        stl += "facet normal 0 0 0\nouter loop\n";
+        for p in t {
+            stl += &format!("vertex {} {} {}\n", p.x, p.y, p.z);
+        }
+        stl += "endloop\nendfacet\n";
+    };
+    for j in 0..up {
+        for i in 0..round {
+            if j > 0 {
+                facet([at(i, j), at(i, j + 1), at(i + 1, j)]);
+            }
+            if j + 1 < up {
+                facet([at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)]);
+            }
+        }
+    }
+    let path = dir.join("pebble.stl");
+    std::fs::write(&path, stl + "endsolid pebble\n").unwrap();
+    let mut s = Session::default();
+    run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
+    let done = run(&mut s, "scan.to_cad", json!({"clean": false, "tolerance": 0.2}));
+    let steps = done["steps"].as_array().unwrap();
+    assert!(steps.iter().any(|st| st["command"] == "scan.wrap_scan" && st["kept"] == true), "the route wraps it: {done}");
+    assert!(done.get("second_try").is_none(), "the wrap is the route's own step, not a second try: {done}");
+    let wrap = done["solid"].as_str().unwrap_or_else(|| panic!("the wrap is the model: {done}")).to_owned();
+    assert!(s.model.state().body(&wrap).is_some_and(|b| !b.body.is_mesh()), "{done}");
+    assert!(done["verdict"]["scan_within"].as_f64().is_some_and(|w| w > 0.9), "the verdict is the wrap's: {done}");
+    let losses = done["losses"].as_array().unwrap();
+    assert!(losses.iter().all(|l| l["code"] != "nothing_built"), "{done}");
+    assert!(losses.iter().any(|l| l["code"] == "freeform" && l["message"].as_str().unwrap().contains(&wrap)), "{done}");
+    assert!(done["next"].as_str().unwrap().contains(&wrap), "{done}");
+}
+
 /// The kind of model wanted, on a part the route builds well (a block with a boss): asked for
 /// nothing, or for features to edit, Scan to CAD keeps the route's model and wraps nothing; asked
 /// for the closest copy (`want: exact`, here or kept in the plan) the scan is wrapped as well,

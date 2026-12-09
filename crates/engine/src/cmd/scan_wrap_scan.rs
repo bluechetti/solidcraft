@@ -210,12 +210,25 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let mut faces: Vec<solidcraft_kernel::FaceSpec> = kept.iter().map(patch_face).collect();
     faces.extend(plane_faces.iter().map(plane_face));
     let mut planes_note = None;
-    let (sewn, plane_count) = match solidcraft_kernel::sew_network(&faces) {
+    // A wrap whose pieces meet at one point (a thin neck the reduction left as a corner, a
+    // casting's flash) is sewn with a vertex for each piece there, and said: a plain network sew
+    // refuses it, and a water pump's housing, 11,748 patches, was left with no wrap at all for
+    // one such point (2026-12-08).
+    let mut touching_note = None;
+    let mut sew = |faces: &[solidcraft_kernel::FaceSpec]| match solidcraft_kernel::sew_network(faces) {
+        Err(e) if e.to_string().contains("touch only at a vertex") => {
+            let sewn = solidcraft_kernel::sew_network_touching(faces)?;
+            touching_note = Some("pieces of the wrap meet at a single point: they are sewn as one body touching itself there".to_owned());
+            Ok(sewn)
+        }
+        done => done,
+    };
+    let (sewn, plane_count) = match sew(&faces) {
         Ok(sewn) => (sewn, plane_faces.len()),
         Err(e) if !plane_faces.is_empty() => {
             planes_note = Some(format!("the plane faces could not be sewn ({e}): the wrap is patches only"));
             let all: Vec<solidcraft_kernel::FaceSpec> = w.faces.iter().map(|f| patch_face(&net_of(f))).collect();
-            let sewn = solidcraft_kernel::sew_network(&all).map_err(|e| bad(cmd, format!("the {} patches could not be sewn: {e}", all.len())))?;
+            let sewn = sew(&all).map_err(|e| bad(cmd, format!("the {} patches could not be sewn: {e}", all.len())))?;
             (sewn, 0)
         }
         Err(e) => return Err(bad(cmd, format!("the {} patches could not be sewn: {e}", faces.len()))),
@@ -311,6 +324,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
         notes.push(format!("built to {tolerance} mm, looser than the scan's {scan_tolerance} mm, which the verdict reads it at"));
     }
     notes.extend(planes_note);
+    notes.extend(touching_note);
     if checks.validity == "fail" {
         notes.push(format!(
             "the body does not pass the kernel's validity check ({}): later features on it may be refused",

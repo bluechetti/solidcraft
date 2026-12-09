@@ -274,7 +274,9 @@ pub fn fillet_g2(body: &Body, edges: &[Vec3], radius: f64) -> Result<Body> {
 /// as for [`concave_overflow_round`].
 pub(crate) fn or_carried_on(plain: Result<Body>, body: &Body, edges: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Body> {
     match (plain, edges) {
-        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })), [pick]) => concave_overflow_round(body, *pick, reach, blend)?.ok_or(e),
+        (Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })), [pick]) => {
+            concave_overflow_round(body, *pick, reach, blend)?.ok_or(e)
+        }
         (Err(e), _) if loop_may_carry(&e) => concave_loop_round(body, edges, reach, blend)?.ok_or(e),
         (plain, _) => plain,
     }

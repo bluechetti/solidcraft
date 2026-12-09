@@ -425,12 +425,27 @@ Order (the user's "go ahead", 2026-12-08):
    - Not done: fitting each built face's size and place again after the build (the first idea);
      the faces' own best shapes disagree too much on small faces to drive it.
 2. **More real scans as jobs** with targets (the pump, the helmet), so a fix is held by more than
-   two parts. The pump is written down (2026-12-08, `pump-copy`, no steps): Scan to CAD builds
-   nothing of it either way in 330 s. Find All's shapes make no prism and no turned part, and Wrap
-   is refused ("the 11748 patches could not be sewn: sew: bodies touch only at a vertex"). That
-   refusal is the first thing to look at for a thin-walled casting. The helmet waits for step 7:
-   its job is the trim's own check, and its clicks are read off the mesh by a test today
-   (`the_helmets_fit_surface_trims_click_by_click`), not written as points a job can take.
+   two parts. **The pump is a job (2026-12-08, `pump-copy`):** Scan to CAD built nothing of it,
+   for two faults, both mended.
+   - The wrap's pieces meet at one point, and the network sew refused it ("bodies touch only at
+     a vertex"). `sew_network_touching` (kernel) gives each piece a vertex of its own there, as
+     `sew_touching` does; Wrap falls back to it and says so. Files: `crates/kernel/src/sew.rs`,
+     `lib.rs`; `crates/engine/src/cmd/scan_wrap_scan.rs`. **Test:**
+     `cargo test -p solidcraft-kernel --lib two_boxes_of_patches`
+   - Scan to CAD answered "nothing was built", no model and no verdict, beside a wrap its own
+     route had kept. The route's wrap is now the model. Files:
+     `crates/engine/src/cmd/scan_reconstruct_rest.rs`. **Test:**
+     `cargo test -p solidcraft-engine --lib scan_to_cad_names_the_wrap`
+   - The pump: scan within 0.968, model within 0.9583 (both met), 401 s. `cargo xtask scan-jobs`:
+     24 met, 3 short, 0 worse.
+   - **Open on the pump:** the wrap is bound by the most patches (the tolerance asks for about
+     30,000); the verdict is not done for eight places a feature wide (the worst 51 mm², 2.8 mm);
+     the wrapped body fails the kernel's validity check (27 edges up to 0.002 mm off their
+     surfaces, tolerance 0.00018), cause not looked at: whether the touching sew or any capped
+     wrap gives it is not known.
+   The helmet waits for step 7: its job is the trim's own check, and its clicks are read off the
+   mesh by a test today (`the_helmets_fit_surface_trims_click_by_click`), not written as points a
+   job can take.
 3. **The builders' tolerance on the other routes** (`scan_reconstruct.rs`, `profile.rs`,
    `chain.rs`, `scan_section.rs`); Stack It has it.
 4. **The wheel**, then **the bracket**, as in the table.

@@ -400,6 +400,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
     let mut kept = 0;
+    let mut route_wrap: Option<String> = None;
     let mut losses: Vec<ScanLoss> = Vec::new();
     // A turned body that holds less than the plan's target of the scan is not taken on the
     // reading's word: the part is stacked as well, and the one that holds more is kept.
@@ -490,6 +491,9 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                     ));
                 } else {
                     kept += 1;
+                    if command == "scan.wrap_scan" {
+                        route_wrap = r.get("surface").and_then(Value::as_str).map(str::to_owned);
+                    }
                     if let Some(n) = r.get("set_aside").and_then(Value::as_u64).filter(|n| *n > 0) {
                         losses.push(loss(
                             "set_aside",
@@ -519,12 +523,26 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     // proposed, so there is still a model to judge.
     if s.model.state().body(&solid).is_none() && steps.iter().any(|st| st.command == "scan.stack_it" && !st.kept) {
         let done = run(s, "scan.wrap_scan", json!({"body": scan}));
+        route_wrap = done.as_ref().ok().and_then(|w| w.get("surface")).and_then(Value::as_str).map(str::to_owned);
         steps.push(record("scan.wrap_scan", done.is_ok(), done.err().map(|e| e.to_string())));
     }
     let built = s.model.state().body(&solid).is_some();
+    // A wrap the route itself made is the model where it built no other: a freeform part's route
+    // is the wrap alone, and was answered "nothing was built", with no model named and no
+    // verdict, beside the wrap it had just kept (a water pump's housing, 2026-12-08).
+    let route_wrap = route_wrap.filter(|w| !built && s.model.state().body(w).is_some());
     let mut rest = (built && rest > 0)
         .then(|| run(s, "scan.reconstruct_rest", json!({"body": scan, "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()})));
     let mut verdict = built.then(|| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok()).flatten();
+    if let Some(wrap) = &route_wrap {
+        verdict = run(s, "scan.verdict", json!({"body": scan, "model": wrap})).ok();
+        losses.push(loss(
+            "freeform",
+            "degraded",
+            "scan",
+            format!("the route built no features; its model is the wrap `{wrap}`. A wrap is a freeform body: its faces are not features to edit"),
+        ));
+    }
     // The second try. The route builds one kind of model, chosen by what the whole part reads as;
     // on a part that is more than one kind (a cast wheel: a turned barrel, freeform spokes) that
     // model can hold a small share of the scan, and was kept all the same. Where it holds less
@@ -537,7 +555,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let route_share = route_fit.map_or(0.0, |f| f.holds());
     let short = !built || route_fit.is_none_or(|f| !f.met());
     let wrapped_already = steps.iter().any(|st| st.command == "scan.wrap_scan");
-    let mut model = built.then(|| solid.clone());
+    let mut model = built.then(|| solid.clone()).or_else(|| route_wrap.clone());
     let mut second_try = None;
     // Asked for the closest copy, the wrap is tried whatever the route's model holds.
     if second && (short || exact) && !wrapped_already {

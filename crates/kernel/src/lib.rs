@@ -604,6 +604,7 @@ pub use sew::MAX_CHAIN_POINTS;
 pub use sew::SurfSpec;
 pub use sew::sew;
 pub use sew::sew_network;
+pub use sew::sew_network_touching;
 pub use sew::sew_touching;
 pub use sew::sew_touching_traced;
 pub use solidcore_ops::MaterialSides;
