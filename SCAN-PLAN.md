@@ -466,6 +466,38 @@ Parked until both jobs meet 0.9: the 37 tool ideas
 Not checked: whether c87f7a61f3 (`left-correctness`, the median section's barrel) is still wanted
 after 72377f3a08; rank 44's state.
 
+### Decisions (2026-12-08; the user: "just do the best", so each is the research's recommendation)
+
+Reasons, alternatives and what would change each: `reports/Scan to CAD open decisions.md`. Nothing
+below is built. Every threshold is a proposal until measured.
+
+1. **`met` never counts the part's own deviation by measurement.** No plan switch for it.
+   `part_off`, `kind_off`, `weak` and `scan_held` are reported beside today's numbers and are
+   records in scan-jobs, never targeted checks. Deviation leaves the judged share only inside a
+   region a person marks (`deviates`), only under `replacement` or `worn`, never under `copy`; that
+   role is built last, after the bench shows no model error credited as `part_off`. An agent may
+   not lower `target`, change `process` or add `ignore` regions without the user's say.
+2. **Lettering and other detail (relief, pattern, seam, mark) is always detected, reported apart
+   and judged.** It leaves the share only by a region the verdict proposes and a person marks:
+   built (Emboss) or `ignore` with a reason. `ignore` must come off the model share too (today
+   scan side only). `bracket-editable` is a copy: its lettering stays judged.
+3. **Rank 38:** one command `scan.turn {body?, about, quarters?}` (an exact matrix through
+   `solid.move`, then rest on the grid) and a Close-only "Turn Scan" panel: opens after Quick
+   Align and Stand on Base when started from the UI, and is a tool in ALIGN. Quick Align stays one
+   click. A programmatic call opens nothing.
+4. **The pump is held to 0.9 / 0.9 within 0.2 mm**, with its gasket face and bolt holes in a job
+   of their own. For any new job: the scan sets the tolerance, the request sets the share, the
+   process sets neither. The code's 0.85 process default is left alone.
+5. **`trim_in_uv` is the one long-term route but does not flip now.** First: a test of Edit
+   Surface on a (u, v) sheet (it reads as dropping the trim), the dialog and jobs sending the
+   route by name, and a `trimmed.check` for both routes. The flip waits for zero clicks worse and
+   zero untrimmed; the outline route stays as the fallback on refusal.
+6. **Upstream:** a comment on #8615 soon, not after 0.9, offering small PRs per step (kernel
+   fixes first, the automatic route last); `scan` on in the shipped apps, off in library crates,
+   asked as a question. Before it: merge current upstream `main`, take a size. **Not sent without
+   the user's yes on the exact text.** Provenance is stated as it is (SCAN-FORK.md): not decided
+   here.
+
 ## Who edits what: own tasks, not files
 
 Decided 2026-12-02 (the user): the Pro/Air file lists are replaced by task ownership. Each row in
