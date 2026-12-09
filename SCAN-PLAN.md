@@ -413,10 +413,15 @@ Order (the user's "go ahead", 2026-12-08):
      Files: `crates/engine/src/cmd/scan_reconstruct_tracks.rs`. Four of the ten are drafted so.
    - `bracket-editable`: 0.8782 / 0.8403 to **0.8846 / 0.8491**, 274 faces, 238 s (155 s);
      `rim-whole` 0.8135. Every other job as recorded (`cargo xtask scan-jobs`, 22 met, 3 short).
-   - **Open:** six loops still square (Outlines 1 and 4, Pockets 12, 13, 17, 18): whether Draft
-     refused them or the scan lay no nearer is not told apart yet. Their outlines have real
-     corners at arcs (40° to 97°), so the lasting fix is the kernel's (#831). No engine test yet
-     holds the Draft fallback: the real-scan job is its only check.
+   - **The six loops still square** (Outlines 1 and 4, Pockets 12, 13, 17, 18): the kernel's
+     Draft refuses each ("the offset is refused at face N: how far its neighbours extend to meet
+     it has no certified bound"; face 11 for four pockets, likely their side along the turned
+     boss). Stack It's note now gives this reason loop by loop. Leaning only the walls the kernel
+     leans alone was tried and dropped: three more loops leant on 2 or 3 walls of 7 to 10, and the
+     bracket held less (0.8838 / 0.8467, 288 s). The lasting fix is the kernel's: a tapered
+     profile through an arc's corner (#831), and Draft's refusal above.
+   - The Draft fallback is held by an engine test (a D-shaped pad leaning 4°). **Test:**
+     `cargo test -p solidcraft-engine --lib stack_it_leans`
    - Not done: fitting each built face's size and place again after the build (the first idea);
      the faces' own best shapes disagree too much on small faces to drive it.
 2. **More real scans as jobs** with targets (the pump, the helmet), so a fix is held by more than

@@ -2712,6 +2712,42 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
     }
 }
 
+/// A D-shaped pad (a disc of r 30 cut flat at x 15) whose walls lean 4° about its middle height,
+/// scanned and stacked. Its round wall meets its flat one at a corner, which the kernel will not
+/// extrude tapered, and Stack It built such a loop square without a word (a cast flange,
+/// 2026-12-08: ten drafted loops of nineteen). It is extruded square and its walls leant by a
+/// Draft feature, the way the scan lies nearer: the walls are the part's at every height, where
+/// square ones stand up to 0.7 mm off.
+#[test]
+fn stack_it_leans_a_loop_the_kernel_will_not_taper_with_a_draft_feature() {
+    let mut part = Session::default();
+    run(&mut part, "sketch.create", json!({"plane": "XY"}));
+    run(&mut part, "sketch.circle.center", json!({"center": [0, 0], "radius": 30}));
+    run(&mut part, "sketch.finish", json!({}));
+    run(&mut part, "solid.extrude", json!({"distance": 20, "body_name": "Pad"}));
+    run(&mut part, "solid.box", json!({"corner": [15, -40, -1], "length": 30, "width": 80, "height": 22, "operation": "cut", "targets": ["Pad"]}));
+    run(
+        &mut part,
+        "solid.draft",
+        json!({"faces": [[-30, 0, 10], [15, 0, 10]], "angle": "4 deg", "neutral": {"origin": [0, 0, 10], "normal": [0, 0, 1]}, "body": "Pad"}),
+    );
+    let (mut s, scan) = scanned(&part, "Pad", 1, "stacked-drafted-d");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan}));
+    let built = format!("{scan} Reconstructed");
+    assert!(done["note"].as_str().is_some_and(|n| n.contains("leant by a Draft feature")), "{done}");
+    let wall = |s: &Session, body: &str, from: f64, way: f64, z: f64| {
+        super::entry_on_body(s, body, Vec3::new(from, 0.0, z), Vec3::new(way, 0.0, 0.0), 3.0).map(|p| p.x)
+    };
+    for z in [2.0, 6.0, 10.0, 14.0, 18.0] {
+        for (from, way) in [(-30.0, 1.0), (15.0, -1.0)] {
+            let (want, got) = (wall(&part, "Pad", from, way, z).expect("the part's wall"), wall(&s, &built, from, way, z).expect("the wall built"));
+            assert!((got - want).abs() < 0.1, "the wall from x {from} at z {z}: {got} against the part's {want}: {done}");
+        }
+    }
+    let lean = wall(&part, "Pad", 15.0, -1.0, 18.0).unwrap() - wall(&part, "Pad", 15.0, -1.0, 2.0).unwrap();
+    assert!((lean.abs() - 16.0 * 4f64.to_radians().tan()).abs() < 0.01, "the part's own wall leans 4°: {lean}");
+}
+
 /// A feature the kernel refuses is taken out of the timeline again when a scan step goes on
 /// another way: a round of 100 mm on a 10 mm box's edge is refused, and the 1 mm round tried after
 /// it is the only feature added. Refused, a feature stays in the design, failed: Stack It left 12

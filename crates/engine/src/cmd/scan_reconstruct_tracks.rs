@@ -206,42 +206,83 @@ fn turned(
 /// The walls of a track extruded square leant by a Draft feature about the plane it was sketched
 /// on (`middle` along the stack), by the draft read: the walls picked at the middle of each piece
 /// of its outline. Which way the feature's angle leans a wall depends on whether it is an outside
-/// wall or a pocket's, so both ways are built and the scan chooses: the draft is kept the way the
-/// scan lies nearer the body, and only where that is nearer than with the walls square. Whether
-/// one was kept.
+/// wall or a pocket's, so both ways are built and the scan chooses (`same` keeps which for the
+/// loops after: whether the feature's angle is the draft's own sign): the draft is kept the way
+/// the scan lies nearer the body, and only where that is nearer than with the walls square.
+/// `Err` says why none was kept: the Draft refused, or the scan no nearer. Leaning only the
+/// walls the kernel leans alone was tried and dropped (2026-12-08: a cast flange's three more
+/// loops leant in part, 2 or 3 walls of 7 to 10, held 0.1 point less of its scan and 0.2 less
+/// of the model).
 #[allow(clippy::too_many_arguments)]
-fn drafted(s: &mut Session, scan: &str, body: &str, stack: &Stack, middle: f64, outline: &Outline, degrees: f64, name: &str) -> bool {
+fn drafted(
+    s: &mut Session,
+    scan: &str,
+    body: &str,
+    stack: &Stack,
+    middle: f64,
+    outline: &Outline,
+    degrees: f64,
+    name: &str,
+    same: &mut Option<bool>,
+) -> std::result::Result<(), String> {
     let within = |s: &mut Session| super::super::step_fit::sample(s, scan, body).map(|fit| fit.within);
-    let Some(square) = within(s) else { return false };
+    let Some(square) = within(s) else { return Err("the body could not be measured against the scan".into()) };
     let origin = stack.origin + stack.direction * middle;
     let faces: Vec<[f64; 3]> = piece_middles(outline).into_iter().map(|p| at(origin + stack.x * p.x + stack.y * p.y)).collect();
-    let mut best: Option<(f64, f64)> = None;
-    for angle in [degrees, -degrees] {
-        let ask = json!({
+    let ask = |faces: &[[f64; 3]], angle: f64| {
+        json!({
             "faces": faces,
             "angle": format!("{angle} deg"),
             "neutral": {"origin": at(origin), "normal": at(stack.direction)},
             "body": body,
             "name": format!("{name} Draft"),
-        });
-        let Ok(feature) = feature_or_take_back(s, "solid.draft", ask) else { continue };
+        })
+    };
+    // The walls leant and taken out again: how much of the scan the body then held.
+    let tried = |s: &mut Session, faces: &[[f64; 3]], angle: f64| -> std::result::Result<Option<f64>, String> {
+        let feature = feature_or_take_back(s, "solid.draft", ask(faces, angle)).map_err(|e| e.to_string())?;
         let held = within(s);
         if let Some(id) = feature.get("feature").and_then(Value::as_u64).or_else(|| s.doc.features.last().map(|f| f.id)) {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
         }
-        if let Some(held) = held.filter(|h| *h > square && best.is_none_or(|(_, b)| *h > b)) {
-            best = Some((angle, held));
+        Ok(held)
+    };
+    let ways: Vec<f64> = match *same {
+        Some(true) => vec![degrees],
+        Some(false) => vec![-degrees],
+        None => vec![degrees, -degrees],
+    };
+    let (mut refused, mut held_leant) = (None, Vec::new());
+    let mut choose = |s: &mut Session, faces: &[[f64; 3]]| -> Option<f64> {
+        let mut best: Option<(f64, f64)> = None;
+        for &angle in &ways {
+            match tried(s, faces, angle) {
+                Ok(Some(held)) => {
+                    held_leant.push(held);
+                    if held > square && best.is_none_or(|(_, b)| held > b) {
+                        best = Some((angle, held));
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => refused = Some(why),
+            }
         }
-    }
-    let Some((angle, _)) = best else { return false };
-    let ask = json!({
-        "faces": faces,
-        "angle": format!("{angle} deg"),
-        "neutral": {"origin": at(origin), "normal": at(stack.direction)},
-        "body": body,
-        "name": format!("{name} Draft"),
-    });
-    feature_or_take_back(s, "solid.draft", ask).is_ok()
+        best.map(|(angle, _)| angle)
+    };
+    let angle = choose(s, &faces);
+    let Some(angle) = angle else {
+        return Err(match (held_leant.is_empty(), refused) {
+            (true, Some(why)) => format!("Draft refused: {why}"),
+            _ => format!(
+                "leant, the scan lies no nearer: {:.2} % within square, {} leant",
+                100.0 * square,
+                held_leant.iter().map(|h| format!("{:.2} %", 100.0 * h)).collect::<Vec<_>>().join(" and ")
+            ),
+        });
+    };
+    feature_or_take_back(s, "solid.draft", ask(&faces, angle)).map_err(|e| format!("Draft refused: {e}"))?;
+    *same = Some(angle == degrees);
+    Ok(())
 }
 
 /// The part built from `tracks` into `solid` (the first outline by `first`): outlines joined,
@@ -281,6 +322,8 @@ pub(super) fn build(
     // Drafted tracks built square, and why.
     let mut squared: Vec<(String, f64, String)> = Vec::new();
     let mut leaning = 0usize;
+    // Which way a Draft's angle leans an outside wall and a hole's, once the scan has chosen.
+    let mut same_way: [Option<bool>; 2] = [None, None];
     // Each track's outline where it was built, for its rounds.
     let mut drawn: Vec<(usize, Outline)> = Vec::new();
     let join = |s: &mut Session, pieces: &mut Vec<String>| -> Result<Option<Value>> {
@@ -340,11 +383,14 @@ pub(super) fn build(
             // The walls leant by a Draft feature instead, about the plane they were sketched on.
             let body =
                 if apart { created(&built.feature).into_iter().find(|b| b != solid).unwrap_or_else(|| solid.to_owned()) } else { solid.to_owned() };
-            let leant = built.outline.as_ref().is_some_and(|outline| drafted(s, scan, &body, stack, track.middle, outline, degrees, &name));
-            if leant {
-                leaning += 1;
-            } else {
-                squared.push((name.clone(), degrees, why));
+            let same = &mut same_way[usize::from(track.hole())];
+            let leant = match built.outline.as_ref() {
+                Some(outline) => drafted(s, scan, &body, stack, track.middle, outline, degrees, &name, same),
+                None => Err("no outline".into()),
+            };
+            match leant {
+                Ok(()) => leaning += 1,
+                Err(draft) => squared.push((name.clone(), degrees, format!("{why}; {draft}"))),
             }
         }
         if apart {
@@ -443,11 +489,10 @@ pub(super) fn build(
             ". {leaning} drafted loop(s) the kernel would not extrude tapered were extruded square and their walls leant by a Draft feature"
         ));
     }
-    if let Some((_, _, why)) = squared.first() {
+    if !squared.is_empty() {
         note.push_str(&format!(
-            ". Built square though drafted, the taper refused ({}): {}",
-            why,
-            squared.iter().map(|(name, degrees, _)| format!("{name} ({degrees}°)")).collect::<Vec<_>>().join(", ")
+            ". Built square though drafted: {}",
+            squared.iter().map(|(name, degrees, why)| format!("{name} ({degrees}°: {why})")).collect::<Vec<_>>().join(", ")
         ));
     }
     if !left.is_empty() {
