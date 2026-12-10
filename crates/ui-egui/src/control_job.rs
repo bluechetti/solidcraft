@@ -1772,6 +1772,7 @@ impl SolveApp {
         let start_page = self.home.open;
         let mut need_repaint = false;
         let mut need_poll_repaint = false;
+        let mut check_idle_release = false;
         let (saved_events, saved_recent_paths, revoked_plugins) = {
             let SolveApp { docs, preferences, policy, keymap, help, plugins, agent_chat, .. } = self;
             let mut shared_chat = preferences.agent_shared_session.then_some(agent_chat);
@@ -1801,6 +1802,7 @@ impl SolveApp {
                     while i < slot.jobs.chat_jobs.answering.len() {
                         if slot.jobs.chat_jobs.answering.get(i).is_some_and(|job| job.req.refuse_cancelled_chat()) {
                             slot.jobs.chat_jobs.answering.remove(i);
+                            check_idle_release = true;
                             continue;
                         }
                         let cancelled = slot.jobs.chat_jobs.answering.get(i).is_some_and(|j| j.req.ticket.is_cancelled());
@@ -1809,6 +1811,7 @@ impl SolveApp {
                                 let job = slot.jobs.chat_jobs.answering.remove(i);
                                 answered_on(&mut slot.session, bg.inspection_versions, bg.preferences, job, reply);
                                 need_repaint = true;
+                                check_idle_release = true;
                             }
                             None => i += 1,
                         }
@@ -1820,12 +1823,14 @@ impl SolveApp {
                 let Some(job) = &slot.jobs.chat_jobs.job else { continue };
                 if job.req.refuse_cancelled_chat() || crate::agent_chat::refuse_stale_review(&mut slot.session, &job.req) {
                     slot.jobs.chat_jobs.job = None;
+                    check_idle_release = true;
                     continue;
                 }
                 let left = matches!(&job.work, Work::Ahead { doc, .. } if !shows_design(&slot.session, doc));
                 if left {
                     if let Some(job) = slot.jobs.chat_jobs.job.take() {
                         let _ = job.req.reply.send(design_replaced(&job.label));
+                        check_idle_release = true;
                     }
                     continue;
                 }
@@ -1835,6 +1840,7 @@ impl SolveApp {
                 }
                 let Some(job) = slot.jobs.chat_jobs.job.take() else { continue };
                 need_repaint = true;
+                check_idle_release = true;
                 if let Work::Plugin { prepared, disabled, grants, limits, level, .. } = &job.work {
                     if !job.req.ticket.back() {
                         let _ = job.req.reply.send(stopped_reply(&job.label, true));
@@ -1940,6 +1946,9 @@ impl SolveApp {
             (bg.saved_events, bg.saved_recent_paths, bg.revoked_plugins)
         };
         self.finish_background_effects(saved_events, saved_recent_paths, revoked_plugins);
+        if check_idle_release {
+            crate::documents::release_idle_background_forms(self);
+        }
         if need_repaint {
             ctx.request_repaint();
         } else if need_poll_repaint {
@@ -1991,6 +2000,7 @@ impl SolveApp {
         #[cfg(test)]
         let apply_gate = self.apply_gate.clone();
         let mut need_repaint = false;
+        let mut check_idle_release = false;
         let (saved_events, saved_recent_paths, revoked_plugins) = {
             let SolveApp { docs, preferences, policy, keymap, help, plugins, agent_chat, .. } = self;
             let mut shared_chat = preferences.agent_shared_session.then_some(agent_chat);
@@ -2022,6 +2032,7 @@ impl SolveApp {
                     while slot.jobs.chat_jobs.held.front().is_some_and(|r| crate::control::chat_turn_cancelled(r.chat_turn.as_deref())) {
                         if let Some(req) = slot.jobs.chat_jobs.held.pop_front() {
                             req.refuse_cancelled_chat();
+                            check_idle_release = true;
                         }
                     }
                     if slot.jobs.chat_jobs.job.is_some() {
@@ -2039,10 +2050,12 @@ impl SolveApp {
                     {
                         if let Some(req) = slot.jobs.chat_jobs.held.pop_front() {
                             let _ = req.reply.send(json!({"ok": false, "error": reason}));
+                            check_idle_release = true;
                         }
                         continue;
                     }
                     let Some(mut req) = slot.jobs.chat_jobs.held.pop_front() else { break };
+                    check_idle_release = true;
                     if req.refuse_cancelled_chat() || crate::agent_chat::refuse_stale_review(&mut slot.session, &req) {
                         continue;
                     }
@@ -2077,6 +2090,9 @@ impl SolveApp {
             (bg.saved_events, bg.saved_recent_paths, bg.revoked_plugins)
         };
         self.finish_background_effects(saved_events, saved_recent_paths, revoked_plugins);
+        if check_idle_release {
+            crate::documents::release_idle_background_forms(self);
+        }
         if need_repaint {
             ctx.request_repaint();
         }
@@ -2154,6 +2170,7 @@ impl SolveApp {
             (bg.saved_events, bg.saved_recent_paths, bg.revoked_plugins)
         };
         self.finish_background_effects(saved_events, saved_recent_paths, revoked_plugins);
+        crate::documents::release_background_forms_for_tab(self, tab_id);
         ctx.request_repaint();
     }
 

@@ -240,7 +240,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
     // checked), not on a standard export mesh: on a large scan's wrap (26,000 patches, 4 m) that
     // mesh took 1,450 s and 27 GB to say only that the wrap can be drawn.
     let unmeshed = match sewn.mesh_plan(&solidcraft_kernel::display_tolerance(sewn.size())) {
-        Ok(plan) => plan.faces_with_triangles(sewn.face_count()).iter().filter(|h| !**h).count(),
+        Ok(plan) => solidcraft_kernel::api::DisplayPlan::faces_with_triangles(&plan, sewn.face_count()).iter().filter(|h| !**h).count(),
         Err(e) => {
             return Err(bad(
                 cmd,
