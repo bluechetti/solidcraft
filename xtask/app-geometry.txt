@@ -1396,7 +1396,7 @@ crates/geom/src/bvh.rs:farthest_along components=2
 crates/geom/src/bvh.rs:nearest_along components=2
 crates/geom/src/compare.rs:TriangleTree::nearest closest_on_triangle=1
 crates/geom/src/compare.rs:TriangleTree::new triangles=3
-crates/geom/src/compare.rs:TriangleTree::search closest_on_triangle
+crates/geom/src/compare.rs:TriangleTree::search closest_on_triangle=1
 crates/geom/src/compare.rs:closest_on_triangle dot=6
 crates/geom/src/compare.rs:deviate triangles=2
 crates/geom/src/compare.rs:for_each_sample cross=1
@@ -1853,7 +1853,7 @@ crates/kernel-solidcore/src/topo.rs:cylinder_of components=2
 crates/kernel-solidcore/src/topo.rs:held_cylinder components=2
 crates/kernel-solidcore/src/topo.rs:polygon_area cross=1
 crates/kernel-solidcore/src/topo.rs:runs_on dot=1
-crates/kernel-solidcore/src/trimmed_sheet.rs:dist2 hypot
+crates/kernel-solidcore/src/trimmed_sheet.rs:dist2 hypot=1
 crates/kernel/services/src/brep/eval.rs:Axes::local dot=3
 crates/kernel/services/src/brep/eval.rs:Axes::new cross=1
 crates/kernel/services/src/brep/eval.rs:Axes::radial components=2

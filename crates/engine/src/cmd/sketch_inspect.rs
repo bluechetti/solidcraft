@@ -321,10 +321,11 @@ fn face_min_radius(m: &solidcraft_geom::Mesh, first: u32, count: u32) -> Vec<Opt
         let Some(best) = face.checked_sub(first).and_then(|i| found.get_mut(i as usize)) else {
             continue;
         };
-        let (Some(corners), Some(normals)) = (m.tri(t), m.corner_normals(t)) else { continue };
         for k in 0..3 {
-            let j = (k + 1) % 3;
-            let (Some(pi), Some(pj), Some(ni), Some(nj)) = (corners.get(k), corners.get(j), normals.get(k), normals.get(j)) else { continue };
+            let (i, j) = (t[k] as usize, t[(k + 1) % 3] as usize);
+            let (Some(pi), Some(pj), Some(ni), Some(nj)) = (m.positions.get(i), m.positions.get(j), m.normals.get(i), m.normals.get(j)) else {
+                continue;
+            };
             let d = *pj - *pi;
             let dd = d.dot(d);
             if dd < 1e-18 {
