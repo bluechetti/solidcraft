@@ -659,4 +659,32 @@ mod tests {
         assert!((plate.high - 5.0).abs() < 0.15 && (boss.low - 5.0).abs() < 0.15, "{} {}", plate.high, boss.low);
         assert!((plate.area - std::f64::consts::PI * 900.0).abs() < 30.0 && (boss.area - std::f64::consts::PI * 144.0).abs() < 10.0);
     }
+
+    /// Slices closer than twice the tolerance read no shorter wall's lean. A disc 1.2 mm thick
+    /// whose edge is one quarter round (r 1.2) has no wall in a line: sliced every 0.15 mm, three
+    /// of its slices lie in one within a quarter of the tolerance, and it was read as leaning (a
+    /// cast bracket's 1 mm layer at 39°, 2026-12-09). It is built square, its ends as they are.
+    #[test]
+    fn close_slices_do_not_read_an_edges_round_as_draft() {
+        let fine = Measures { step: 0.07, guard: 0.2, ..Measures::one(0.1) };
+        assert_eq!((slices(3, 0.14, &fine), slices(2, 0.14, &fine), slices(3, 0.4, &fine), slices(3, 1.5, &fine)), (9, 6, 3, 3));
+        let profile: Vec<(f64, f64)> = (0..=24)
+            .map(|k| {
+                let a = std::f64::consts::FRAC_PI_2 * f64::from(k) / 24.0;
+                (28.8 + 1.2 * a.cos(), 1.2 * a.sin())
+            })
+            .collect();
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        turned(&profile, 1.3, &mut positions, &mut triangles);
+        let scan = Scan::new(&positions, &triangles);
+        let stack = crate::stack::read(&scan, Vec3::ZERO, Vec3::Z, &fine).unwrap();
+        assert!(stack.step < 0.2, "{}", stack.step);
+        let read = read(&scan, &stack, &fine, None).unwrap();
+        assert_eq!(read.tracks.len(), 1, "{:?}", read.tracks);
+        assert!(matches!(read.tracks[0].form, Form::Straight { slope } if slope == 0.0), "{:?}", read.tracks[0].form);
+        // As it was read: the same slices with the tolerance a slice apart lean.
+        let as_was = Measures { guard: 0.05, ..fine };
+        let leant = super::read(&scan, &stack, &as_was, None).unwrap();
+        assert!(matches!(leant.tracks[0].form, Form::Straight { slope } if slope.abs() > 0.05), "{:?}", leant.tracks[0].form);
+    }
 }
