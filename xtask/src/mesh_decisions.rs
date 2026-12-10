@@ -141,6 +141,7 @@ pub const SKIPPED_FUNCTIONS: &[(&str, &str)] = &[
     ("crates/kernel-solidcore/src/body.rs:Body::classify_point", "mesh bodies: its mesh-body branch (a B-rep is classified by SMLib)"),
     ("crates/kernel-solidcore/src/body.rs:Body::display_plan", "the display plan the viewport draws, the router's or the held kernel's"),
     ("crates/kernel-solidcore/src/body.rs:Body::mesh_measured", "the mesher: a body's tessellation, with the faces it lies off"),
+    ("crates/kernel-solidcore/src/body.rs:Body::mesh_untimed", "the mesher: a body's tessellation (the fork's copy of a mesh body's display mesh)"),
     ("crates/kernel-solidcore/src/body.rs:Body::retained_bytes", "the evaluation cache's memory estimate"),
     ("crates/kernel-solidcore/src/loopback.rs:Loopback::tessellate", "the loopback kernel's display tessellation of a body it holds"),
     ("crates/kernel-solidcore/src/step_in/records.rs:mesh_part", "mesh bodies: an imported part given as triangles, checked and made a mesh body"),
