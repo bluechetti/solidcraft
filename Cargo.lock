@@ -7772,7 +7772,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-scan"
-version = "0.58.0"
+version = "0.58.1"
 dependencies = [
  "rayon",
  "solidcore-record",
