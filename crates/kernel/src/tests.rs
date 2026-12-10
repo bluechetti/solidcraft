@@ -581,6 +581,58 @@ fn tapered_extrude_of_lines_and_arcs() {
     assert_eq!(m.merged.faces, 5, "quarter disc: bottom, top, two flat walls and the cone");
 }
 
+/// A quarter disc, its arc meeting both lines at corners, tapered from below its profile to
+/// above it: the section before the profile is the disc of radius r − d over x ≥ d, y ≥ d, its
+/// arc carried round its own circle to the moved lines (refused before: "tapered profiles where
+/// an arc meets another edge at a corner"; a scanned bracket's ten D-shaped loops, 2026-12-09).
+#[test]
+fn tapered_both_ways_where_an_arc_meets_lines_at_corners() {
+    let (r, h, a) = (5.0, 12.0, 8f64.to_radians());
+    let quarter = Loop2 {
+        segs: vec![
+            Seg2::Line { a: Vec2::ZERO, b: Vec2::new(r, 0.0) },
+            Seg2::Arc { center: Vec2::ZERO, radius: r, start: 0.0, sweep: PI / 2.0 },
+            Seg2::Line { a: Vec2::new(0.0, r), b: Vec2::ZERO },
+        ],
+    };
+    // The outline moved in by 1: the lines to x = 1 and y = 1, the arc on r = 4 between them.
+    let moved: Vec<Seg2> = offset_loop(&quarter, -1.0).unwrap().into_iter().flatten().collect();
+    let x1 = 15f64.sqrt();
+    let [Seg2::Line { a: p0, b: p1 }, Seg2::Arc { center, radius, start, sweep }, Seg2::Line { a: p2, b: p3 }] = moved.as_slice() else {
+        panic!("{moved:?}")
+    };
+    assert!(p0.dist(Vec2::new(1.0, 1.0)) < 1e-9 && p1.dist(Vec2::new(x1, 1.0)) < 1e-9, "{moved:?}");
+    assert!(p2.dist(Vec2::new(1.0, x1)) < 1e-9 && p3.dist(Vec2::new(1.0, 1.0)) < 1e-9, "{moved:?}");
+    assert!(center.dist(Vec2::ZERO) < 1e-12 && (radius - 4.0).abs() < 1e-12, "{moved:?}");
+    assert!((start - (1.0f64 / x1).atan()).abs() < 1e-9 && (sweep - (PI / 2.0 - 2.0 * (1.0f64 / x1).atan())).abs() < 1e-9, "{moved:?}");
+    // And out by 1: the arc on r = 6 carried on to the lines at x = −1 and y = −1.
+    let moved: Vec<Seg2> = offset_loop(&quarter, 1.0).unwrap().into_iter().flatten().collect();
+    let Some(Seg2::Arc { radius, sweep, .. }) = moved.get(1) else { panic!("{moved:?}") };
+    assert!((radius - 6.0).abs() < 1e-12 && (sweep - (PI / 2.0 + 2.0 * (1.0f64 / 35f64.sqrt()).atan())).abs() < 1e-9, "{moved:?}");
+
+    let region = Region2 { outer: quarter, holes: vec![] };
+    let b = extrude_tapered_between(&Plane::XY, &region, -h / 2.0, h / 2.0, 0.0, 1.0, a, crate::DraftCorner::default()).unwrap();
+    // The section at d: F(x) = ∫ √(R² − x²) dx, R = r + d, from x = −d to where the circle meets
+    // y = −d, above that line; grown (d > 0), the whole circle's width beyond that as well.
+    let section = |d: f64| {
+        let big = r + d;
+        let f = |x: f64| 0.5 * (x * (big * big - x * x).max(0.0).sqrt() + big * big * (x / big).clamp(-1.0, 1.0).asin());
+        let x1 = (big * big - d * d).sqrt();
+        f(x1) - f(-d) + d * (x1 + d) + if d > 0.0 { 2.0 * (f(big) - f(x1)) } else { 0.0 }
+    };
+    // Simpson's rule on each side of the profile (the area is smooth in d on each).
+    let t = a.tan();
+    let simpson = |from: f64, to: f64| {
+        let n = 2000;
+        let dz = (to - from) / n as f64;
+        (0..=n).map(|k| section((from + k as f64 * dz) * t) * if k == 0 || k == n { 1.0 } else if k % 2 == 1 { 4.0 } else { 2.0 }).sum::<f64>() * dz / 3.0
+    };
+    let v = simpson(-h / 2.0, 0.0) + simpson(0.0, h / 2.0);
+    let m = measure(&b).unwrap();
+    assert!(rel(m.volume, v) < 1e-6, "{} vs {v}", m.volume);
+    assert_eq!(m.merged.faces, 5, "bottom, top, two flat walls and the cone");
+}
+
 /// A circle with a lobe on each side (four arcs of three circles, meeting at corners: the outline of
 /// a scale pocket with finger notches) tapered inward: every circle shrinks by d = z · tan 45°,
 /// and the corners go to where the shrunk circles cross, so each section is the union of the

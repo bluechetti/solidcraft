@@ -775,8 +775,10 @@ fn offset_curve(s: &Seg2, a: Vec2, b: Vec2, d: f64) -> Option<Seg2> {
 /// tangents to where they meet; where they run into each other (a corner the offset goes into)
 /// both are cut where they cross. A line shorter than the offset can turn around between its
 /// moved neighbours (the flat tip of a letter's stroke): it goes, and its neighbours meet. An arc
-/// has to meet its neighbours tangentially: at a corner its side would meet the next one along a
-/// conic, not a straight ruling.
+/// that meets a line or another arc at a corner (a D, a slot's flat end on a round side) is
+/// carried round its own moved circle to where that crosses its moved neighbour, the crossing
+/// nearest the corner: the section there of the cone and the plane (or cone) the two sides
+/// become. An arc at a corner with a free curve is not supported yet.
 fn offset_segments(lp: &Loop2, d: f64) -> Result<Vec<Option<Seg2>>> {
     let closes = || KernelError::Invalid("the taper closes the profile".into());
     let at_corner = || KernelError::Failed("not supported yet: tapered profiles where an arc meets another edge at a corner".into());
@@ -834,7 +836,15 @@ fn offset_segments(lp: &Loop2, d: f64) -> Result<Vec<Option<Seg2>>> {
                     let m = mitre(prev.end(), tin, s.start(), tout, d);
                     (m, m)
                 }
-                _ => return Err(at_corner()),
+                // An arc at a corner: where the two moved carriers cross, nearest the corner.
+                _ => {
+                    let (Some(a), Some(b)) = (carrier(prev, prev_moved, tin, prev.end(), d), carrier(s, this_moved, tout, s.start(), d)) else {
+                        return Err(at_corner());
+                    };
+                    let corner = prev.end();
+                    let x = crossings(&a, &b).into_iter().min_by(|p, q| p.dist(corner).total_cmp(&q.dist(corner))).ok_or_else(closes)?;
+                    (x, x)
+                }
             };
             if let (Some(e), Some(st)) = (ends.get_mut(k), starts.get_mut(i)) {
                 (*e, *st) = (end, start);
@@ -845,10 +855,7 @@ fn offset_segments(lp: &Loop2, d: f64) -> Result<Vec<Option<Seg2>>> {
             let (Some(s), Some(m), Some(&a), Some(&b)) = (lp.segs.get(i), moved.get(i), starts.get(i), ends.get(i)) else { return Err(bad()) };
             let piece = match (m, *s) {
                 (Some(arc), _) => {
-                    if arc.start().dist(a) > 1e-6 || arc.end().dist(b) > 1e-6 {
-                        return Err(at_corner());
-                    }
-                    *arc
+                    if arc.start().dist(a) > 1e-6 || arc.end().dist(b) > 1e-6 { arc_between(arc, a, b).ok_or_else(closes)? } else { *arc }
                 }
                 (None, Seg2::Line { .. }) => Seg2::Line { a, b },
                 (None, Seg2::Arc { .. }) => return Err(bad()),
@@ -896,6 +903,79 @@ fn offset_segments(lp: &Loop2, d: f64) -> Result<Vec<Option<Seg2>>> {
         return Err(closes());
     }
     Ok(pieces)
+}
+
+/// What a moved line or arc lies on.
+enum Carrier {
+    Line { point: Vec2, along: Vec2 },
+    Circle { center: Vec2, radius: f64 },
+}
+
+/// The carrier of a segment once moved by `d` to its right: an arc's moved circle, a line's own
+/// line moved (`tangent` its direction at `at`, the corner). None for a free curve.
+fn carrier(s: &Seg2, moved: &Option<Seg2>, tangent: Vec2, at: Vec2, d: f64) -> Option<Carrier> {
+    match (moved, s) {
+        (Some(Seg2::Arc { center, radius, .. }), _) => Some(Carrier::Circle { center: *center, radius: *radius }),
+        (None, Seg2::Line { .. }) => Some(Carrier::Line { point: at + Vec2::new(tangent.y, -tangent.x) * d, along: tangent }),
+        _ => None,
+    }
+}
+
+/// Where two carriers cross (none where they do not, or run together).
+fn crossings(a: &Carrier, b: &Carrier) -> Vec<Vec2> {
+    let on_line = |point: Vec2, along: Vec2, center: Vec2, radius: f64| -> Vec<Vec2> {
+        let len = along.len();
+        if !(len > 1e-12) {
+            return Vec::new();
+        }
+        let t = along * (1.0 / len);
+        let foot = point + t * (center - point).dot(t);
+        let h2 = radius * radius - foot.dist(center).powi(2);
+        if h2 < -1e-12 {
+            return Vec::new();
+        }
+        let h = h2.max(0.0).sqrt();
+        vec![foot + t * h, foot - t * h]
+    };
+    match (a, b) {
+        (Carrier::Line { point, along }, Carrier::Circle { center, radius }) | (Carrier::Circle { center, radius }, Carrier::Line { point, along }) => {
+            on_line(*point, *along, *center, *radius)
+        }
+        (Carrier::Circle { center: c0, radius: r0 }, Carrier::Circle { center: c1, radius: r1 }) => {
+            let between = c0.dist(*c1);
+            if !(between > 1e-12) {
+                return Vec::new();
+            }
+            // The line through the two crossings (the circles' radical line), then as above.
+            let along = (*c1 - *c0) * (1.0 / between);
+            let reach = (between * between + r0 * r0 - r1 * r1) / (2.0 * between);
+            on_line(*c0 + along * reach, Vec2::new(-along.y, along.x), *c0, *r0)
+        }
+        (Carrier::Line { point: p, along: t }, Carrier::Line { point: q, along: u }) => {
+            let den = t.cross(*u);
+            if den.abs() < 1e-12 { Vec::new() } else { vec![*p + *t * ((*q - *p).cross(*u) / den)] }
+        }
+    }
+}
+
+/// The moved `arc` from `a` to `b` on its own circle, turning the way it did. None where the
+/// two ends have passed each other (the taper closes that side).
+fn arc_between(arc: &Seg2, a: Vec2, b: Vec2) -> Option<Seg2> {
+    let Seg2::Arc { center, radius, sweep, .. } = *arc else { return None };
+    let angle = |p: Vec2| (p.y - center.y).atan2(p.x - center.x);
+    let (start, way) = (angle(a), sweep.signum());
+    let mut turned = (angle(b) - start) * way;
+    while turned <= 0.0 {
+        turned += std::f64::consts::TAU;
+    }
+    while turned > std::f64::consts::TAU {
+        turned -= std::f64::consts::TAU;
+    }
+    // Carried on or cut back by less than half a turn; more is an arc whose ends crossed.
+    if (turned - sweep.abs()).abs() > std::f64::consts::PI || turned < 1e-9 {
+        return None;
+    }
+    Some(Seg2::Arc { center, radius, start, sweep: way * turned })
 }
 
 /// Where the end of `p` crosses the start of `q`, nearest the corner between them: the
