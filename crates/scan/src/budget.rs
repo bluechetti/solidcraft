@@ -99,7 +99,9 @@ impl Measures {
         let pick = |on: bool, own: f64, one: f64| if on && own.is_finite() && own > 0.0 { own } else { one };
         Measures {
             form: pick(own.form, (FORM_NOISE * scan.noise).max(scan.tolerance), one.form),
-            step: pick(own.step, 0.5 * scan.edge, one.step),
+            // No wider than Find All's answer, as a speck is not: an exact mesh's edges are as
+            // long as the part, and a slice every half of one would read a block as one loop.
+            step: pick(own.step, (0.5 * scan.edge).min(one.step), one.step),
             // No wider than Find All's answer: an exact mesh with a point or two along each side
             // (a CAD model's) has edges as long as the part, and all of it would be a speck.
             speck: pick(own.speck, (FEATURE_EDGES * scan.edge).min(one.speck), one.speck),

@@ -98,8 +98,24 @@ pub struct Tracks {
 }
 
 /// A loop lasting fewer slices than this is no feature (a flat a slice grazes); two slices are a
-/// layer a slice or two thick, a plate's underside stepped by 1 mm.
+/// layer a slice or two thick, a plate's underside stepped by 1 mm. (In slices as they are: a
+/// layer 1 mm thick and 6,300 mm² across is a feature however finely it is sliced.)
 const LEAST_TRACK: usize = 2;
+
+/// The distance the rules counted in slices mean: the slices' own, no less than twice the
+/// distance a body may stand past the scan (the tolerance it is judged at). Slices closer than
+/// that read the same wall more often, not a shorter wall's lean: at a slice every 0.14 mm and
+/// a tolerance of 0.2 the round at the edge of a cast bracket's 1 mm layer was read as a draft
+/// of 39°, and a boss's foot 0.2 mm above the flat it stands on.
+fn coarse(step: f64, measures: &Measures) -> f64 {
+    step.max(2.0 * measures.guard)
+}
+
+/// `count` slices of [`coarse`], in slices of `step`.
+fn slices(count: usize, step: f64, measures: &Measures) -> usize {
+    let per = coarse(step, measures) / step;
+    if per.is_finite() && per > 1.0 { (count as f64 * per).ceil() as usize } else { count }
+}
 /// A wall may lean at most this much (the tangent of its draft) and still be followed from one
 /// slice to the next; steeper, the loop is another feature's, or the run-out of a round.
 const MOST_SLOPE: f64 = 2.0;
@@ -317,6 +333,7 @@ fn flats(scan: &Scan, stack: &Stack, least: f64) -> Vec<f64> {
 pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64, f64)>) -> Result<Tracks, String> {
     let tolerance = measures.form;
     let step = stack.step;
+    let (least_track, least_middle) = (slices(LEAST_TRACK, step, measures), slices(LEAST_MIDDLE_SLICES, step, measures));
     if !(tolerance > 0.0 && step > 0.0) {
         return Err("the tolerance and the distance between slices must be above 0".into());
     }
@@ -414,7 +431,7 @@ pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64
             .iter()
             .copied()
             .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))
-            .filter(|level| (level - at).abs() <= ON_A_FLAT * step)
+            .filter(|level| (level - at).abs() <= ON_A_FLAT * coarse(step, measures))
             .unwrap_or(at)
     };
     let mut tracks: Vec<Track> = Vec::new();
@@ -445,14 +462,14 @@ pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64
         // lies further off the line.
         let (_, reference) = &run.loops[n / 2];
         let out: Vec<(f64, f64)> = run.loops.iter().map(|(at, l)| (*at, l.out_from(reference))).collect();
-        let least = LEAST_MIDDLE_SLICES.max((LEAST_MIDDLE * n as f64).ceil() as usize);
+        let least = least_middle.max((LEAST_MIDDLE * n as f64).ceil() as usize);
         // Held to a quarter of the tolerance first: at the whole of it the start of a round is
         // taken into the line, and read as draft (a pad square to within 0.03 mm, flaring into
         // the plate over its last millimetre, read as leaning 8°).
         let middle_within = |within: f64| {
             let (mut from, mut to) = (0usize, n);
             loop {
-                if n < LEAST_MIDDLE_SLICES + 1 {
+                if n < least_middle + 1 {
                     break Some((0.0, 0.0, 0, n));
                 }
                 let (offset, slope) = line(&out[from..to]);
@@ -476,7 +493,7 @@ pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64
         // a boss's foot) its radius is how far most of its points lie from that middle.
         let rounds_about =
             run.loops.iter().filter(|(_, l)| l.round() && l.centre.dist(reference.centre) <= 2.0 * tolerance.max(0.01 * l.length)).count();
-        let circle = reference.round() && rounds_about as f64 >= MOSTLY_ROUND * n as f64 && n > LEAST_MIDDLE_SLICES;
+        let circle = reference.round() && rounds_about as f64 >= MOSTLY_ROUND * n as f64 && n > least_middle;
         let wall_and_rounds = fitted.filter(|(_, slope, _, _)| slope.abs() <= MOST_DRAFT).map(|(offset, slope, from, to)| {
             let wall = |at: f64| offset + slope * at;
             let round_at = |zone: &[(f64, f64)], end: f64| {
@@ -487,7 +504,7 @@ pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64
             let rounds = [round_at(&out[..from], low), round_at(&out[to..], high)];
             // An end left out of the line that is no round, over more than a slice or two: the
             // wall there is something else (a dome's side is no cone with rounded ends).
-            let unread = (from > LEAST_TRACK && rounds[0].is_none()) || (n - to > LEAST_TRACK && rounds[1].is_none());
+            let unread = (from > least_track && rounds[0].is_none()) || (n - to > least_track && rounds[1].is_none());
             (slope, (from + to) / 2, rounds, unread)
         });
         let (form, middle, rounds) = match wall_and_rounds {

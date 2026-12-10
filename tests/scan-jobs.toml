@@ -178,8 +178,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 5
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.8151
-recorded = "2026-12-09: a turned profile fitted again to the whole part folded about its axis"
+now = 0.8224
+recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
 
 # The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
 # as a record of what slabs give. No target.
@@ -229,8 +229,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.8151
-recorded = "2026-12-09: a turned profile fitted again to the whole part folded about its axis"
+now = 0.8224
+recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
@@ -396,24 +396,24 @@ what = "the model's faces (features, not a step for each slice)"
 step = 2
 value = "/bodies/0/faces"
 at_most = 400.0
-now = 277
-recorded = "2026-12-09: a drafted loop the kernel will not taper both ways is built as two tapered extrudes from one sketch"
+now = 353
+recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
 
 [[job.check]]
 what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.8933
-recorded = "2026-12-09: a turned profile fitted again to the whole part folded about its axis"
+now = 0.9069
+recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8582
-recorded = "2026-12-09: a turned profile fitted again to the whole part folded about its axis"
+now = 0.8633
+recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
 
 # A water pump's housing: a thin-walled casting, 8.1 million triangles, no prism and no turned
 # part, so its model is a wrap. Until 2026-12-08 it got none: the wrap's pieces meet at one

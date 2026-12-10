@@ -180,20 +180,23 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
         planes.into_iter().take(STACK_PLANES).map(|(_, n)| n).collect()
     };
     let turned = axis.is_some();
-    let stack = super::super::with_shown(s, &scan, |pos, tri| {
-        let scanned = view.scan(pos, tri);
-        let middle = scanned.bounds().map_or(Vec3::ZERO, |(lo, hi)| (lo + hi) / 2.0);
-        match (axis, asked) {
-            (Some(axis), None) => solidcraft_scan::stack::read(&scanned, axis.point, axis.direction, &measures),
-            (_, Some(d)) => solidcraft_scan::stack::read(&scanned, middle, d, &measures),
-            (None, None) => {
-                let ways = solidcraft_scan::stack::directions(&scanned, &planes);
-                solidcraft_scan::stack::best(&scanned, middle, &ways, &measures)
+    let stacked = |s: &Session, measures: &solidcraft_scan::budget::Measures| {
+        super::super::with_shown(s, &scan, |pos, tri| {
+            let scanned = view.scan(pos, tri);
+            let middle = scanned.bounds().map_or(Vec3::ZERO, |(lo, hi)| (lo + hi) / 2.0);
+            match (axis, asked) {
+                (Some(axis), None) => solidcraft_scan::stack::read(&scanned, axis.point, axis.direction, measures),
+                (_, Some(d)) => solidcraft_scan::stack::read(&scanned, middle, d, measures),
+                (None, None) => {
+                    let ways = solidcraft_scan::stack::directions(&scanned, &planes);
+                    solidcraft_scan::stack::best(&scanned, middle, &ways, measures)
+                }
             }
-        }
-    })
-    .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
-    .map_err(|e| bad(cmd, format!("the part cannot be read as slabs: {e}")))?;
+        })
+        .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
+        .map_err(|e| bad(cmd, format!("the part cannot be read as slabs: {e}")))
+    };
+    let stack = stacked(s, &measures)?;
     let (first_operation, solid, how) = into_params(s, &scan, p, cmd)?;
     // By its loops first: each loop of the slices one feature for as long as it lasts, when the
     // loops that last hold the slices. A cast flange 19 mm tall was 23 slabs, each sketching
@@ -223,6 +226,16 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
             by_loops = within.map(|within| format!("Built a feature for each loop of its slices, the part held {:.0} % of the scan within the tolerance: taken out, and built as slabs. ", 100.0 * within));
         }
     }
+    // Slabs are sliced no closer than Find All's tolerance, as they were: a slab is a body for
+    // each slice, and a wheel sliced by its triangles is 240 of them, which the kernel would not
+    // join (2026-12-09). The loops above read the finer slices; a slab gains a seam from each.
+    let slab_step = measures.step.max(view.outcome().tolerance);
+    let (stack, measures) = if slab_step > measures.step {
+        let measures = solidcraft_scan::budget::Measures { step: slab_step, ..measures };
+        (stacked(s, &measures)?, measures)
+    } else {
+        (stack, measures)
+    };
     let before: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
     let (mut feature, mut sketch, mut made, mut lines, mut arcs, mut depth) = (Value::Null, None, 0usize, 0usize, 0usize, 0.0);
     let (mut empty, mut straight, mut leaned): (Vec<usize>, Vec<usize>, usize) = (Vec::new(), Vec::new(), 0);

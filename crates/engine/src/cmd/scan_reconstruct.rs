@@ -215,7 +215,7 @@ impl RegionShapes {
 /// selected now.
 /// The builders' questions answered from what each is about. While they are switched one at a
 /// time, `SOLIDCRAFT_SCAN_OWN` (a list of form, step, speck, snap, guard) names more to try.
-const OWN: solidcraft_scan::budget::Own = solidcraft_scan::budget::Own { form: false, step: false, speck: true, snap: false, guard: true };
+const OWN: solidcraft_scan::budget::Own = solidcraft_scan::budget::Own { form: false, step: true, speck: true, snap: false, guard: true };
 
 fn own() -> solidcraft_scan::budget::Own {
     let mut own = OWN;

@@ -540,6 +540,27 @@ Order (the user's "go ahead", 2026-12-08):
      passes 0.9 on the scan and loses 2.4 points of its model. Not switched: what the finer
      slices add to the bracket's model is not looked at yet. `form` and `snap` change next to
      nothing on these two parts.
+   - **2026-12-09, `step` switched on (the report's step 2).** Stack It slices by the scan's
+     triangles (half an edge; 0.14 mm on the bracket for 0.40, 0.4 on the rim for 0.75). Three
+     things had to change first, each found by the switch making a job worse:
+     - `tracks`: a wall's lean was read over three slices or more, however close. At 0.14 mm the
+       round at the edge of the bracket's 1 mm layers read as drafts of 39° and 33°, and the
+       boss's foot stood 0.2 mm off its flat (model side 0.8344 for 0.8582). The counts now mean
+       slices no closer than twice the tolerance (`tracks::coarse`); a track's least length
+       stays two slices as they are (held to the distance as well, the 6,300 mm² layer 1 mm
+       thick was dropped: 0.765 / 0.665).
+     - `budget`: the own step is no wider than Find All's, as the speck is not (an exact mesh's
+       block was sliced every 7.5 mm, one loop).
+     - Stack It's slabs are sliced as before (`scan_reconstruct_shapes.rs`): the rim's 240
+       slabs were refused by the kernel's join. Joining them one at a time was tried and taken
+       out: 45 minutes, and each refused join left a failed feature.
+     - `bracket-editable` **0.9069 / 0.8633**, 353 faces, 184 s (the scan side meets 0.9; 25
+       more loops are built, 0.3 mm tall: lettering and the pocket floors' rounds); `rim-whole`
+       and `rim-revolve` **0.8224**; `rim-stacked` 0.6000 in 264 s. `cargo xtask scan-jobs`: 25
+       met, 2 short, 0 worse. Files: `crates/scan/src/tracks.rs`, `budget.rs`;
+       `crates/engine/src/cmd/scan_reconstruct.rs`, `scan_reconstruct_shapes.rs`. Not built: a
+       test of its own for `coarse`; `form` and `snap` (they move nothing here); the other
+       routes behind the same switches.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
