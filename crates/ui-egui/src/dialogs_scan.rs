@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::{BasePreview, base_preview, mismatch_preview, scan_box, symmetry_preview};
 use solidcraft_engine::schema::scan::ScanMirror;
@@ -317,7 +317,7 @@ struct Colouring {
 fn search(app: &SolveApp, k: &mut Symmetry, inputs: &[SelInput]) {
     let picked = inputs
         .first()
-        .and_then(|i| i.items.iter().rev().find_map(|x| if let Sel::Plane { name } = x { Some(name.clone()) } else { None }))
+        .and_then(|i| i.items.iter().rev().find_map(|x| if let Sel::Plane { name, .. } = x { Some(name.clone()) } else { None }))
         .and_then(|name| solidcraft_engine::cmd::scan::named_plane(&app.session, &name).map(|(p, n)| (name, p, n)));
     let key = (k.guide.map(|g| g.map(bits)), app.session.revision, picked.as_ref().map(|(_, p, n)| [bits(*p), bits(*n)]), k.square == COMPLETE);
     if k.found.as_ref().is_some_and(|f| f.key == key) {
@@ -571,7 +571,7 @@ pub(crate) fn sheet(point: Vec3, normal: Vec3, lo: Vec3, hi: Vec3) -> Vec<Vec3> 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use solidcore_record::Vec3;
+    use cad_values::Vec3;
 
     use super::*;
 
@@ -822,7 +822,7 @@ mod tests {
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
         h.app.start("scan.complete_by_mirroring");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[0].items.push(Sel::Plane { name: "YZ".into() });
+            d.inputs[0].items.push(Sel::Plane { name: "YZ".into(), feature: None });
         }
         h.frames(3);
         let commands = h.app.dialog.as_ref().and_then(|d| if let Kind::ScanSymmetry(k) = &d.kind { symmetry_commands(k).ok() } else { None });

@@ -332,7 +332,7 @@ mod tests {
     use cad_values::{Plane, Vec2};
 
     use super::*;
-    use solidcraft_geom::tess::EvaluateMesh as _;
+    use solidcraft_kernel::services::tess::EvaluateMesh as _;
 
     /// A kernel holding a box in its own form: its box, counts and triangles given as made
     /// when it was set up, its record (a solidcore box's) only if asked.

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::template::panel::{Seen, Shape};
 use solidcraft_engine::cmd::scan::template::{PanelKeep, PanelPrepared, panel_laid, prepare, prepare_panel};
@@ -351,7 +351,7 @@ fn compute(s: &solidcraft_engine::Session, p: &Value) -> Computed {
     let result = prepared.map_err(|e| e.to_string()).map(|(m, panel)| {
         under = under_of(s, &m);
         let t = &m.made;
-        let place = |ring: &[solidcore_record::Vec2]| -> Vec<Vec3> { ring.iter().map(|q| t.at(*q)).collect() };
+        let place = |ring: &[cad_values::Vec2]| -> Vec<Vec3> { ring.iter().map(|q| t.at(*q)).collect() };
         let (lo, hi) = t.outline.iter().fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(lo, hi), q| {
             (Vec2::new(lo.x.min(q.x), lo.y.min(q.y)), Vec2::new(hi.x.max(q.x), hi.y.max(q.y)))
         });

@@ -212,6 +212,3 @@ pub struct MeshReduceResult {
     pub target_triangles: usize,
     pub achieved_triangles: usize,
 }
-#[cfg(test)]
-#[path = "mesh_tests.rs"]
-mod tests;

@@ -38,14 +38,14 @@ const PAINT_LIFT: f64 = 0.05;
 /// scan showed through the cracks between them, and lit each by its own normal they sparkled: a
 /// selection on the holes plate's top was speckled white.
 pub struct PaintLifts {
-    up: Vec<solidcore_record::Vec3>,
-    lift: Vec<solidcore_record::Vec3>,
+    up: Vec<cad_values::Vec3>,
+    lift: Vec<cad_values::Vec3>,
 }
 
 impl PaintLifts {
-    pub fn of(positions: &[solidcore_record::Vec3], triangles: &[[u32; 3]]) -> PaintLifts {
+    pub fn of(positions: &[cad_values::Vec3], triangles: &[[u32; 3]]) -> PaintLifts {
         use solidcraft_engine::geom::prelude::*;
-        let zero = solidcore_record::Vec3::ZERO;
+        let zero = cad_values::Vec3::ZERO;
         let (mut sum, mut longest) = (vec![zero; positions.len()], vec![0.0f64; positions.len()]);
         for tri in triangles {
             let at = |i: u32| positions.get(i as usize).copied();
@@ -65,9 +65,9 @@ impl PaintLifts {
 
     /// The triangle `tri` of the scan whose points are `positions`, painted in `rgb` for `value`.
     /// Nothing for a triangle with no area or a corner out of range.
-    pub fn paint(&self, out: &mut Vec<u8>, positions: &[solidcore_record::Vec3], tri: [u32; 3], value: f32, rgb: [u8; 3]) {
+    pub fn paint(&self, out: &mut Vec<u8>, positions: &[cad_values::Vec3], tri: [u32; 3], value: f32, rgb: [u8; 3]) {
         use solidcraft_engine::geom::prelude::*;
-        let zero = solidcore_record::Vec3::ZERO;
+        let zero = cad_values::Vec3::ZERO;
         let at = |i: u32| positions.get(i as usize).map(|p| *p + self.lift.get(i as usize).copied().unwrap_or(zero));
         let (Some(a), Some(b), Some(c)) = (at(tri[0]), at(tri[1]), at(tri[2])) else { return };
         if (b - a).cross(c - a).normalized().is_none() {
@@ -78,7 +78,7 @@ impl PaintLifts {
             Some(u) => ([[u.x as f32, u.y as f32, u.z as f32], [0.0; 3]], LIT_BY_SURFACE),
             None => ([[0.0; 3]; 2], 0),
         };
-        let f = |p: solidcore_record::Vec3| [p.x as f32, p.y as f32, p.z as f32];
+        let f = |p: cad_values::Vec3| [p.x as f32, p.y as f32, p.z as f32];
         cloud_cell(out, &Cell { corners: [f(a), f(b), f(c)], neighbours, value: [value; 3], rgb, has, ..Cell::default() });
     }
 }
@@ -87,7 +87,7 @@ impl PaintLifts {
     /// The edges of `triangles` (each once) as lines in `rgb`, lifted a little more than the paint
     /// so they are drawn over it: a remeshed scan painted in one colour looked the same whatever
     /// its cells, and the edges show them. At most `most` edges: past that, every so many.
-    pub fn edges(&self, out: &mut Vec<u8>, positions: &[solidcore_record::Vec3], triangles: &[[u32; 3]], rgb: [u8; 3], most: usize) {
+    pub fn edges(&self, out: &mut Vec<u8>, positions: &[cad_values::Vec3], triangles: &[[u32; 3]], rgb: [u8; 3], most: usize) {
         let mut seen = std::collections::HashSet::with_capacity(triangles.len() * 3 / 2);
         let mut edges = Vec::with_capacity(triangles.len() * 3 / 2);
         for tri in triangles {
@@ -98,9 +98,9 @@ impl PaintLifts {
             }
         }
         let step = edges.len().div_ceil(most.max(1)).max(1);
-        let zero = solidcore_record::Vec3::ZERO;
+        let zero = cad_values::Vec3::ZERO;
         let at = |i: u32| positions.get(i as usize).map(|p| *p + self.lift.get(i as usize).copied().unwrap_or(zero) * EDGE_LIFT);
-        let f = |p: solidcore_record::Vec3| [p.x as f32, p.y as f32, p.z as f32];
+        let f = |p: cad_values::Vec3| [p.x as f32, p.y as f32, p.z as f32];
         out.reserve(edges.len() / step * DOT_SIZE);
         for &(a, b) in edges.iter().step_by(step) {
             let (Some(a), Some(b)) = (at(a), at(b)) else { continue };
@@ -116,7 +116,7 @@ const EDGE_LIFT: f64 = 1.5;
 /// Triangles given by their corners (a scan's, as a tool found them), each with a value and a
 /// colour, painted as [`PaintLifts`] paints a scan: their corners joined where they are the same
 /// point, so neighbours are lifted together and no crack opens between them.
-pub fn paint_corners(out: &mut Vec<u8>, triangles: impl IntoIterator<Item = ([solidcore_record::Vec3; 3], f32, [u8; 3])>) {
+pub fn paint_corners(out: &mut Vec<u8>, triangles: impl IntoIterator<Item = ([cad_values::Vec3; 3], f32, [u8; 3])>) {
     let mut index: std::collections::HashMap<[u64; 3], u32> = std::collections::HashMap::new();
     let (mut positions, mut joined, mut paint) = (Vec::new(), Vec::new(), Vec::new());
     for (corners, value, rgb) in triangles {
@@ -158,7 +158,7 @@ mod tests {
     /// as there was lifting each along its own normal), and both are lit by the same way out.
     #[test]
     fn painted_triangles_stay_joined_and_lit_alike() {
-        use solidcore_record::Vec3;
+        use cad_values::Vec3;
         let positions = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.5, 1.0, 0.0), Vec3::new(0.5, -0.5, -0.866)];
         let triangles = [[0u32, 1, 2], [1u32, 0, 3]];
         let lifts = super::PaintLifts::of(&positions, &triangles);

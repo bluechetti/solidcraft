@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::geom::Mesh;
 use solidcraft_engine::geom::prelude::*;
 

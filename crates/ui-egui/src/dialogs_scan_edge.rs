@@ -5,7 +5,7 @@
 //! fit points; OK keeps them in one undo step.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::curve as engine_curve;
 use solidcraft_engine::cmd::scan::select as engine_select;
 

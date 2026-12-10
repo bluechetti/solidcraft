@@ -475,7 +475,7 @@ pub(crate) fn pin_click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: eg
 }
 
 /// The scan's point under `at` on the screen, through any model in front of it.
-fn scan_under(app: &SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2, scan: &str) -> Option<solidcore_record::Vec3> {
+fn scan_under(app: &SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2, scan: &str) -> Option<cad_values::Vec3> {
     crate::scan_snap::scan_hit(app, proj, at, Some(scan)).map(|(_, point)| point)
 }
 

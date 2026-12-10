@@ -4,7 +4,7 @@
 //! sketched (lines in the sketch colour, arcs in the accent, the joints as dots); OK sketches it.
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2};
+use cad_values::{Plane, Vec2};
 use solidcraft_engine::cmd::scan::section::{self, Outline, Piece};
 use solidcraft_engine::geom::prelude::*;
 

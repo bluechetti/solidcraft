@@ -9,7 +9,7 @@
 //! selected shows on the scan in the selection colour; it is a view, not an undo step.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::curve as engine_curve;
 use solidcraft_engine::cmd::scan::select as engine_select;
 use solidcraft_engine::geom::prelude::*;

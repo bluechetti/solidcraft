@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::fitting::{Kind as Shape, Shape as Fitted};
 use solidcraft_engine::cmd::scan::{FitPreview, fit_preview_of};
@@ -521,7 +521,7 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use solidcore_record::Vec3;
+    use cad_values::Vec3;
     use solidcraft_engine::Sel;
 
     use crate::dialogs::Kind;

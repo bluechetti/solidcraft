@@ -113,7 +113,7 @@ fn cutter(app: &SolveApp, k: &SplitMesh, inputs: &[SelInput]) -> Option<Value> {
         return Some(json!({"plane": crate::plane_handle::shifted(origin, normal, k.shift)}));
     }
     Some(match first {
-        Sel::Plane { name } => json!({"plane": name}),
+        Sel::Plane { name, .. } => json!({"plane": name}),
         Sel::Face { body, point, .. } if *body == scan => {
             json!({"shape": {"kind": KINDS[k.kind.min(KINDS.len() - 1)], "at": [point.x, point.y, point.z]}})
         }
@@ -460,7 +460,7 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Pain
 }
 
 #[cfg(test)]
-fn first_crossing(app: &SolveApp) -> Option<solidcore_record::Vec3> {
+fn first_crossing(app: &SolveApp) -> Option<cad_values::Vec3> {
     let Some(Kind::ScanSplit(k)) = app.dialog.as_ref().map(|d| &d.kind) else { return None };
     let m = k.shown.as_ref()?.result.as_ref().ok()?;
     m.planned.cut.segments.first().map(|s| s[0])
@@ -502,7 +502,7 @@ mod tests {
         h.app.run("select.clear", json!({})).unwrap();
         h.app.start("scan.split");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into() });
+            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into(), feature: None });
         }
         h.frames(3);
         let at = first_crossing(&h.app).expect("the cut is worked out");
@@ -529,7 +529,7 @@ mod tests {
         h.step(&json!({"view_anim": "front"})).unwrap();
         h.app.start("scan.split");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into() });
+            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into(), feature: None });
         }
         h.frames(3);
         let (plane, half) = envelope_plane(&h.app).expect("the envelope's handle");
@@ -560,7 +560,7 @@ mod tests {
         h.step(&json!({"view_anim": "front"})).unwrap();
         h.app.start("scan.split");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into() });
+            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into(), feature: None });
         }
         h.frames(3);
         let (plane, _) = handle_plane(&h.app).expect("the cutter plane's handle");
@@ -591,7 +591,7 @@ mod tests {
         h.app.run("select.clear", json!({})).unwrap();
         h.app.start("scan.split");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into() });
+            d.inputs[0].items.push(Sel::Plane { name: "Cut Here".into(), feature: None });
         }
         h.frames(2);
         let under_way = matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSplit(k)) if k.pending.is_some() && k.shown.is_none());

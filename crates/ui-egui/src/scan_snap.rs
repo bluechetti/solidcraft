@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 
 use egui::{Color32, Painter};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::select::topology_for_snap;
 use solidcraft_engine::geom::prelude::*;
 

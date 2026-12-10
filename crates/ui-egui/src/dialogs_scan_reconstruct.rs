@@ -284,7 +284,7 @@ mod tests {
             let body = state.body("Rounded").unwrap();
             body.body.mesh(&solidcraft_engine::kernel::MeshTolerance { chord: 0.005, angle: Some(4f64.to_radians()) }).unwrap()
         };
-        let mut triangles: Vec<[solidcore_record::Vec3; 3]> = mesh.triangles.iter().map(|t| t.map(|i| mesh.positions[i as usize])).collect();
+        let mut triangles: Vec<[cad_values::Vec3; 3]> = mesh.triangles.iter().map(|t| t.map(|i| mesh.positions[i as usize])).collect();
         for _ in 0..2 {
             triangles = triangles
                 .into_iter()

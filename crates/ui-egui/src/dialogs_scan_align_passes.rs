@@ -4,7 +4,7 @@
 //! OK lays the scan so, then fits it onto the surface the partners are on.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::align::{ByPairs, pairs_preview};
 

@@ -163,7 +163,7 @@ mod tests {
         h.app.run("select.clear", json!({})).unwrap();
         h.app.start("scan.fillet");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[0].items.push(Sel::Edge { body: "Part".into(), index: 0, point: solidcore_record::Vec3::new(30.0, 0.0, 20.0) });
+            d.inputs[0].items.push(Sel::Edge { body: "Part".into(), index: 0, point: cad_values::Vec3::new(30.0, 0.0, 20.0) });
         }
         h.frames(3);
         let Some(Kind::ScanFillet(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the Fillet from Scan dialog") };

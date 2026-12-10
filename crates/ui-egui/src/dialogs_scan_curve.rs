@@ -7,7 +7,7 @@
 //! tolerance of the scan, as SurfaceCraft's Draw Curve on Scan does.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::curve as engine_curve;
 use solidcraft_engine::geom::prelude::*;
 

@@ -7,7 +7,7 @@
 //! `canvas::owns_pointer`).
 
 use egui::{Pos2, Rect, Sense, Stroke, vec2};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::plane_handle as geometry;
 
 use crate::SolveApp;
@@ -148,7 +148,7 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
 /// flat face at the point picked.
 pub(crate) fn picked(app: &SolveApp, sel: &solidcraft_engine::Sel) -> Option<(Vec3, Vec3)> {
     match sel {
-        solidcraft_engine::Sel::Plane { name } => solidcraft_engine::cmd::scan::named_plane(&app.session, name),
+        solidcraft_engine::Sel::Plane { name, .. } => solidcraft_engine::cmd::scan::named_plane(&app.session, name),
         solidcraft_engine::Sel::Face { body, index, point } => crate::dialogs::planar_face(&app.session, body, *index).map(|(_, n)| (*point, n)),
         _ => None,
     }

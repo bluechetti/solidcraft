@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::flatten::flattened;
 use solidcraft_viewport_gpu::view::{CloudStyle, ColorMode, GpuCloud};

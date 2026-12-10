@@ -579,7 +579,7 @@ fn placed_on_copy(s: &solidcraft_engine::Session, id: &str, p: &Value, rgb: [u8;
     };
     let state = copy.model.state();
     // A scan as triangles; a surface or solid as its display mesh.
-    let meshes: Vec<(Vec<solidcore_record::Vec3>, Vec<[u32; 3]>)> = moved
+    let meshes: Vec<(Vec<cad_values::Vec3>, Vec<[u32; 3]>)> = moved
         .iter()
         .filter_map(|name| Some((name, state.body(name)?)))
         .map(|(name, b)| match b.body.is_mesh().then(|| solidcraft_engine::cmd::scan::shown_mesh(copy, name)).flatten() {
@@ -1002,7 +1002,7 @@ mod tests {
         assert!(whole[0].1.get("point").is_none() && whole[0].1.get("area").is_none(), "the whole scan, as before: {}", whole[0].1);
         let bounds = crate::viewport::model_bounds(&h.app);
         let (lo, hi) = (bounds.min, bounds.max);
-        let top = solidcore_record::Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, hi.z);
+        let top = cad_values::Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, hi.z);
         if let Some(d) = h.app.dialog.as_mut() {
             d.inputs[1].items.push(solidcraft_engine::Sel::Face { body: body.clone(), index: 0, point: top });
             if let Kind::ScanRun(k) = &mut d.kind {
@@ -1171,7 +1171,7 @@ mod tests {
                 k.area.radius = 3.0;
             }
             // The middle of the box's top face.
-            let point = solidcore_record::Vec3::new(10.0, 5.0, 10.0);
+            let point = cad_values::Vec3::new(10.0, 5.0, 10.0);
             d.inputs[1].items.push(solidcraft_engine::Sel::Face { body: "part".into(), index: 0, point });
         }
         let (k, inputs) = opened(&h);

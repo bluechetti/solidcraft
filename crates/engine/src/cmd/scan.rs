@@ -862,7 +862,7 @@ pub fn symmetry_preview(s: &Session, body: Option<&str>, guide: Option<[Vec3; 3]
 /// An origin plane (XY, XZ, YZ) or a construction plane by name: a point of it and its normal, the
 /// mirror plane a Symmetry dialog uses exactly when one is picked, instead of searching.
 pub fn named_plane(s: &Session, name: &str) -> Option<(Vec3, Vec3)> {
-    super::measure_sel::plane_named(s, name)
+    super::measure_sel::plane_named(s, name, None)
 }
 
 /// How well the scan matches its reflection in the plane through `point` square to `normal`, for

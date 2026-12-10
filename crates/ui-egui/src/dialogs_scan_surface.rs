@@ -37,7 +37,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::network_edit;
 use solidcraft_engine::cmd::scan::surface::network::{self, Dot, Joins, Side};
 use solidcraft_engine::cmd::scan::surface::symmetric::{self, MirrorPlane};

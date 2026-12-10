@@ -23,7 +23,7 @@ use solidcraft_engine::cmd::scan::clean;
 use solidcraft_engine::doc::scan_clean::CleanStep;
 use solidcraft_viewport_gpu::view::{CloudStyle, ColorMode, GpuCloud};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::geom::prelude::*;
 
 use crate::SolveApp;
@@ -93,7 +93,7 @@ pub fn refill(kind: &mut Kind, step: &CleanStep) {
         (Kind::ScanHoles(k), CleanStep::FillHoles { max_edges, fair, at }) => {
             k.max_edges = *max_edges as usize;
             k.fair = *fair;
-            k.at = at.iter().map(|p| solidcore_record::Vec3::new(p[0], p[1], p[2])).collect();
+            k.at = at.iter().map(|p| cad_values::Vec3::new(p[0], p[1], p[2])).collect();
             k.by_hand = !at.is_empty();
         }
         (Kind::ScanReduce(k), CleanStep::Reduce { within, ratio, max_error, keep_rim, area, .. }) => {
@@ -143,7 +143,7 @@ impl Floating {
 
 /// Mark the floating pieces again when the share or the design has changed.
 fn mark(app: &SolveApp, k: &mut Floating, inputs: &[crate::selection::SelInput]) {
-    let clicks: Vec<(String, solidcore_record::Vec3)> = crate::selection::items(inputs, 0)
+    let clicks: Vec<(String, cad_values::Vec3)> = crate::selection::items(inputs, 0)
         .iter()
         .filter_map(|s| match s {
             solidcraft_engine::Sel::Face { body, point, .. } => Some((body.clone(), *point)),
@@ -159,7 +159,7 @@ fn mark(app: &SolveApp, k: &mut Floating, inputs: &[crate::selection::SelInput])
         let mut floating = found.floating(share);
         // Each click turns its piece over (twice, back); a point of the piece's own finds it again
         // as the step runs.
-        let mut flips: Vec<Option<solidcore_record::Vec3>> = vec![None; floating.len()];
+        let mut flips: Vec<Option<cad_values::Vec3>> = vec![None; floating.len()];
         for (_, at) in clicks.iter().filter(|(b, _)| *b == body) {
             if let Some(f) = clean::piece_at(&app.session, &body, &found, *at).and_then(|p| flips.get_mut(p)) {
                 *f = if f.is_some() { None } else { Some(*at) };

@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::geom::Mesh;
 use solidcraft_viewport_gpu::view::{InstancePaint, SharedTris, paint_colour};
 

@@ -4,7 +4,7 @@
 //! model is edited. What is measured is not kept: it is worked out from the scan when asked.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 
 /// The most checks a plan holds.
 pub const MAX_CHECKS: usize = 500;

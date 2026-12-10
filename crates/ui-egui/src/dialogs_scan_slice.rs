@@ -5,7 +5,7 @@
 //! faces sewn in, so that a part made round with free forms becomes a solid.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::slice::{self, Keep, Slice};
 use solidcraft_engine::geom::prelude::*;
@@ -78,7 +78,7 @@ fn plane(app: &SolveApp, shift: f64, inputs: &[SelInput]) -> Option<Value> {
         return Some(crate::plane_handle::shifted(origin, normal, shift));
     }
     match items(inputs, 1).first()? {
-        Sel::Plane { name } => Some(json!(name)),
+        Sel::Plane { name, .. } => Some(json!(name)),
         Sel::Face { body, index, point } => {
             let (_, n) = crate::dialogs::planar_face(&app.session, body, *index)?;
             Some(json!({"origin": [point.x, point.y, point.z], "normal": [n.x, n.y, n.z]}))
@@ -266,7 +266,7 @@ mod tests {
         h.app.run("select.clear", json!({})).unwrap();
         h.app.start("scan.slice_surface");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[1].items.push(Sel::Plane { name: "XY".into() });
+            d.inputs[1].items.push(Sel::Plane { name: "XY".into(), feature: None });
         }
         h.frames(3);
         let Some(Kind::ScanSliceSurface(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the Slice Surface dialog") };
@@ -303,7 +303,7 @@ mod tests {
         h.step(&json!({"view_anim": "front"})).unwrap();
         h.app.start("scan.slice_surface");
         if let Some(d) = h.app.dialog.as_mut() {
-            d.inputs[1].items.push(Sel::Plane { name: "XY".into() });
+            d.inputs[1].items.push(Sel::Plane { name: "XY".into(), feature: None });
         }
         h.frames(3);
         let (plane, _) = handle_plane(&h.app).expect("the plane");

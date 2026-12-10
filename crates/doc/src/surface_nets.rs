@@ -8,8 +8,8 @@
 //! along its normals as one, its faces sharing their sides exactly, with ruled strips on its open
 //! sides, sewn shut.
 
-use solidcore_record::Vec3;
-use solidcore_record::brep as b;
+use cad_values::Vec3;
+use solidcraft_kernel::api::record::brep as b;
 use solidcraft_geom::bspline::{HPoint, NurbsSurface};
 use solidcraft_kernel as kernel;
 

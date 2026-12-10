@@ -219,7 +219,7 @@ mod tests {
                 k.kind = 0;
             }
             for p in [[10.0, 5.0, 10.0], [20.0, 5.0, 5.0]] {
-                d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: solidcore_record::Vec3::new(p[0], p[1], p[2]) });
+                d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: cad_values::Vec3::new(p[0], p[1], p[2]) });
             }
         }
         h.frames(2);

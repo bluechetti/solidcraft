@@ -152,7 +152,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     let Some(Ok(r)) = k.shown.as_ref().map(|s| &s.result) else { return };
     for f in &r.faces {
         for place in &f.places {
-            if let Some(at) = proj.to_screen(solidcore_record::Vec3::new(place.at[0], place.at[1], place.at[2])) {
+            if let Some(at) = proj.to_screen(cad_values::Vec3::new(place.at[0], place.at[1], place.at[2])) {
                 mark(painter, at, &place.kind);
             }
         }
