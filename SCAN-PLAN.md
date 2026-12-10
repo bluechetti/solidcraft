@@ -497,6 +497,49 @@ Order (the user's "go ahead", 2026-12-08):
      - Not built of 3b: the axis in the same solve; tangency held in the solve (rounds are
        tangent where the cut's fit made them so, and the solve may part them); pieces split or
        merged under the tolerance; the part's own out-of-round by height.
+   - **2026-12-09, weak faces and detail (the rest of the report's step 1).** `form` gains
+     `weak` (beyond the tolerance on a face with too little of the scan on it to settle a shape:
+     fewer independent readings than the shape's freedoms and one, or a freedom unsure by more
+     than half the tolerance, from the fit's covariance and the scan's noise) and `detail` (a
+     small, low, flat-topped patch with a step all round on a face that otherwise fits:
+     lettering, a mark), with `details`, `read_faces`, `weak_faces`, and on each misplaced face
+     its scan area, readings, rms, noise and unsure. The verdict's note `detail_unbuilt` says
+     it from 0.2 %; detail is judged as before (decision 2). Files: `crates/scan/src/form.rs`;
+     `crates/engine/src/cmd/scan_form.rs`, `scan_plan.rs`, `schema/scan.rs`. **Test:**
+     `cargo test -p solidcraft-scan --lib form::`;
+     `cargo test -p solidcraft-engine --lib the_verdict_tells`
+
+     | Share of the scan | `bracket-editable` | `rim-whole` |
+     |---|---|---|
+     | within | 0.893 | 0.815 |
+     | `model_off` | 0.040 | 0.033 |
+     | `shape_off` / `shape_far_off` | 0.023 / 0.003 | 0.009 / 0.012 |
+     | `detail` (patches) | 0.004 (23) | 0.000 (12) |
+     | `weak` (faces of those read) | 0.036 (128 of 268) | 0.059 (144 of 176) |
+     | `unread` / `unmatched` | 0.000 / 0.000 | 0.031 / 0.040 |
+
+     The bracket's lettering is 0.4 points at most (the largest patch 28 mm², 0.5 mm proud, on
+     face 115): less than the report's guess of 0.3 to 1. Half the faces of each model and more
+     are weak, so the earlier `model_off` (0.083 and 0.060) was partly slivers no shape can be
+     read from. The detail rule's numbers (`DETAIL_*` in `form.rs`) and the weak rule's half
+     tolerance are proposals, measured on these two parts only. Not built: which faces are weak
+     and whether the rule is too strict on short arcs; the noise ceiling; `part_off` and
+     `kind_off` (the report's step 7); the `Leant` result for Draft.
+   - **2026-12-09, Stack It's switches one at a time (the report's step 2, measured only).**
+     `SOLIDCRAFT_SCAN_OWN`, replies in `/Volumes/ProFixesBuild/runs/form/*.own-*.out.json`:
+
+     | Switch | `bracket-editable` | `rim-whole` |
+     |---|---|---|
+     | as pushed | 0.8933 / 0.8582 | 0.8146 / 0.8119 |
+     | `form` | the same | 0.8155 / 0.8127 |
+     | `step` | 0.9008 / 0.8344 (165 s) | 0.8218 / 0.8195 (472 s for 349) |
+     | `snap` | the same | the same |
+     | all three | 0.9008 / 0.8344 | 0.8221 / 0.8125 |
+
+     `step` is the one that moves anything: the rim gains 0.7 points both ways, the bracket
+     passes 0.9 on the scan and loses 2.4 points of its model. Not switched: what the finer
+     slices add to the bracket's model is not looked at yet. `form` and `snap` change next to
+     nothing on these two parts.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
