@@ -130,7 +130,7 @@ impl Shape {
 }
 
 /// Which kind of shape to fit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Plane,
     Cylinder,

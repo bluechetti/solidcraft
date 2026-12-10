@@ -12,7 +12,7 @@ use solidcraft_scan::deviation::NO_FACE;
 use solidcraft_scan::fit::Shape;
 use solidcraft_scan::form::FaceOff;
 
-use crate::schema::scan::{ScanForm, ScanFormDetail, ScanFormFace, ScanModelSide, ScanModelSideFace, ScanModelSideFeature};
+use crate::schema::scan::{ScanForm, ScanFormDetail, ScanFormFace, ScanFormWeakKind, ScanModelSide, ScanModelSideFace, ScanModelSideFeature};
 
 /// The most faces a reply names.
 const MOST_FACES: usize = 5;
@@ -54,6 +54,11 @@ pub(super) fn read(
         unmatched: form.split.unmatched,
         read_faces: form.read_faces,
         weak_faces: form.weak_faces,
+        weak_kinds: form
+            .weak_kinds
+            .iter()
+            .map(|w| ScanFormWeakKind { kind: kind_name(w.kind).into(), faces: w.faces, few: w.few, share: w.share, unsure: w.unsure })
+            .collect(),
         detail_patches: form.details.len(),
         details: form
             .details
@@ -224,4 +229,15 @@ pub(super) fn detail_said(form: &ScanForm) -> Option<String> {
         largest.at[1],
         largest.at[2],
     ))
+}
+
+fn kind_name(kind: solidcraft_scan::fit::Kind) -> &'static str {
+    use solidcraft_scan::fit::Kind;
+    match kind {
+        Kind::Plane => "plane",
+        Kind::Cylinder => "cylinder",
+        Kind::Cone => "cone",
+        Kind::Sphere => "sphere",
+        Kind::Torus => "torus",
+    }
 }

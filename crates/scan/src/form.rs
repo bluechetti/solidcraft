@@ -124,13 +124,16 @@ pub struct FaceRead {
     /// The scan's noise there (mm, one standard deviation): what neighbouring points differ by
     /// about the best shape. The part's form is `rms` with this taken off in quadrature.
     pub noise: f64,
-    /// How far (mm) the least settled freedom of the best shape may be off, one standard
-    /// deviation, as the surface moves with it across the scan there: the fit's covariance. A
-    /// short arc's radius and centre trade against each other, and this says by how much.
+    /// How far (mm) the best shape may be off where the scan is, at the worst place, one
+    /// standard deviation: the fit's covariance carried onto the surface. (Not how unsure each
+    /// number of the shape is: a short arc's radius and centre trade against each other, and a
+    /// drafted wall's apex lies metres away, with the surface there settled all the same. By
+    /// each freedom's own variance every cone of a cast bracket was weak, 2026-12-09.)
     pub unsure: f64,
-    /// Too little to read: fewer readings than the shape has freedoms and one, a fit whose
-    /// freedoms the scan there does not tell apart, or `unsure` above half the tolerance.
+    /// Too little to read: fewer readings than the shape has freedoms and one (`few`), a fit
+    /// whose freedoms the scan there does not tell apart, or `unsure` above half the tolerance.
     pub weak: bool,
+    pub few: bool,
 }
 
 /// A patch of detail: scan raised above or sunk below a model face that otherwise fits.
@@ -156,6 +159,21 @@ pub struct Form {
     /// How many of the model's faces with a shape the scan read, and how many of them weakly.
     pub read_faces: usize,
     pub weak_faces: usize,
+    /// The weak faces by the kind of their shape, the largest share of the scan first.
+    pub weak_kinds: Vec<WeakKind>,
+}
+
+/// The weak faces of one kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeakKind {
+    pub kind: fit::Kind,
+    /// How many, and how many of them for too few readings (the rest: a freedom too unsure).
+    pub faces: usize,
+    pub few: usize,
+    /// The share of the scan beyond the tolerance on them.
+    pub share: f64,
+    /// The median `unsure` (mm) of those not `few`.
+    pub unsure: f64,
 }
 
 /// The reading of `scan` against its model: `values` each point's distance from the model and
@@ -198,6 +216,7 @@ pub fn read(scan: &Scan, values: &[f32], faces: &[u32], shapes: &BTreeMap<u32, S
     };
     let (in_detail, details) = details(scan, n, faces, &area, &from_best, &off_shape, &best, tolerance);
     let mut split = Split::default();
+    let mut weak_area: BTreeMap<fit::Kind, f64> = BTreeMap::new();
     let mut off: BTreeMap<u32, FaceOff> = BTreeMap::new();
     for i in 0..n {
         let a = area[i];
@@ -216,6 +235,7 @@ pub fn read(scan: &Scan, values: &[f32], faces: &[u32], shapes: &BTreeMap<u32, S
         };
         let Some((shape, read)) = best.get(&face).filter(|(_, read)| !read.weak) else {
             split.weak += a;
+            *weak_area.entry(model.kind()).or_insert(0.0) += a;
             continue;
         };
         let d = shape.distance(scan.positions[i]).abs();
@@ -255,7 +275,24 @@ pub fn read(scan: &Scan, values: &[f32], faces: &[u32], shapes: &BTreeMap<u32, S
     }
     let mut faces: Vec<FaceOff> = off.into_values().collect();
     faces.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.face.cmp(&b.face)));
-    Form { split, faces, details, read_faces, weak_faces }
+    let mut weak_kinds: Vec<WeakKind> = Vec::new();
+    for (face, (_, read)) in best.iter().filter(|(_, (_, read))| read.weak) {
+        let Some(kind) = shapes.get(face).map(Shape::kind) else { continue };
+        let at = weak_kinds.iter().position(|w| w.kind == kind).unwrap_or_else(|| {
+            weak_kinds.push(WeakKind { kind, faces: 0, few: 0, share: if all > 0.0 { weak_area.get(&kind).copied().unwrap_or(0.0) / all } else { 0.0 }, unsure: 0.0 });
+            weak_kinds.len() - 1
+        });
+        weak_kinds[at].faces += 1;
+        weak_kinds[at].few += usize::from(read.few);
+    }
+    for w in &mut weak_kinds {
+        let mut unsure: Vec<f64> =
+            best.iter().filter(|(f, (_, r))| r.weak && !r.few && shapes.get(f).is_some_and(|s| s.kind() == w.kind)).map(|(_, (_, r))| r.unsure).collect();
+        unsure.sort_by(f64::total_cmp);
+        w.unsure = unsure.get(unsure.len() / 2).copied().unwrap_or(0.0);
+    }
+    weak_kinds.sort_by(|a, b| b.share.total_cmp(&a.share));
+    Form { split, faces, details, read_faces, weak_faces, weak_kinds }
 }
 
 /// The patches of detail among the points `off_shape` gives a distance for (off their face's
@@ -451,7 +488,7 @@ fn sureness(scan: &Scan, region: &[usize], shape: &Shape, tolerance: f64, far: f
         edges += 3;
         points.extend([a, b, c]);
     }
-    let weak = FaceRead { area: total, readings: 0.0, rms: 0.0, noise: 0.0, unsure: f64::INFINITY, weak: true };
+    let weak = FaceRead { area: total, readings: 0.0, rms: 0.0, noise: 0.0, unsure: f64::INFINITY, weak: true, few: true };
     if edges == 0 || !(total > 0.0) {
         return weak;
     }
@@ -492,13 +529,30 @@ fn sureness(scan: &Scan, region: &[usize], shape: &Shape, tolerance: f64, far: f
             }
         }
     }
-    let read = FaceRead { area: total, readings, rms, noise, unsure: f64::INFINITY, weak: true };
+    let read = FaceRead { area: total, readings, rms, noise, unsure: f64::INFINITY, weak: true, few: false };
     if readings < (freedoms + 1) as f64 {
-        return read;
+        return FaceRead { few: true, ..read };
+    }
+    // Freedoms the scan there does not tell apart move the surface there together: a little
+    // added to the diagonal keeps the inverse, and leaves what the surface's place is worth.
+    let scale = (0..freedoms).map(|i| normal[i][i]).fold(0.0, f64::max);
+    for (i, row) in normal.iter_mut().enumerate() {
+        row[i] += 1e-9 * scale;
     }
     let Some(inverse) = inverted(normal) else { return read };
-    // Each freedom's own variance, in units of the surface's movement with it.
-    let worst = (0..freedoms).map(|i| inverse[i][i]).fold(0.0, f64::max);
+    // The variance of the surface's place at a sample: its row through the covariance.
+    let worst = rows
+        .iter()
+        .map(|row| {
+            let mut v = 0.0;
+            for (i, a) in row.iter().enumerate() {
+                for (j, b) in row.iter().enumerate() {
+                    v += a * inverse[i][j] * b;
+                }
+            }
+            v
+        })
+        .fold(0.0, f64::max);
     let unsure = noise * (worst / readings).max(0.0).sqrt();
     FaceRead { unsure, weak: !(unsure <= tolerance / 2.0), ..read }
 }
@@ -763,17 +817,19 @@ mod tests {
     }
 
     #[test]
-    fn a_noisy_short_arc_is_weak_and_the_whole_bore_is_not() {
+    fn a_noisy_short_arc_is_read_less_surely_than_the_whole_bore() {
         // 0.05 mm of scatter on a bore too small by 0.3: all round, the cylinder is settled to
-        // a few microns; on a 20° arc of it the radius and the centre are not told apart.
+        // a few microns; on a 20° arc of it the surface is settled less well, and still well
+        // within the tolerance (its radius alone is not, and is not what is asked).
         let wobble = |a: f64, z: f64| 10.3 + 0.05 * ((37.0 * a).sin() * (5.3 * z).cos());
         let (positions, triangles) = fine_tube(wobble);
         let model = bore(10.0);
         let values: Vec<f32> = positions.iter().map(|p| model.distance(*p) as f32).collect();
         let faces: Vec<u32> = (0..positions.len()).map(|i| if i % 192 < 11 { 8 } else { 7 }).collect();
         let form = read(&Scan::new(&positions, &triangles), &values, &faces, &BTreeMap::from([(7, model), (8, model)]), 0.1, 0.3);
-        assert_eq!((form.read_faces, form.weak_faces), (2, 1), "{form:?}");
-        let [face] = form.faces.as_slice() else { panic!("one face: {:?}", form.faces) };
-        assert!(face.face == 7 && face.read.unsure < 0.01 && (face.read.rms - 0.025).abs() < 0.01 && face.read.noise > 0.01, "{face:?}");
+        assert_eq!((form.read_faces, form.weak_faces), (2, 0), "{form:?}");
+        let [whole, arc] = form.faces.as_slice() else { panic!("two faces: {:?}", form.faces) };
+        assert!(whole.face == 7 && whole.read.unsure < 0.01 && (whole.read.rms - 0.025).abs() < 0.01 && whole.read.noise > 0.01, "{whole:?}");
+        assert!(arc.face == 8 && arc.read.unsure > 2.0 * whole.read.unsure && arc.read.unsure < 0.05, "{arc:?}");
     }
 }

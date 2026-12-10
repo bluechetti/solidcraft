@@ -430,7 +430,7 @@ Order (the user's "go ahead", 2026-12-08):
      faces, 143 s (238 s). `cargo xtask scan-jobs`: 24 met, 3 short, 0 worse; 352 scan and
      inspection tests pass, the known blade test fails. The draft was worth 0.6 and 0.8 points:
      the bracket is still short, on its model side most. **Test:**
-     `cargo test -p solidcraft-engine --lib stack_it_builds_a_loop_the_kernel_will_not_taper`
+     `cargo test -p solidcraft-engine --lib stack_it_builds_a_drafted_loop_whose_arc_meets` (the kernel tapers the loop itself since 2026-12-09, below)
    - **2026-12-09, the model side by face and cause (the report's step 1, first reading).**
      `form.model` in `scan.verdict` and `scan.deviation {form: true}`: the model's surface as
      shares that add up to 1 (`within`, `near_off` the scan beyond the tolerance and within
@@ -561,6 +561,34 @@ Order (the user's "go ahead", 2026-12-08):
        `crates/engine/src/cmd/scan_reconstruct.rs`, `scan_reconstruct_shapes.rs`. Not built: a
        test of its own for `coarse`; `form` and `snap` (they move nothing here); the other
        routes behind the same switches.
+   - **2026-12-09, the weak rule corrected.** By each freedom's own variance every cone was
+     weak (a drafted wall's apex lies metres away: the bracket's 47 cones, median 265 mm
+     unsure). A face is weak now by the surface's own place where the scan is (the covariance
+     carried onto the surface, as the report says), or too few readings. `weak_kinds` in the
+     reply gives the weak faces by kind and reason. On `scan-gaps` as it stands:
+
+     | Share of the scan | `bracket-editable` | `rim-whole` |
+     |---|---|---|
+     | `model_off` | 0.055 | 0.056 |
+     | `shape_off` / `shape_far_off` | 0.033 / 0.003 | 0.018 / 0.026 |
+     | `detail` (patches) | 0.001 (8) | 0.000 (33) |
+     | `weak` (faces of those read) | 0.000 (70 of 334, all for too few readings) | 0.006 (82 of 205) |
+
+     So weak faces are many and hold next to nothing; the table of the first rule above
+     overstated them. The bracket's detail fell to 0.1 % in 8 patches: with the finer slices
+     Stack It builds most of the lettering as loops.
+   - **2026-12-09, the kernel tapers an arc at a corner (the report's step 3a).**
+     `offset_segments` (`crates/kernel/src/build.rs`) carries an arc that meets a line or
+     another arc at a corner round its own moved circle to where that crosses its moved
+     neighbour (`carrier`, `crossings`, `arc_between`); an arc at a corner with a free curve
+     is still refused. A quarter disc tapered from below its profile to above it has its exact
+     volume to 1e-6. Stack It's ten D-shaped loops on the bracket are one tapered extrude each
+     (the two-extrude and Draft fallbacks stay for what the kernel still refuses):
+     `bracket-editable` 0.9069 / 0.8632, 352 faces: cleaner, not closer. **Test:**
+     `cargo test -p solidcraft-kernel --lib tapered`;
+     `cargo test -p solidcraft-engine --lib stack_it_builds_a_drafted_loop_whose_arc_meets`.
+     Kernel lib: 1,661 pass, 6 fail as before the change (four blend and corner tests, a round
+     round a boss's foot, the fan diagonals).
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

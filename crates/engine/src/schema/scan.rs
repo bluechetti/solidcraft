@@ -736,6 +736,9 @@ pub struct ScanForm {
     pub read_faces: usize,
     #[serde(default)]
     pub weak_faces: usize,
+    /// The weak faces by kind, the largest share of the scan first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weak_kinds: Vec<ScanFormWeakKind>,
     /// How many patches of detail, and the largest by area (five at most).
     #[serde(default)]
     pub detail_patches: usize,
@@ -843,6 +846,21 @@ pub struct ScanFormFace {
     #[serde(default)]
     pub noise: f64,
     #[serde(default)]
+    pub unsure: f64,
+}
+
+/// The model's weak faces of one kind.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanFormWeakKind {
+    /// plane | cylinder | cone | sphere | torus.
+    pub kind: String,
+    /// How many faces, and how many of them for too few readings (the rest: a freedom of the
+    /// shape too unsure).
+    pub faces: usize,
+    pub few: usize,
+    /// The share of the scan beyond the tolerance on them.
+    pub share: f64,
+    /// The median unsureness (mm) of those with readings enough.
     pub unsure: f64,
 }
 
