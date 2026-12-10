@@ -160,7 +160,7 @@ pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
 fn integrate(b: &Body) -> Result<crate::body::MassKept> {
     // Fork: the exact box comes from the same pass (on curved faces it is most of the cost).
     let (m, exact) = crate::guard("SMLib mass properties", || {
-        b.smlib()?.mass_properties_and_bounds(ACCURACY).map_err(|e| crate::KernelError::smlib("SMLib mass properties", e))
+        b.smlib()?.mass_properties_and_bounds(ACCURACY).map_err(|e| crate::smlib_error("SMLib mass properties", e))
     })?;
     if let Some((lo, hi)) = exact {
         b.remember_exact_bounds(Aabb3 { min: crate::body::v3(lo), max: crate::body::v3(hi) });
