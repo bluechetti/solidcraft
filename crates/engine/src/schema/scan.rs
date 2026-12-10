@@ -717,11 +717,30 @@ pub struct ScanForm {
     pub shape_off: f64,
     /// Farther than `far` from that best shape: a feature the model lacks, or another shape.
     pub shape_far_off: f64,
+    /// Beyond the tolerance of that best shape in a small patch with a step round it, on a face
+    /// that otherwise fits: lettering, a mark, a seam (`details` says where). A feature the model
+    /// lacks; it is judged like any other.
+    #[serde(default)]
+    pub detail: f64,
+    /// Beyond the tolerance on a model face with too little of the scan on it to settle a shape
+    /// of its kind: nothing is read from it either way.
+    #[serde(default)]
+    pub weak: f64,
     /// Beyond the tolerance on a model face no shape is read for: a spline, a swept or revolved
-    /// face, or one with too little of the scan on it.
+    /// face.
     pub unread: f64,
     /// Too far from the model to measure.
     pub unmatched: f64,
+    /// How many of the model's faces the scan read a shape for, and how many of them weakly.
+    #[serde(default)]
+    pub read_faces: usize,
+    #[serde(default)]
+    pub weak_faces: usize,
+    /// How many patches of detail, and the largest by area (five at most).
+    #[serde(default)]
+    pub detail_patches: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<ScanFormDetail>,
     /// The model's faces in the wrong place or of the wrong size, the largest area first (five
     /// at most).
     pub faces: Vec<ScanFormFace>,
@@ -810,6 +829,34 @@ pub struct ScanFormFace {
     /// The angle (degrees) between the best shape's axis, or a plane's normal, and the model's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt: Option<f64>,
+    /// The scan wholly on the face: its area (mm²), how many independent readings that is, its
+    /// root-mean-square distance from the best shape (mm: the part's form and the scan's noise),
+    /// the noise alone (mm: what neighbouring points differ by), and how far the least settled
+    /// freedom of the best shape may be off (mm of the surface's movement, one standard
+    /// deviation).
+    #[serde(default)]
+    pub scan_area: f64,
+    #[serde(default)]
+    pub readings: f64,
+    #[serde(default)]
+    pub rms: f64,
+    #[serde(default)]
+    pub noise: f64,
+    #[serde(default)]
+    pub unsure: f64,
+}
+
+/// A patch of the scan raised above or sunk below a model face that otherwise fits.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanFormDetail {
+    /// The face's index in the model.
+    pub face: u32,
+    /// The scan's area in the patch (mm²).
+    pub area: f64,
+    /// Its top (the bottom of a sunk one), and how far that is from the face's best shape (mm,
+    /// outside positive).
+    pub at: [f64; 3],
+    pub height: f64,
 }
 
 /// What `scan.deviation` returns.

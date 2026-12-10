@@ -12,7 +12,7 @@ use solidcraft_scan::deviation::NO_FACE;
 use solidcraft_scan::fit::Shape;
 use solidcraft_scan::form::FaceOff;
 
-use crate::schema::scan::{ScanForm, ScanFormFace, ScanModelSide, ScanModelSideFace, ScanModelSideFeature};
+use crate::schema::scan::{ScanForm, ScanFormDetail, ScanFormFace, ScanModelSide, ScanModelSideFace, ScanModelSideFeature};
 
 /// The most faces a reply names.
 const MOST_FACES: usize = 5;
@@ -48,8 +48,19 @@ pub(super) fn read(
         extent_off: form.split.extent_off,
         shape_off: form.split.shape_off,
         shape_far_off: form.split.shape_far_off,
+        detail: form.split.detail,
+        weak: form.split.weak,
         unread: form.split.unread,
         unmatched: form.split.unmatched,
+        read_faces: form.read_faces,
+        weak_faces: form.weak_faces,
+        detail_patches: form.details.len(),
+        details: form
+            .details
+            .iter()
+            .take(MOST_FACES)
+            .map(|d| ScanFormDetail { face: d.face, area: d.area, at: [d.at.x, d.at.y, d.at.z], height: d.height })
+            .collect(),
         faces: form.faces.iter().take(MOST_FACES).map(face_of).collect(),
         model: None,
     }
@@ -162,6 +173,11 @@ fn face_of(f: &FaceOff) -> ScanFormFace {
         half_angle: half_angle(&f.best),
         model_half_angle: half_angle(&f.model),
         tilt,
+        scan_area: f.read.area,
+        readings: f.read.readings,
+        rms: f.read.rms,
+        noise: f.read.noise,
+        unsure: f.read.unsure,
     }
 }
 
@@ -189,5 +205,23 @@ pub(super) fn said(form: &ScanForm) -> Option<String> {
         worst.at[1],
         worst.at[2],
         if how.is_empty() { String::new() } else { format!(" ({})", how.join("; ")) }
+    ))
+}
+
+/// Lettering or marks the model lacks, in words: the verdict's note.
+pub(super) fn detail_said(form: &ScanForm) -> Option<String> {
+    let largest = form.details.first()?;
+    Some(format!(
+        "{:.1} % of the scan is in {} small raised or sunk {} on faces that otherwise fit (lettering, a mark, a seam) that the model lacks; the largest, on face {}: {:.0} mm² {:.2} mm {} at [{:.1}, {:.1}, {:.1}]",
+        100.0 * form.detail,
+        form.detail_patches,
+        if form.detail_patches == 1 { "patch" } else { "patches" },
+        largest.face,
+        largest.area,
+        largest.height.abs(),
+        if largest.height >= 0.0 { "proud" } else { "deep" },
+        largest.at[0],
+        largest.at[1],
+        largest.at[2],
     ))
 }

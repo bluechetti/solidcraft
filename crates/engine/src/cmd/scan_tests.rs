@@ -698,6 +698,50 @@ fn scan_deviation_measures_the_scan_against_the_model() {
     assert!(err.contains("more than"), "{err}");
 }
 
+/// Cast lettering the model lacks is said apart from the part's form: a pad 6 × 3 mm, 0.4 mm
+/// proud of a plate's top that is otherwise right, is `detail` (its points' 14.8 of 2,400 mm²), named in the
+/// note `detail_unbuilt` with its height and place, and judged like the rest of the scan.
+#[test]
+fn the_verdict_tells_lettering_from_the_parts_form() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-detail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = |i: u32, j: u32| {
+        let (x, y) = (0.5 * f64::from(i), 0.5 * f64::from(j));
+        let proud = x > 20.1 && x < 25.9 && y > 10.1 && y < 12.9;
+        Vec3::new(x, y, if proud { 8.4 } else { 8.0 })
+    };
+    let mut stl = String::from("solid p\n");
+    for i in 0..120 {
+        for j in 0..80 {
+            for t in [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] {
+                stl += "facet normal 0 0 0\nouter loop\n";
+                for p in t {
+                    stl += &format!("vertex {} {} {}\n", p.x, p.y, p.z);
+                }
+                stl += "endloop\nendfacet\n";
+            }
+        }
+    }
+    let path = dir.join("top.stl");
+    std::fs::write(&path, stl + "endsolid p\n").unwrap();
+    let mut s = Session::default();
+    run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
+    let scan = s.model.state().bodies.iter().find(|b| b.body.is_mesh()).map(|b| b.name.clone()).unwrap();
+    run(&mut s, "solid.box", json!({"body_name": "Plate", "operation": "new", "length": 60, "width": 40, "height": 8}));
+    let verdict = run(&mut s, "scan.verdict", json!({"body": scan, "model": "Plate", "tolerance": "0.1 mm"}));
+    let form = &verdict["form"];
+    let share = |k: &str| form[k].as_f64().unwrap_or(f64::NAN);
+    assert!((share("detail") - 14.8 / 2400.0).abs() < 0.001, "{verdict}");
+    assert!(share("shape_off") + share("shape_far_off") + share("model_off") < 0.001, "{verdict}");
+    assert!((share("within") + share("detail") - 1.0).abs() < 1e-9, "{verdict}");
+    assert!(verdict["issues"].as_array().unwrap().iter().any(|i| i["code"] == "feature_off"), "the pad is judged: {verdict}");
+    assert_eq!(form["detail_patches"], 1, "{verdict}");
+    assert!((form["details"][0]["height"].as_f64().unwrap() - 0.4).abs() < 0.01, "{verdict}");
+    let note = verdict["issues"].as_array().unwrap().iter().find(|i| i["code"] == "detail_unbuilt").unwrap_or_else(|| panic!("{verdict}"));
+    assert!(note["detail"].as_str().unwrap().contains("0.40 mm proud"), "{note}");
+}
+
 /// The verdict says why the scan is off: a boss modelled 0.4 mm too small in radius is the model's
 /// to mend (a cylinder of another size holds the scan there), named with the radius the scan has;
 /// modelled right, nothing is. The reading changes no verdict, and `form: false` leaves it out.
@@ -717,7 +761,8 @@ fn the_verdict_tells_a_face_of_the_wrong_size_from_a_part_off_its_shape() {
     // The boss's wall is 942 mm² of the scan's 7,342.
     assert!((share("model_off") - 942.0 / 7342.0).abs() < 0.01, "{verdict}");
     assert!(share("shape_off") + share("shape_far_off") < 0.005, "{verdict}");
-    let whole: f64 = ["within", "model_off", "extent_off", "shape_off", "shape_far_off", "unread", "unmatched"].iter().map(|k| share(k)).sum();
+    let whole: f64 =
+        ["within", "model_off", "extent_off", "shape_off", "shape_far_off", "detail", "weak", "unread", "unmatched"].iter().map(|k| share(k)).sum();
     assert!((whole - 1.0).abs() < 1e-9, "{verdict}");
     let face = &form["faces"][0];
     assert_eq!(face["kind"], "cylinder", "{verdict}");
