@@ -37,12 +37,39 @@ impl DesignState {
     }
 }
 
+/// Outcome error from calling `engine.batch`: distinguishes an explicit `{"ok": false}`
+/// reply (or pre-send unrun refusal) from a lost connection / bad reply where the app may have run.
+pub enum BatchCallError {
+    /// Explicit refusal from the app (`{"ok": false}`) or a pre-send unrun refusal.
+    AppRefused(String),
+    /// Transport failure or lost/malformed reply where the app may have run the call.
+    Transport(String),
+}
+
 /// Something that answers control-channel methods: `engine.execute`, `engine.commands`,
 /// `document.inspect`, `ui.help` (build metadata), `ui.view`, `ui.render`, `ui.screenshot`, `control.running`, and
 /// `control.pending` (the result of a request that was still running when its call returned:
 /// `{pending: what | null, done?, reply?, lost?, running_s?}`).
 pub trait Backend {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String>;
+    fn call_batch(&mut self, params: Value) -> Result<Value, BatchCallError> {
+        self.call("engine.batch", params).map_err(|e| {
+            if e.starts_with(NOT_RUNNING)
+                || e.starts_with(STILL_RUNNING)
+                || e.contains(REFUSED_UNRUN)
+                || e.starts_with(solidcraft_control::NOT_RUN)
+                || e.starts_with("cancelled:")
+                || e.starts_with("stopped:")
+                || e.starts_with("unknown method")
+                || e.starts_with("engine.batch unavailable")
+                || solidcraft_engine::panels::commands::structured_error(&e).is_some()
+            {
+                BatchCallError::AppRefused(e)
+            } else {
+                BatchCallError::Transport(e)
+            }
+        })
+    }
     /// When this backend can switch between sessions, select one for the entire batch.
     fn batch_backend(&mut self) -> Option<&mut dyn Backend> {
         None
@@ -341,11 +368,8 @@ impl Drop for Headless {
     }
 }
 
-impl Backend for Headless {
-    fn supports_plugin_tools(&mut self) -> bool {
-        true
-    }
-    fn call(&mut self, method: &str, p: Value) -> Result<Value, String> {
+impl Headless {
+    fn call_headless(&mut self, method: &str, p: Value) -> Result<Value, String> {
         // What the user marked "don't touch" in the scan's plan: refused to the agent, as the app's
         // agent chat refuses it.
         if let Some(why) = solidcraft_engine::cmd::scan::plan::kept_from_agent_request(&self.session, method, &p) {
@@ -379,6 +403,17 @@ impl Backend for Headless {
             self.session.log.push(format!("autosave: {e}"));
         }
         reply
+    }
+}
+impl Backend for Headless {
+    fn supports_plugin_tools(&mut self) -> bool {
+        true
+    }
+    fn call(&mut self, method: &str, p: Value) -> Result<Value, String> {
+        self.call_headless(method, p)
+    }
+    fn call_batch(&mut self, params: Value) -> Result<Value, BatchCallError> {
+        self.call_headless("engine.batch", params).map_err(BatchCallError::AppRefused)
     }
     fn has_ui(&self) -> bool {
         false

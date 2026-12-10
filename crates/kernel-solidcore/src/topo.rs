@@ -919,7 +919,7 @@ pub fn cylinder_face_exact(b: &Body, face: usize) -> Option<CylinderFace> {
         let Loop::Edges { edges } = l else { continue };
         for oe in edges {
             let Some(e) = rec.edges.get(oe.edge as usize) else { continue };
-            let Ok(c) = solidcraft_geom::brep::eval::CurveEval::new(e.parameters()) else { continue };
+            let Ok(c) = solidcraft_kernel_services::brep::eval::CurveEval::new(e.parameters()) else { continue };
             let [t0, t1] = e.interval;
             for k in 0..=SAMPLES {
                 if let Some(p) = c.point(t0 + (t1 - t0) * k as f64 / SAMPLES as f64) {
@@ -945,7 +945,7 @@ pub fn face_outline(b: &Body, face: usize) -> Vec<Vec<Vec3>> {
         let mut poly = Vec::new();
         for oe in edges {
             let Some(e) = rec.edges.get(oe.edge as usize) else { continue };
-            let Ok(c) = solidcraft_geom::brep::eval::CurveEval::new(e.parameters()) else { continue };
+            let Ok(c) = solidcraft_kernel_services::brep::eval::CurveEval::new(e.parameters()) else { continue };
             let [t0, t1] = e.interval;
             // Each edge from its start along the loop, its last point left to the next edge.
             for k in 0..SAMPLES {

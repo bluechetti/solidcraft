@@ -33,6 +33,10 @@ pub use solidcore_ops::morph;
 pub use solidcore_ops::surface;
 pub use solidcore_record::step::p21;
 
+pub use solidcore_ops::ray_spline;
+pub use solidcore_ops::ray_tensor;
+/// Bounded ray proofs against a record's faces (forms picking).
+pub use solidcore_tess::ray;
 /// The record's geometry evaluated: curve and surface evaluation, exact NURBS forms, normal sections.
 pub use solidcraft_kernel_services::brep;
 pub use solidcraft_kernel_services::form_cage;
@@ -43,10 +47,6 @@ pub use solidcraft_kernel_services::form_pipe;
 pub use solidcraft_kernel_services::form_subdivision;
 pub use solidcraft_kernel_services::forms_view_queries;
 pub use solidcraft_kernel_services::ordered_solve;
-/// Bounded ray proofs against a record's faces (forms picking).
-pub use solidcraft_kernel_services::ray;
-pub use solidcraft_kernel_services::ray_spline;
-pub use solidcraft_kernel_services::ray_tensor;
 
 pub use crate::placement::Rigid;
 
