@@ -54,6 +54,8 @@ pub use iso::MAX_ISOPARMS;
 pub use iso::isoparms;
 pub use mesh::Mesh;
 pub use mesh::MeshBufferLimits;
+pub use mesh::MeshLit;
+pub use mesh::faceted;
 pub use mesh::flat_normal;
 pub use mesher::MAX_ANGLE_BOUNDARY;
 pub use mesher::guided::DisplayGuide;

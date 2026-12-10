@@ -2,7 +2,7 @@
 //! one side of it sees.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
 
 use crate::Session;

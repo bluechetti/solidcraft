@@ -6,7 +6,7 @@
 //! construction plane, axis or point its Fit tool keeps, one undo step.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::fit::{self, Shape};
 use solidcraft_scan::relate::{self, Datum, Held, Kind as Rel, Relation, Side};

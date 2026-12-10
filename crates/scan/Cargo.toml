@@ -8,6 +8,12 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["solidcore"]
+# solidcore, the kernel we ship (crates/kernel's `solidcore`): the scan tools call its services
+# (corner patches, the regularity check), so the workspace's dependency on this crate keeps it on.
+solidcore = ["solidcraft-kernel/solidcore"]
+
 [dependencies]
 # The kernel's solidcore services (the corner patches of a cage, the regularity check of a wrapped patch), through its adapter.
 solidcore-record = { workspace = true }

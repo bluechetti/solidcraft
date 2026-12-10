@@ -2,7 +2,7 @@
 //! reads them. Changes nothing.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_scan::metrology::{self, Miss, Reading, WallSettings};
 
 use super::{CommandSpec, length, mesh};

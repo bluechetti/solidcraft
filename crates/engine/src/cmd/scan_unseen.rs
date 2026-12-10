@@ -14,7 +14,7 @@
 use std::sync::{Arc, Mutex, Weak};
 
 use serde_json::Value;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_scan::Scan;
 use solidcraft_scan::unseen::{self, Unseen};
 

@@ -2,7 +2,7 @@
 //! the circle's diameter and the bore at its middle. Changes nothing.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_scan::bolt_pattern::{self, Hole, Pattern};
 use solidcraft_scan::fit::{Kind, Shape};
 use solidcraft_scan::reconstruct::Axis;

@@ -5,7 +5,7 @@
 //! sketches the wire's section where it starts and winds it with Coil.
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::pipe::Piece;
 use solidcraft_scan::tubes::PathPiece;
@@ -1099,7 +1099,7 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
             .faces
             .iter()
             .filter_map(|f| match &f.surface {
-                solidcore_record::brep::Surface::Cylinder { frame, radius } => {
+                solidcraft_kernel::api::record::brep::Surface::Cylinder { frame, radius } => {
                     let [x, y, o] = [frame.x_axis, frame.y_axis, frame.origin].map(|a| Vec3::new(a[0], a[1], a[2]));
                     let along = x.cross(y).normalized()?;
                     let along = if along.dot(thread.axis) < 0.0 { -along } else { along };
@@ -1177,7 +1177,7 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
                 .faces
                 .iter()
                 .filter_map(|f| match &f.surface {
-                    solidcore_record::brep::Surface::Plane { origin: o, u_axis, v_axis } => {
+                    solidcraft_kernel::api::record::brep::Surface::Plane { origin: o, u_axis, v_axis } => {
                         let [o, u, v] = [*o, *u_axis, *v_axis].map(|a| Vec3::new(a[0], a[1], a[2]));
                         let n = u.cross(v).normalized()?;
                         (n.dot(axis).abs() >= 0.9999).then(|| (o - origin).dot(axis))

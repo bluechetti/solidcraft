@@ -6,7 +6,7 @@
 //! rounds its walls end in are fillets of the radius read, each kept where the kernel builds it.
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::chain::{Outline, Piece};
 use solidcraft_scan::stack::Stack;

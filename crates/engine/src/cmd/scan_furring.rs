@@ -5,7 +5,7 @@
 //! STL files and a CSV.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::furring::{self, Options, Plan};
 
@@ -107,7 +107,7 @@ fn work(s: &Session, p: &Value, cmd: &str) -> Result<Worked> {
     let plan = furring::plan(&on.scan(), &o).map_err(|e| bad(cmd, e.to_string()))?;
     let named = names(&plan, &label);
     let f = &plan.wall.frame;
-    let on_wall = |q: solidcore_record::Vec2| f.origin + f.x * q.x + f.y * q.y + plan.wall.normal * plan.front(q.y);
+    let on_wall = |q: cad_values::Vec2| f.origin + f.x * q.x + f.y * q.y + plan.wall.normal * plan.front(q.y);
     let bands: Vec<FurringBand> = plan
         .bands
         .iter()

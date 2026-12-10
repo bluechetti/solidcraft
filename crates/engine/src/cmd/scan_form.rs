@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_kernel::FaceSurface;
 use solidcraft_scan::Scan;

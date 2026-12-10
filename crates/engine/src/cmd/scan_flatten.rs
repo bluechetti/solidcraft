@@ -7,7 +7,7 @@
 //! The same parameters flatten the same pattern again, so a design opens anywhere.
 
 use serde_json::{Value, json};
-use solidcore_record::{Seg2, Vec2, Vec3};
+use cad_values::{Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::chain::{self, Outline};
 use solidcraft_scan::curve::{self, Laid};

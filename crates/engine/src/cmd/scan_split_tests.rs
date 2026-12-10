@@ -2,7 +2,7 @@
 //! keeping one side, both as scans, an envelope's slab, or only the crossing.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 
 use crate::Session;
 

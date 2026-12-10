@@ -9,7 +9,7 @@
 //! other stays at its numbers, as it was built before. The rebuilt model must come out the same
 //! (the volume within rounding) or the plane goes back to its numbers.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_doc::{Expr, FeatureKind, PlaneRef};
 use solidcraft_geom::prelude::*;
 

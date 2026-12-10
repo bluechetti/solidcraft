@@ -206,9 +206,9 @@ fn main() -> Result<()> {
                             && let (Ok(part), Ok(made)) =
                                 (read_stl(&std::fs::read(out.join("truth.stl"))?), read_stl(&std::fs::read(out.join("model.stl"))?))
                         {
-                            let v = |p: &[f64; 3]| solidcore_record::Vec3::new(p[0], p[1], p[2]);
+                            let v = |p: &[f64; 3]| cad_values::Vec3::new(p[0], p[1], p[2]);
                             let tree = |m: &Scan| {
-                                let points: Vec<solidcore_record::Vec3> = m.points.iter().map(v).collect();
+                                let points: Vec<cad_values::Vec3> = m.points.iter().map(v).collect();
                                 solidcraft_geom::compare::TriangleTree::of(&points, &m.triangles)
                             };
                             let (on_scan, on_part, on_model) = (tree(&scan), tree(&part), tree(&made));

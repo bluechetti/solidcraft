@@ -4,7 +4,7 @@
 //! their calls; this is one call that makes nothing.
 
 use serde_json::Value;
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::Scan;
 use solidcraft_scan::chain::{Outline, Piece};

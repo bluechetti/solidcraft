@@ -507,7 +507,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
             plan.iter()
                 .flat_map(|p| &p.regions)
                 .filter(|r| matches!(r.state, RegionState::Skipped { .. } | RegionState::Inferred { .. }))
-                .map(|r| (solidcore_record::Vec3::new(r.at[0], r.at[1], r.at[2]), reach))
+                .map(|r| (cad_values::Vec3::new(r.at[0], r.at[1], r.at[2]), reach))
                 .collect()
         },
         tolerance: judged.mm,
@@ -1001,22 +1001,22 @@ fn hold_place(s: &mut Session, scan: &str) -> Result<Vec<[f64; 3]>> {
     };
     // The selected triangles by Find All region: (region, their area, their middles weighed by
     // area). By area, not by count: a face meshed coarser than its neighbour is no less of the part.
-    let mut groups: std::collections::BTreeMap<u32, (f64, solidcore_record::Vec3)> = std::collections::BTreeMap::new();
+    let mut groups: std::collections::BTreeMap<u32, (f64, cad_values::Vec3)> = std::collections::BTreeMap::new();
     for (t, _) in picked.selected.iter().enumerate().filter(|(_, on)| **on) {
         let (Some(&r), Some(&[a, b, c])) = (found.regions.get(t), mesh.triangles.get(t)) else { continue };
         let q = |i: u32| mesh.positions.get(i as usize).copied();
         let (Some(a), Some(b), Some(c)) = (q(a), q(b), q(c)) else { continue };
         let area = 0.5 * (b - a).cross(c - a).len();
-        let entry = groups.entry(r).or_insert((0.0, solidcore_record::Vec3::ZERO));
+        let entry = groups.entry(r).or_insert((0.0, cad_values::Vec3::ZERO));
         entry.0 += area;
         entry.1 += (a + b + c) / 3.0 * area;
     }
-    let mut groups: Vec<(u32, f64, solidcore_record::Vec3)> =
+    let mut groups: Vec<(u32, f64, cad_values::Vec3)> =
         groups.into_iter().filter(|(_, (area, _))| *area > 0.0).map(|(r, (area, sum))| (r, area, sum / area)).collect();
     groups.sort_by(|a, b| b.1.total_cmp(&a.1));
     let total: f64 = groups.iter().map(|g| g.1).sum();
     let shape = |r: u32| found.outcome.segments.get(r as usize).and_then(|seg| seg.shape);
-    let at = |v: solidcore_record::Vec3| [v.x, v.y, v.z];
+    let at = |v: cad_values::Vec3| [v.x, v.y, v.z];
     if let Some(&(r, area, middle)) = groups.first()
         && matches!(shape(r), Some(solidcraft_scan::fit::Shape::Cylinder { .. }))
         && area * 2.0 >= total
@@ -1032,7 +1032,7 @@ fn hold_place(s: &mut Session, scan: &str) -> Result<Vec<[f64; 3]>> {
         return Ok(on.map(|q| vec![at(q)]).unwrap_or_default());
     }
     // Two planes facing apart, each a share of the selection.
-    let planes: Vec<(solidcore_record::Vec3, solidcore_record::Vec3)> = groups
+    let planes: Vec<(cad_values::Vec3, cad_values::Vec3)> = groups
         .iter()
         .filter(|g| g.1 * 5.0 >= total)
         .filter_map(|g| match shape(g.0) {
@@ -1058,7 +1058,7 @@ fn held_sizes(s: &Session, plan: &ScanPlan, model: &str) -> Vec<solidcraft_scan:
     let Some(body) = state.body(model) else { return Vec::new() };
     let reach = 5.0;
     let face = |q: [f64; 3]| {
-        let p = solidcore_record::Vec3::new(q[0], q[1], q[2]);
+        let p = cad_values::Vec3::new(q[0], q[1], q[2]);
         let (_, f) = body.body.nearest_face_within(p, reach)?;
         solidcraft_kernel::face_surface(&body.body, f)
     };
@@ -1075,8 +1075,8 @@ fn held_sizes(s: &Session, plan: &ScanPlan, model: &str) -> Vec<solidcraft_scan:
                 (
                     Some(solidcraft_kernel::FaceSurface::Plane { normal: na, point: pa }),
                     Some(solidcraft_kernel::FaceSurface::Plane { normal: nb, point: pb }),
-                ) if solidcore_record::Vec3::from(na).dot(solidcore_record::Vec3::from(nb)) < -(2.0_f64.to_radians().cos()) => {
-                    Some((pb - pa).dot(solidcore_record::Vec3::from(na)).abs())
+                ) if cad_values::Vec3::from(na).dot(cad_values::Vec3::from(nb)) < -(2.0_f64.to_radians().cos()) => {
+                    Some((pb - pa).dot(cad_values::Vec3::from(na)).abs())
                 }
                 _ => None,
             },

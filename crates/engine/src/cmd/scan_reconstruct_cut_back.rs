@@ -10,7 +10,7 @@
 //! body 2 mm taller than its scan kept the 2 mm (scan audit, rank 6).
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_kernel::PointClass;
 
 use super::{at, built_name, reply, run};

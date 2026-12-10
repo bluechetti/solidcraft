@@ -8,8 +8,8 @@
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
-use solidcore_record::Seg2;
-use solidcore_record::Vec2;
+use cad_values::Seg2;
+use cad_values::Vec2;
 use solidcraft_geom::prelude::*;
 use solidcraft_io::{DxfEntity, DxfLayer, DxfShape, write_dxf_drawing_units};
 

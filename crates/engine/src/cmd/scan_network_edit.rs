@@ -6,7 +6,7 @@
 //! the same undo step.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_doc::free_form::{FreeFormKeep, KeptPlane, MAX_FREE_FORMS};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_geom::bspline::NurbsSurface;

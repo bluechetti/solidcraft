@@ -7,7 +7,7 @@
 //! 100 mm bar to check the print's scale.
 
 use super::paper::{Anchor, Item, Page};
-use solidcore_record::{Seg2, Vec2};
+use cad_values::{Seg2, Vec2};
 use solidcraft_geom::prelude::*;
 
 use super::panel;

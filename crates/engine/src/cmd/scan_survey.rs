@@ -117,7 +117,7 @@ fn survey(s: &mut Session, p: &Value) -> Result<Value> {
         other_scans: &other_scans,
         models: &models,
     });
-    let xyz = |v: solidcore_record::Vec3| [v.x, v.y, v.z];
+    let xyz = |v: cad_values::Vec3| [v.x, v.y, v.z];
     let unseen_share = super::unseen::unseen_of(s, &body).ok().and_then(|(_, u)| u).map_or(0.0, |u| u.share());
     let reply = ScanSurveyResult {
         body,
@@ -592,7 +592,7 @@ mod tests {
     /// edge; the same mesh with a CAD model's noise (0.006 mm) is exact, and told nothing of it.
     #[test]
     fn a_fused_scan_is_told_its_accuracy_is_the_scanners() {
-        use solidcore_record::Vec3;
+        use cad_values::Vec3;
         let fused = solidcraft_scan::survey::Look {
             triangle_count: 23304,
             points: 11654,
@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn smoothing_and_holes_wait_for_the_route() {
-        use solidcore_record::Vec3;
+        use cad_values::Vec3;
         let look = solidcraft_scan::survey::Look {
             triangle_count: 1000,
             points: 600,

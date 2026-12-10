@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec3};
+use cad_values::{Plane, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::fit::{Fitted, Shape};
 
@@ -260,7 +260,7 @@ fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64, clo
     let crosses = |rings: &[Vec<[f64; 2]>]| {
         rings
             .iter()
-            .any(|r| solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| solidcore_record::Vec2::new(p[0], p[1])).collect::<Vec<_>>()))
+            .any(|r| solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| cad_values::Vec2::new(p[0], p[1])).collect::<Vec<_>>()))
     };
     loop {
         let thinned = thin(eps);
@@ -308,7 +308,7 @@ pub(super) fn outline_sketch(
         return Err(bad(cmd, "the area's outline could not be closed over its inlets"));
     }
     let crossing = |r: &[[f64; 2]]| {
-        solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| solidcore_record::Vec2::new(p[0], p[1])).collect::<Vec<_>>())
+        solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| cad_values::Vec2::new(p[0], p[1])).collect::<Vec<_>>())
     };
     if rings.iter().any(|r| crossing(r)) {
         return Err(bad(cmd, "the area's outline crosses itself once thinned"));
@@ -488,8 +488,8 @@ const UV_TRIES: [(f64, bool); 5] = [(1.0, true), (1.0, false), (0.25, true), (0.
 const UV_MOST: usize = 4 * OUTLINE_MOST;
 
 /// `surface` as the record holds a NURBS surface (a plain B-spline where every weight is 1).
-fn surface_record(n: &solidcraft_geom::bspline::NurbsSurface) -> solidcore_record::brep::Surface {
-    use solidcore_record::brep::Surface;
+fn surface_record(n: &solidcraft_geom::bspline::NurbsSurface) -> solidcraft_kernel::api::record::brep::Surface {
+    use solidcraft_kernel::api::record::brep::Surface;
     let [nu, nv] = n.count();
     let [u_knots, v_knots] = n.knots().clone();
     let all = || (0..nu).map(move |i| (0..nv).map(move |j| n.point(i, j)));
@@ -501,7 +501,7 @@ fn surface_record(n: &solidcraft_geom::bspline::NurbsSurface) -> solidcore_recor
 
 /// A closed cubic through `ring`, C1: at each point the tangent is half the step between its
 /// neighbours (Catmull and Rom), a Bézier span between each two points.
-fn smooth_loop(ring: &[[f64; 2]]) -> solidcore_record::brep::Curve2 {
+fn smooth_loop(ring: &[[f64; 2]]) -> solidcraft_kernel::api::record::brep::Curve2 {
     let n = ring.len();
     let at = |i: usize| ring[i % n];
     let tangent = |i: usize| {
@@ -517,13 +517,13 @@ fn smooth_loop(ring: &[[f64; 2]]) -> solidcore_record::brep::Curve2 {
         points.push(q);
         knots.extend(std::iter::repeat_n((i + 1) as f64, if i + 1 == n { 4 } else { 3 }));
     }
-    solidcore_record::brep::Curve2::Spline { knots, points }
+    solidcraft_kernel::api::record::brep::Curve2::Spline { knots, points }
 }
 
 /// `ring` with its corners kept: a straight piece between each two points.
-fn cornered_loop(ring: &[[f64; 2]]) -> Vec<solidcore_record::brep::Curve2> {
+fn cornered_loop(ring: &[[f64; 2]]) -> Vec<solidcraft_kernel::api::record::brep::Curve2> {
     (0..ring.len())
-        .map(|i| solidcore_record::brep::Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![ring[i], ring[(i + 1) % ring.len()]] })
+        .map(|i| solidcraft_kernel::api::record::brep::Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![ring[i], ring[(i + 1) % ring.len()]] })
         .collect()
 }
 
@@ -640,7 +640,7 @@ pub(super) fn trimmed_in_uv(
             refuse(format!("the outline has {corners} corners, more than the {UV_MOST} a trim takes"));
             continue;
         }
-        let curves: Vec<Vec<solidcore_record::brep::Curve2>> =
+        let curves: Vec<Vec<solidcraft_kernel::api::record::brep::Curve2>> =
             loops.iter().map(|r| if smooth { vec![smooth_loop(r)] } else { cornered_loop(r) }).collect();
         let body = match solidcraft_kernel::sheet_from_trimmed_surface(&record, &curves, tolerance) {
             Ok(b) => b,

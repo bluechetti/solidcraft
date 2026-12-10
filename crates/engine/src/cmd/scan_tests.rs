@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
 
 use crate::Session;
@@ -2029,7 +2029,7 @@ fn section_sketch_fits_the_cut_with_lines_and_circles() {
 #[test]
 fn a_section_holds_tangent_only_the_joins_it_can_solve() {
     use super::section::{Outline, Piece};
-    use solidcore_record::Vec2;
+    use cad_values::Vec2;
     let v = Vec2::new;
     let pieces = vec![
         Piece::Line { from: v(-853.706, 554.078), to: v(-854.3678, 556.2459) },
@@ -2419,7 +2419,7 @@ fn compare_bodies_on_a_scan_points_to_scan_deviation() {
 /// 358 pieces at a fixed 0.1 mm, against 61 at its own size).
 #[test]
 fn a_section_left_to_itself_is_fitted_at_three_times_its_noise() {
-    use solidcore_record::Vec2;
+    use cad_values::Vec2;
     use solidcraft_scan::section::Run;
     let (mut s, _) = session_with_a_plate_and_boss("section-noise");
     let plate = run(&mut s, "scan.section_sketch", json!({"plane": "XY", "offset": "4 mm"}));

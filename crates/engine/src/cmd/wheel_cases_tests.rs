@@ -366,13 +366,13 @@ fn the_lofted_pocket_patterns_three_six_and_ten_times() {
 /// The scanned wheel's mesh, its triangles about `edge` long with noise `sigma` along the
 /// normals (fixed seed), from `degraded` (`crates/testkit/src/scan_degrade.rs`); `sigma` 0 and
 /// `edge` 0 give the exact body's own display mesh.
-fn scanned(s: &Session, sigma: f64, edge: f64) -> (Vec<solidcore_record::Vec3>, Vec<[u32; 3]>) {
+fn scanned(s: &Session, sigma: f64, edge: f64) -> (Vec<cad_values::Vec3>, Vec<[u32; 3]>) {
     use solidcraft_testkit::scan_degrade::{Degrade, Scan, degraded};
     let world = s.world_state().unwrap();
     let mesh = world.bodies[0].body.mesh(&crate::kernel::MeshTolerance { chord: 0.005, angle: None }).unwrap();
     let clean = Scan { points: mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(), triangles: mesh.triangles.clone() };
     let scan = degraded(&clean, &Degrade { seed: 20_261_203, edge, sigma, ..Degrade::default() });
-    (scan.points.iter().map(|p| solidcore_record::Vec3::new(p[0], p[1], p[2])).collect(), scan.triangles)
+    (scan.points.iter().map(|p| cad_values::Vec3::new(p[0], p[1], p[2])).collect(), scan.triangles)
 }
 
 /// The pocket's outline where the plane z = `z` cuts the scan (Section's own tool,
@@ -383,8 +383,8 @@ fn scanned(s: &Session, sigma: f64, edge: f64) -> (Vec<solidcore_record::Vec3>, 
 /// scan has a hole) and, beside it, the crossings of triangles the scan has folded over, a
 /// triangle or two long each: all are taken as they come.
 /// Also returns how many pieces and how many were closed.
-fn pocket_outline(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], z: f64) -> (Vec<Vec<[f64; 2]>>, usize, usize) {
-    use solidcore_record::{Plane, Vec3};
+fn pocket_outline(points: &[cad_values::Vec3], triangles: &[[u32; 3]], z: f64) -> (Vec<Vec<[f64; 2]>>, usize, usize) {
+    use cad_values::{Plane, Vec3};
     let plane = Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
     let runs = solidcraft_scan::section::section(&solidcraft_scan::Scan::new(points, triangles), &plane);
     let near: Vec<_> = runs.iter().filter(|r| r.points.iter().all(|p| (p.x - 130.0).hypot(p.y) < 38.0)).collect();
@@ -470,7 +470,7 @@ fn solve_spd(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
 /// a_k, b_k are fitted by least squares over every sample, so each is an average of thousands of
 /// noisy ones. The model at z 0 and z −60 gives [`LOOP_POINTS`] points each, a periodic
 /// fit-point spline through them, lofted and cut, patterned five times.
-fn rebuilt_from(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], at: &[f64], harmonics: usize) -> Session {
+fn rebuilt_from(points: &[cad_values::Vec3], triangles: &[[u32; 3]], at: &[f64], harmonics: usize) -> Session {
     let middle = [130.0, 0.0];
     let terms = |th: f64| -> Vec<f64> {
         let mut f = vec![1.0];

@@ -5,7 +5,7 @@
 //! scan's noise away, its sharp edges kept.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_doc::scan_clean::{CleanStep, Report};
 use solidcraft_scan::register::{self, Settings};
 use solidcraft_scan::{Scan, denoise, poisson};

@@ -34,14 +34,14 @@ const PLANE_NOISE: f64 = 2.0;
 const PLANE_FLOOR: f64 = 0.01;
 
 /// A patch's 4 × 4 control points, u fastest.
-fn net_of(f: &solidcraft_geom::bspline::NurbsSurface) -> [solidcore_record::Vec3; 16] {
+fn net_of(f: &solidcraft_geom::bspline::NurbsSurface) -> [cad_values::Vec3; 16] {
     let pts = solidcraft_scan::surface_edit::points(f);
-    std::array::from_fn(|k| pts.get(k).copied().unwrap_or(solidcore_record::Vec3::ZERO))
+    std::array::from_fn(|k| pts.get(k).copied().unwrap_or(cad_values::Vec3::ZERO))
 }
 
 /// A plane face: its loops of the cubic sides the patches round it share.
 fn plane_face(f: &wrap_planes::PlaneFace) -> solidcraft_kernel::FaceSpec {
-    let chain = |s: &[solidcore_record::Vec3; 4]| solidcraft_kernel::EdgeSpec::Chain { degree: 3, ctrl: s.to_vec().into() };
+    let chain = |s: &[cad_values::Vec3; 4]| solidcraft_kernel::EdgeSpec::Chain { degree: 3, ctrl: s.to_vec().into() };
     solidcraft_kernel::FaceSpec {
         loops: f.loops.iter().map(|l| l.iter().map(chain).collect()).collect(),
         surface: solidcraft_kernel::SurfSpec::Plane,
@@ -51,7 +51,7 @@ fn plane_face(f: &wrap_planes::PlaneFace) -> solidcraft_kernel::FaceSpec {
 
 /// A patch as a face to sew: its bicubic net and its four sides (cubic chains, counter-clockwise
 /// about its natural normal), which neighbouring patches share exactly.
-fn patch_face(net: &[solidcore_record::Vec3; 16]) -> solidcraft_kernel::FaceSpec {
+fn patch_face(net: &[cad_values::Vec3; 16]) -> solidcraft_kernel::FaceSpec {
     let net = *net;
     let side = |idx: [usize; 4]| solidcraft_kernel::EdgeSpec::Chain { degree: 3, ctrl: idx.iter().map(|&i| net[i]).collect::<Vec<_>>().into() };
     solidcraft_kernel::FaceSpec {

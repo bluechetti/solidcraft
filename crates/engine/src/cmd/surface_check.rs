@@ -76,8 +76,8 @@ fn chosen(s: &Session, p: &Value, st: &solidcraft_doc::ModelState, cmd: &str) ->
 }
 
 /// Whether a face is a B-spline surface (the kind that can fold).
-fn is_spline(f: &solidcore_record::brep::Face) -> bool {
-    matches!(f.surface, solidcore_record::brep::Surface::Spline { .. } | solidcore_record::brep::Surface::RationalSpline { .. })
+fn is_spline(f: &solidcraft_kernel::api::record::brep::Face) -> bool {
+    matches!(f.surface, solidcraft_kernel::api::record::brep::Surface::Spline { .. } | solidcraft_kernel::api::record::brep::Surface::RationalSpline { .. })
 }
 
 /// Face `face` of `body` checked on a `grid` × `grid` grid cut to its trims, `None` when it is not

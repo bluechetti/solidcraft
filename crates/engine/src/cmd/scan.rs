@@ -37,7 +37,7 @@ use crate::schema::scan::{
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Sel, Session};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 
 const BASES_CONTRACT: TypedContract<ScanBasesParams> = TypedContract::new();
 const PLACE_CONTRACT: TypedContract<ScanPlaceParams> = TypedContract::new();

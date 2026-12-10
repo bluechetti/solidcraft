@@ -42,7 +42,7 @@ const BOUNDARY_WEIGHT: f64 = 10.0;
 const MIN_TURN_COS: f64 = 0.2;
 
 /// A simplified copy of a mesh: solidcore-tess's, the type the viewport draws levels of detail from.
-pub use solidcore_tess::simplify::Level;
+pub use solidcraft_kernel_services::simplify::Level;
 
 /// The mesh (`positions`, and `triangles` indexing them; corners at the same position are one
 /// vertex) simplified to each of `targets` triangles in turn (largest first), one [`Level`] per

@@ -3,7 +3,7 @@
 //! label is set in the built-in font by [`solidcraft_sketch::paper_text`], anchored at its start,
 //! middle or end, and drawn as its letters' outlines.
 
-use solidcore_record::{Seg2, Vec2};
+use cad_values::{Seg2, Vec2};
 use solidcraft_geom::paper::{self, Group, ObjectKind, Scene};
 use solidcraft_sketch::{TextAlign, TextStyle};
 

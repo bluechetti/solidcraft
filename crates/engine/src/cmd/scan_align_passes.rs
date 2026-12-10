@@ -4,7 +4,7 @@
 //! lays a scan onto a solid or surface body. Every move is an ordinary Move of the scan.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::Scan;
 use solidcraft_scan::align::{self, AllSettings};

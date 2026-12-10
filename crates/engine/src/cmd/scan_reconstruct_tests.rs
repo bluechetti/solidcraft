@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
 
 use crate::Session;
@@ -549,7 +549,7 @@ fn a_flanges_bolt_holes_read_through_noise_are_cut_square_to_the_disc() {
         .faces
         .iter()
         .filter_map(|f| match &f.surface {
-            solidcore_record::brep::Surface::Cylinder { frame, radius } if (radius - 3.0).abs() < 0.1 => {
+            solidcraft_kernel::api::record::brep::Surface::Cylinder { frame, radius } if (radius - 3.0).abs() < 0.1 => {
                 let [x, y] = [frame.x_axis, frame.y_axis].map(|a| Vec3::new(a[0], a[1], a[2]));
                 Some(x.cross(y).normalized().unwrap().cross(Vec3::Z).len().asin().to_degrees())
             }
@@ -2238,7 +2238,7 @@ fn a_reconstructed_solid_moves_with_its_scan_once() {
 /// in its sketch's plane.
 #[test]
 fn a_profile_a_hair_off_the_body_is_put_on_it() {
-    use solidcore_record::{Plane, Vec2};
+    use cad_values::{Plane, Vec2};
     use solidcraft_geom::prelude::*;
     use solidcraft_scan::profile::{Outline, Piece};
     let mut s = Session::default();
@@ -2305,11 +2305,11 @@ fn hole_it_starts_where_the_axis_enters_the_body() {
 #[test]
 fn a_profile_running_well_past_the_scan_is_refused() {
     use solidcraft_scan::profile::{Outline, Piece};
-    let plane = solidcore_record::Plane { origin: Vec3::new(0.0, 0.0, 0.0), x: Vec3::X, y: Vec3::Y };
+    let plane = cad_values::Plane { origin: Vec3::new(0.0, 0.0, 0.0), x: Vec3::X, y: Vec3::Y };
     let bounds = (Vec3::new(-46.0, -27.0, -28.5), Vec3::new(46.0, 27.0, 28.5));
     let square =
-        |corners: Vec<solidcore_record::Vec2>| Outline { pieces: vec![Piece::Line; corners.len()], faces: vec![None; corners.len()], corners };
-    let v = solidcore_record::Vec2::new;
+        |corners: Vec<cad_values::Vec2>| Outline { pieces: vec![Piece::Line; corners.len()], faces: vec![None; corners.len()], corners };
+    let v = cad_values::Vec2::new;
     let inside = square(vec![v(-45.0, -26.0), v(45.0, -26.0), v(45.0, 26.0), v(-45.0, 26.0)]);
     assert!(super::past_scan(&plane, &[inside], bounds).is_none());
     let a_little = square(vec![v(-48.0, -26.0), v(45.0, -26.0), v(45.0, 26.0), v(-45.0, 26.0)]);
@@ -2662,10 +2662,10 @@ fn stack_its_slice_of_two_crossing_loops_keeps_the_crescents_and_not_the_lens() 
     run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 10}));
     run(&mut s, "sketch.circle.center", json!({"center": [12, 0], "radius": 10}));
     run(&mut s, "sketch.finish", json!({}));
-    let ring = |cx: f64| -> Vec<solidcore_record::Vec2> {
+    let ring = |cx: f64| -> Vec<cad_values::Vec2> {
         (0..64)
             .map(|k| std::f64::consts::TAU * f64::from(k) / 64.0)
-            .map(|a| solidcore_record::Vec2::new(cx + 10.0 * a.cos(), 10.0 * a.sin()))
+            .map(|a| cad_values::Vec2::new(cx + 10.0 * a.cos(), 10.0 * a.sin()))
             .collect()
     };
     s.refresh();
@@ -3345,7 +3345,7 @@ fn the_rims_spoke_cut_square_to_its_run() {
         println!("spoke at {:.1}°:", angle.to_degrees());
         let mut r = (near / 5.0).floor() * 5.0 - 10.0;
         while r <= far + 10.0 {
-            let plane = solidcore_record::Plane { origin: axis.point + out * r, x: across, y: axis.direction };
+            let plane = cad_values::Plane { origin: axis.point + out * r, x: across, y: axis.direction };
             let runs = solidcraft_scan::section::section(&whole, &plane);
             let over: Vec<&solidcraft_scan::section::Run> =
                 runs.iter().filter(|run| run.points.iter().any(|p| p.x < 0.0) && run.points.iter().any(|p| p.x > 0.0)).collect();
@@ -3399,7 +3399,7 @@ fn the_rims_spoke_lofted_along_its_run() {
     let (out, across) = frame(spokes.angles[0]);
     // The spoke's loop at a station, walked anticlockwise from the top of its middle.
     let loop_at = |station: f64| -> Option<Vec<[f64; 2]>> {
-        let plane = solidcore_record::Plane { origin: axis.point + out * station, x: across, y: axis.direction };
+        let plane = cad_values::Plane { origin: axis.point + out * station, x: across, y: axis.direction };
         let runs = solidcraft_scan::section::section(&whole, &plane);
         let run = runs
             .iter()
@@ -3443,7 +3443,7 @@ fn the_rims_spoke_lofted_along_its_run() {
     // Toward the hub: each station's loops over the spoke's line, their boxes and how far from the axis they reach.
     for k in 0..=16 {
         let station = 130.0 - 3.0 * f64::from(k);
-        let plane = solidcore_record::Plane { origin: axis.point + out * station, x: across, y: axis.direction };
+        let plane = cad_values::Plane { origin: axis.point + out * station, x: across, y: axis.direction };
         let said: Vec<String> = solidcraft_scan::section::section(&whole, &plane)
             .iter()
             .filter(|r| r.closed && r.points.iter().any(|p| p.x < 0.0) && r.points.iter().any(|p| p.x > 0.0))
@@ -3946,7 +3946,7 @@ fn a_slab_under_five_tolerances_is_seen_by_the_rest_rounds_and_cut_back() {
 /// other way round reaches the other side).
 #[test]
 fn an_outlines_box_takes_in_the_far_side_of_each_arc_it_passes() {
-    use solidcore_record::Vec2;
+    use cad_values::Vec2;
     use solidcraft_scan::chain::{Outline, Piece};
     let boxed = |outline: &Outline| super::shapes::outline_box(outline).expect("a box");
     let near = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y) < 1e-12;

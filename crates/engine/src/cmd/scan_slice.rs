@@ -7,7 +7,7 @@
 //! cut without one.
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec3};
+use cad_values::{Plane, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::params::bad;

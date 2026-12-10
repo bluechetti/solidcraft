@@ -6,7 +6,7 @@
 //! a new one is an Insert Mesh of its own, so a design opens anywhere.
 
 use serde_json::{Value, json};
-use solidcore_record::{Region2, Vec2, Vec3};
+use cad_values::{Region2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::curve::{self, Laid};
 use solidcraft_scan::fit::{Kind, Shape};
@@ -265,8 +265,8 @@ fn open_chain(sk: &solidcraft_sketch::Sketch, cmd: &str) -> Result<Vec<Vec2>> {
         let mut piece: Vec<Vec2> = Vec::new();
         for seg in sk.segs(i) {
             let steps = match seg {
-                solidcore_record::Seg2::Line { .. } => 1,
-                solidcore_record::Seg2::Arc { sweep, .. } => ((sweep.abs() / std::f64::consts::TAU * 96.0).ceil() as usize).clamp(4, 96),
+                cad_values::Seg2::Line { .. } => 1,
+                cad_values::Seg2::Arc { sweep, .. } => ((sweep.abs() / std::f64::consts::TAU * 96.0).ceil() as usize).clamp(4, 96),
                 _ => 32,
             };
             for k in 0..=steps {

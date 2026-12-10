@@ -396,7 +396,7 @@ mod tests {
         at.push(Vec3::new(1000.0, 1000.0, 0.0));
         let mut triangles = triangles;
         triangles.push([121, 0, 1]);
-        let level = SharedTris::from_level(&solidcraft_engine::geom::simplify::Level { positions: at, triangles, error: 0.0 });
+        let level = SharedTris::from_level(&at, &triangles);
         let painted = strongest_on(&positions, &scale, &level).expect("painted");
         let nearest = 5 * 11 + 5;
         assert_eq!(painted[nearest], -0.9, "the spike at (21, 20) shows on the vertex at (20, 20)");
@@ -426,7 +426,7 @@ mod tests {
         let mut coarse_triangles = coarse_triangles;
         coarse_triangles.push([121, 0, 1]);
         let level =
-            SharedTris::from_level(&solidcraft_engine::geom::simplify::Level { positions: at.clone(), triangles: coarse_triangles, error: 0.0 });
+            SharedTris::from_level(&at, &coarse_triangles);
         let on_level = nearest_on(&positions, &own, &level).expect("painted");
         for (v, p) in at.iter().enumerate().take(121) {
             assert_eq!(on_level[v], if p.x < 20.0 { left } else { right }, "level vertex {v} at {p:?}");

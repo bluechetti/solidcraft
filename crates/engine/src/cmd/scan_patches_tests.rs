@@ -2,7 +2,7 @@
 //! field, it fits as one patch, as blocks sewn into one body, and as a quad on its own edges.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 
 use crate::Session;
 

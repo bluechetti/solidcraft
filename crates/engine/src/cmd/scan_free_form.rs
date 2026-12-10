@@ -5,7 +5,7 @@
 //! Surface drags its points, snaps them to the scan and refits them, and Edit Net changes its net.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::NurbsSurface;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::free_form;
@@ -304,11 +304,11 @@ pub fn added_face(
 pub fn mirror_plane_param(s: &Session, v: Option<&Value>, cmd: &str) -> Result<solidcraft_scan::symmetric::MirrorPlane> {
     use solidcraft_scan::symmetric::MirrorPlane;
     const WANT: &str = "`YZ`, `XZ`, `XY`, a construction plane's name, or {point, normal}";
-    let of = |pl: &solidcore_record::Plane| MirrorPlane::new(pl.origin, pl.x.cross(pl.y));
+    let of = |pl: &cad_values::Plane| MirrorPlane::new(pl.origin, pl.x.cross(pl.y));
     match v.filter(|v| !v.is_null()) {
         Some(Value::String(name)) => {
             let name = name.trim();
-            if let Some(pl) = solidcore_record::Plane::named(name) {
+            if let Some(pl) = cad_values::Plane::named(name) {
                 return of(&pl).ok_or_else(|| bad(cmd, "the plane has no direction"));
             }
             let found = crate::view::construction_planes(s).into_iter().find(|(_, n, _)| n == name).map(|(_, _, pl)| pl);

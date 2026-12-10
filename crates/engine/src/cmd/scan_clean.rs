@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_doc::FeatureKind;
 use solidcraft_doc::scan_clean::{self, CleanStep, Refused, Report};
 use solidcraft_scan::Scan;

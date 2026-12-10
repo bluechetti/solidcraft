@@ -101,75 +101,48 @@ fn a_round_on_an_edge_a_boss_stands_across_ends_at_the_boss() {
 }
 
 /// A 6 mm round on the circle where a 120 mm tube stands on its 180 mm flange, picked across
-/// from a 22 mm pipe that straddles the tube's wall and stands as high as the tube: with the
-/// tangent chain on it is the same round as with it off. The pipe cuts the tube's wall its
-/// whole height, so the wall no longer wraps and is two faces, and the base circle is two
-/// edges that meet where the tube's seam was (0.6131 rad from +x). The chain has one neighbour
-/// to add, the rest of that circle past the old seam (the pipe's base circle crosses it at
-/// sharp corners), and the pick alone takes it too: a seam is no feature, so a round does not
-/// end at one. With the chain off the round used to stop there in a flat step, 216.78 mm^3
-/// short ([T-96](https://tickets.solidcraft.io/t/96), #17591).
-///
-/// Both are the closed form. Before the round V0 = pi 90^2 6 + pi 60^2 74 + 74 (pi 11^2 - L)
-/// = 1013225.9372995526, where L = 60.8860702902 is the lens of the circles R 60 and r 11
-/// with centres d = 66 apart, r^2 acos((d^2 + r^2 - R^2)/(2 d r)) + R^2 acos((d^2 + R^2 -
-/// r^2)/(2 d R)) - sqrt((-d + r + R)(d + r - R)(d - r + R)(d + r + R))/2. The round adds the
-/// torus's spandrel about the tube's axis outside the pipe: at radius rho in [60, 66] it is
-/// 6 - sqrt(36 - (rho - 66)^2) high over the angle 2 pi - 2 acos((rho^2 + d^2 - r^2)/(2 d
-/// rho)), which integrates (Gauss-Legendre) to 2830.0441510422. V = 1016055.9814505948.
+/// from a 22 mm pipe that straddles the tube's wall. The cylinder's seam, 0.6131 radians from
+/// +X, splits the tube's wall and its rim there; it is the surface's parameterisation, not an
+/// edge of the part, so the round follows the rim across it with the tangent chain on or off.
+/// Both rounds stop at the pipe's sharp crossings
+/// ([T-96](https://tickets.solidcraft.io/t/96), #17591, #26811).
 #[test]
-fn a_tube_to_flange_round_beside_a_crossing_pipe_is_the_same_with_the_tangent_chain() {
-    let part = |s: &mut Session| {
+fn a_tube_to_flange_round_crosses_the_tube_seam_with_the_tangent_chain() {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    let (tube_radius, pipe_radius, pipe_offset, round_radius) = (60.0_f64, 11.0_f64, 66.0_f64, 6.0);
+    // At radius r, the pipe covers angles within
+    // acos((r² + offset² − pipe_radius²) / (2 · r · offset)) of +X.
+    let steps = 20_000;
+    let step = FRAC_PI_2 / f64::from(steps);
+
+    for tangent_chain in [false, true] {
+        let mut session = Session::default();
+        let s = &mut session;
         run(s, "solid.cylinder", json!({"diameter": 180, "height": 6, "body_name": "Flange"}));
         run(s, "solid.cylinder", json!({"diameter": 120, "height": 80, "operation": "join", "targets": ["Flange"]}));
         run(s, "solid.cylinder", json!({"diameter": 22, "height": 74, "base": [66, 0, 6], "operation": "join", "targets": ["Flange"]}));
-    };
-    let mut without = Session::default();
-    part(&mut without);
-    run(&mut without, "solid.fillet", json!({"edges": [[-60, 0, 6]], "radius": 6, "tangent_chain": false}));
-    let want = valid_volume(&mut without, "Flange");
-    let mut with = Session::default();
-    part(&mut with);
-    run(&mut with, "solid.fillet", json!({"edges": [[-60, 0, 6]], "radius": 6}));
-    let got = valid_volume(&mut with, "Flange");
-    assert!((got - want).abs() < 1e-6 * want, "{got} vs {want}");
-    let whole = 1_016_055.981_450_594_8;
-    assert!((want - whole).abs() < 1e-9 * whole, "chain off: {want} vs the closed form {whole}");
-    assert!((got - whole).abs() < 1e-9 * whole, "chain on: {got} vs the closed form {whole}");
-}
-
-/// The same foot chamfered: 3 mm; 3 mm on the flange and 1.5 mm up the tube's wall; and, with
-/// `flip`, 1.5 mm on the flange and 3 mm up the wall. Each is picked on the long piece of the
-/// circle alone and with the tangent chain, and both are the whole circle's chamfer, with no
-/// note of an edge left sharp. The flipped one's first face is the tube's wall, and past the
-/// old seam the wall is another face: the size runs on along that one. (Taking the picked
-/// piece's own face there would refuse a chamfer that built before, #17591.)
-///
-/// The closed forms: a chamfer a on the flange by h up the wall adds its triangle swept about
-/// the tube's axis outside the pipe. At radius rho in [60, 60 + a] it is h (1 - (rho - 60)/a)
-/// high over the angle 2 pi - 2 acos((rho^2 + 66^2 - 11^2)/(132 rho)); added to V0 =
-/// 1013225.9372995526 (the round's test above) that is 1640.1332462736, 820.0666231368 and
-/// 814.2514378335 (Gauss-Legendre).
-#[test]
-fn a_tube_to_flange_chamfer_beside_a_crossing_pipe_is_the_same_with_the_tangent_chain() {
-    for (sizes, whole) in [
-        (json!({"distance": 3}), 1_014_866.070_545_826_2),
-        (json!({"distance": 3, "distance2": 1.5}), 1_014_046.003_922_689_4),
-        (json!({"distance": 3, "distance2": 1.5, "flip": true}), 1_014_040.188_737_386_1),
-    ] {
-        for chain in [false, true] {
-            let mut s = Session::default();
-            run(&mut s, "solid.cylinder", json!({"diameter": 180, "height": 6, "body_name": "Flange"}));
-            run(&mut s, "solid.cylinder", json!({"diameter": 120, "height": 80, "operation": "join", "targets": ["Flange"]}));
-            run(&mut s, "solid.cylinder", json!({"diameter": 22, "height": 74, "base": [66, 0, 6], "operation": "join", "targets": ["Flange"]}));
-            let mut params = sizes.clone();
-            params["edges"] = json!([[-60, 0, 6]]);
-            params["tangent_chain"] = json!(chain);
-            let out = run(&mut s, "solid.chamfer", params);
-            assert!(out["warning"].is_null(), "{sizes}, chain {chain}: {out}");
-            let got = valid_volume(&mut s, "Flange");
-            assert!((got - whole).abs() < 1e-9 * whole, "{sizes}, chain {chain}: {got} vs the closed form {whole}");
+        let before = valid_volume(s, "Flange");
+        let mut fillet = json!({"edges": [[-60, 0, 6]], "radius": 6});
+        if !tangent_chain {
+            fillet["tangent_chain"] = Value::Bool(false);
         }
+        run(s, "solid.fillet", fillet);
+        let added = valid_volume(s, "Flange") - before;
+
+        // The circular section adds height R(1 − sin t) at r = tube_radius + R(1 − cos t).
+        // Integrate height × r × angular span × dr, where dr = R sin t dt.
+        let expected = (0..steps)
+            .map(|i| {
+                let t = (f64::from(i) + 0.5) * step;
+                let r = tube_radius + round_radius * (1.0 - t.cos());
+                let blocked = ((r * r + pipe_offset * pipe_offset - pipe_radius * pipe_radius) / (2.0 * r * pipe_offset)).acos();
+                let span = TAU - 2.0 * blocked;
+                r * span * round_radius * (1.0 - t.sin()) * round_radius * t.sin()
+            })
+            .sum::<f64>()
+            * step;
+        assert!((added - expected).abs() < 1e-3, "tangent_chain = {tangent_chain}: {added} vs {expected}");
     }
 }
 
@@ -307,9 +280,10 @@ fn a_refused_fillet_carries_the_kernel_calls_code() {
 
 /// #22148: a failure's code carries its class into the timeline JSON. A can (a cylinder of radius
 /// 10, open at its top) shelled thicker than its radius is refused by the operations library
-/// itself, before the kernel builds anything ("the wall is too thick: it leaves no room inside
-/// the body", kind 0, `NoRoom`); solidcore classes only its own errors, so the class is
-/// `unclassed`, in the command's error and in the timeline JSON, in full and in short. (The
+/// itself, before the kernel builds anything ("the wall may be too thick: no room for a cavity
+/// could be shown inside the body", kind 0, `NoRoom`); solidcore classes only its own errors, so
+/// the class is `unclassed`, in the command's error and in the timeline JSON, in full and in
+/// short. (The
 /// kernel's classes reach the code through the same copy: `solidcraft_kernel::failure`'s tests.)
 #[test]
 fn a_failures_class_reaches_the_timeline_json() {
@@ -532,6 +506,112 @@ fn a_pick_on_a_sliver_edge_of_a_tangent_rim_stands_for_that_rim() {
             }
             let Err(e) = super::edge_points(&s, &p, cmd) else { panic!("{cmd} {apart}: the pick is taken") };
             assert!(e.to_string().contains("edges meet"), "{cmd} {apart}: {e}");
+        }
+    }
+}
+
+/// A cylinder (radius 100, height 100) with a slanted flat, the plane y + 0.4 z = 60. The flat
+/// meets the cylinder along two edges that are mirror images in the plane x = 0, and the part is
+/// its own mirror image there, so a round takes the same volume off either edge. The cylinder's
+/// seam, 0.6131 radians from +X, runs from the bottom rim up to the +X edge 6.9 mm from the
+/// edge's lower end, and splits that edge in two there. The +X round was refused from radius 4.91
+/// up as larger than its faces allow, and at every radius with the tangent chain off, because the
+/// picked piece ran on into the piece past the seam (#26811).
+#[test]
+fn a_round_on_a_slanted_flat_s_edge_beside_the_cylinder_seam_equals_its_mirror_image() {
+    let rounded = |x: f64, radius: f64, tangent_chain: bool| {
+        let mut session = Session::default();
+        let s = &mut session;
+        run(s, "solid.cylinder", json!({"radius": 100, "height": 100, "body_name": "Part"}));
+        run(s, "sketch.create", json!({"plane": "YZ", "name": "Side"}));
+        run(s, "sketch.line", json!({"closed": true, "points": [[100, -100], [-20, 200], [200, 200], [200, -100]]}));
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.extrude", json!({"sketch": "Side", "distance": 400, "direction": "symmetric", "operation": "cut", "targets": ["Part"]}));
+        let mut fillet = json!({"body": "Part", "edges": [[x, 40, 50]], "radius": radius});
+        if !tangent_chain {
+            fillet["tangent_chain"] = Value::Bool(false);
+        }
+        run(s, "solid.fillet", fillet);
+        valid_volume(s, "Part")
+    };
+    for radius in [4.91, 10.0] {
+        let mirror = rounded(-91.652, radius, true);
+        for tangent_chain in [true, false] {
+            let got = rounded(91.652, radius, tangent_chain);
+            assert!((got - mirror).abs() < 1e-6 * mirror, "R{radius}, tangent_chain = {tangent_chain}: {got} vs the -X edge's {mirror}");
+        }
+    }
+}
+
+/// A 6 mm round on the circle where a 120 mm tube stands on its 180 mm flange, picked across
+/// from a 22 mm pipe that straddles the tube's wall and stands as high as the tube: with the
+/// tangent chain on it is the same round as with it off. The pipe cuts the tube's wall its
+/// whole height, so the wall no longer wraps and is two faces, and the base circle is two
+/// edges that meet where the tube's seam was (0.6131 rad from +x). The chain has one neighbour
+/// to add, the rest of that circle past the old seam (the pipe's base circle crosses it at
+/// sharp corners), and the pick alone takes it too: a seam is no feature, so a round does not
+/// end at one. With the chain off the round used to stop there in a flat step, 216.78 mm^3
+/// short ([T-96](https://tickets.solidcraft.io/t/96), #17591).
+///
+/// Both are the closed form. Before the round V0 = pi 90^2 6 + pi 60^2 74 + 74 (pi 11^2 - L)
+/// = 1013225.9372995526, where L = 60.8860702902 is the lens of the circles R 60 and r 11
+/// with centres d = 66 apart, r^2 acos((d^2 + r^2 - R^2)/(2 d r)) + R^2 acos((d^2 + R^2 -
+/// r^2)/(2 d R)) - sqrt((-d + r + R)(d + r - R)(d - r + R)(d + r + R))/2. The round adds the
+/// torus's spandrel about the tube's axis outside the pipe: at radius rho in [60, 66] it is
+/// 6 - sqrt(36 - (rho - 66)^2) high over the angle 2 pi - 2 acos((rho^2 + d^2 - r^2)/(2 d
+/// rho)), which integrates (Gauss-Legendre) to 2830.0441510422. V = 1016055.9814505948.
+#[test]
+fn a_tube_to_flange_round_beside_a_crossing_pipe_is_the_same_with_the_tangent_chain() {
+    let part = |s: &mut Session| {
+        run(s, "solid.cylinder", json!({"diameter": 180, "height": 6, "body_name": "Flange"}));
+        run(s, "solid.cylinder", json!({"diameter": 120, "height": 80, "operation": "join", "targets": ["Flange"]}));
+        run(s, "solid.cylinder", json!({"diameter": 22, "height": 74, "base": [66, 0, 6], "operation": "join", "targets": ["Flange"]}));
+    };
+    let mut without = Session::default();
+    part(&mut without);
+    run(&mut without, "solid.fillet", json!({"edges": [[-60, 0, 6]], "radius": 6, "tangent_chain": false}));
+    let want = valid_volume(&mut without, "Flange");
+    let mut with = Session::default();
+    part(&mut with);
+    run(&mut with, "solid.fillet", json!({"edges": [[-60, 0, 6]], "radius": 6}));
+    let got = valid_volume(&mut with, "Flange");
+    assert!((got - want).abs() < 1e-6 * want, "{got} vs {want}");
+    let whole = 1_016_055.981_450_594_8;
+    assert!((want - whole).abs() < 1e-9 * whole, "chain off: {want} vs the closed form {whole}");
+    assert!((got - whole).abs() < 1e-9 * whole, "chain on: {got} vs the closed form {whole}");
+}
+
+/// The same foot chamfered: 3 mm; 3 mm on the flange and 1.5 mm up the tube's wall; and, with
+/// `flip`, 1.5 mm on the flange and 3 mm up the wall. Each is picked on the long piece of the
+/// circle alone and with the tangent chain, and both are the whole circle's chamfer, with no
+/// note of an edge left sharp. The flipped one's first face is the tube's wall, and past the
+/// old seam the wall is another face: the size runs on along that one. (Taking the picked
+/// piece's own face there would refuse a chamfer that built before, #17591.)
+///
+/// The closed forms: a chamfer a on the flange by h up the wall adds its triangle swept about
+/// the tube's axis outside the pipe. At radius rho in [60, 60 + a] it is h (1 - (rho - 60)/a)
+/// high over the angle 2 pi - 2 acos((rho^2 + 66^2 - 11^2)/(132 rho)); added to V0 =
+/// 1013225.9372995526 (the round's test above) that is 1640.1332462736, 820.0666231368 and
+/// 814.2514378335 (Gauss-Legendre).
+#[test]
+fn a_tube_to_flange_chamfer_beside_a_crossing_pipe_is_the_same_with_the_tangent_chain() {
+    for (sizes, whole) in [
+        (json!({"distance": 3}), 1_014_866.070_545_826_2),
+        (json!({"distance": 3, "distance2": 1.5}), 1_014_046.003_922_689_4),
+        (json!({"distance": 3, "distance2": 1.5, "flip": true}), 1_014_040.188_737_386_1),
+    ] {
+        for chain in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "solid.cylinder", json!({"diameter": 180, "height": 6, "body_name": "Flange"}));
+            run(&mut s, "solid.cylinder", json!({"diameter": 120, "height": 80, "operation": "join", "targets": ["Flange"]}));
+            run(&mut s, "solid.cylinder", json!({"diameter": 22, "height": 74, "base": [66, 0, 6], "operation": "join", "targets": ["Flange"]}));
+            let mut params = sizes.clone();
+            params["edges"] = json!([[-60, 0, 6]]);
+            params["tangent_chain"] = json!(chain);
+            let out = run(&mut s, "solid.chamfer", params);
+            assert!(out["warning"].is_null(), "{sizes}, chain {chain}: {out}");
+            let got = valid_volume(&mut s, "Flange");
+            assert!((got - whole).abs() < 1e-9 * whole, "{sizes}, chain {chain}: {got} vs the closed form {whole}");
         }
     }
 }

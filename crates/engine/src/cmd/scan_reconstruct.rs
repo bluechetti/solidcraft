@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::Scan;
 pub use solidcraft_scan::fit::Shape;
@@ -3437,7 +3437,7 @@ fn parallel_to_the_bore(s: &Session, solid: &str, mouth: Vec3, radius: f64, layo
     let state = s.model.state();
     let Some(body) = state.body(solid) else { return layout };
     let bore = body.body.record().faces.iter().find_map(|f| match &f.surface {
-        solidcore_record::brep::Surface::Cylinder { frame, radius: r } if (r - radius).abs() <= tolerance => {
+        solidcraft_kernel::api::record::brep::Surface::Cylinder { frame, radius: r } if (r - radius).abs() <= tolerance => {
             let [x, y, o] = [frame.x_axis, frame.y_axis, frame.origin].map(|a| Vec3::new(a[0], a[1], a[2]));
             let along = x.cross(y).normalized()?;
             let off = mouth - o;
@@ -3483,7 +3483,7 @@ fn on_bore(s: &Session, solid: &str, mouth: Vec3, inward: Vec3, radius: f64, tol
     let state = s.model.state();
     let body = state.body(solid)?;
     body.body.record().faces.iter().find_map(|f| match &f.surface {
-        solidcore_record::brep::Surface::Cylinder { frame, radius: r } if (r - radius).abs() <= tolerance && *r > 0.0 => {
+        solidcraft_kernel::api::record::brep::Surface::Cylinder { frame, radius: r } if (r - radius).abs() <= tolerance && *r > 0.0 => {
             let [x, y, o] = [frame.x_axis, frame.y_axis, frame.origin].map(|a| Vec3::new(a[0], a[1], a[2]));
             let along = x.cross(y).normalized()?;
             let along = if along.dot(inward) < 0.0 { -along } else { along };

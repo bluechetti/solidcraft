@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
-use solidcore_record::brep as b;
+use cad_values::Vec3;
+use solidcraft_kernel::api::record::brep as b;
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_geom::bspline::NurbsSurface;
 pub use solidcraft_scan::merge::Side;

@@ -14,7 +14,7 @@
 //! written, so it lands on the scan however either was moved.
 
 use serde_json::{Value, json};
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_doc::scan_recipe::ScanRecipe;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::surface_edit::{points, with_points};
@@ -286,7 +286,7 @@ fn refit(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use solidcore_record::Vec3;
+    use cad_values::Vec3;
 
     use crate::Session;
 
