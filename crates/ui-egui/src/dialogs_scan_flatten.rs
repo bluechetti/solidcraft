@@ -4,6 +4,9 @@
 //! it will lie, beside the scan on XY, with how far it is from the scan (its area, each edge's
 //! stretch, triangles turned over) before OK sketches its outline.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -192,7 +195,7 @@ mod tests {
     fn bent_stl() -> String {
         let at = |i: u32, j: u32| {
             let a = f64::from(i) / 20.0 * std::f64::consts::FRAC_PI_2;
-            [25.0 * a.sin(), f64::from(j) * 1.5, 25.0 * (1.0 - a.cos())]
+            [25.0 * a.det_sin(), f64::from(j) * 1.5, 25.0 * (1.0 - a.det_cos())]
         };
         let mut out = String::from("solid s\n");
         for j in 0..20 {

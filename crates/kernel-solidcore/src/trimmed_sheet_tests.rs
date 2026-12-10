@@ -27,6 +27,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use cad_geom::det::DetMath as _;
 use std::f64::consts::PI;
 
 use solidcore_record::brep::{Curve2, Surface};
@@ -119,7 +120,7 @@ const LAT: [f64; 2] = [-PI / 6.0, PI / 3.0];
 fn arc(a0: f64, a1: f64) -> [([f64; 2], f64); 3] {
     let half = 0.5 * (a1 - a0);
     let m = 0.5 * (a0 + a1);
-    [((a0.cos(), a0.sin()), 1.0), ((m.cos() / half.cos(), m.sin() / half.cos()), half.cos()), ((a1.cos(), a1.sin()), 1.0)]
+    [((a0.det_cos(), a0.det_sin()), 1.0), ((m.det_cos() / half.det_cos(), m.det_sin() / half.det_cos()), half.det_cos()), ((a1.det_cos(), a1.det_sin()), 1.0)]
         .map(|((x, y), w)| ([x, y], w))
 }
 
@@ -153,8 +154,8 @@ fn wavy_loop_unclamped() -> Curve2 {
     let ctrl: Vec<[f64; 2]> = (0..n)
         .map(|k| {
             let a = 2.0 * PI * k as f64 / n as f64;
-            let r = 0.3 + 0.04 * (5.0 * a).sin();
-            [0.5 + r * a.cos(), 0.5 + r * a.sin()]
+            let r = 0.3 + 0.04 * (5.0 * a).det_sin();
+            [0.5 + r * a.det_cos(), 0.5 + r * a.det_sin()]
         })
         .collect();
     let points: Vec<[f64; 2]> = (0..n + 3).map(|k| ctrl[k % n]).collect();
@@ -179,7 +180,7 @@ fn length_on_sphere(c: &Curve2, n: usize) -> f64 {
     let [a, b] = c.interval().unwrap();
     let uv: Vec<[f64; 2]> = (0..=n).map(|i| solidcore_ops::pcurve::eval(c, a + (b - a) * i as f64 / n as f64).unwrap()).collect();
     let pts = solidcore_ops::pcurve::surface_points(&sphere_patch(), &uv).unwrap();
-    pts.windows(2).map(|w| ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt()).sum()
+    pts.windows(2).map(|w| ((w[1][0] - w[0][0]).det_powi(2) + (w[1][1] - w[0][1]).det_powi(2) + (w[1][2] - w[0][2]).det_powi(2)).sqrt()).sum()
 }
 
 /// R² |∮ sin θ dφ| along `c`, by the trapezoid rule on `n` points, θ and φ read off the point
@@ -188,8 +189,8 @@ fn sphere_area_inside(c: &Curve2, n: usize) -> f64 {
     let [a, b] = c.interval().unwrap();
     let uv: Vec<[f64; 2]> = (0..=n).map(|i| solidcore_ops::pcurve::eval(c, a + (b - a) * i as f64 / n as f64).unwrap()).collect();
     let pts = solidcore_ops::pcurve::surface_points(&sphere_patch(), &uv).unwrap();
-    let ang: Vec<(f64, f64)> = pts.iter().map(|p| (p[1].atan2(p[0]), (p[2] / R).clamp(-1.0, 1.0).asin())).collect();
-    let s: f64 = ang.windows(2).map(|w| 0.5 * (w[0].1.sin() + w[1].1.sin()) * (w[1].0 - w[0].0)).sum();
+    let ang: Vec<(f64, f64)> = pts.iter().map(|p| (p[1].det_atan2(p[0]), (p[2] / R).clamp(-1.0, 1.0).det_asin())).collect();
+    let s: f64 = ang.windows(2).map(|w| 0.5 * (w[0].1.det_sin() + w[1].1.det_sin()) * (w[1].0 - w[0].0)).sum();
     R * R * s.abs()
 }
 
@@ -371,7 +372,7 @@ fn clamp(c: &Curve2) -> Curve2 {
 fn a_loop_of_more_control_points_than_a_body_holds_is_refused() {
     let n = 5000;
     let ring: Vec<[f64; 2]> =
-        (0..=n).map(|k| 2.0 * PI * f64::from(k % n) / f64::from(n)).map(|a| [0.5 + 0.3 * a.cos(), 0.5 + 0.3 * a.sin()]).collect();
+        (0..=n).map(|k| 2.0 * PI * f64::from(k % n) / f64::from(n)).map(|a| [0.5 + 0.3 * a.det_cos(), 0.5 + 0.3 * a.det_sin()]).collect();
     let e = refusal(&[vec![uv_polyline(&ring)]]);
     assert!(e.contains("the outer loop: piece 1 has 5001 control points, more than the 4096 a body's curve holds"), "{e}");
 }
@@ -396,7 +397,7 @@ fn the_records_tolerance_is_twice_the_gap_measured_and_the_kernels_check_passes(
                 let on = solidcore_ops::pcurve::surface_points(&sphere_patch(), &uv).unwrap();
                 for (t, q) in ts.iter().zip(&on) {
                     let p = ev.point(*t).unwrap();
-                    gap = gap.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt());
+                    gap = gap.max(((p[0] - q[0]).det_powi(2) + (p[1] - q[1]).det_powi(2) + (p[2] - q[2]).det_powi(2)).sqrt());
                 }
             }
         }

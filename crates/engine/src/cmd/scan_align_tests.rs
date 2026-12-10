@@ -1,6 +1,7 @@
 //! Aligning on scans of a part modelled here: a block with a boss, meshed finely, each pass what
 //! one side of it sees.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
@@ -49,7 +50,7 @@ fn part() -> (Session, String, Vec<Vec3>, Vec<[u32; 3]>) {
 
 /// `positions` turned by `angle` about the unit `axis` through the origin, then moved.
 fn turned(positions: &[Vec3], axis: Vec3, angle: f64, shift: Vec3) -> Vec<Vec3> {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     positions.iter().map(|p| *p * c + axis.cross(*p) * s + axis * (axis.dot(*p) * (1.0 - c)) + shift).collect()
 }
 
@@ -236,7 +237,7 @@ fn a_scan_is_laid_onto_a_model_that_came_as_a_mesh() {
         .iter()
         .enumerate()
         .map(|(i, q)| {
-            let wave = |k: f64| 0.004 * (k * i as f64).sin();
+            let wave = |k: f64| 0.004 * (k * i as f64).det_sin();
             *q + Vec3::new(wave(12.9898), wave(78.233), wave(37.719))
         })
         .collect();

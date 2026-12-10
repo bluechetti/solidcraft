@@ -434,6 +434,7 @@ pub fn near(points: &[Vec3], scan: &Scan, reach: f64) -> HashSet<usize> {
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::test_meshes::{fine_cuboid, turned};
 
@@ -465,9 +466,9 @@ mod tests {
             .iter()
             .map(|&q| {
                 q + Vec3::new(
-                    0.6 * (0.13 * q.y + 0.4 * q.z).sin(),
-                    0.7 * (0.11 * q.x + 0.2 * q.z).sin(),
-                    1.6 * (0.19 * q.x).sin() * (0.23 * q.y + 0.5).cos(),
+                    0.6 * (0.13 * q.y + 0.4 * q.z).det_sin(),
+                    0.7 * (0.11 * q.x + 0.2 * q.z).det_sin(),
+                    1.6 * (0.19 * q.x).det_sin() * (0.23 * q.y + 0.5).det_cos(),
                 )
             })
             .collect();

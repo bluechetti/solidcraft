@@ -12,6 +12,7 @@
 //!
 //! The pattern is the most holes of one size whose middles lie on one circle.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 
@@ -98,7 +99,7 @@ pub fn read(scan: &Scan, axis: &Axis, tolerance: f64) -> Option<Pattern> {
             let d = if d.dot(direction) < 0.0 { -d } else { d };
             let v = point - hole.middle;
             let off = (v - direction * v.dot(direction)).len();
-            (d.dot(direction) >= LEAN.cos() && (radius - hole.radius).abs() <= AS_SEEN * radius.max(hole.radius) && off <= radius.max(hole.radius))
+            (d.dot(direction) >= LEAN.det_cos() && (radius - hole.radius).abs() <= AS_SEEN * radius.max(hole.radius) && off <= radius.max(hole.radius))
                 .then_some((at, point, d, radius, fitted.rms))
         })
         .collect();
@@ -136,7 +137,7 @@ pub fn pattern_of(mut holes: Vec<Hole>, direction: Vec3, tolerance: f64) -> Opti
         }
         let places: Vec<[f64; 2]> = run.iter().map(|&k| flat(holes[k].middle)).collect();
         let Some((middle, radius)) = crate::inspect_plan::circle(&places) else { continue };
-        let off = places.iter().map(|q| ((q[0] - middle[0]).hypot(q[1] - middle[1]) - radius).abs()).fold(0.0, f64::max);
+        let off = places.iter().map(|q| ((q[0] - middle[0]).det_hypot(q[1] - middle[1]) - radius).abs()).fold(0.0, f64::max);
         if !(radius.is_finite() && radius > 0.0) || off > (ON_CIRCLE * 2.0 * radius).max(4.0 * tolerance) {
             continue;
         }
@@ -148,7 +149,7 @@ pub fn pattern_of(mut holes: Vec<Hole>, direction: Vec3, tolerance: f64) -> Opti
     let (members, middle, radius, off_circle) = best?;
     let angle = |h: &Hole| {
         let q = flat(h.middle);
-        (q[1] - middle[1]).atan2(q[0] - middle[0])
+        (q[1] - middle[1]).det_atan2(q[0] - middle[0])
     };
     let mut on: Vec<Hole> = members.iter().map(|&k| holes[k]).collect();
     on.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
@@ -167,7 +168,7 @@ pub fn pattern_of(mut holes: Vec<Hole>, direction: Vec3, tolerance: f64) -> Opti
     others.sort_by(|a, b| b.radius.total_cmp(&a.radius));
     let about = |h: &Hole| {
         let q = flat(h.middle);
-        (q[0] - middle[0]).hypot(q[1] - middle[1])
+        (q[0] - middle[0]).det_hypot(q[1] - middle[1])
     };
     let bore = others.iter().position(|h| about(h) <= BORE_ABOUT * radius && h.radius < radius).map(|at| others.remove(at)).map(|h| (h, about(&h)));
     Some(Pattern { direction, holes: on, middle: middle3, diameter: 2.0 * radius, off_circle, off_even, bore, others })
@@ -186,7 +187,7 @@ mod tests {
     fn ring(count: usize, diameter: f64, radius: f64, (cx, cy): (f64, f64), start: f64) -> Vec<Hole> {
         (0..count)
             .map(|k| {
-                let (s, c) = (start + 360.0 * k as f64 / count as f64).to_radians().sin_cos();
+                let (s, c) = (start + 360.0 * k as f64 / count as f64).to_radians().det_sin_cos();
                 hole(cx + 0.5 * diameter * c, cy + 0.5 * diameter * s, radius)
             })
             .collect()
@@ -218,7 +219,7 @@ mod tests {
     #[test]
     fn holes_not_evenly_spaced_are_a_pattern_said_to_be_uneven_and_two_holes_are_none() {
         let mut holes = ring(7, 96.0, 3.4, (0.0, 0.0), 0.0);
-        let (s, c) = 4f64.to_radians().sin_cos();
+        let (s, c) = 4f64.to_radians().det_sin_cos();
         holes[0] = hole(48.0 * c, 48.0 * s, 3.4);
         holes.extend(ring(2, 60.0, 4.15, (0.0, 0.0), 30.0));
         let p = pattern_of(holes.clone(), Vec3::Z, 0.1).unwrap();

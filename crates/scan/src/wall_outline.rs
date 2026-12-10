@@ -10,6 +10,7 @@
 //! `gap` are bridged (a closing), and holes in it are filled. The outline and the cut-outs are the
 //! boundaries of what is left, simplified to within a cell, so they are as true as `step`.
 
+use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, VecDeque};
 
 use solidcore_record::{Plane, Vec2, Vec3};
@@ -66,8 +67,8 @@ fn spread_frame(point: Vec3, normal: Vec3, points: &[Vec3]) -> Option<Plane> {
         cvv += b * b;
         cuv += a * b;
     }
-    let angle = 0.5 * (2.0 * cuv).atan2(cuu - cvv);
-    let x = (u * angle.cos() + v * angle.sin()).normalized()?;
+    let angle = 0.5 * (2.0 * cuv).det_atan2(cuu - cvv);
+    let x = (u * angle.det_cos() + v * angle.det_sin()).normalized()?;
     let y = n.cross(x).normalized()?;
     Some(Plane { origin: point, x, y })
 }
@@ -891,10 +892,10 @@ pub fn template_covering(
     // Square to its own edges: the frame turned in its plane to the way the outline's sides run
     // (or to the way asked).
     let turn = match square_dir.filter(|d| d.is_finite()) {
-        Some(d) if d.dot(frame.x).hypot(d.dot(frame.y)) > 1e-9 => d.dot(frame.y).atan2(d.dot(frame.x)),
+        Some(d) if d.dot(frame.x).det_hypot(d.dot(frame.y)) > 1e-9 => d.dot(frame.y).det_atan2(d.dot(frame.x)),
         _ => squaring_angle(&outline),
     };
-    let (c, sn) = (turn.cos(), turn.sin());
+    let (c, sn) = (turn.det_cos(), turn.det_sin());
     let frame = Plane { origin: frame.origin, x: frame.x * c + frame.y * sn, y: frame.y * c - frame.x * sn };
     let spin = |ring: &mut Vec<Vec2>| {
         for q in ring.iter_mut() {
@@ -946,7 +947,7 @@ enum Run {
 fn run_of(a: Vec2, b: Vec2) -> Run {
     let d = b - a;
     let (across, up) = (d.x.abs(), d.y.abs());
-    let slack = SQUARE_WITHIN.tan();
+    let slack = SQUARE_WITHIN.det_tan();
     if across == 0.0 && up == 0.0 {
         Run::Slant
     } else if up <= across * slack || (up <= LOOKS_LEVEL && FLAT_RATIO * up <= across) {
@@ -1098,15 +1099,15 @@ fn squaring_angle(ring: &[Vec2]) -> f64 {
     let (mut sin4, mut cos4) = (0.0, 0.0);
     for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
         let d = *b - *a;
-        let len = d.x.hypot(d.y);
+        let len = d.x.det_hypot(d.y);
         if !(len > 0.0) {
             continue;
         }
-        let angle = d.y.atan2(d.x);
-        sin4 += len * (4.0 * angle).sin();
-        cos4 += len * (4.0 * angle).cos();
+        let angle = d.y.det_atan2(d.x);
+        sin4 += len * (4.0 * angle).det_sin();
+        cos4 += len * (4.0 * angle).det_cos();
     }
-    if sin4 == 0.0 && cos4 == 0.0 { 0.0 } else { sin4.atan2(cos4) / 4.0 }
+    if sin4 == 0.0 && cos4 == 0.0 { 0.0 } else { sin4.det_atan2(cos4) / 4.0 }
 }
 
 /// Cells across the larger side of [`closed_ring`]'s grid, at most.
@@ -1194,7 +1195,7 @@ mod tests {
     /// A 1200 × 800 wall: a frame at z = 0, panels recessed 60 mm behind it, a hump standing 150
     /// mm out at the middle of its bottom edge (a wheel well) and a box 40 mm out inside it.
     fn van_wall(x: f64, y: f64) -> f64 {
-        let hump = ((x - 600.0) / 200.0).powi(2) + (y / 150.0).powi(2) < 1.0;
+        let hump = ((x - 600.0) / 200.0).det_powi(2) + (y / 150.0).det_powi(2) < 1.0;
         let boxed = (900.0..1000.0).contains(&x) && (500.0..600.0).contains(&y);
         let panel = (100.0..550.0).contains(&x) && (300.0..700.0).contains(&y);
         if hump {
@@ -1279,7 +1280,7 @@ mod tests {
     #[test]
     fn the_template_squares_to_its_long_sides() {
         let shape = [(0.0, 0.0), (1200.0, 0.0), (1300.0, 300.0), (1900.0, 300.0), (2000.0, 0.0), (4000.0, 0.0), (4000.0, 2000.0), (0.0, 2000.0)];
-        let (c, s) = (0.05_f64.cos(), 0.05_f64.sin());
+        let (c, s) = (0.05_f64.det_cos(), 0.05_f64.det_sin());
         let turned: Vec<Vec2> = shape.iter().map(|&(x, y)| Vec2::new(x * c - y * s, x * s + y * c)).collect();
         assert!((squaring_angle(&turned) - 0.05).abs() < 1e-3, "{}", squaring_angle(&turned));
         assert_eq!(squaring_angle(&[Vec2::new(1.0, 1.0); 3]), 0.0);
@@ -1482,7 +1483,7 @@ mod tests {
         assert!((twice_area(&as2).abs() / 2.0 - 10_000.0).abs() < 300.0, "area {}", twice_area(&as2).abs() / 2.0);
         assert!(contains(&as2, Vec2::new(50.0, 70.0)), "the inlet is filled");
         for c in [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]] {
-            assert!(closed.iter().any(|p| (p[0] - c[0]).hypot(p[1] - c[1]) < 1.0), "corner {c:?} kept: {closed:?}");
+            assert!(closed.iter().any(|p| (p[0] - c[0]).det_hypot(p[1] - c[1]) < 1.0), "corner {c:?} kept: {closed:?}");
         }
         assert!(closed.len() <= 12, "{closed:?}");
         // A gap wider than the one asked is kept.

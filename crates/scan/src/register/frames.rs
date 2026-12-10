@@ -10,6 +10,7 @@
 //! for the turn and a correlation of the passes for the move, rather than by matching points: a
 //! thin overlap has too few distinctive points to match, but its flat faces still agree.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use solidcore_record::Vec3;
@@ -60,7 +61,7 @@ impl Plan {
     fn new(n: usize) -> Self {
         let forward = (0..n / 2)
             .map(|k| {
-                let (s, c) = (-2.0 * std::f64::consts::PI * k as f64 / n as f64).sin_cos();
+                let (s, c) = (-2.0 * std::f64::consts::PI * k as f64 / n as f64).det_sin_cos();
                 C { re: c, im: s }
             })
             .collect();
@@ -366,7 +367,7 @@ mod tests {
         for (k, got) in line.iter().enumerate() {
             let (mut re, mut im) = (0.0, 0.0);
             for (j, x) in input.iter().enumerate() {
-                let (s, c) = (-2.0 * std::f64::consts::PI * (j * k) as f64 / n as f64).sin_cos();
+                let (s, c) = (-2.0 * std::f64::consts::PI * (j * k) as f64 / n as f64).det_sin_cos();
                 re += x.re * c - x.im * s;
                 im += x.re * s + x.im * c;
             }

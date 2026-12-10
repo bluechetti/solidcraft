@@ -1,6 +1,7 @@
 //! Flatten and Roll onto Scan on a sheet bent round a cylinder: it unrolls to its own size, and a
 //! line drawn across the pattern rolls back onto the bent sheet.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 
@@ -16,7 +17,7 @@ fn bent_scan(s: &mut Session) -> String {
     let r = 25.0;
     let at = |i: u32, j: u32| {
         let a = f64::from(i) / f64::from(n) * std::f64::consts::FRAC_PI_2;
-        Vec3::new(r * a.sin(), f64::from(j), r * (1.0 - a.cos()))
+        Vec3::new(r * a.det_sin(), f64::from(j), r * (1.0 - a.det_cos()))
     };
     let mut stl = String::from("solid s\n");
     for j in 0..m {
@@ -75,11 +76,11 @@ fn a_bent_sheet_flattens_and_a_line_on_the_pattern_rolls_back_onto_it() {
     let rolled = state.sketches.iter().find(|sk| sk.name == super::ROLLED_NAME).expect("Rolled Curves");
     let wire = rolled.sketch.wires.first().expect("a 3D curve");
     for q in &wire.pts {
-        let off = (q.x.powi(2) + (q.z - 25.0).powi(2)).sqrt() - 25.0;
+        let off = (q.x.det_powi(2) + (q.z - 25.0).det_powi(2)).sqrt() - 25.0;
         assert!(off.abs() < 0.1, "on the cylinder: {q:?} ({off})");
     }
     // The sheet unrolls with no stretch, so the curve keeps the length the line had on the pattern.
-    let length: f64 = wire.pts.windows(2).map(|w| ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2) + (w[1].z - w[0].z).powi(2)).sqrt()).sum();
+    let length: f64 = wire.pts.windows(2).map(|w| ((w[1].x - w[0].x).det_powi(2) + (w[1].y - w[0].y).det_powi(2) + (w[1].z - w[0].z).det_powi(2)).sqrt()).sum();
     assert!((length - (y1 - y0)).abs() < 0.02 * (y1 - y0), "{length} against {}", y1 - y0);
     drop(state);
     // Saved and opened again, the design still knows the pattern and what it was flattened from:
@@ -206,12 +207,12 @@ fn a_line_rolls_onto_a_scan_moved_after_it_was_flattened() {
     let after = run(&mut s, "scan.roll_onto_scan", json!({"sketch": sketch}));
     assert_eq!((after["pieces"].as_u64(), after["off_pattern"].as_u64()), (Some(1), Some(0)), "{after}");
     let moved = wire_of(&s);
-    let (c, sn) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let (c, sn) = (30f64.to_radians().det_cos(), 30f64.to_radians().det_sin());
     let carried = |q: Vec3| Vec3::new(c * q.x - sn * q.y + 100.0, sn * q.x + c * q.y - 40.0, q.z + 20.0);
     // The same curve, carried with the scan: each end where the first roll's end went.
     for (a, b) in [(first[0], moved[0]), (first[first.len() - 1], moved[moved.len() - 1])] {
         let at = carried(a);
-        let gap = ((at.x - b.x).powi(2) + (at.y - b.y).powi(2) + (at.z - b.z).powi(2)).sqrt();
+        let gap = ((at.x - b.x).det_powi(2) + (at.y - b.y).det_powi(2) + (at.z - b.z).det_powi(2)).sqrt();
         assert!(gap < 0.2, "{at:?} {b:?}");
     }
 }

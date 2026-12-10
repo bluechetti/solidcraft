@@ -10,6 +10,7 @@
 //! faces read a cell or more off it, where readings at the band's edge disagree) go; a small piece
 //! on a scan (a fragment of it, a strip cut off past a gap) stays.
 
+use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, HashSet};
 
 use solidcore_record::Vec3;
@@ -144,7 +145,7 @@ impl<'a> Source<'a> {
                 let (e1, e2) = (corners[(k + 1) % 3] - corners[k], corners[(k + 2) % 3] - corners[k]);
                 let cos = e1.dot(e2) / (e1.len() * e2.len()).max(1e-300);
                 if let Some(slot) = normals.get_mut(v as usize) {
-                    *slot += face * cos.clamp(-1.0, 1.0).acos();
+                    *slot += face * cos.clamp(-1.0, 1.0).det_acos();
                 }
             }
         }
@@ -1378,7 +1379,7 @@ mod tests {
         let profile: Vec<[f64; 2]> = (0..=16)
             .map(|k| {
                 let t = std::f64::consts::PI * f64::from(k) / 32.0;
-                [-20.0 * t.cos(), 20.0 * t.sin()]
+                [-20.0 * t.det_cos(), 20.0 * t.det_sin()]
             })
             .collect();
         let (positions, triangles) = revolved(&profile, 96, false);
@@ -1397,7 +1398,7 @@ mod tests {
         let ring = |n: usize, r: f64| {
             (0..n)
                 .map(|k| {
-                    Vec3::new(r * (std::f64::consts::TAU * k as f64 / n as f64).cos(), r * (std::f64::consts::TAU * k as f64 / n as f64).sin(), 0.0)
+                    Vec3::new(r * (std::f64::consts::TAU * k as f64 / n as f64).det_cos(), r * (std::f64::consts::TAU * k as f64 / n as f64).det_sin(), 0.0)
                 })
                 .collect::<Vec<_>>()
         };
@@ -1424,7 +1425,7 @@ mod tests {
     #[test]
     fn a_ball_and_an_open_bowl_are_made_hollow_and_closed() {
         let volume = |p: &[Vec3], t: &[[u32; 3]]| t.iter().map(|&[a, b, c]| p[a as usize].dot(p[b as usize].cross(p[c as usize]))).sum::<f64>() / 6.0;
-        let between = 4.0 / 3.0 * std::f64::consts::PI * (20f64.powi(3) - 18f64.powi(3));
+        let between = 4.0 / 3.0 * std::f64::consts::PI * (20f64.det_powi(3) - 18f64.det_powi(3));
         let settings = Settings { cell: 0.8, sharp: false };
         for (half, share) in [(false, 1.0), (true, 0.5)] {
             let last = if half { 16 } else { 32 };
@@ -1432,7 +1433,7 @@ mod tests {
             let profile: Vec<[f64; 2]> = (0..=last)
                 .map(|k| {
                     let t = std::f64::consts::PI * f64::from(k) / 32.0;
-                    [-20.0 * t.cos(), 20.0 * t.sin()]
+                    [-20.0 * t.det_cos(), 20.0 * t.det_sin()]
                 })
                 .collect();
             let (positions, triangles) = revolved(&profile, 96, false);
@@ -1483,7 +1484,7 @@ mod tests {
         assert!(is_closed(&out.triangles));
         let area = 2.0 * (30.0 * 20.0 + 30.0 * 10.0 + 20.0 * 10.0);
         let edges = 4.0 * (30.0 + 20.0 + 10.0);
-        let grown = 6000.0 + area * d + edges * std::f64::consts::PI * d * d / 4.0 + 4.0 / 3.0 * std::f64::consts::PI * d.powi(3);
+        let grown = 6000.0 + area * d + edges * std::f64::consts::PI * d * d / 4.0 + 4.0 / 3.0 * std::f64::consts::PI * d.det_powi(3);
         let v = volume(&out.positions, &out.triangles);
         assert!((v - grown).abs() < 0.01 * grown, "grown round: {v} against {grown}");
         assert!(out.new_rms < 0.05 && out.new_max < 0.2, "{d} mm off the box: {} {}", out.new_rms, out.new_max);
@@ -1585,7 +1586,7 @@ mod tests {
         for j in 0..=along {
             for i in 0..around {
                 let a = std::f64::consts::TAU * f64::from(i) / f64::from(around);
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), h * f64::from(j) / f64::from(along)));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), h * f64::from(j) / f64::from(along)));
             }
         }
         let mut triangles = Vec::new();

@@ -17,6 +17,7 @@
 //! [`lay`] makes the panel from what is kept: a cut-out dropped is covered by the straight edge, a
 //! seam dropped joins two pieces into one, a hole dropped is not drawn.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -106,7 +107,7 @@ pub fn frame_holes(scan: &Scan, frame: &Plane) -> Vec<Hole> {
         let flat: Vec<Vec2> = pts.iter().map(|p| to_plane(frame, *p)).collect();
         let off: Vec<f64> = pts.iter().map(|p| (*p - frame.origin).dot(normal)).collect();
         let mean_off = off.iter().sum::<f64>() / off.len() as f64;
-        let spread = (off.iter().map(|o| (o - mean_off).powi(2)).sum::<f64>() / off.len() as f64).sqrt();
+        let spread = (off.iter().map(|o| (o - mean_off).det_powi(2)).sum::<f64>() / off.len() as f64).sqrt();
         // A hole in a face square to the plane (a rim seen edge on) or deep in an opening is not one
         // to fasten through.
         if spread > 4.0 || !(-mean_off <= HOLE_DEEPEST && -mean_off >= -HOLE_PROUD) {
@@ -162,7 +163,7 @@ fn fit_circle(pts: &[Vec2]) -> Option<(Vec2, f64, f64)> {
     let b = (r2 * suu - r1 * suv) / det;
     let radius = (a * a + b * b + (suu + svv) / n).sqrt();
     let centre = Vec2::new(c.x + a, c.y + b);
-    let rms = (pts.iter().map(|p| (p.dist(centre) - radius).powi(2)).sum::<f64>() / n).sqrt();
+    let rms = (pts.iter().map(|p| (p.dist(centre) - radius).det_powi(2)).sum::<f64>() / n).sqrt();
     (radius.is_finite() && centre.x.is_finite() && centre.y.is_finite()).then_some((centre, radius, rms))
 }
 
@@ -216,7 +217,7 @@ pub fn structure_angle(holes: &[Hole]) -> Option<f64> {
         return None;
     }
     // A column leaning left as it rises is the same turn as a row rising to the right.
-    let (by_rows, by_columns) = (row_slope.atan(), -column_slope.atan());
+    let (by_rows, by_columns) = (row_slope.det_atan(), -column_slope.det_atan());
     ((by_rows - by_columns).abs() <= STRUCTURE_AGREE.to_radians()).then_some((by_rows + by_columns) / 2.0)
 }
 
@@ -229,7 +230,7 @@ pub const STRUCTURE_LEAST: f64 = 0.25;
 /// `holes` in the template turned by `angle` (the template's x then runs `angle` anticlockwise
 /// of where it ran): the same places, their coordinates turned the other way.
 pub fn holes_turned(holes: &[Hole], angle: f64) -> Vec<Hole> {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     holes.iter().map(|h| Hole { at: Vec2::new(c * h.at.x + s * h.at.y, -s * h.at.x + c * h.at.y), ..*h }).collect()
 }
 
@@ -1016,7 +1017,7 @@ fn lines_of(holes: &[Hole], upright: bool, least: usize, spread: f64) -> (f64, V
     const BIN: f64 = 4.0;
     let mut best: (f64, f64) = (f64::NEG_INFINITY, 0.0);
     for k in -150..=150 {
-        let slope = (k as f64 * 0.02f64).to_radians().tan();
+        let slope = (k as f64 * 0.02f64).to_radians().det_tan();
         let mut bins: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
         for (a, c) in &pts {
             *bins.entry(((c - slope * a) / BIN).floor() as i64).or_insert(0) += 1;
@@ -1813,13 +1814,13 @@ impl HoleFit {
     /// A point of the other scan, where it lies on this one.
     pub fn to_a(&self, p: Vec2) -> Vec2 {
         let q = if self.mirror { Vec2::new(-p.x, p.y) } else { p };
-        let (s, c) = self.angle.sin_cos();
+        let (s, c) = self.angle.det_sin_cos();
         Vec2::new(c * q.x - s * q.y, s * q.x + c * q.y) + self.shift
     }
     /// A point of this scan, where it lies on the other.
     pub fn to_b(&self, p: Vec2) -> Vec2 {
         let d = p - self.shift;
-        let (s, c) = self.angle.sin_cos();
+        let (s, c) = self.angle.det_sin_cos();
         let q = Vec2::new(c * d.x + s * d.y, -s * d.x + c * d.y);
         if self.mirror { Vec2::new(-q.x, q.y) } else { q }
     }
@@ -1942,15 +1943,15 @@ pub fn fit_holes(a: &[Hole], b: &[Hole]) -> Option<HoleFit> {
             sxx += v.x * u.x + v.y * u.y;
             sxy += v.x * u.y - v.y * u.x;
         }
-        let angle = sxy.atan2(sxx);
-        let (s, c) = angle.sin_cos();
+        let angle = sxy.det_atan2(sxx);
+        let (s, c) = angle.det_sin_cos();
         let shift = ca - Vec2::new(c * cb.x - s * cb.y, s * cb.x + c * cb.y);
         fit = HoleFit { mirror, angle, shift, matched: pairs.len(), rms: 0.0 };
         let sq: f64 = pairs
             .iter()
             .map(|(x, y)| {
                 let m = Vec2::new(c * y.x - s * y.y, s * y.x + c * y.y) + shift;
-                x.dist(m).powi(2)
+                x.dist(m).det_powi(2)
             })
             .sum();
         fit.rms = (sq / n).sqrt();
@@ -2299,7 +2300,7 @@ mod tests {
     fn a_seam_runs_between_two_rows_of_holes_and_the_pieces_fit_the_sheet() {
         let made = template_of(wall_with_well());
         // Two rows 34 mm apart at 500 and 534, rising 0.3° to the right; a column pair at 2400/2440.
-        let slope = 0.3f64.to_radians().tan();
+        let slope = 0.3f64.to_radians().det_tan();
         let mut holes = Vec::new();
         for i in 0..12 {
             let x = 150.0 + 300.0 * i as f64;
@@ -2334,7 +2335,7 @@ mod tests {
             .map(|k| {
                 let a = k as f64 / 18.0 * std::f64::consts::TAU;
                 let r = 4.0 + if k % 3 == 0 { 0.3 } else { -0.1 };
-                Vec2::new(10.0 + r * a.cos(), -5.0 + r * a.sin())
+                Vec2::new(10.0 + r * a.det_cos(), -5.0 + r * a.det_sin())
             })
             .collect();
         let (c, r, rms) = fit_circle(&ring).expect("circle");
@@ -2462,7 +2463,7 @@ mod tests {
             }
         }
         let a = 1.7f64.to_radians();
-        let (s, c) = a.sin_cos();
+        let (s, c) = a.det_sin_cos();
         let holes: Vec<Hole> =
             grid.iter().map(|p| Hole { at: Vec2::new(c * p.x - s * p.y, s * p.x + c * p.y), diameter: 8.0, behind: 10.0 }).collect();
         let found = structure_angle(&holes).expect("a turn");
@@ -2476,7 +2477,7 @@ mod tests {
             .iter()
             .map(|p| {
                 let rise = if (p.y - 500.0).abs() < 1.0 || (p.y - 534.0).abs() < 1.0 || (p.y - 1600.0).abs() < 1.0 {
-                    0.3f64.to_radians().tan() * p.x
+                    0.3f64.to_radians().det_tan() * p.x
                 } else {
                     0.0
                 };

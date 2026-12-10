@@ -1,5 +1,6 @@
 //! The scan mesh tools on scans made here: a part modelled, meshed finely and inserted as scans.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -45,7 +46,7 @@ pub(super) fn part_mesh() -> (Vec<Vec3>, Vec<[u32; 3]>) {
 
 /// `positions` turned by `angle` about the unit `axis` through the origin, then moved.
 pub(super) fn turned(positions: &[Vec3], axis: Vec3, angle: f64, shift: Vec3) -> Vec<Vec3> {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     positions.iter().map(|p| *p * c + axis.cross(*p) * s + axis * (axis.dot(*p) * (1.0 - c)) + shift).collect()
 }
 
@@ -294,7 +295,7 @@ fn a_noisy_scan_is_denoised_and_a_clean_one_left_alone() {
     let noisy: Vec<Vec3> = positions
         .iter()
         .map(|p| {
-            let h = ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719).sin() * 43_758.545).fract() - 0.5;
+            let h = ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719).det_sin() * 43_758.545).fract() - 0.5;
             let on = |v: f64, s: f64| v.abs() < 1e-9 || (v - s).abs() < 1e-9;
             let n = if on(p.x, 30.0) {
                 Vec3::X
@@ -353,7 +354,7 @@ fn denoise_and_reduce_work_on_an_area() {
     let noisy: Vec<Vec3> = positions
         .iter()
         .map(|p| {
-            let h = ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719).sin() * 43_758.545).fract() - 0.5;
+            let h = ((p.x * 12.9898 + p.y * 78.233 + p.z * 37.719).det_sin() * 43_758.545).fract() - 0.5;
             *p + Vec3::new(0.0, 0.0, if (p.z - 10.0).abs() < 1e-9 { 0.1 * h } else { 0.0 })
         })
         .collect();

@@ -6,6 +6,7 @@
 //! back onto the scan through the triangle it lies in, so a drawing on the pattern rolls back
 //! onto the scan.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use solidcore_record::{Vec2, Vec3};
@@ -475,7 +476,7 @@ fn loops(directed: &HashMap<u32, Vec<u32>>) -> Vec<Vec<u32>> {
 /// than half a percent; the rounds made.
 fn relax_edges(points: &mut [Vec2], edges: &[(u32, u32, f64)], triangles: &[[u32; 3]]) -> usize {
     let n = points.len();
-    let stress = |p: &[Vec2]| edges.iter().map(|&(a, b, l)| ((p[a as usize].dist(p[b as usize]) - l) / l).powi(2)).sum::<f64>();
+    let stress = |p: &[Vec2]| edges.iter().map(|&(a, b, l)| ((p[a as usize].dist(p[b as usize]) - l) / l).det_powi(2)).sum::<f64>();
     let flipped = |p: &[Vec2]| triangles.iter().filter(|t| flat_area_of(p, t) <= 0.0).count();
     let mut weights = vec![0.0; n];
     for &(a, b, l) in edges {
@@ -628,7 +629,7 @@ mod tests {
             for i in 0..=n {
                 let s = f64::from(i) * size;
                 let angle = s / radius;
-                positions.push(Vec3::new(radius * angle.sin(), f64::from(j) * size, radius * (1.0 - angle.cos())));
+                positions.push(Vec3::new(radius * angle.det_sin(), f64::from(j) * size, radius * (1.0 - angle.det_cos())));
             }
         }
         let mut triangles = Vec::new();
@@ -660,7 +661,7 @@ mod tests {
         let middle = flat.points.iter().fold(Vec2::ZERO, |s, q| s + *q) / flat.points.len() as f64;
         let up = flat.lift(&scan, middle).unwrap();
         assert!((up.y - 20.0).abs() < 1.0, "{up:?}");
-        assert!((up.x.powi(2) + (up.z - 30.0).powi(2)).sqrt() - 30.0 < 0.05, "on the cylinder: {up:?}");
+        assert!((up.x.det_powi(2) + (up.z - 30.0).det_powi(2)).sqrt() - 30.0 < 0.05, "on the cylinder: {up:?}");
     }
 
     #[test]
@@ -669,7 +670,7 @@ mod tests {
         let (mut p, t) = bent_sheet(20, 2.0, 1e9);
         for q in &mut p {
             let (dx, dy) = (q.x - 20.0, q.y - 20.0);
-            q.z = 8.0 * (-(dx * dx + dy * dy) / 200.0).exp();
+            q.z = 8.0 * (-(dx * dx + dy * dy) / 200.0).det_exp();
         }
         let scan = Scan::new(&p, &t);
         let all: Vec<usize> = (0..t.len()).collect();

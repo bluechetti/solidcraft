@@ -3,6 +3,7 @@
 //! tolerance against the plan's target, the plan's regions, the timeline), never from what was
 //! clicked, so neither a person nor an agent hands over part of a part as finished.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use solidcraft_doc::scan_plan::{MAX_REGIONS, MAX_SCANS, MAX_TEXT, Process, Purpose, Region, RegionState, Role, ScanPlan, Want, valid_target};
 use solidcraft_geom::Vec3Geom as _;
@@ -498,7 +499,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
         places,
         // A feature's size as Deviation reads it: a square this many of the scan's triangles' edges wide.
         feature_area: super::shown_mesh(s, &scan)
-            .map(|m| (super::FEATURE_EDGES * solidcraft_scan::remesh::typical_edge(&solidcraft_scan::Scan::new(&m.positions, &m.triangles))).powi(2))
+            .map(|m| (super::FEATURE_EDGES * solidcraft_scan::remesh::typical_edge(&solidcraft_scan::Scan::new(&m.positions, &m.triangles))).det_powi(2))
             .filter(|a| a.is_finite())
             .unwrap_or(0.0),
         // A region the plan skips or infers holds the places within its reach: a tenth of the scan's size.
@@ -644,12 +645,12 @@ fn measure_span(s: &mut Session, scan: &str, p: &Value, cmd: &str, what: &str) -
                 return Err(bad(cmd, format!("{what}no face was fitted at one of the points")));
             };
             let dot = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2];
-            if dot.abs() < 2.0_f64.to_radians().cos() {
+            if dot.abs() < 2.0_f64.to_radians().det_cos() {
                 return Err(bad(
                     cmd,
                     format!(
                         "{what}the two faces are {:.1}° from parallel: pick two faces that face apart, the size is between them",
-                        dot.abs().clamp(-1.0, 1.0).acos().to_degrees()
+                        dot.abs().clamp(-1.0, 1.0).det_acos().to_degrees()
                     ),
                 ));
             }
@@ -1042,7 +1043,7 @@ fn hold_place(s: &mut Session, scan: &str) -> Result<Vec<[f64; 3]>> {
         .collect();
     for (i, (na, a)) in planes.iter().enumerate() {
         for (nb, b) in planes.iter().skip(i + 1) {
-            if na.dot(*nb) < -(5.0_f64.to_radians().cos()) {
+            if na.dot(*nb) < -(5.0_f64.to_radians().det_cos()) {
                 return Ok(vec![at(*a), at(*b)]);
             }
         }
@@ -1075,7 +1076,7 @@ fn held_sizes(s: &Session, plan: &ScanPlan, model: &str) -> Vec<solidcraft_scan:
                 (
                     Some(solidcraft_kernel::FaceSurface::Plane { normal: na, point: pa }),
                     Some(solidcraft_kernel::FaceSurface::Plane { normal: nb, point: pb }),
-                ) if cad_values::Vec3::from(na).dot(cad_values::Vec3::from(nb)) < -(2.0_f64.to_radians().cos()) => {
+                ) if cad_values::Vec3::from(na).dot(cad_values::Vec3::from(nb)) < -(2.0_f64.to_radians().det_cos()) => {
                     Some((pb - pa).dot(cad_values::Vec3::from(na)).abs())
                 }
                 _ => None,

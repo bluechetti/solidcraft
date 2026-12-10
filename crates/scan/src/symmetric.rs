@@ -430,6 +430,7 @@ pub fn made_exact(faces: &[NurbsSurface], plane: MirrorPlane, gap: f64) -> Optio
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::curve::Projector;
     use crate::{Scan, surface_edit};
@@ -457,7 +458,7 @@ mod tests {
 
     /// A dome, a mirror image of itself in x = 60.
     fn dome(x: f64, y: f64) -> f64 {
-        10.0 - 0.002 * ((x - 60.0).powi(2) + 2.0 * (y - 30.0).powi(2))
+        10.0 - 0.002 * ((x - 60.0).det_powi(2) + 2.0 * (y - 30.0).det_powi(2))
     }
 
     fn snapper(on: &Projector) -> impl Fn(&[Vec3], Option<Vec3>) -> Vec<Option<Vec3>> + '_ {

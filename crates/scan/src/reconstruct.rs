@@ -16,6 +16,7 @@
 //! - **Holes** ([`holes`]): the round holes no prism's profile or turned profile holds, each but
 //!   the first of a repeat (whose pattern makes the rest).
 
+use cad_geom::det::DetMath as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
@@ -446,7 +447,7 @@ mod edge_of_round_tests {
         for i in 0..=around {
             let a = std::f64::consts::FRAC_PI_2 * f64::from(i) / f64::from(around);
             for j in 0..=along {
-                positions.push(Vec3::new(radius * a.cos(), radius * a.sin(), 10.0 * f64::from(j)));
+                positions.push(Vec3::new(radius * a.det_cos(), radius * a.det_sin(), 10.0 * f64::from(j)));
             }
         }
         let at = |i: u32, j: u32| i * (along + 1) + j;
@@ -587,8 +588,8 @@ fn goes_round(prism: &Prism, faces: &[Face], sign: f64) -> bool {
             Some(Shape::Plane { normal, .. }) => {
                 let n = unit(normal) * sign;
                 let (u, v) = (n.dot(x), n.dot(y));
-                if u.hypot(v) > 0.5 {
-                    angles.push(v.atan2(u));
+                if u.det_hypot(v) > 0.5 {
+                    angles.push(v.det_atan2(u));
                 }
             }
             _ => {}
@@ -948,11 +949,11 @@ fn lean(face: &Face, direction: Vec3, sign: f64) -> Option<Option<f64>> {
     match face.shape {
         Shape::Plane { normal, .. } => {
             let s = (unit(normal) * sign).dot(direction);
-            (s.abs() <= MOST_DRAFT).then(|| Some(s.clamp(-1.0, 1.0).asin()))
+            (s.abs() <= MOST_DRAFT).then(|| Some(s.clamp(-1.0, 1.0).det_asin()))
         }
         Shape::Cylinder { axis, .. } => (unit(axis).dot(direction).abs() >= MOST_DRAFT_COS).then_some(None),
         Shape::Cone { axis, half_angle, .. } => {
-            (unit(axis).dot(direction).abs() >= MOST_DRAFT_COS && half_angle.abs() <= MOST_DRAFT.asin()).then_some(None)
+            (unit(axis).dot(direction).abs() >= MOST_DRAFT_COS && half_angle.abs() <= MOST_DRAFT.det_asin()).then_some(None)
         }
         _ => None,
     }
@@ -1043,7 +1044,7 @@ pub fn turning_axis(shapes: &[(Shape, f64)], size: f64) -> Option<Axis> {
     if lines.is_empty() {
         return None;
     }
-    let parallel = 5f64.to_radians().cos();
+    let parallel = 5f64.to_radians().det_cos();
     let distance = |a: (Vec3, Vec3, f64), b: (Vec3, Vec3, f64)| {
         let v = b.0 - a.0;
         (v - a.1 * v.dot(a.1)).len()
@@ -1194,7 +1195,7 @@ fn outer_skin(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<usize> {
             }
             let v = (a + b + c) / 3.0 - axis.point;
             let (x, y) = (v.dot(across), v.dot(other));
-            let r = x.hypot(y);
+            let r = x.det_hypot(y);
             let normal = cross / twice;
             let out = (normal.dot(across) * x + normal.dot(other) * y) / r;
             (r > 0.0 && normal.dot(axis.direction).abs() < SKIN_SQUARE && out > SKIN_OUT).then(|| (t, v.dot(axis.direction), r))
@@ -1234,7 +1235,7 @@ fn off_round(scan: &Scan, axis: &Axis, triangles: &[usize]) -> Option<f64> {
         .filter_map(|&t| scan.corners(t))
         .map(|[a, b, c]| {
             let v = (a + b + c) / 3.0 - axis.point;
-            (v.dot(axis.direction), v.dot(across).hypot(v.dot(other)), 0.5 * (b - a).cross(c - a).len())
+            (v.dot(axis.direction), v.dot(across).det_hypot(v.dot(other)), 0.5 * (b - a).cross(c - a).len())
         })
         .filter(|s| s.2 > 0.0)
         .collect();
@@ -1295,7 +1296,7 @@ fn axis_step(middles: &[(Vec3, f64)], axis: &Axis) -> Option<(Vec3, Vec3, f64)> 
         .filter_map(|&(m, area)| {
             let v = m - axis.point;
             let (x, y) = (v.dot(across), v.dot(other));
-            let r = x.hypot(y);
+            let r = x.det_hypot(y);
             (r > 0.0).then(|| [v.dot(axis.direction), r, x / r, y / r, area])
         })
         .collect();
@@ -1319,7 +1320,7 @@ fn axis_step(middles: &[(Vec3, f64)], axis: &Axis) -> Option<(Vec3, Vec3, f64)> 
         let mut sectors = [false; 12];
         let (mut total, mut height) = (0.0, 0.0);
         for s in band.iter().filter_map(|&k| seen.get(k)) {
-            let turn = s[3].atan2(s[2]) + std::f64::consts::PI;
+            let turn = s[3].det_atan2(s[2]) + std::f64::consts::PI;
             if let Some(sector) = sectors.get_mut(((turn / std::f64::consts::TAU * 12.0) as usize).min(11)) {
                 *sector = true;
             }
@@ -1353,7 +1354,7 @@ fn axis_step(middles: &[(Vec3, f64)], axis: &Axis) -> Option<(Vec3, Vec3, f64)> 
     }
     let mean = |i: usize| centres.iter().map(|c| c[i] * c[3]).sum::<f64>() / total;
     let (h, a, b) = (mean(0), mean(1), mean(2));
-    let spread = centres.iter().map(|c| (c[0] - h).powi(2) * c[3]).sum::<f64>() / total;
+    let spread = centres.iter().map(|c| (c[0] - h).det_powi(2) * c[3]).sum::<f64>() / total;
     // The line through the centres: its slope is the lean, where the bands run far enough along.
     let (lean_a, lean_b) = if centres.len() >= 3 && spread.sqrt() >= AXIS_LEAN_SPAN * radius / 2.0 {
         let slope = |i: usize| centres.iter().map(|c| (c[0] - h) * (c[i] - mean(i)) * c[3]).sum::<f64>() / total / spread;
@@ -1418,7 +1419,7 @@ pub fn spokes_about(faces: &[Face], axis: &Axis, members: &[usize]) -> Option<Sp
             let d = place - axis.point;
             let off = d - axis.direction * d.dot(axis.direction);
             let tilt = direction.and_then(|v| v.normalized()).map_or(0.0, |v| v.dot(axis.direction).abs());
-            Seen { k, kind, size, tilt, reach: off.len(), angle: off.dot(other).atan2(off.dot(across)).rem_euclid(TAU) }
+            Seen { k, kind, size, tilt, reach: off.len(), angle: off.dot(other).det_atan2(off.dot(across)).rem_euclid(TAU) }
         })
         .collect();
     let total: f64 = faces.iter().map(|f| f.area).sum();
@@ -1621,7 +1622,7 @@ pub fn pattern_plans(faces: &[Face], repeats: &[Repeat], rounds: &BTreeSet<usize
 
 /// `p` turned `angle` radians about the unit `axis` through the origin.
 fn turned(p: Vec3, axis: Vec3, angle: f64) -> Vec3 {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     p * c + axis.cross(p) * s + axis * (axis.dot(p) * (1.0 - c))
 }
 
@@ -1826,7 +1827,7 @@ pub fn with_unscanned_places(
             continue;
         }
         // Each one's angle from the first, round the axis, and the fewest even places holding all.
-        let angle_of = |out: Vec3| out0.cross(out).dot(a).atan2(out0.dot(out)).rem_euclid(TAU);
+        let angle_of = |out: Vec3| out0.cross(out).dot(a).det_atan2(out0.dot(out)).rem_euclid(TAU);
         let mut angles: Vec<(f64, usize)> = group.iter().map(|&j| (angle_of(free[j].4), j)).collect();
         angles.sort_by(|x, y| x.0.total_cmp(&y.0));
         let Some(places) = ((group.len() + 1)..=MOST_PLACES).find(|&n| {
@@ -1921,7 +1922,7 @@ fn round_a_circle(members: &[usize], places: &[Vec3], kind: Kind, axis: Option<V
         .map(|(k, p)| {
             let d = *p - middle;
             let (x, y) = (d.dot(across), d.dot(other));
-            (y.atan2(x).rem_euclid(TAU), k, x.hypot(y))
+            (y.det_atan2(x).rem_euclid(TAU), k, x.det_hypot(y))
         })
         .collect();
     let radius = around.iter().map(|a| a.2).sum::<f64>() / around.len() as f64;
@@ -2343,7 +2344,7 @@ fn arc_covered(scan: &Scan, segment: &Segment) -> f64 {
         .iter()
         .filter_map(|&t| scan.corners(t))
         .map(|[a, b, c]| (a + b + c) / 3.0 - point)
-        .map(|d| d.dot(v).atan2(d.dot(u)))
+        .map(|d| d.dot(v).det_atan2(d.dot(u)))
         .collect();
     if angles.len() < 2 {
         return 0.0;
@@ -2438,7 +2439,7 @@ pub fn same_surfaces(scan: &Scan, shaped: &[&Segment], tolerance: f64) -> (Vec<u
     order.sort_by(|&a, &b| shaped[b].area.total_cmp(&shaped[a].area).then(a.cmp(&b)));
     let corners = |triangles: &[usize]| -> Vec<Vec3> { triangles.iter().filter_map(|&t| scan.corners(t)).flatten().collect() };
     let within = |shape: &Shape, points: &[Vec3]| {
-        !points.is_empty() && (points.iter().map(|&p| shape.distance(p).powi(2)).sum::<f64>() / points.len() as f64).sqrt() <= tolerance
+        !points.is_empty() && (points.iter().map(|&p| shape.distance(p).det_powi(2)).sum::<f64>() / points.len() as f64).sqrt() <= tolerance
     };
     let mut same: Vec<usize> = (0..n).collect();
     let mut surfaces: Vec<Surface> = Vec::new();
@@ -2606,7 +2607,7 @@ pub fn with_holes_seen(scan: &Scan, mut outcome: Outcome) -> (Outcome, Option<Re
     let read_already = |hole: &crate::wheel::SeenHole, segments: &[Segment]| {
         segments.iter().any(|g| match g.shape {
             Some(Shape::Cylinder { point, axis: d, radius }) => d.normalized().is_some_and(|d| {
-                d.dot(along).abs() >= SEEN_HOLE_LEAN.cos()
+                d.dot(along).abs() >= SEEN_HOLE_LEAN.det_cos()
                     && (radius - hole.radius).abs() <= SEEN_HOLE_SIZE * radius.max(hole.radius)
                     && off_line(point, hole.middle, along) <= 0.5 * hole.radius
             }),
@@ -2635,7 +2636,7 @@ pub fn with_holes_seen(scan: &Scan, mut outcome: Outcome) -> (Outcome, Option<Re
         let Some(band) = band else { continue };
         let Shape::Cylinder { point, axis: d, radius } = band.shape else { continue };
         let Some(d) = d.normalized() else { continue };
-        if d.dot(along).abs() < SEEN_HOLE_LEAN.cos()
+        if d.dot(along).abs() < SEEN_HOLE_LEAN.det_cos()
             || (radius - hole.radius).abs() > SEEN_HOLE_SIZE * radius.max(hole.radius)
             || off_line(point, hole.middle, along) > 0.5 * radius
         {
@@ -3139,8 +3140,8 @@ mod tests {
                     };
                 for i in 0..round {
                     let a = turn * f64::from(i) / f64::from(round);
-                    let bump = if noisy { 0.03 * (f64::from(i * 7 + j * 13) * 1.618).sin() } else { 0.0 };
-                    positions.push(truth.point + truth.direction * h + (across * a.cos() + other * a.sin()) * (r + bump));
+                    let bump = if noisy { 0.03 * (f64::from(i * 7 + j * 13) * 1.618).det_sin() } else { 0.0 };
+                    positions.push(truth.point + truth.direction * h + (across * a.det_cos() + other * a.det_sin()) * (r + bump));
                 }
             }
             let closed = turn > 6.0;
@@ -3283,7 +3284,7 @@ mod tests {
     fn spokes_evenly_round_the_axis_are_found() {
         let axis = Axis { point: Vec3::ZERO, direction: Vec3::Z };
         let flank = |degrees: f64| {
-            let (s, c) = degrees.to_radians().sin_cos();
+            let (s, c) = degrees.to_radians().det_sin_cos();
             plane_at(Vec3::new(60.0 * c, 60.0 * s, 10.0), Vec3::new(-s, c, 0.3), 400.0)
         };
         let round = vec![cylinder(Vec3::ZERO, Vec3::Z, 100.0), cylinder(Vec3::ZERO, Vec3::Z, 30.0)];
@@ -3303,11 +3304,11 @@ mod tests {
     fn a_spoke_face_found_on_all_but_one_spoke_is_a_spokes_face() {
         let axis = Axis { point: Vec3::ZERO, direction: Vec3::Z };
         let flank = |degrees: f64| {
-            let (s, c) = degrees.to_radians().sin_cos();
+            let (s, c) = degrees.to_radians().det_sin_cos();
             plane_at(Vec3::new(60.0 * c, 60.0 * s, 10.0), Vec3::new(-s, c, 0.3), 400.0)
         };
         let side = |degrees: f64| {
-            let (s, c) = degrees.to_radians().sin_cos();
+            let (s, c) = degrees.to_radians().det_sin_cos();
             Face { shape: Shape::Cylinder { point: Vec3::new(80.0 * c, 80.0 * s, 0.0), axis: Vec3::Z, radius: 12.0 }, area: 300.0 }
         };
         let mut faces = vec![cylinder(Vec3::ZERO, Vec3::Z, 100.0), cylinder(Vec3::ZERO, Vec3::Z, 30.0)];
@@ -3475,7 +3476,7 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert!(matches!(found[0].layout, Layout::Linear { step } if (step.len() - 15.0).abs() < 1e-9));
         let ring: Vec<Face> =
-            (0..6).map(|k| f64::from(k) * TAU / 6.0).map(|a| cylinder(Vec3::new(40.0 * a.cos(), 40.0 * a.sin(), 7.0), Vec3::Z, 4.0)).collect();
+            (0..6).map(|k| f64::from(k) * TAU / 6.0).map(|a| cylinder(Vec3::new(40.0 * a.det_cos(), 40.0 * a.det_sin(), 7.0), Vec3::Z, 4.0)).collect();
         let found = repeats(&ring);
         assert!(matches!(found[0].layout, Layout::Circular { angle, .. } if (angle - TAU / 6.0).abs() < 1e-9), "{found:?}");
         let grid: Vec<Face> =
@@ -3498,7 +3499,7 @@ mod tests {
         let axis = Axis { point: Vec3::ZERO, direction: Vec3::Z };
         let at = |degrees: f64, r: f64, z: f64| {
             let a = degrees.to_radians();
-            Vec3::new(r * a.cos(), r * a.sin(), z)
+            Vec3::new(r * a.det_cos(), r * a.det_sin(), z)
         };
         // A disc 60 across and 8 thick, scanned on both faces except within 6 of each place given.
         let faces_points = |missing: &[f64]| -> Vec<Vec3> {
@@ -3507,7 +3508,7 @@ mod tests {
                 for j in -30..=30 {
                     let (x, y) = (f64::from(i), f64::from(j));
                     let p = Vec3::new(x, y, 0.0);
-                    if x.hypot(y) < 30.0 && !missing.iter().any(|&d| p.dist(at(d, 22.0, 0.0)) < 6.0) {
+                    if x.det_hypot(y) < 30.0 && !missing.iter().any(|&d| p.dist(at(d, 22.0, 0.0)) < 6.0) {
                         points.extend([p, Vec3::new(x, y, 8.0)]);
                     }
                 }
@@ -3551,7 +3552,7 @@ mod tests {
     fn holes_drilled_along_the_radius_are_a_ring() {
         let faces: Vec<Face> = (0..3)
             .map(|k| f64::from(k) * TAU / 3.0)
-            .map(|a| cylinder(Vec3::new(14.0 * a.cos(), 14.0 * a.sin(), 20.0), Vec3::new(a.cos(), a.sin(), 0.0), 3.0))
+            .map(|a| cylinder(Vec3::new(14.0 * a.det_cos(), 14.0 * a.det_sin(), 20.0), Vec3::new(a.det_cos(), a.det_sin(), 0.0), 3.0))
             .collect();
         let found = repeats(&faces);
         assert_eq!(found.len(), 1, "{found:?}");
@@ -3622,7 +3623,7 @@ mod tests {
         let side = |k: usize| -> Vec<usize> { (k * per..(k + 1) * per).collect() };
         let segment = |triangles: Vec<usize>, shape: Shape, area: f64| Segment { triangles, shape: Some(shape), area, rms: 0.0 };
         let plane = |point: Vec3, normal: Vec3| Shape::Plane { point, normal };
-        let turned = Vec3::new(0.3f64.to_radians().sin(), -0.3f64.to_radians().cos(), 0.0);
+        let turned = Vec3::new(0.3f64.to_radians().det_sin(), -0.3f64.to_radians().det_cos(), 0.0);
         let outcome = Outcome {
             segments: vec![
                 segment(side(4), plane(Vec3::ZERO, -Vec3::Z), 400.0),

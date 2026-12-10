@@ -7,6 +7,7 @@
 //! A closed run starts where its curvature changes most (a corner, or where a line meets an arc),
 //! so its seam falls on a joint; a closed run one circle fits is that circle.
 
+use cad_geom::det::DetMath as _;
 use std::f64::consts::TAU;
 
 use solidcore_record::Vec2;
@@ -116,7 +117,7 @@ fn line_fit(points: &[Vec2], tolerance: f64) -> Option<(Fit, f64)> {
         yy += d.y * d.y;
     }
     // The way the points spread most: the larger eigenvector of their scatter.
-    let mut direction = Vec2::from_angle(0.5 * (2.0 * xy).atan2(xx - yy));
+    let mut direction = Vec2::from_angle(0.5 * (2.0 * xy).det_atan2(xx - yy));
     if direction.dot(points[points.len() - 1] - points[0]) < 0.0 {
         direction = -direction;
     }
@@ -153,7 +154,7 @@ pub(crate) fn best_circle(points: &[Vec2], tolerance: f64) -> Option<(Vec2, f64)
             right[i] -= row[i] * d.len2();
         }
     }
-    if !(det3(&normal).abs() > 1e-18 * n.powi(3)) {
+    if !(det3(&normal).abs() > 1e-18 * n.det_powi(3)) {
         return None;
     }
     let [d, e, f] = crate::symmetry::solve3(&normal, right)?;
@@ -209,8 +210,8 @@ fn bends(radius: f64, swept: f64, tolerance: f64) -> bool {
         return true;
     }
     // r (1 - cos(swept / 2)), written so that a huge radius does not cancel.
-    let sagitta = 2.0 * radius * (0.25 * swept).sin().powi(2);
-    let chord = 2.0 * radius * (0.5 * swept).sin();
+    let sagitta = 2.0 * radius * (0.25 * swept).det_sin().det_powi(2);
+    let chord = 2.0 * radius * (0.5 * swept).det_sin();
     sagitta > ARC_SAGITTAS * tolerance && radius <= MOST_RADIUS_CHORDS * chord
 }
 
@@ -269,7 +270,7 @@ fn cornered(run: &[Vec2], tolerance: f64) -> bool {
     run.windows(3).any(|w| {
         let (a, b) = (w[1] - w[0], w[2] - w[1]);
         let (la, lb) = (a.len(), b.len());
-        la > 2.0 * tolerance && lb > 2.0 * tolerance && a.dot(b) < ARC_TURN.cos() * la * lb
+        la > 2.0 * tolerance && lb > 2.0 * tolerance && a.dot(b) < ARC_TURN.det_cos() * la * lb
     })
 }
 
@@ -346,11 +347,11 @@ fn joint(a: Fit, b: Fit, at: Vec2, near: f64) -> Vec2 {
     let crossings: Vec<Vec2> = match (a, b) {
         (Fit::Line { point: p, direction: u }, Fit::Line { point: q, direction: v }) => {
             let across = u.cross(v);
-            if across.abs() > 0.5f64.to_radians().sin() { vec![p + u * ((q - p).cross(v) / across)] } else { Vec::new() }
+            if across.abs() > 0.5f64.to_radians().det_sin() { vec![p + u * ((q - p).cross(v) / across)] } else { Vec::new() }
         }
         (Fit::Line { point, direction }, Fit::Circle { center, radius }) | (Fit::Circle { center, radius }, Fit::Line { point, direction }) => {
             let foot = point + direction * (center - point).dot(direction);
-            let half = radius * radius - foot.dist(center).powi(2);
+            let half = radius * radius - foot.dist(center).det_powi(2);
             if half >= 0.0 && half.sqrt() > TOUCHING * radius {
                 vec![foot - direction * half.sqrt(), foot + direction * half.sqrt()]
             } else {
@@ -476,7 +477,7 @@ fn touching_two(run: &[Vec2], (p1, u1): (Vec2, Vec2), (p2, u2): (Vec2, Vec2), ce
     };
     let (n1, n2) = (facing(p1, u1), facing(p2, u2));
     let across = u1.cross(u2);
-    if across.abs() < 1.0f64.to_radians().sin() {
+    if across.abs() < 1.0f64.to_radians().det_sin() {
         // Parallel: between them, or not at all.
         let gap = (p2 - p1).dot(n1);
         if !(gap > 0.0) || n1.dot(n2) > 0.0 {
@@ -705,7 +706,7 @@ pub fn refit_said(outline: &Outline, closed: bool, points: &[Beside], tolerance:
                 let way = if ccw { 1.0 } else { -1.0 };
                 let swept = (way * ((to - center).angle() - (from - center).angle())).rem_euclid(TAU);
                 bow_at.push(Some(x.len()));
-                x.push(-way * radius * (1.0 - (swept / 2.0).cos()));
+                x.push(-way * radius * (1.0 - (swept / 2.0).det_cos()));
             }
         }
     }
@@ -1057,12 +1058,12 @@ mod tests {
         for (k, (cx, cy, from)) in corners.iter().enumerate() {
             for step in 0..=14 {
                 let a = (from + 90.0 * f64::from(step) / 14.0).to_radians();
-                raw.push(Vec2::new(cx + r * a.cos(), cy + r * a.sin()));
+                raw.push(Vec2::new(cx + r * a.det_cos(), cy + r * a.det_sin()));
             }
             // The side's middle point, between this round's end and the next round's start.
             let (nx, ny, nfrom) = corners[(k + 1) % 4];
             let end = *raw.last().unwrap();
-            let next = Vec2::new(nx + r * nfrom.to_radians().cos(), ny + r * nfrom.to_radians().sin());
+            let next = Vec2::new(nx + r * nfrom.to_radians().det_cos(), ny + r * nfrom.to_radians().det_sin());
             raw.push((end + next) / 2.0);
         }
         for tolerance in [0.1, 0.03] {
@@ -1086,7 +1087,7 @@ mod tests {
     #[test]
     fn an_arc_is_not_drawn_through_points_too_far_apart_to_show_it() {
         let on =
-            |n: usize| -> Vec<Vec2> { (0..=n).map(|k| 1.7 * k as f64 / n as f64).map(|a: f64| Vec2::new(12.0 * a.cos(), 12.0 * a.sin())).collect() };
+            |n: usize| -> Vec<Vec2> { (0..=n).map(|k| 1.7 * k as f64 / n as f64).map(|a: f64| Vec2::new(12.0 * a.det_cos(), 12.0 * a.det_sin())).collect() };
         let Some(Outline::Chain(sparse)) = chain(&on(2), false, 0.1) else { panic!("a chain") };
         assert!(sparse.iter().all(|p| matches!(p, Piece::Line { .. })), "{sparse:?}");
         let Some(Outline::Chain(dense)) = chain(&on(20), false, 0.1) else { panic!("a chain") };
@@ -1128,7 +1129,7 @@ mod tests {
             let n = 60;
             (0..=n)
                 .map(|k| -0.5 * length / 100.0 + (length / 100.0) * f64::from(k) / f64::from(n))
-                .map(|a| Vec2::new(100.0 * a.sin(), 100.0 * a.cos()))
+                .map(|a| Vec2::new(100.0 * a.det_sin(), 100.0 * a.det_cos()))
                 .collect()
         };
         let Some(Outline::Chain(short)) = chain(&run(10.0), false, 0.1) else { panic!("a chain") };
@@ -1223,7 +1224,7 @@ mod tests {
                 (Vec2::new(t, 10.0), Vec2::new(0.0, 1.0))
             } else if t < 20.0 + 5.0 * FRAC_PI_2 {
                 let a = (t - 20.0) / 5.0;
-                let out = Vec2::new(a.sin(), a.cos());
+                let out = Vec2::new(a.det_sin(), a.det_cos());
                 (Vec2::new(20.0, 5.0) + out * 5.0, out)
             } else {
                 (Vec2::new(25.0, 5.0 - (t - 20.0 - 5.0 * FRAC_PI_2)), Vec2::new(1.0, 0.0))
@@ -1286,7 +1287,7 @@ mod tests {
         let points: Vec<Vec2> = (0..200)
             .map(|k| {
                 let a = TAU * f64::from(k) / 200.0;
-                Vec2::new(3.0, -2.0) + Vec2::from_angle(a) * (12.0 + 0.02 * (7.0 * a).sin())
+                Vec2::new(3.0, -2.0) + Vec2::from_angle(a) * (12.0 + 0.02 * (7.0 * a).det_sin())
             })
             .collect();
         let Some(Outline::Circle { center, radius }) = chain(&points, true, 0.1) else { panic!("a circle") };

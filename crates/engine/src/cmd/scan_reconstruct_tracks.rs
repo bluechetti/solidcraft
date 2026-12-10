@@ -5,6 +5,7 @@
 //! radius is in no line (a dome, a spherical seat) is its radius at each height, revolved. The
 //! rounds its walls end in are fillets of the radius read, each kept where the kernel builds it.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
@@ -65,7 +66,7 @@ fn piece_middles(outline: &Outline) -> Vec<Vec2> {
                     let (a, b) = ((from - center).angle(), (to - center).angle());
                     let turn = if ccw { (b - a).rem_euclid(std::f64::consts::TAU) } else { -(a - b).rem_euclid(std::f64::consts::TAU) };
                     let mid = a + 0.5 * turn;
-                    center + Vec2::new(mid.cos(), mid.sin()) * radius
+                    center + Vec2::new(mid.det_cos(), mid.det_sin()) * radius
                 }
             })
             .collect(),
@@ -132,7 +133,7 @@ fn straight(
     let (id, lines, arcs) = sketched(s, &stack.plane_at(track.middle), name, &[(outline.clone(), closed)])?;
     let (up, down) = (track.high - track.middle, track.middle - track.low);
     // A wall that leans less than the tolerance from end to end is built square.
-    let degrees = if (slope * (track.high - track.low)).abs() > tolerance { (slope.atan().to_degrees() * 100.0).round() / 100.0 } else { 0.0 };
+    let degrees = if (slope * (track.high - track.low)).abs() > tolerance { (slope.det_atan().to_degrees() * 100.0).round() / 100.0 } else { 0.0 };
     let extrude = |degrees: f64| {
         let mut ask = json!({"sketch": id, "distance": up.max(1e-6), "direction": "positive", "name": name});
         if down > 1e-6 {

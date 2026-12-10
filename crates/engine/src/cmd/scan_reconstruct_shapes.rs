@@ -4,6 +4,7 @@
 //! tangent where they run on into each other) and sweeps the bar's circle along it; Coil It
 //! sketches the wire's section where it starts and winds it with Coil.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
@@ -89,7 +90,7 @@ fn piece_length(p: &Piece, normal: Vec3) -> f64 {
         Piece::Line { from, to } => from.dist(to),
         Piece::Arc { centre, from, to, clockwise } => {
             let (a, b) = (from - centre, to - centre);
-            let mut turn = a.cross(b).dot(normal).atan2(a.dot(b));
+            let mut turn = a.cross(b).dot(normal).det_atan2(a.dot(b));
             if clockwise {
                 turn = -turn;
             }
@@ -562,7 +563,7 @@ fn lean_slab(
         let slope = slab.leans.iter().min_by(|a, b| cost(a).total_cmp(&cost(b))).map_or(0.0, |l| l.slope);
         // A loop that leans less than the tolerance over the slab is built straight.
         let slope = if (slope * (slab.high - slab.low)).abs() > tolerance { slope } else { 0.0 };
-        loops.push((inside, (slope.atan().to_degrees() * 100.0).round() as i64, outline));
+        loops.push((inside, (slope.det_atan().to_degrees() * 100.0).round() as i64, outline));
     }
     if !loops.iter().any(|l| l.0 == 0) {
         return Ok(LeanSlab::Empty);
@@ -577,7 +578,7 @@ fn lean_slab(
     let (mut foot, mut top, mut steepest, mut alone) = (None, None, 0.0f64, 0.0f64);
     for (inside, taper, outline) in &loops {
         let Some(boxed) = outline_box(outline).filter(|_| inside % 2 == 0) else { continue };
-        let slope = (*taper as f64 / 100.0).to_radians().tan();
+        let slope = (*taper as f64 / 100.0).to_radians().det_tan();
         let out = Vec2::new(slope * rise, slope * rise);
         let grown = (boxed.0 - out, boxed.1 + out);
         foot = union_box(foot, boxed);
@@ -1235,7 +1236,7 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
             .flat_map(|i| (0..PHASE_RAY_ANGLES).map(move |k| (i, k)))
             .filter_map(|(i, k)| {
                 let turn = std::f64::consts::TAU * k as f64 / PHASE_RAY_ANGLES as f64;
-                let out = u * turn.cos() + v * turn.sin();
+                let out = u * turn.det_cos() + v * turn.det_sin();
                 let from = thread.point + thread.axis * (low + (high - low) * i as f64 / steps as f64) + out * outside;
                 let (d, _) = body.raycast_face(from, -out)?;
                 (d < outside).then(|| (from - out * d, 1.0))

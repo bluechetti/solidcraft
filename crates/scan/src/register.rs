@@ -9,6 +9,7 @@
 //! close and facing the same way, so a part that overlaps in part is not laid askew. A second
 //! placement nearly as good (a part nearly its own mirror image) is said.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 use solidcraft_geom::prelude::*;
@@ -155,7 +156,7 @@ impl Rigid {
     pub fn turn_from(&self, other: &Rigid) -> f64 {
         let (a, b) = (self.rotation, other.rotation);
         let trace: f64 = (0..3).map(|i| (0..3).map(|k| a[k][i] * b[k][i]).sum::<f64>()).sum();
-        ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
+        ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).det_acos()
     }
 }
 
@@ -679,7 +680,7 @@ fn pair_feature(p1: Vec3, n1: Vec3, p2: Vec3, n2: Vec3) -> Option<[f64; 3]> {
         return None;
     }
     let (a1, a2) = (n1.dot(d) / length, n2.dot(d) / length);
-    let (source, target, third) = if a1.abs().acos() > a2.abs().acos() {
+    let (source, target, third) = if a1.abs().det_acos() > a2.abs().det_acos() {
         d = -d;
         (n2, n1, -a2)
     } else {
@@ -687,7 +688,7 @@ fn pair_feature(p1: Vec3, n1: Vec3, p2: Vec3, n2: Vec3) -> Option<[f64; 3]> {
     };
     let v = d.cross(source).normalized()?;
     let w = source.cross(v);
-    Some([w.dot(target).atan2(source.dot(target)), v.dot(target), third])
+    Some([w.dot(target).det_atan2(source.dot(target)), v.dot(target), third])
 }
 
 fn bin(value: f64) -> usize {
@@ -1223,8 +1224,8 @@ mod tests {
             .map(|p| {
                 let out = *p - middle;
                 // Proud by about 0.3 mm, and rough from point to point as a scan is.
-                let lump = 0.5 * ((0.37 * p.x).sin() * (0.53 * p.y).cos() + (0.41 * p.z).sin());
-                let grain = (12.9898 * p.x + 78.233 * p.y + 37.719 * p.z).sin();
+                let lump = 0.5 * ((0.37 * p.x).det_sin() * (0.53 * p.y).det_cos() + (0.41 * p.z).det_sin());
+                let grain = (12.9898 * p.x + 78.233 * p.y + 37.719 * p.z).det_sin();
                 *p + out * (0.012 + 0.006 * lump + 0.008 * grain)
             })
             .collect();

@@ -10,6 +10,9 @@
 //! clicks exactly where the pointer is, and Preferences › Tools › Clicks on a scan snap turns it
 //! off.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::cell::RefCell;
 
 use egui::{Color32, Painter};
@@ -227,7 +230,7 @@ pub(crate) fn scan_under(app: &SolveApp, proj: &Proj, at: egui::Pos2) -> Option<
         let found = (0..SPOKES)
             .filter_map(|k| {
                 let a = std::f32::consts::TAU * k as f32 / SPOKES as f32;
-                ray_hit(app, proj, at + egui::vec2(a.cos(), a.sin()) * radius, None)
+                ray_hit(app, proj, at + egui::vec2(a.det_cos(), a.det_sin()) * radius, None)
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, body, point, _)) = found {
@@ -320,7 +323,7 @@ mod tests {
     fn tube_stl(n: u32) -> String {
         let at = |i: u32, j: u32| {
             let a = std::f64::consts::TAU * f64::from(i % n) / f64::from(n);
-            [20.0 * a.cos(), 40.0 * f64::from(j) / f64::from(n), 20.0 * a.sin()]
+            [20.0 * a.det_cos(), 40.0 * f64::from(j) / f64::from(n), 20.0 * a.det_sin()]
         };
         let mut stl = String::from("solid t\n");
         for i in 0..n {
@@ -385,11 +388,11 @@ mod tests {
         h.step(&json!({"move": {"world": [20.3, 20.0, 0.0]}})).unwrap();
         h.frames(2);
         let (ring, _) = hovered().expect("a marker just past the outline");
-        assert!((ring.x.hypot(ring.z) - 20.0).abs() < 0.1, "on the tube: {ring:?}");
+        assert!((ring.x.det_hypot(ring.z) - 20.0).abs() < 0.1, "on the tube: {ring:?}");
         h.step(&json!({"click": {"world": [20.3, 20.0, 0.0]}})).unwrap();
         h.frames(2);
         let Some(Kind::ScanFreeForm(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog is open") };
         let corner = k.corners_clicked().first().copied().expect("a corner was placed");
-        assert!((corner.x.hypot(corner.z) - 20.0).abs() < 0.1, "on the tube: {corner:?}");
+        assert!((corner.x.det_hypot(corner.z) - 20.0).abs() < 0.1, "on the tube: {corner:?}");
     }
 }

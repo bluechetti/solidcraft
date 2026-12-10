@@ -483,6 +483,7 @@ pub fn template(
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     /// A 400 × 300 outline over a scan that stops 60 mm short of its right side: that side and the
@@ -555,7 +556,7 @@ mod tests {
     #[test]
     fn small_bumps_and_specks_are_not_cut() {
         let rough = |x: f64, y: f64| {
-            0.4 * ((x * 0.9).sin() * (y * 1.1).cos()) + if (200.0..204.0).contains(&x) && (50.0..53.0).contains(&y) { 4.0 } else { 0.0 }
+            0.4 * ((x * 0.9).det_sin() * (y * 1.1).det_cos()) + if (200.0..204.0).contains(&x) && (50.0..53.0).contains(&y) { 4.0 } else { 0.0 }
         };
         let (positions, triangles) = wall_mesh(200, rough);
         let scan = Scan::new(&positions, &triangles);

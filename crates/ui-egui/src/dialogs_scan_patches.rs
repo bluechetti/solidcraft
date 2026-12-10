@@ -5,6 +5,9 @@
 //! region's edge. The patches are fitted and drawn over the scan, with how close they come, as
 //! the layout, the control points and the smoothing change; OK keeps them as a surface body.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -326,7 +329,7 @@ pub(crate) mod tests {
     fn bent_stl() -> String {
         let at = |i: u32, j: u32| {
             let a = f64::from(i) / 20.0 * 2.1 - 1.05;
-            [20.0 * a.sin(), f64::from(j) * 1.5, 20.0 * (1.0 - a.cos())]
+            [20.0 * a.det_sin(), f64::from(j) * 1.5, 20.0 * (1.0 - a.det_cos())]
         };
         let mut out = String::from("solid s\n");
         for j in 0..20 {

@@ -21,6 +21,7 @@
 //! meet. The next level is cut elsewhere, so the sides held still in one are simplified in the
 //! next.
 
+use cad_geom::det::DetMath as _;
 use crate::prelude::*;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -277,7 +278,7 @@ impl Quadric {
     fn best(&self) -> Option<[f64; 3]> {
         let [aa, ab, ac, ad, bb, bc, bd, cc, cd, _] = self.0;
         let det = aa * (bb * cc - bc * bc) - ab * (ab * cc - bc * ac) + ac * (ab * bc - bb * ac);
-        let scale = (aa.abs() + bb.abs() + cc.abs()).powi(3);
+        let scale = (aa.abs() + bb.abs() + cc.abs()).det_powi(3);
         if !(det.abs() > 1e-12 * scale) {
             return None;
         }

@@ -6,6 +6,9 @@
 //! it, is added as points (SurfaceCraft's stroke). OK keeps it as a 3D sketch spline within the
 //! tolerance of the scan, as SurfaceCraft's Draw Curve on Scan does.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::curve as engine_curve;
@@ -352,7 +355,7 @@ mod tests {
     fn tube_stl(n: u32) -> String {
         let at = |i: u32, j: u32| {
             let a = std::f64::consts::TAU * f64::from(i % n) / f64::from(n);
-            [20.0 * a.cos(), 40.0 * f64::from(j) / f64::from(n), 20.0 * a.sin()]
+            [20.0 * a.det_cos(), 40.0 * f64::from(j) / f64::from(n), 20.0 * a.det_sin()]
         };
         let mut stl = String::from("solid t\n");
         for i in 0..n {

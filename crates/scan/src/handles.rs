@@ -626,6 +626,7 @@ pub fn close(scan: &Scan, settings: &Settings) -> Option<Closed> {
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     /// A torus (R 20, r 6) as a mesh of `n` × `m` quads, each two triangles.
@@ -634,7 +635,7 @@ mod tests {
         for i in 0..n {
             for j in 0..m {
                 let (u, v) = (std::f64::consts::TAU * f64::from(i) / f64::from(n), std::f64::consts::TAU * f64::from(j) / f64::from(m));
-                p.push(Vec3::new((big + small * v.cos()) * u.cos(), (big + small * v.cos()) * u.sin(), small * v.sin()));
+                p.push(Vec3::new((big + small * v.det_cos()) * u.det_cos(), (big + small * v.det_cos()) * u.det_sin(), small * v.det_sin()));
             }
         }
         let at = |i: u32, j: u32| (i % n) * m + (j % m);

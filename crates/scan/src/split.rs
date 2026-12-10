@@ -12,6 +12,7 @@
 //! An envelope cuts twice, half its thickness either side, and what lies between is a slab of its
 //! own.
 
+use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, HashSet};
 
 use solidcore_record::{Region2, Seg2, Vec2, Vec3};
@@ -756,7 +757,7 @@ impl PseudoNormals {
             for k in 0..3 {
                 let (prev, here, next) = (c[(k + 2) % 3], c[k], c[(k + 1) % 3]);
                 let angle = match ((prev - here).normalized(), (next - here).normalized()) {
-                    (Some(a), Some(b)) => a.dot(b).clamp(-1.0, 1.0).acos(),
+                    (Some(a), Some(b)) => a.dot(b).clamp(-1.0, 1.0).det_acos(),
                     _ => 0.0,
                 };
                 *vertex.entry(w[k]).or_insert(Vec3::ZERO) += n * angle;

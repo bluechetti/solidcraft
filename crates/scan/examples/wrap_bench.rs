@@ -2,6 +2,7 @@
 //! distances, the patches and their distance from the scan.
 //! `cargo run --example wrap_bench -p solidcraft-scan --profile fast -- scan.stl [tolerance] [max_patches]`
 #![allow(clippy::print_stderr)]
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::Scan;
@@ -135,7 +136,7 @@ fn main() {
                     (0..3)
                         .map(|k| {
                             let (u, v) = (q[(k + 1) % 3] - q[k], q[(k + 2) % 3] - q[k]);
-                            (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees()
+                            (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).det_acos().to_degrees()
                         })
                         .fold(180.0, f64::min)
                 })
@@ -147,7 +148,7 @@ fn main() {
                     let q = t.map(|i| c.positions[i as usize]);
                     (0..3).any(|k| {
                         let (u, v) = (q[(k + 1) % 3] - q[k], q[(k + 2) % 3] - q[k]);
-                        (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees() < 3.0
+                        (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).det_acos().to_degrees() < 3.0
                     })
                 })
                 .count();
@@ -165,7 +166,7 @@ fn main() {
                 let (mut plo, mut phi) = (180.0f64, 0.0f64);
                 for (o, p, q) in [(0, 1, 4), (3, 2, 7), (15, 14, 11), (12, 13, 8)] {
                     let (u, v) = (net[p] - net[o], net[q] - net[o]);
-                    let a = (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees();
+                    let a = (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).det_acos().to_degrees();
                     plo = plo.min(a);
                     phi = phi.max(a);
                 }
@@ -187,7 +188,7 @@ fn main() {
                 let net = solidcraft_scan::surface_edit::points(f);
                 let ang = |o: usize, p: usize, q: usize| {
                     let (u, v) = (net[p] - net[o], net[q] - net[o]);
-                    (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees()
+                    (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).det_acos().to_degrees()
                 };
                 let chord = [ang(0, 3, 12), ang(3, 15, 0), ang(15, 12, 3), ang(12, 0, 15)].iter().copied().fold(180.0f64, f64::min);
                 let tangent = [ang(0, 1, 4), ang(3, 2, 7), ang(15, 14, 11), ang(12, 13, 8)].iter().copied().fold(180.0f64, f64::min);

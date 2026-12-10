@@ -5,6 +5,7 @@
 //! construction lines on the same plane, so the template can be checked against the scan. It is a
 //! sketch on XY with the outline's corner at the origin, so it exports and extrudes like any other.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
@@ -214,7 +215,7 @@ pub fn prepare(s: &Session, p: &Value, cmd: &str) -> Result<Prepared> {
             && let Some(turn) = panel::structure_angle(&holes)
             && (square_to == "holes" || turn.to_degrees().abs() >= panel::STRUCTURE_LEAST)
         {
-            let dir = made.frame.x * turn.cos() + made.frame.y * turn.sin();
+            let dir = made.frame.x * turn.det_cos() + made.frame.y * turn.det_sin();
             let again = wall_outline::Options { square_dir: Some(dir), ..options };
             (made, how) = wall_outline::template_covering(&scan, given_plane, asked, side, again, &cover).map_err(|e| bad(cmd, e.to_string()))?;
             holes = panel::holes_turned(&holes, turn);

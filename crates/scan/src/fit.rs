@@ -4,6 +4,7 @@
 //! shape does there), the shape fitted again each time the region doubles. Growing against the
 //! shape rather than across gentle edges keeps a noisy scan's region whole.
 
+use cad_geom::det::DetMath as _;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use solidcore_record::Vec3;
@@ -41,7 +42,7 @@ impl Shape {
     pub fn like(&self, other: &Shape) -> bool {
         let same = |a: f64, b: f64| (a - b).abs() <= (0.02 * a.abs()).max(0.05);
         match (*self, *other) {
-            (Shape::Plane { normal: a, .. }, Shape::Plane { normal: b, .. }) => a.dot(b) >= (2.0f64).to_radians().cos(),
+            (Shape::Plane { normal: a, .. }, Shape::Plane { normal: b, .. }) => a.dot(b) >= (2.0f64).to_radians().det_cos(),
             (Shape::Cylinder { radius: a, .. }, Shape::Cylinder { radius: b, .. }) => same(a, b),
             (Shape::Sphere { radius: a, .. }, Shape::Sphere { radius: b, .. }) => same(a, b),
             (Shape::Cone { half_angle: a, .. }, Shape::Cone { half_angle: b, .. }) => (a - b).abs() <= (1.0f64).to_radians(),
@@ -62,12 +63,12 @@ impl Shape {
             Shape::Cone { apex, axis, half_angle } => {
                 let v = p - apex;
                 let t = v.dot(axis);
-                (v - axis * t).len() * half_angle.cos() - t * half_angle.sin()
+                (v - axis * t).len() * half_angle.det_cos() - t * half_angle.det_sin()
             }
             Shape::Torus { center, axis, major, minor } => {
                 let v = p - center;
                 let t = v.dot(axis);
-                ((v - axis * t).len() - major).hypot(t) - minor
+                ((v - axis * t).len() - major).det_hypot(t) - minor
             }
         }
     }
@@ -84,7 +85,7 @@ impl Shape {
             Shape::Cone { apex, axis, half_angle } => {
                 let v = p - apex;
                 let out = (v - axis * v.dot(axis)).normalized()?;
-                (out * half_angle.cos() - axis * half_angle.sin()).normalized()
+                (out * half_angle.det_cos() - axis * half_angle.det_sin()).normalized()
             }
             Shape::Torus { center, axis, major, .. } => {
                 let v = p - center;
@@ -387,7 +388,7 @@ pub(crate) fn hole_by_sections_welded(scan: &Scan, weld: &[u32], at: Vec3, toler
             .0;
         let (centre, radius) = kasa(run.points.iter().map(|p| ([p.x, p.y], 1.0)))?;
         let centre2 = solidcore_record::Vec2::new(centre[0], centre[1]);
-        let rms = (run.points.iter().map(|p| (p.dist(centre2) - radius).powi(2)).sum::<f64>() / run.points.len() as f64).sqrt();
+        let rms = (run.points.iter().map(|p| (p.dist(centre2) - radius).det_powi(2)).sum::<f64>() / run.points.len() as f64).sqrt();
         (radius > 0.0 && radius < 0.5 * extent && rms.is_finite()).then(|| (from + x * centre[0] + y * centre[1], radius, rms, run.triangles.clone()))
     };
     let mut best: Option<(Vec3, (Vec3, f64, f64, Vec<usize>))> = None;
@@ -439,7 +440,7 @@ pub(crate) fn hole_wall(scan: &Scan, neighbours: &crate::base::EdgeNeighbours, b
     let on = |t: usize| {
         !taken.get(t).copied().unwrap_or(true)
             && scan.corners(t).is_some_and(|[a, b, c]| {
-                let square = (b - a).cross(c - a).normalized().is_some_and(|n| n.dot(axis).abs() <= WALL_LEAN.sin());
+                let square = (b - a).cross(c - a).normalized().is_some_and(|n| n.dot(axis).abs() <= WALL_LEAN.det_sin());
                 square && [a, b, c].iter().all(|&p| shape.distance(p).abs() <= tolerance)
             })
     };
@@ -737,7 +738,7 @@ fn curve_radius(shape: &Shape, at: Vec3) -> Option<f64> {
         Shape::Torus { minor, .. } => Some(minor),
         Shape::Cone { apex, axis, half_angle } => {
             let v = at - apex;
-            Some((v - axis * v.dot(axis)).len() / half_angle.cos().max(1e-9))
+            Some((v - axis * v.dot(axis)).len() / half_angle.det_cos().max(1e-9))
         }
         Shape::Plane { .. } => None,
     }
@@ -760,7 +761,7 @@ fn smooth_part(scan: &Scan, neighbours: &EdgeNeighbours, seed: usize, patch: &[u
             *slot = true;
         }
     }
-    let cos = START_CREASE.cos();
+    let cos = START_CREASE.det_cos();
     let mut found = Vec::new();
     if let Some(slot) = inside.get_mut(seed).filter(|s| **s) {
         *slot = false;
@@ -916,7 +917,7 @@ pub(crate) const DRAWN_PATCH: f64 = 0.25;
 /// `shape` by `rules`, and only those `open` allows when it is given.
 pub(crate) fn grow_by(facings: &Facings, seeds: &[usize], shape: &Shape, rules: &Growth, open: Option<&[bool]>) -> Vec<usize> {
     let (scan, neighbours) = (&facings.scan, facings.neighbours);
-    let cos = rules.lean.cos();
+    let cos = rules.lean.det_cos();
     let tolerance = rules.tolerance;
     let on = |t: usize| -> Option<(Vec3, Option<Vec3>)> {
         let [a, b, c] = scan.corners(t)?;
@@ -964,7 +965,7 @@ pub(crate) fn grow_by(facings: &Facings, seeds: &[usize], shape: &Shape, rules: 
 /// How far the turn between two triangles (at `from` facing `a`, at `to` facing `b`, either way)
 /// differs from the shape's turn between those places, in radians.
 fn bend_off(shape: &Shape, from: Vec3, a: Vec3, to: Vec3, b: Vec3) -> Option<f64> {
-    let turn = |u: Vec3, v: Vec3| u.dot(v).abs().min(1.0).acos();
+    let turn = |u: Vec3, v: Vec3| u.dot(v).abs().min(1.0).det_acos();
     Some((turn(a, b) - turn(shape.normal_at(from)?, shape.normal_at(to)?)).abs())
 }
 
@@ -1171,7 +1172,7 @@ fn sphere(s: &Samples) -> Option<Shape> {
         return None;
     }
     let mut radius = squared.sqrt();
-    let residual = |c: Vec3, r: f64| s.points.iter().map(|&(p, w)| w * (p.dist(c) - r).powi(2)).sum::<f64>();
+    let residual = |c: Vec3, r: f64| s.points.iter().map(|&(p, w)| w * (p.dist(c) - r).det_powi(2)).sum::<f64>();
     let mut cost = residual(center, radius);
     let mut lambda = 1e-3;
     for _ in 0..60 {
@@ -1359,11 +1360,11 @@ fn cone_start(s: &Samples, axis: Vec3) -> Option<ConeState> {
     let offset = (sr - slope * st) / sw;
     // The axis turned the way the radius grows.
     let (axis, slope) = if slope < 0.0 { (-axis, -slope) } else { (axis, slope) };
-    if !(slope > (0.2f64).to_radians().tan()) {
+    if !(slope > (0.2f64).to_radians().det_tan()) {
         return None;
     }
     let apex_t = -offset / slope;
-    (apex_t.abs() < 1e4 * s.size.max(1e-9)).then(|| ConeState::new(point + axis * apex_t, axis, slope.atan().min(FRAC_PI_2 - 1e-3)))
+    (apex_t.abs() < 1e4 * s.size.max(1e-9)).then(|| ConeState::new(point + axis * apex_t, axis, slope.det_atan().min(FRAC_PI_2 - 1e-3)))
 }
 
 fn cone_row(c: &ConeState, p: Vec3) -> (f64, [f64; 6]) {
@@ -1371,7 +1372,7 @@ fn cone_row(c: &ConeState, p: Vec3) -> (f64, [f64; 6]) {
     let t = v.dot(c.axis);
     let w = v - c.axis * t;
     let rho = w.len();
-    let (sin, cos) = c.half_angle.sin_cos();
+    let (sin, cos) = c.half_angle.det_sin_cos();
     let mut j = [0.0; 6];
     let to_apex = match w.normalized() {
         Some(n) => {
@@ -1432,19 +1433,19 @@ fn torus(s: &Samples) -> Option<Shape> {
     };
     let mut best: Option<(TorusState, f64)> = None;
     for sign in [1.0, -1.0] {
-        let (low, high) = ((s.size / 100.0).ln(), (3.0 * s.size).ln());
+        let (low, high) = ((s.size / 100.0).det_ln(), (3.0 * s.size).det_ln());
         let steps = 40;
         let width = (high - low) / f64::from(steps);
         let swept = (0..=steps)
             .filter_map(|k| {
                 let r = low + width * f64::from(k);
-                circle(r.exp(), sign).filter(|c| c.1.is_finite()).map(|c| (r, c.1))
+                circle(r.det_exp(), sign).filter(|c| c.1.is_finite()).map(|c| (r, c.1))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((at, _)) = swept else { continue };
         let (mut a, mut b) = (at - width, at + width);
         let golden = (5.0f64.sqrt() - 1.0) / 2.0;
-        let cost = |x: f64| circle(x.exp(), sign).map_or(f64::INFINITY, |c| c.1);
+        let cost = |x: f64| circle(x.det_exp(), sign).map_or(f64::INFINITY, |c| c.1);
         let (mut c, mut d) = (b - golden * (b - a), a + golden * (b - a));
         let (mut fc, mut fd) = (cost(c), cost(d));
         for _ in 0..24 {
@@ -1458,7 +1459,7 @@ fn torus(s: &Samples) -> Option<Shape> {
                 fd = cost(d);
             }
         }
-        let Some((start, _)) = circle(((a + b) / 2.0).exp(), sign) else { continue };
+        let Some((start, _)) = circle(((a + b) / 2.0).det_exp(), sign) else { continue };
         if !(start.major < 1e4 * s.size && start.center.len() < 1e4 * s.size) {
             continue;
         }
@@ -1523,7 +1524,7 @@ fn torus_row(c: &TorusState, p: Vec3) -> (f64, [f64; 7]) {
     let rho = w.len();
     let n = w.normalized().unwrap_or(c.e1);
     let q = rho - c.major;
-    let tube = q.hypot(t);
+    let tube = q.det_hypot(t);
     let mut j = [0.0; 7];
     if tube > 1e-300 {
         let m = (n * q + c.axis * t) / tube;
@@ -1658,7 +1659,7 @@ mod tests {
         for k in 0..sides {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
             for j in 0..=rows {
-                positions.push(Vec3::new(30.0 + 10.0 * a.cos(), 20.0 + 10.0 * a.sin(), 8.0 + 15.0 * f64::from(j) / f64::from(rows)));
+                positions.push(Vec3::new(30.0 + 10.0 * a.det_cos(), 20.0 + 10.0 * a.det_sin(), 8.0 + 15.0 * f64::from(j) / f64::from(rows)));
             }
         }
         for k in 0..sides {
@@ -1669,7 +1670,7 @@ mod tests {
             }
         }
         for (i, p) in positions.iter_mut().enumerate() {
-            let s = ((i as f64) * 12.9898).sin() * 43_758.545;
+            let s = ((i as f64) * 12.9898).det_sin() * 43_758.545;
             *p += Vec3::new(0.0, 0.0, 1.0) * (noise * (s - s.floor() - 0.5));
         }
         let axis = Vec3::new(0.4, -0.2, 0.9).normalized().unwrap();
@@ -1703,7 +1704,7 @@ mod tests {
         let n = 24u32;
         let at_ij = |i: u32, j: u32| {
             let a = f64::from(i) / f64::from(n) * 2.1 - 1.05;
-            Vec3::new(20.0 * a.sin(), f64::from(j), 20.0 * (1.0 - a.cos()))
+            Vec3::new(20.0 * a.det_sin(), f64::from(j), 20.0 * (1.0 - a.det_cos()))
         };
         let mut sheet = Vec::new();
         let mut tris = Vec::new();
@@ -1735,7 +1736,7 @@ mod tests {
             let polar = std::f64::consts::FRAC_PI_2 * f64::from(i) / f64::from(rings);
             for k in 0..sides {
                 let a = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
-                positions.push(Vec3::new(12.0 * polar.sin() * a.cos(), 12.0 * polar.sin() * a.sin(), 12.0 * polar.cos()));
+                positions.push(Vec3::new(12.0 * polar.det_sin() * a.det_cos(), 12.0 * polar.det_sin() * a.det_sin(), 12.0 * polar.det_cos()));
             }
         }
         let mut triangles = Vec::new();
@@ -1771,7 +1772,7 @@ mod tests {
         for k in 0..sides {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
             for j in 0..=rows {
-                positions.push(Vec3::new(150.0 * a.cos(), 150.0 * a.sin(), 40.0 * f64::from(j) / f64::from(rows)));
+                positions.push(Vec3::new(150.0 * a.det_cos(), 150.0 * a.det_sin(), 40.0 * f64::from(j) / f64::from(rows)));
             }
         }
         let mut triangles = Vec::new();
@@ -1796,7 +1797,7 @@ mod tests {
         let mut profile = vec![[-4.0, 0.0]];
         profile.extend(steps([-4.0, 1.0], [-4.0, 15.0], 14));
         // The round about (0, 16), R 4, from the face at −4 to the shaft.
-        profile.extend((0..=16).map(|i| f64::from(i) / 16.0 * std::f64::consts::FRAC_PI_2).map(|a| [-4.0 * a.cos(), 16.0 + 4.0 * a.sin()]));
+        profile.extend((0..=16).map(|i| f64::from(i) / 16.0 * std::f64::consts::FRAC_PI_2).map(|a| [-4.0 * a.det_cos(), 16.0 + 4.0 * a.det_sin()]));
         profile.extend(steps([0.0, 20.0], [20.0, 20.0], 40).into_iter().skip(1));
         profile.extend(steps([20.0, 20.0], [25.0, 15.0], 12).into_iter().skip(1));
         profile.extend(steps([25.0, 15.0], [25.0, 1.0], 14).into_iter().skip(1));
@@ -1826,12 +1827,12 @@ mod tests {
     /// scan's noise): the region goes 30° round, not as far as the tip happens to lie.
     #[test]
     fn a_cones_tip_does_not_widen_the_arc_it_reaches() {
-        let (sides, rows, slope) = (6u32, 10u32, 30f64.to_radians().tan());
+        let (sides, rows, slope) = (6u32, 10u32, 30f64.to_radians().det_tan());
         let mut positions = vec![Vec3::new(-0.001, 0.0, 0.0)];
         for j in 1..=rows {
             for i in 0..=sides {
                 let (z, a) = (f64::from(j), (f64::from(i) * 30.0 / f64::from(sides)).to_radians());
-                positions.push(Vec3::new(z * slope * a.cos(), z * slope * a.sin(), z));
+                positions.push(Vec3::new(z * slope * a.det_cos(), z * slope * a.det_sin(), z));
             }
         }
         let at = |i: u32, j: u32| 1 + (j - 1) * (sides + 1) + i;
@@ -1882,7 +1883,7 @@ mod tests {
         let scan = Scan::new(&positions, &triangles);
         let place = |p: Vec3| turn.turned(p) + shift;
         let a = std::f64::consts::FRAC_PI_4;
-        let seed = nearest_triangle(&scan, place(Vec3::new(16.0 + 4.0 * a.sin(), 0.0, -4.0 * a.cos()))).unwrap();
+        let seed = nearest_triangle(&scan, place(Vec3::new(16.0 + 4.0 * a.det_sin(), 0.0, -4.0 * a.det_cos()))).unwrap();
         // The round runs into the shaft and the face in tangency, and a pick's region takes a
         // strip or two of each (Find All takes the shaft and the face first).
         let fitted = fit(&scan, seed, Kind::Torus, None).unwrap();
@@ -1907,7 +1908,7 @@ mod tests {
         let (n, m, major, minor) = (96u32, 32u32, 30.0, 6.0);
         let at = |i: u32, j: u32| {
             let (u, v) = (std::f64::consts::TAU * f64::from(i % n) / f64::from(n), std::f64::consts::TAU * f64::from(j % m) / f64::from(m));
-            Vec3::new((major + minor * v.cos()) * u.cos(), (major + minor * v.cos()) * u.sin(), minor * v.sin())
+            Vec3::new((major + minor * v.det_cos()) * u.det_cos(), (major + minor * v.det_cos()) * u.det_sin(), minor * v.det_sin())
         };
         let positions: Vec<Vec3> = (0..n).flat_map(|i| (0..m).map(move |j| (i, j))).map(|(i, j)| at(i, j)).collect();
         let id = |i: u32, j: u32| (i % n) * m + j % m;
@@ -1930,7 +1931,7 @@ mod tests {
         let seed = nearest_triangle(&scan, place(Vec3::new(8.0, 8.0, 8.0))).unwrap();
         let fitted = fit(&scan, seed, Kind::Plane, None).unwrap();
         let Shape::Plane { normal, .. } = fitted.shape else { panic!() };
-        assert!(normal.dot(turn.turned(Vec3::Z)).abs() > (0.05f64).to_radians().cos(), "{normal:?}");
+        assert!(normal.dot(turn.turned(Vec3::Z)).abs() > (0.05f64).to_radians().det_cos(), "{normal:?}");
         assert!(fitted.shape.distance(place(Vec3::new(50.0, 35.0, 8.0))).abs() < 0.01, "on the top");
         // The whole top, 60 × 40: the boss stands on it as a mesh of its own, so the top runs under it.
         let expected = 2400.0;
@@ -1954,7 +1955,7 @@ mod tests {
             let seed = nearest_triangle(&scan, pick).unwrap();
             let fitted = fit(&scan, seed, Kind::Plane, None).unwrap_or_else(|e| panic!("{pick:?}: {e}"));
             // 40 × 40 less the 48-sided hole of radius 8.
-            let expected = 1600.0 - 24.0 * 64.0 * (PI / 24.0).sin();
+            let expected = 1600.0 - 24.0 * 64.0 * (PI / 24.0).det_sin();
             assert!((fitted.area - expected).abs() < 1e-6 * expected, "{pick:?}: {} against {expected}", fitted.area);
             assert!(fitted.max < 1e-9, "{}", fitted.max);
         }
@@ -1977,7 +1978,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (u, v) = (uniform().max(1e-12), uniform());
-                let gaussian = (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos();
+                let gaussian = (-2.0 * u.det_ln()).sqrt() * (std::f64::consts::TAU * v).det_cos();
                 let z = (sigma * gaussian / step).round() * step;
                 positions.push(Vec3::new(f64::from(i) * edge, f64::from(j) * edge, z));
             }
@@ -2016,7 +2017,7 @@ mod tests {
             let seed = nearest_triangle(&scan, at).unwrap();
             let fitted = fit(&scan, seed, Kind::Plane, None).unwrap_or_else(|e| panic!("{pick:?}: {e}"));
             // 40 × 40 less the 48-sided hole of radius 8.
-            let expected = 1600.0 - 24.0 * 64.0 * (PI / 24.0).sin();
+            let expected = 1600.0 - 24.0 * 64.0 * (PI / 24.0).det_sin();
             assert!((fitted.area - expected).abs() < 1e-3 * expected, "{pick:?}: {} against {expected}", fitted.area);
             assert!(fitted.max < 1e-4, "{pick:?}: {}", fitted.max);
         }
@@ -2107,7 +2108,7 @@ mod tests {
         for tolerance in [None, Some(0.1)] {
             let fitted = fit(&scan, seed, Kind::Cylinder, tolerance).unwrap_or_else(|e| panic!("{tolerance:?}: {e:?}"));
             let Shape::Cylinder { axis, radius, .. } = fitted.shape else { panic!("{:?}", fitted.shape) };
-            assert!((radius - 5.5).abs() < 0.05 && axis.z.abs() > 1f64.to_radians().cos(), "{tolerance:?}: {radius} {axis:?}");
+            assert!((radius - 5.5).abs() < 0.05 && axis.z.abs() > 1f64.to_radians().det_cos(), "{tolerance:?}: {radius} {axis:?}");
             assert!((fitted.half_length - 2.0).abs() < 0.3, "the whole wall: {}", fitted.half_length);
         }
     }
@@ -2115,7 +2116,7 @@ mod tests {
     /// A draw about as spread as a normal one of deviation 1: three uniform draws summed.
     fn draw(i: usize) -> f64 {
         let uniform = |k: usize| {
-            let s = ((k as f64) * 12.9898 + 78.233).sin() * 43_758.545;
+            let s = ((k as f64) * 12.9898 + 78.233).det_sin() * 43_758.545;
             s - s.floor() - 0.5
         };
         2.0 * (uniform(3 * i) + uniform(3 * i + 1) + uniform(3 * i + 2))
@@ -2141,7 +2142,7 @@ mod tests {
         let seed = nearest_triangle(&scan, Vec3::new(20.0, 0.0, 15.0)).unwrap();
         let fitted = fit(&scan, seed, Kind::Cylinder, None).unwrap();
         let Shape::Cylinder { axis, radius, .. } = fitted.shape else { panic!("{:?}", fitted.shape) };
-        assert!((radius - 20.0).abs() < 0.05 && axis.z.abs() > 0.5f64.to_radians().cos(), "{radius} {axis:?}");
+        assert!((radius - 20.0).abs() < 0.05 && axis.z.abs() > 0.5f64.to_radians().det_cos(), "{radius} {axis:?}");
         assert!(fitted.triangles.len() > 9 * triangles.len() / 10, "{} of {}", fitted.triangles.len(), triangles.len());
 
         let n = 86u32;
@@ -2159,7 +2160,7 @@ mod tests {
         let seed = nearest_triangle(&scan, Vec3::new(30.0, 30.0, 0.0)).unwrap();
         let fitted = fit(&scan, seed, Kind::Plane, None).unwrap();
         let Shape::Plane { normal, .. } = fitted.shape else { panic!("{:?}", fitted.shape) };
-        assert!(normal.z.abs() > 0.2f64.to_radians().cos(), "{normal:?}");
+        assert!(normal.z.abs() > 0.2f64.to_radians().det_cos(), "{normal:?}");
         assert!(fitted.triangles.len() > 9 * triangles.len() / 10, "{} of {}", fitted.triangles.len(), triangles.len());
     }
 }
@@ -2182,7 +2183,7 @@ mod hole_wall_tests {
             for j in 0..=up {
                 let a = sweep * (f64::from(i) / f64::from(around) - 0.5);
                 let r = 9.25 + noise();
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), height * f64::from(j) / f64::from(up)));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), height * f64::from(j) / f64::from(up)));
             }
         }
         let at = |i: u32, j: u32| i * (up + 1) + j;
@@ -2212,7 +2213,7 @@ mod hole_wall_tests {
             let all: Vec<usize> = (0..scan.triangle_count()).collect();
             if let Ok(f) = fit_region(&scan, &all, Kind::Cylinder) {
                 let Shape::Cylinder { axis, radius, .. } = f.shape else { panic!("a cylinder") };
-                assert!(axis.dot(Vec3::Z).abs() > 2f64.to_radians().cos(), "{sweep}° × {height} mm: axis {axis:?}, radius {radius}");
+                assert!(axis.dot(Vec3::Z).abs() > 2f64.to_radians().det_cos(), "{sweep}° × {height} mm: axis {axis:?}, radius {radius}");
                 fitted += 1;
             }
         }
@@ -2237,13 +2238,13 @@ mod hole_wall_tests {
         let at = place(Vec3::new(9.25, 0.0, 2.0));
         let read = hole_by_sections(&scan, at, 0.05).expect("the hole");
         let Shape::Cylinder { axis: got, radius, point } = read.shape else { panic!("a cylinder") };
-        assert!(got.dot(axis).abs() > 0.5f64.to_radians().cos(), "axis {got:?} against {axis:?}");
+        assert!(got.dot(axis).abs() > 0.5f64.to_radians().det_cos(), "axis {got:?} against {axis:?}");
         assert!((radius - 9.25).abs() < 0.05, "radius {radius}");
         let off = (point - shift) - axis * (point - shift).dot(axis);
         assert!(off.len() < 0.05, "the axis passes {off:?} off the hole's");
         if let Ok(grown) = fit(&scan, crate::base::nearest_triangle(&scan, at).unwrap(), Kind::Cylinder, None) {
             let Shape::Cylinder { axis: grown, .. } = grown.shape else { panic!("a cylinder") };
-            assert!(grown.dot(axis).abs() > 2f64.to_radians().cos(), "grown sideways: {grown:?}");
+            assert!(grown.dot(axis).abs() > 2f64.to_radians().det_cos(), "grown sideways: {grown:?}");
         }
     }
 }
@@ -2259,9 +2260,9 @@ mod hold_tests {
         for k in 0..sides {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
             for j in 0..=rows {
-                let s = (f64::from(k * 31 + j) * 12.9898).sin() * 43_758.545;
+                let s = (f64::from(k * 31 + j) * 12.9898).det_sin() * 43_758.545;
                 let r = radius + noise * (s - s.floor() - 0.5);
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), 30.0 * f64::from(j) / f64::from(rows)));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), 30.0 * f64::from(j) / f64::from(rows)));
             }
         }
         let mut triangles = Vec::new();

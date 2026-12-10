@@ -10,6 +10,7 @@
 //! that pinches, dead-ends or runs into an edge of three triangles has no one obvious patch and is
 //! counted but left.
 
+use cad_geom::det::DetMath as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use solidcore_record::Vec3;
@@ -952,7 +953,7 @@ fn angle(apex: Vec3, a: Vec3, b: Vec3) -> f64 {
     if !(lengths > 0.0) {
         return 0.0;
     }
-    (u.dot(v) / lengths).clamp(-1.0, 1.0).acos()
+    (u.dot(v) / lengths).clamp(-1.0, 1.0).det_acos()
 }
 
 #[cfg(test)]
@@ -1072,7 +1073,7 @@ mod tests {
             let polar = std::f64::consts::PI * f64::from(i) / f64::from(rings);
             for j in 0..segments {
                 let a = std::f64::consts::TAU * f64::from(j) / f64::from(segments);
-                positions.push(Vec3::new(r * polar.sin() * a.cos(), r * polar.sin() * a.sin(), -r * polar.cos()));
+                positions.push(Vec3::new(r * polar.det_sin() * a.det_cos(), r * polar.det_sin() * a.det_sin(), -r * polar.det_cos()));
             }
         }
         let at = |i: u32, j: u32| 1 + (i - 1) * segments + j % segments;

@@ -18,6 +18,7 @@
 //! ends and its parts; and, where the line is an arc (a fillet, a bore read across), its radius
 //! and how far it goes round.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -222,13 +223,13 @@ fn nearest_on(points: &[Vec2], closed: bool, q: Vec2) -> Option<(f64, f64)> {
         let l2 = d.x * d.x + d.y * d.y;
         let t = if l2 > 0.0 { (((q.x - p.x) * d.x + (q.y - p.y) * d.y) / l2).clamp(0.0, 1.0) } else { 0.0 };
         let at = Vec2::new(p.x + d.x * t, p.y + d.y * t);
-        let off = ((q.x - at.x).powi(2) + (q.y - at.y).powi(2)).sqrt();
+        let off = ((q.x - at.x).det_powi(2) + (q.y - at.y).det_powi(2)).sqrt();
         if best.is_none_or(|(o, _)| off < o) {
             best = Some((off, i as f64 + t));
         }
     }
     if n == 1 {
-        let off = ((q.x - points[0].x).powi(2) + (q.y - points[0].y).powi(2)).sqrt();
+        let off = ((q.x - points[0].x).det_powi(2) + (q.y - points[0].y).det_powi(2)).sqrt();
         return Some((off, 0.0));
     }
     // The end of a closed run's last segment is its first point.
@@ -285,7 +286,7 @@ fn cut_between(scan: &Scan, weld: &[u32], plane: &Plane, length: f64, reach: f64
         .map(|(r, sa, sb, _)| (r, sa, sb))?;
     let points = &run.points;
     let between = |way: &[Vec2]| way.iter().filter(|p| p.x >= -reach && p.x <= length + reach).count() as f64 / way.len().max(1) as f64;
-    let long = |way: &[Vec2]| way.windows(2).map(|w| ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt()).sum::<f64>();
+    let long = |way: &[Vec2]| way.windows(2).map(|w| ((w[1].x - w[0].x).det_powi(2) + (w[1].y - w[0].y).det_powi(2)).sqrt()).sum::<f64>();
     let way = if run.closed {
         let (fwd, back) = (walk(points, sa, sb, true), walk(points, sa, sb, false));
         let (bf, bb) = (between(&fwd), between(&back));
@@ -322,9 +323,9 @@ fn round(path: &[Vec3]) -> Option<Round> {
     let flat = path.iter().map(|p| (*p - centroid).dot(axes[2]).abs()).fold(0.0, f64::max);
     let local: Vec<[f64; 2]> = path.iter().map(|p| [(*p - centroid).dot(axes[0]), (*p - centroid).dot(axes[1])]).collect();
     let (c, radius) = crate::fit::kasa(local.iter().map(|q| (*q, 1.0)))?;
-    let within = local.iter().map(|q| (((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2)).sqrt() - radius).abs()).fold(0.0, f64::max);
+    let within = local.iter().map(|q| (((q[0] - c[0]).det_powi(2) + (q[1] - c[1]).det_powi(2)).sqrt() - radius).abs()).fold(0.0, f64::max);
     // How far round, the angle summed step by step (never more than once round for one step).
-    let angle = |q: &[f64; 2]| (q[1] - c[1]).atan2(q[0] - c[0]);
+    let angle = |q: &[f64; 2]| (q[1] - c[1]).det_atan2(q[0] - c[0]);
     let mut turned = 0.0f64;
     for w in local.windows(2) {
         let mut d = angle(&w[1]) - angle(&w[0]);
@@ -389,7 +390,7 @@ mod tests {
         let n = 128;
         let at = |i: usize, j: usize| {
             let a = std::f64::consts::TAU * i as f64 / n as f64;
-            Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), j as f64)
+            Vec3::new(10.0 * a.det_cos(), 10.0 * a.det_sin(), j as f64)
         };
         let (p, t) = grid(n, 20, true, at, None);
         let scan = Scan::new(&p, &t);

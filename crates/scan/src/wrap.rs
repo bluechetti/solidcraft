@@ -5,6 +5,7 @@
 //! the cells square, and the net fitted to the scan as a whole. A part that goes the whole way round
 //! is left open at a seam at its back, as a Free Form is one net.
 
+use cad_geom::det::DetMath as _;
 use std::f64::consts::{PI, TAU};
 
 use solidcore_record::Vec3;
@@ -124,13 +125,13 @@ pub fn net_on(c: &Cylinder, points: &[Vec3], details: usize, arc: Option<f64>) -
             let along = d.dot(c.axis);
             along_min = along_min.min(along);
             along_max = along_max.max(along);
-            let angle = d.dot(v).atan2(d.dot(u));
-            sin_sum += angle.sin();
-            cos_sum += angle.cos();
+            let angle = d.dot(v).det_atan2(d.dot(u));
+            sin_sum += angle.det_sin();
+            cos_sum += angle.det_cos();
             angle
         })
         .collect();
-    let middle = sin_sum.atan2(cos_sum);
+    let middle = sin_sum.det_atan2(cos_sum);
     let (mut low, mut high) = angles.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), a| {
         let from_middle = wrapped(a - middle);
         (lo.min(from_middle), hi.max(from_middle))
@@ -157,7 +158,7 @@ pub fn net_on(c: &Cylinder, points: &[Vec3], details: usize, arc: Option<f64>) -
         let along = along_min + length * j as f64 / (count_v - 1) as f64;
         for i in 0..count_u {
             let angle = middle + low + (high - low) * i as f64 / (count_u - 1) as f64;
-            net.push(c.point + c.axis * along + (u * angle.cos() + v * angle.sin()) * c.radius);
+            net.push(c.point + c.axis * along + (u * angle.det_cos() + v * angle.det_sin()) * c.radius);
         }
     }
     Some(([count_u, count_v], net))
@@ -225,7 +226,7 @@ mod tests {
         for r in 0..=rings {
             for s in 0..=segments {
                 let a = from + (to - from) * f64::from(s) / f64::from(segments);
-                positions.push(Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 40.0 * f64::from(r) / f64::from(rings)));
+                positions.push(Vec3::new(10.0 * a.det_cos(), 10.0 * a.det_sin(), 40.0 * f64::from(r) / f64::from(rings)));
             }
         }
         let mut triangles = Vec::new();
@@ -243,7 +244,7 @@ mod tests {
     fn wrapped_on(positions: &[Vec3], triangles: &[[u32; 3]], wrap_as: &Wrap) -> Result<Wrapped, WrapError> {
         let scan = Scan::new(positions, triangles);
         let on = Projector::new(&scan);
-        let at = Vec3::new(10.0 * (0.5f64).cos(), 10.0 * (0.5f64).sin(), 20.0);
+        let at = Vec3::new(10.0 * (0.5f64).det_cos(), 10.0 * (0.5f64).det_sin(), 20.0);
         let seed = crate::base::nearest_triangle(&scan, at).unwrap();
         wrap(&scan, seed, at, 100.0, wrap_as, |ps, limit| ps.iter().map(|p| on.nearest(*p).filter(|(_, d)| *d <= limit).map(|(q, _)| q)).collect())
     }
@@ -275,7 +276,7 @@ mod tests {
         let c = about(Vec3::Z, &positions).unwrap();
         assert!(Vec3::new(c.point.x, c.point.y, 0.0).len() < 0.05 && (c.radius - 10.0).abs() < 0.05, "{c:?}");
         let (_, net) = net_on(&c, &positions, 1, Some(PI)).unwrap();
-        let angles: Vec<f64> = net.iter().map(|p| p.y.atan2(p.x).to_degrees()).collect();
+        let angles: Vec<f64> = net.iter().map(|p| p.y.det_atan2(p.x).to_degrees()).collect();
         let (lo, hi) = angles.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), a| (lo.min(*a), hi.max(*a)));
         assert!((hi - lo - 180.0).abs() < 1e-6 && (lo + 45.0).abs() < 1e-6, "{lo} to {hi}");
     }

@@ -14,6 +14,7 @@
 //! where the part was drawn). Holding those to the bars is the benchmark's, not this program's:
 //! it only rebuilds, measures and records.
 
+use cad_geom::det::DetMath as _;
 use std::{collections::BTreeMap, error::Error, path::PathBuf, time::Instant};
 
 use serde_json::{Value, json};
@@ -193,7 +194,7 @@ fn main() -> Result<()> {
                         let gap = |at: &Value| -> Option<f64> {
                             let p: Vec<f64> = at.as_array()?.iter().filter_map(Value::as_f64).collect();
                             let [x, y, z] = p[..] else { return None };
-                            scan.points.iter().map(|q| ((q[0] - x).powi(2) + (q[1] - y).powi(2) + (q[2] - z).powi(2)).sqrt()).reduce(f64::min)
+                            scan.points.iter().map(|q| ((q[0] - x).det_powi(2) + (q[1] - y).det_powi(2) + (q[2] - z).det_powi(2)).sqrt()).reduce(f64::min)
                         };
                         against_truth["scan_gaps"] =
                             json!([gap(&reply["max_below_at"]), gap(&reply["max_above_at"]), gap(&reply["model_farthest_at"])]);

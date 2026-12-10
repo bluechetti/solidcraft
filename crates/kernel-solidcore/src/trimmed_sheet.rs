@@ -26,6 +26,7 @@
 //! closed patch whose seam it moves). A plain B-spline surface with B-spline edges and one face
 //! meets all of these, so the loops given are the pcurves the record keeps.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::brep::{Curve, Curve2, Surface};
 use solidcraft_kernel_api::{ExactBody, ExactBound, ExactEdge, ExactExported, ExactFace, ExactKind, ExactUse};
 
@@ -299,7 +300,7 @@ fn edge_along(surface: &Surface, c: &Curve2, a: f64, b: f64, tolerance: f64) -> 
         let truth = point(&ts)?;
         let off = |t: f64, p: &[f64; 3]| {
             let q = bezier(&bez, (t - t0) / dt);
-            ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
+            ((q[0] - p[0]).det_powi(2) + (q[1] - p[1]).det_powi(2) + (q[2] - p[2]).det_powi(2)).sqrt()
         };
         let gaps: Vec<f64> = ts.iter().zip(&truth).map(|(&t, p)| off(t, p)).collect();
         let (mut g, mut at) = (0.0f64, 0usize);
@@ -372,7 +373,7 @@ fn reversed(c: &Curve2) -> Option<Curve2> {
 }
 
 fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    (a[0] - b[0]).det_hypot(a[1] - b[1])
 }
 
 fn signed_area(p: &[[f64; 2]]) -> f64 {

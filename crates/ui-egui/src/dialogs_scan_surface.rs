@@ -33,6 +33,7 @@
 //! deep end of the curvature map. Surface Check runs on the faces as shown, so a fold a drag makes
 //! is seen as it is made. OK keeps every face as one undo step; Reset Points puts them back.
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -781,7 +782,7 @@ fn draw_reach(painter: &egui::Painter, proj: &crate::viewport::Proj, centre: Vec
     let ring: Option<Vec<egui::Pos2>> = (0..=64)
         .map(|j| {
             let a = std::f64::consts::TAU * f64::from(j) / 64.0;
-            proj.to_screen(centre + (x * a.cos() + y * a.sin()) * radius)
+            proj.to_screen(centre + (x * a.det_cos() + y * a.det_sin()) * radius)
         })
         .collect();
     if let Some(ring) = ring {
@@ -1405,7 +1406,7 @@ fn softly(k: &EditSurface, moves: &[(usize, Vec3)]) -> Vec<(usize, Vec3)> {
             && d < reach
             && reach > 0.0
         {
-            let w = (1.0 - (d / reach).powi(2)).powi(2);
+            let w = (1.0 - (d / reach).det_powi(2)).det_powi(2);
             out.push((i, dot.at + step * w));
         }
     }
@@ -2290,7 +2291,7 @@ pub(crate) fn brush_wheel(app: &mut SolveApp, ctx: &egui::Context, rect: egui::R
         return;
     }
     if points != 0.0 && points.is_finite() {
-        k.brush_size = (k.brush_size * (0.0025 * points).exp()).clamp(*BRUSH_SIZES.start(), *BRUSH_SIZES.end());
+        k.brush_size = (k.brush_size * (0.0025 * points).det_exp()).clamp(*BRUSH_SIZES.start(), *BRUSH_SIZES.end());
     }
     crate::navigation::claim_wheel(ctx);
 }
@@ -2341,7 +2342,7 @@ fn turned_falloff(k: &EditSurface, points: f64) -> f64 {
         (hi - lo).len()
     });
     let now = if k.falloff > 0.0 { k.falloff } else { 0.02 * size };
-    let next = now * (0.0025 * points).exp();
+    let next = now * (0.0025 * points).det_exp();
     // Wheeled right down it is off.
     if next.is_finite() && next >= 0.01 * size.max(1.0) { next } else { 0.0 }
 }
@@ -3427,7 +3428,7 @@ mod tests {
 
     /// A dome scanned as a grid, `n` squares a side over 60 mm, as an STL.
     fn dome_stl(n: u32) -> String {
-        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         let at = |i: u32, j: u32| {
             let (x, y) = (60.0 * f64::from(i) / f64::from(n), 60.0 * f64::from(j) / f64::from(n));
             [x, y, z(x, y)]
@@ -3783,7 +3784,7 @@ mod tests {
         h.step(&json!({"click": {"world": [mid.x, mid.y, mid.z]}})).unwrap();
         h.frames(2);
         assert_eq!(kind(&h).adding.as_ref().and_then(|a| a.side), Some((f, side)), "the edge taken");
-        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         // Near the middle, clear of the panels round the view.
         for (x, y) in [(38.0, 20.0), (38.0, 40.0)] {
             h.step(&json!({"click": {"world": [x, y, top(x, y)]}})).unwrap();
@@ -3880,7 +3881,7 @@ mod tests {
         h.step(&json!({"view_anim": "top"})).unwrap();
         h.app.start("scan.fit_surface");
         h.frames(2);
-        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         h.step(&json!({"click": {"world": [30.0, 30.0, top(30.0, 30.0)]}})).unwrap();
         h.frames(2);
         let marks = gpu_fit_marks(&h.app).expect("the area marked");
@@ -4057,7 +4058,7 @@ mod tests {
         let mid = side.at(&k.shown[f], 0.5).unwrap();
         h.step(&json!({"click": {"world": [mid.x, mid.y, mid.z]}})).unwrap();
         h.frames(2);
-        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         for (x, y) in [(38.0, 20.0), (38.0, 40.0)] {
             h.step(&json!({"click": {"world": [x, y, top(x, y)]}})).unwrap();
             h.frames(2);
@@ -4125,7 +4126,7 @@ mod tests {
         h.step(&json!({"view_anim": "top"})).unwrap();
         h.app.start("scan.fit_surface");
         h.frames(2);
-        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         h.step(&json!({"click": {"world": [31.0, 29.0, top(31.0, 29.0)]}})).unwrap();
         h.frames(2);
         assert!(gpu_fit_marks(&h.app).is_some(), "the point clicked on the scan");
@@ -4222,7 +4223,7 @@ mod tests {
         h.app.preferences.edit_surface_drags_onto_scan = true;
         h.app.start("scan.edit_surface");
         h.frames(3);
-        let dome = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let dome = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         let middle = 2 * 5 + 2;
         let height = |k: &EditSurface| k.shown_dots[middle].at.z - dome(k.shown_dots[middle].at.x, k.shown_dots[middle].at.y);
         if let Some(Kind::ScanEditSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
@@ -4446,7 +4447,7 @@ mod tests {
         let edge = side.at(&k.shown[f], 0.5).unwrap();
         h.step(&json!({"click": {"world": [edge.x, edge.y, edge.z]}})).unwrap();
         h.frames(2);
-        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         for (x, y) in [(38.0, 20.0), (38.0, 40.0)] {
             h.step(&json!({"click": {"world": [x, y, top(x, y)]}})).unwrap();
             h.frames(2);
@@ -4581,7 +4582,7 @@ mod tests {
             assert!(e.half_offer.is_some() && e.faces.len() == 2, "both halves stay, one can go");
             e.keeping_half = true;
         }
-        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         h.step(&json!({"click": {"world": [20.0, 30.0, top(20.0, 30.0)]}})).unwrap();
         h.frames(2);
         let k = kind(&h).clone();
@@ -4658,7 +4659,7 @@ mod tests {
         h.app.start("scan.edit_surface");
         h.frames(3);
         assert!(h.app.preferences.edit_surface_brush_keys, "on by default");
-        let dome = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let dome = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         let middle = 2 * 5 + 2;
         let height = |k: &EditSurface| k.shown_dots[middle].at.z - dome(k.shown_dots[middle].at.x, k.shown_dots[middle].at.y);
         if let Some(Kind::ScanEditSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {

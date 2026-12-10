@@ -18,6 +18,7 @@
 //! perpendicular (to each other or a world axis), on one axis within 5 % of the smaller radius
 //! (at least 0.5 mm), radii within 3 %.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 
@@ -330,7 +331,7 @@ fn off(r: &Relation, shapes: &[Shape]) -> Vec<f64> {
     match (r.kind, da, db) {
         (Kind::Parallel, Some(x), Some(y)) => cross(x, y),
         (Kind::Perpendicular, Some(x), Some(y)) => vec![x.dot(y)],
-        (Kind::Angle(v), Some(x), Some(y)) => vec![x.dot(y).abs() - v.cos()],
+        (Kind::Angle(v), Some(x), Some(y)) => vec![x.dot(y).abs() - v.det_cos()],
         (Kind::Coaxial, Some(x), Some(y)) => {
             let w = pb - pa;
             let apart = w - x * w.dot(x);
@@ -611,14 +612,14 @@ pub fn suggest(shapes: &[Shape]) -> Vec<Relation> {
     for (i, a) in shapes.iter().enumerate() {
         if let Some(da) = direction(a) {
             for (d, axis) in [(Datum::X, Vec3::new(1.0, 0.0, 0.0)), (Datum::Y, Vec3::new(0.0, 1.0, 0.0)), (Datum::Z, Vec3::new(0.0, 0.0, 1.0))] {
-                if da.dot(axis).abs().clamp(0.0, 1.0).acos() <= near {
+                if da.dot(axis).abs().clamp(0.0, 1.0).det_acos() <= near {
                     out.push(Relation { kind: Kind::Parallel, a: i, b: Some(Side::Datum(d)) });
                 }
             }
         }
         for (j, b) in shapes.iter().enumerate().skip(i + 1) {
             if let (Some(da), Some(db)) = (direction(a), direction(b)) {
-                let angle = da.dot(db).abs().clamp(0.0, 1.0).acos();
+                let angle = da.dot(db).abs().clamp(0.0, 1.0).det_acos();
                 if angle <= near {
                     let coaxial = match (a.axis(), b.axis()) {
                         (Some((pa, _)), Some((pb, _))) => {
@@ -686,7 +687,7 @@ fn nearly_touching(a: &Shape, side: Side, shapes: &[Shape]) -> bool {
     }
     let r = radius(a).into_iter().chain(b.and_then(radius)).fold(f64::INFINITY, f64::min);
     let off = touching(a, side, shapes);
-    let sin = SUGGEST_DEGREES.to_radians().sin();
+    let sin = SUGGEST_DEGREES.to_radians().det_sin();
     // The direction rows (a cylinder's axis against a plane's normal, two axes crossed) are
     // sines; the last row is the gap.
     match off.split_last() {
@@ -698,7 +699,7 @@ fn nearly_touching(a: &Shape, side: Side, shapes: &[Shape]) -> bool {
 /// Whether `b` is nearly `a` reflected in the plane `m`.
 fn nearly_mirrored(a: &Shape, b: &Shape, m: (Vec3, Vec3)) -> bool {
     let size = radius(a).unwrap_or(10.0);
-    let sin = SUGGEST_DEGREES.to_radians().sin();
+    let sin = SUGGEST_DEGREES.to_radians().det_sin();
     let off = mirrored(a, b, m);
     if off.is_empty() {
         return false;
@@ -731,8 +732,8 @@ mod tests {
             for j in 0..30 {
                 let a = std::f64::consts::TAU * f64::from(i) / 40.0;
                 let t = from + (to - from) * f64::from(j) / 29.0;
-                let shake = noise * ((f64::from(i * 31 + j * 17)).sin());
-                out.push(point + axis * t + (e1 * a.cos() + e2 * a.sin()) * (radius + shake));
+                let shake = noise * ((f64::from(i * 31 + j * 17)).det_sin());
+                out.push(point + axis * t + (e1 * a.det_cos() + e2 * a.det_sin()) * (radius + shake));
             }
         }
         out
@@ -746,7 +747,7 @@ mod tests {
         for i in 0..30 {
             for j in 0..30 {
                 let (u, v) = (size * (f64::from(i) / 29.0 - 0.5), size * (f64::from(j) / 29.0 - 0.5));
-                let shake = noise * (f64::from(i * 13 + j * 7)).cos();
+                let shake = noise * (f64::from(i * 13 + j * 7)).det_cos();
                 out.push(point + e1 * u + e2 * v + normal * shake);
             }
         }
@@ -785,7 +786,7 @@ mod tests {
     /// up square, and two parallel faces held 25 mm apart are 25 mm apart.
     #[test]
     fn faces_held_square_and_a_distance_apart() {
-        let tilt = Vec3::new(1.0f64.to_radians().sin(), 0.0, 1.0f64.to_radians().cos());
+        let tilt = Vec3::new(1.0f64.to_radians().det_sin(), 0.0, 1.0f64.to_radians().det_cos());
         let floor = plane(Vec3::ZERO, tilt, 40.0, 0.005);
         let ceiling = plane(Vec3::new(0.0, 0.0, 25.2), Vec3::new(0.0, 0.0, 1.0), 40.0, 0.005);
         let held = [
@@ -833,7 +834,7 @@ mod tests {
             for i in 0..20 {
                 for j in 1..20 {
                     let (t, p) = (std::f64::consts::TAU * f64::from(i) / 20.0, std::f64::consts::PI * f64::from(j) / 20.0);
-                    out.push(c + Vec3::new(p.sin() * t.cos(), p.sin() * t.sin(), p.cos()) * r);
+                    out.push(c + Vec3::new(p.det_sin() * t.det_cos(), p.det_sin() * t.det_sin(), p.det_cos()) * r);
                 }
             }
             out

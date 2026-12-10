@@ -6,6 +6,7 @@
 //! square plate (2026-11-29: sections read each of these exactly, holes and all, where the shapes
 //! read nothing).
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -498,7 +499,7 @@ pub fn directions(scan: &Scan, also: &[Vec3]) -> Vec<Vec3> {
     if let Some((_, axes)) = least(&|_| true) {
         let mut along = axes[0];
         for _ in 0..3 {
-            let cap = CAP_ANGLE.cos();
+            let cap = CAP_ANGLE.det_cos();
             match least(&|n: Vec3| n.dot(along).abs() < cap) {
                 Some((_, axes)) => along = axes[0],
                 None => break,
@@ -564,7 +565,7 @@ mod tests {
         for (z, r) in [(low, foot), (high, top)] {
             for k in 0..n {
                 let a = std::f64::consts::TAU * f64::from(k) / f64::from(n);
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), z));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), z));
             }
         }
         positions.push(Vec3::new(0.0, 0.0, low));
@@ -678,7 +679,7 @@ mod tests {
         for k in 0..segments {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(segments);
             for &(r, z) in profile {
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), z));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), z));
             }
         }
         let at = |k: u32, i: u32| base + (k % segments) * n + (i % n);

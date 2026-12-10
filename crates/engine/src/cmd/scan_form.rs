@@ -2,6 +2,7 @@
 //! (`solidcraft_scan::form`). The model's faces are read from the kernel as the planes, cylinders,
 //! cones, spheres and tori they are; a face of any other kind has no shape to compare.
 
+use cad_geom::det::DetMath as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cad_values::Vec3;
@@ -159,7 +160,7 @@ fn face_of(f: &FaceOff) -> ScanFormFace {
         _ => s.axis().map(|(_, axis)| axis),
     };
     // Either way along a line is the same axis; a plane's normal is fitted either way too.
-    let tilt = way(&f.best).zip(way(&f.model)).map(|(a, b)| a.dot(b).abs().min(1.0).acos().to_degrees());
+    let tilt = way(&f.best).zip(way(&f.model)).map(|(a, b)| a.dot(b).abs().min(1.0).det_acos().to_degrees());
     ScanFormFace {
         face: f.face,
         kind: match f.model {

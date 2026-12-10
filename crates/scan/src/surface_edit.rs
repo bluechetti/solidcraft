@@ -493,6 +493,7 @@ pub fn slid(surface: &NurbsSurface, weights: &[f64], step: impl Fn(usize) -> (f6
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::base::nearest_triangle;
     use crate::surface::fit_surface;
@@ -518,7 +519,7 @@ mod tests {
     }
 
     fn dome(x: f64, y: f64) -> f64 {
-        8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2))
+        8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2))
     }
 
     /// The scan under a surface and its distance are found side by side: each point still gets the

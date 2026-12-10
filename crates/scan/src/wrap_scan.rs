@@ -32,6 +32,7 @@
 //! fold a patch); it counts only when that point's triangle faces within about 72° of the coarse
 //! triangle (cos 0.3, as d0's), so a thin wall's far side is never taken. Continuity across sides is position only (G0); tangency is a later step.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use solidcore_record::Vec3;
@@ -303,11 +304,11 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
         }
         scale = match (under, over) {
             (Some((s1, n1)), Some((s2, n2))) if n1 > 0 && n2 > n1 && s1 > s2 => {
-                let (l1, l2) = (s1.ln(), s2.ln());
-                let (m1, m2) = ((n1 as f64).ln(), (n2 as f64).ln());
-                let at_aim = l1 + (aim.ln() - m1) * (l2 - l1) / (m2 - m1);
+                let (l1, l2) = (s1.det_ln(), s2.det_ln());
+                let (m1, m2) = ((n1 as f64).det_ln(), (n2 as f64).det_ln());
+                let at_aim = l1 + (aim.det_ln() - m1) * (l2 - l1) / (m2 - m1);
                 // Kept inside the bracket, so it closes in even where the line is a poor guess.
-                at_aim.exp().clamp(s2 + 0.05 * (s1 - s2), s1 - 0.05 * (s1 - s2))
+                at_aim.det_exp().clamp(s2 + 0.05 * (s1 - s2), s1 - 0.05 * (s1 - s2))
             }
             // One side only: by the 1 / scale law, bounded so one wrong guess cannot run away.
             _ => scale * (n.max(1) as f64 / aim).clamp(0.25, 4.0),
@@ -1250,7 +1251,7 @@ fn straighten_sharp_corners(curve: &mut HashMap<(u32, u32), [Vec3; 4]>, quads: &
     let at = |v: u32| placed.get(v as usize).copied().unwrap_or(Vec3::ZERO);
     let angle = |u: Vec3, v: Vec3| {
         let l = u.len() * v.len();
-        if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).acos() } else { 0.0 }
+        if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).det_acos() } else { 0.0 }
     };
     // The side from `x` to `y` as stored, its first leg from `x`.
     let leg = |curve: &HashMap<(u32, u32), [Vec3; 4]>, x: u32, y: u32| {
@@ -1513,7 +1514,7 @@ fn remove_caps(positions: &[Vec3], triangles: &mut Vec<[u32; 3]>, tolerance: f64
         let (pa, pb, pm) = (c[k], c[(k + 1) % 3], c[(k + 2) % 3]);
         let (u, v) = (pa - pm, pb - pm);
         let (lu, lv) = (u.len(), v.len());
-        if !(lu > 0.0 && lv > 0.0) || u.dot(v) / (lu * lv) > CAP_ANGLE.cos() {
+        if !(lu > 0.0 && lv > 0.0) || u.dot(v) / (lu * lv) > CAP_ANGLE.det_cos() {
             continue;
         }
         // Only a point that lies on the side to within a quarter of the tolerance: splitting the
@@ -1571,7 +1572,7 @@ fn pairs(cp: &[Vec3], triangles: &[[u32; 3]]) -> Vec<Option<(usize, [u32; 4])>> 
     let angle = |o: Vec3, p: Vec3, q: Vec3| {
         let (u, v) = (p - o, q - o);
         let l = u.len() * v.len();
-        if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).acos() } else { 0.0 }
+        if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).det_acos() } else { 0.0 }
     };
     for t in order {
         if partner[t].is_some() {
@@ -1595,7 +1596,7 @@ fn pairs(cp: &[Vec3], triangles: &[[u32; 3]]) -> Vec<Option<(usize, [u32; 4])>> 
             let i = (0..3).find(|&i| g[i] == b && g[(i + 1) % 3] == a)?;
             let d = g[(i + 2) % 3];
             let (n1, n2) = (unit_normal(c3)?, unit_normal(g.map(at))?);
-            if n1.dot(n2) < PAIR_BEND.cos() {
+            if n1.dot(n2) < PAIR_BEND.det_cos() {
                 return None;
             }
             let q = [at(a), at(d), at(b), at(c)];
@@ -1648,7 +1649,7 @@ fn inner_point(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     let angle = |o: Vec3, p: Vec3, q: Vec3| {
         let (u, v) = (p - o, q - o);
         let l = u.len() * v.len();
-        if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).acos() } else { 0.0 }
+        if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).det_acos() } else { 0.0 }
     };
     let worst = |g: Vec3| -> f64 {
         let quads = [[a, mab, g, mca], [b, mbc, g, mab], [c, mca, g, mbc]];
@@ -1667,7 +1668,7 @@ fn smallest_angle(t: [Vec3; 3]) -> f64 {
         .map(|k| {
             let (u, v) = (t[(k + 1) % 3] - t[k], t[(k + 2) % 3] - t[k]);
             let l = u.len() * v.len();
-            if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).acos() } else { 0.0 }
+            if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).det_acos() } else { 0.0 }
         })
         .fold(std::f64::consts::PI, f64::min)
 }
@@ -1685,7 +1686,7 @@ const LONGEST_STEPS: usize = 16;
 fn corner_angle(o: Vec3, p: Vec3, q: Vec3) -> f64 {
     let (u, v) = (p - o, q - o);
     let l = u.len() * v.len();
-    if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).acos() } else { 0.0 }
+    if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).det_acos() } else { 0.0 }
 }
 
 /// The inner corner at `o` of a polygon running `prev`, `o`, `next` counter-clockwise about `n`
@@ -1694,7 +1695,7 @@ fn corner_angle(o: Vec3, p: Vec3, q: Vec3) -> f64 {
 /// exactly such concave quads (a car rim's slowest patches meshed alone, research H).
 fn inner_corner(prev: Vec3, o: Vec3, next: Vec3, n: Vec3) -> f64 {
     let (into, out) = (o - prev, next - o);
-    std::f64::consts::PI - into.cross(out).dot(n).atan2(into.dot(out))
+    std::f64::consts::PI - into.cross(out).dot(n).det_atan2(into.dot(out))
 }
 
 /// How far quads (each counter-clockwise about `n`) fall outside the fair corners: 0 when every
@@ -2115,7 +2116,7 @@ fn collapse_degenerate(positions: &[Vec3], triangles: &mut Vec<[u32; 3]>, under:
         // A cap: its middle point onto the nearer end of the longest side. A needle: the short side.
         let m_cap = tri[(long + 2) % 3];
         let (u, v) = (point(m_cap) - c[long], point(m_cap) - c[(long + 1) % 3]);
-        let is_cap = u.len() > 0.0 && v.len() > 0.0 && u.dot(v) / (u.len() * v.len()) < CAP_ANGLE.cos();
+        let is_cap = u.len() > 0.0 && v.len() > 0.0 && u.dot(v) / (u.len() * v.len()) < CAP_ANGLE.det_cos();
         let mut pairs: Vec<(u32, u32)> = if is_cap {
             let (a, b) = (tri[long], tri[(long + 1) % 3]);
             vec![(m_cap, a), (m_cap, b)]
@@ -2568,7 +2569,7 @@ mod tests {
             let th = std::f64::consts::PI * i as f64 / rings as f64;
             for j in 0..segments {
                 let ph = 2.0 * std::f64::consts::PI * j as f64 / segments as f64;
-                p.push(Vec3::new(r * th.sin() * ph.cos(), r * th.sin() * ph.sin(), r * th.cos()));
+                p.push(Vec3::new(r * th.det_sin() * ph.det_cos(), r * th.det_sin() * ph.det_sin(), r * th.det_cos()));
             }
         }
         p.push(Vec3::new(0.0, 0.0, -r));
@@ -2827,7 +2828,7 @@ mod tests {
                 .flat_map(|q| {
                     (0..4).map(move |k| {
                         let (u, v) = (q[(k + 1) % 4] - q[k], q[(k + 3) % 4] - q[k]);
-                        (u.dot(v) / (u.len() * v.len())).clamp(-1.0, 1.0).acos().to_degrees()
+                        (u.dot(v) / (u.len() * v.len())).clamp(-1.0, 1.0).det_acos().to_degrees()
                     })
                 })
                 .fold(0.0, f64::max)
@@ -2927,9 +2928,9 @@ mod tests {
         let (mut p, t) = sphere(20.0, 180, 360);
         for q in p.iter_mut() {
             let r = q.len();
-            let th = (q.z / r).clamp(-1.0, 1.0).acos();
-            let ph = q.y.atan2(q.x);
-            let k = 1.0 + 0.06 * (21.0 * th).sin() * (27.0 * ph).cos() + 0.04 * (33.0 * ph).sin() * th.sin() + 0.03 * (39.0 * th).cos();
+            let th = (q.z / r).clamp(-1.0, 1.0).det_acos();
+            let ph = q.y.det_atan2(q.x);
+            let k = 1.0 + 0.06 * (21.0 * th).det_sin() * (27.0 * ph).det_cos() + 0.04 * (33.0 * ph).det_sin() * th.det_sin() + 0.03 * (39.0 * th).det_cos();
             let i = (q.x * 1000.0).to_bits() ^ (q.y * 977.0).to_bits() ^ (q.z * 1013.0).to_bits();
             let noise = ((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.05;
             *q = *q * k + *q / r * noise;
@@ -2952,9 +2953,9 @@ mod tests {
         let (mut p, t) = sphere(20.0, 120, 240);
         for q in p.iter_mut() {
             let r = q.len();
-            let th = (q.z / r).clamp(-1.0, 1.0).acos();
-            let ph = q.y.atan2(q.x);
-            let k = 1.0 + 0.06 * (7.0 * th).sin() * (9.0 * ph).cos() + 0.04 * (11.0 * ph).sin() * th.sin() + 0.03 * (13.0 * th).cos();
+            let th = (q.z / r).clamp(-1.0, 1.0).det_acos();
+            let ph = q.y.det_atan2(q.x);
+            let k = 1.0 + 0.06 * (7.0 * th).det_sin() * (9.0 * ph).det_cos() + 0.04 * (11.0 * ph).det_sin() * th.det_sin() + 0.03 * (13.0 * th).det_cos();
             let i = (q.x * 1000.0).to_bits() ^ (q.y * 977.0).to_bits() ^ (q.z * 1013.0).to_bits();
             let noise = ((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.07;
             *q = *q * k + *q / r * noise;
@@ -2973,8 +2974,8 @@ mod tests {
     fn bumpy_ball(n: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let (mut p, t) = sphere(20.0, n, n);
         for q in &mut p {
-            let (th, ph) = ((q.z / 20.0).clamp(-1.0, 1.0).acos(), q.y.atan2(q.x));
-            *q = *q * (1.0 + 0.015 * (19.0 * th).sin() * (38.0 * ph).sin());
+            let (th, ph) = ((q.z / 20.0).clamp(-1.0, 1.0).det_acos(), q.y.det_atan2(q.x));
+            *q = *q * (1.0 + 0.015 * (19.0 * th).det_sin() * (38.0 * ph).det_sin());
         }
         (p, t)
     }
@@ -3025,7 +3026,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (x, y) = (f64::from(i) * step, f64::from(j) * step);
-                p.push(Vec3::new(x, y, 4.0 * ((x - 50.0) / 50.0).powi(2) + 4.0 * ((y - 50.0) / 50.0).powi(2)));
+                p.push(Vec3::new(x, y, 4.0 * ((x - 50.0) / 50.0).det_powi(2) + 4.0 * ((y - 50.0) / 50.0).det_powi(2)));
             }
         }
         let mut t = Vec::new();

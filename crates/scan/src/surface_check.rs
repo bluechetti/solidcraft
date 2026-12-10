@@ -13,6 +13,7 @@
 //!
 //! The grid samples the exact surface; a trimmed face checks only the cells whose middle is on it.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use solidcore_record::Vec3;
@@ -146,7 +147,7 @@ pub fn check(surface: &NurbsSurface, grid: usize, area: [[f64; 2]; 2], include: 
     for &k in &used {
         let (a, b) = (su[k].len(), sv[k].len());
         if a > 0.0 && b > 0.0 {
-            found.least_angle = found.least_angle.min((area_at[k] / (a * b)).min(1.0).asin().to_degrees());
+            found.least_angle = found.least_angle.min((area_at[k] / (a * b)).min(1.0).det_asin().to_degrees());
         }
     }
     let thin = PINCH * middle;
@@ -278,7 +279,7 @@ mod tests {
     fn a_gentle_dome_is_clean_square_and_even() {
         let s = surface(6, |i, j| {
             let (x, y) = (i as f64 * 10.0, j as f64 * 10.0);
-            Vec3::new(x, y, 5.0 - ((x - 25.0).powi(2) + (y - 25.0).powi(2)) / 200.0)
+            Vec3::new(x, y, 5.0 - ((x - 25.0).det_powi(2) + (y - 25.0).det_powi(2)) / 200.0)
         });
         let c = check_whole(&s, GRID).unwrap();
         assert!(c.is_clean(), "{c:?}");
@@ -320,7 +321,7 @@ mod tests {
         // through the middle, square across, with no fold or pinch.
         let s = surface(16, |i, j| {
             let a = 0.25 + i as f64 / 15.0 * (std::f64::consts::TAU - 0.5);
-            Vec3::new(30.0 * a.cos(), 15.0 * (2.0 * a).sin(), j as f64 * 6.0)
+            Vec3::new(30.0 * a.det_cos(), 15.0 * (2.0 * a).det_sin(), j as f64 * 6.0)
         });
         let c = check_whole(&s, GRID).unwrap();
         assert!(c.crossings > 0, "{c:?}");

@@ -860,6 +860,7 @@ pub fn share_on_faces(surface: &solidcraft_geom::Mesh, on: impl Fn(u32) -> bool)
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     /// A model of four squares of 4 mm² each over a closed box 10 across as the scan: one on its
     /// top, one 0.2 above it, one 0.6 above and one 5 above. At a tolerance of 0.1, far 0.3 and
     /// reach 2 they are within, near but off, far off and with no scan near: a quarter each, and
@@ -1013,7 +1014,7 @@ mod tests {
         let faced = facing(&positions, &triangles, &model, &d.values, 0.05, 10.0);
         let by_face = beyond(&positions, &triangles, &faced, 0.05).volume_below;
         // What was worn off: under each cell of the floor, its area times its corners' mean depth.
-        let cell = (19.5 / f64::from(cells)).powi(2);
+        let cell = (19.5 / f64::from(cells)).det_powi(2);
         let worn: f64 = (0..cells)
             .flat_map(|i| (0..cells).map(move |j| (i, j)))
             .map(|(i, j)| -cell * (at(i, j).z + at(i + 1, j).z + at(i + 1, j + 1).z + at(i, j + 1).z) / 4.0)
@@ -1033,7 +1034,7 @@ mod tests {
         let (n, size, radius, depth) = (160u32, 40.0, 8.0, 1.5);
         let at = |i: u32, j: u32| {
             let (x, y) = (size * f64::from(i) / f64::from(n) - size / 2.0, size * f64::from(j) / f64::from(n) - size / 2.0);
-            let r = x.hypot(y) / radius;
+            let r = x.det_hypot(y) / radius;
             Vec3::new(x, y, if r < 1.0 { -depth * (1.0 - r * r) } else { 0.0 })
         };
         let index = |i: u32, j: u32| i * (n + 1) + j;
@@ -1058,13 +1059,13 @@ mod tests {
         assert!(found.volume_above == 0.0 && found.area_above == 0.0, "{found:?}");
         assert_eq!(found.regions.len(), 1, "{:?}", found.regions);
         let dent = found.regions[0];
-        assert!(dent.below && (dent.deepest - depth).abs() < 1e-6 && positions[dent.at].x.hypot(positions[dent.at].y) < 1e-9, "{dent:?}");
+        assert!(dent.below && (dent.deepest - depth).abs() < 1e-6 && positions[dent.at].x.det_hypot(positions[dent.at].y) < 1e-9, "{dent:?}");
         let patch = std::f64::consts::PI * radius * radius;
         assert!((dent.area - patch).abs() < 0.1 * patch && (dent.volume - found.volume_below).abs() < 1e-9, "{dent:?}");
         // Two dents apart are two regions, the larger volume first.
         let mut twice = positions.clone();
         for p in &mut twice {
-            let r = (p.x - 14.0).hypot(p.y - 14.0) / 3.0;
+            let r = (p.x - 14.0).det_hypot(p.y - 14.0) / 3.0;
             if r < 1.0 {
                 p.z = -0.6 * (1.0 - r * r);
             }

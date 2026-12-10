@@ -8,6 +8,7 @@
 //! neighbours across its edges, the triangles round each corner, its middle, normal and area, and
 //! the nearest triangle to a place. A selection is one flag a triangle.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 use solidcraft_geom::prelude::*;
@@ -172,7 +173,7 @@ fn smoothed(places: &[Vec3], spacing: f64, width: f64) -> Vec<Vec3> {
         return places.to_vec();
     }
     let reach = (3.0 * sigma).ceil() as i64;
-    let weights: Vec<f64> = (-reach..=reach).map(|m| (-0.5 * (m as f64 / sigma).powi(2)).exp()).collect();
+    let weights: Vec<f64> = (-reach..=reach).map(|m| (-0.5 * (m as f64 / sigma).det_powi(2)).det_exp()).collect();
     let total: f64 = weights.iter().sum();
     let n = n as i64;
     let blur = |line: &[Vec3]| -> Vec<Vec3> {
@@ -440,7 +441,7 @@ impl Topology {
     /// each corner so the scan's noise does not stop it. A flat face is taken up to where its
     /// rounds and edges turn away; on a curved one, the part that faces about the same way.
     pub fn region(&self, seed: usize, angle: f64) -> Vec<bool> {
-        let cos = angle.cos();
+        let cos = angle.det_cos();
         let Some(facing) = self.smooth(seed) else { return vec![false; self.corners().len()] };
         let mut taken = self.flood([seed], |_, n| self.smooth(n).is_some_and(|s| facing.dot(s) >= cos));
         // Triangles the noise turned, closed in by the region, are part of it.
@@ -467,7 +468,7 @@ impl Topology {
         if seed >= n {
             return vec![false; n];
         }
-        let cos = angle.cos();
+        let cos = angle.det_cos();
         let scan = self.scan();
         let facing = self.settled_facing(&scan, angle);
         let mut taken = vec![false; n];
@@ -498,7 +499,7 @@ impl Topology {
     /// crease in steps under 30°.
     fn settled_facing(&self, scan: &Scan, angle: f64) -> Vec<Vec3> {
         let n = self.corners().len();
-        let (wide, near) = (angle.cos(), (angle / 2.0).cos());
+        let (wide, near) = (angle.det_cos(), (angle / 2.0).det_cos());
         let weighted: Vec<Vec3> = par::map(n, |t| {
             let (_, normal, area) = face_of(scan, t);
             normal * area
@@ -536,7 +537,7 @@ impl Topology {
     /// as specks they would be holes in what a tool is given. A small face of its own (a can's
     /// end, closed in by its wall) faces another way and is left out.
     fn close_in(&self, taken: &mut [bool], most: usize, facing: impl Fn(usize) -> Vec3, angle: f64) {
-        let cos = angle.cos();
+        let cos = angle.det_cos();
         let mut seen = vec![false; taken.len()];
         for s in 0..taken.len() {
             if taken[s] || seen[s] {
@@ -1057,7 +1058,7 @@ impl Topology {
         let (t, _) = self.nearest(p)?;
         let scan = self.scan();
         let near = self.round(t, off, reach);
-        let cos = crease_degrees.to_radians().cos();
+        let cos = crease_degrees.to_radians().det_cos();
         // The ways the feature edges leave each corner within reach, and the nearest edge.
         let mut leaving: std::collections::HashMap<u32, (Vec3, Vec<Vec3>)> = std::collections::HashMap::new();
         let mut best_edge: Option<(f64, Vec3, SnapKind)> = None;
@@ -1459,7 +1460,7 @@ pub fn points_region_in(points: &[Vec3], index: &CloudIndex, seed: Vec3, angle: 
         return taken;
     }
     let grid = crate::poisson::PointGrid::over(points, &index.grid);
-    let hop = (HOP_SPACINGS * spacing).max(1.1 * scale).powi(2);
+    let hop = (HOP_SPACINGS * spacing).max(1.1 * scale).det_powi(2);
     // Which way a point faces (zero where its neighbours are in a line) and the neighbours within a hop.
     let look = |k: u32| -> (Vec3, Vec<u32>) {
         let mut near = Vec::with_capacity(WIDE_NEIGHBOURS);
@@ -1480,7 +1481,7 @@ pub fn points_region_in(points: &[Vec3], index: &CloudIndex, seed: Vec3, angle: 
     if seed_facing == Vec3::ZERO {
         return taken;
     }
-    let least = angle.cos();
+    let least = angle.det_cos();
     let mut seen = vec![false; points.len()];
     taken[start as usize] = true;
     seen[start as usize] = true;
@@ -1751,7 +1752,7 @@ mod tests {
         let circle: Vec<Vec3> = (0..=64)
             .map(|k| {
                 let a = std::f64::consts::TAU * (k % 64) as f64 / 64.0;
-                Vec3::new(centre + radius * a.cos(), centre + radius * a.sin(), 0.2)
+                Vec3::new(centre + radius * a.det_cos(), centre + radius * a.det_sin(), 0.2)
             })
             .collect();
         let taken = topology.inside_curve(&circle, 1.0).unwrap();
@@ -1760,7 +1761,7 @@ mod tests {
         assert!((600..=1000).contains(&count), "{count} of {} triangles", triangles.len());
         for (t, on) in taken.iter().enumerate() {
             let m = topology.middle(t);
-            let d = ((m.x - centre).powi(2) + (m.y - centre).powi(2)).sqrt();
+            let d = ((m.x - centre).det_powi(2) + (m.y - centre).det_powi(2)).sqrt();
             assert!(!*on || d <= radius + 2.0, "triangle {t} at {d} from the middle");
         }
     }
@@ -1783,14 +1784,14 @@ mod tests {
             (0..=parts)
                 .map(|k| {
                     let a = std::f64::consts::TAU * (k % parts) as f64 / parts as f64;
-                    Vec3::new(c[0] + r * a.cos(), c[1] + r * a.sin(), 0.0)
+                    Vec3::new(c[0] + r * a.det_cos(), c[1] + r * a.det_sin(), 0.0)
                 })
                 .collect()
         };
         let taken = points_inside_curve(&points, &index, &ring([40.0, 40.0], 15.0, 200)).unwrap();
         let (mut inside, mut wrong) = (0, 0);
         for (p, t) in points.iter().zip(&taken) {
-            let d = ((p.x - 40.0).powi(2) + (p.y - 40.0).powi(2)).sqrt();
+            let d = ((p.x - 40.0).det_powi(2) + (p.y - 40.0).det_powi(2)).sqrt();
             if *t {
                 inside += 1;
                 // Only the top plate, and inside the curve.
@@ -1839,12 +1840,12 @@ mod tests {
         for i in 0..32 {
             for k in 0..30 {
                 let t = f64::from(i) / 20.0;
-                cylinder.push(Vec3::new(20.0 * t.cos(), 20.0 * t.sin(), f64::from(k)));
+                cylinder.push(Vec3::new(20.0 * t.det_cos(), 20.0 * t.det_sin(), f64::from(k)));
             }
         }
         let share = |r: &[bool]| r.iter().filter(|t| **t).count() as f64 / r.len() as f64;
         // From the middle of its quarter turn, a strip 10 degrees either side of it, or all of it.
-        let middle = Vec3::new(20.0 * 0.78f64.cos(), 20.0 * 0.78f64.sin(), 15.0);
+        let middle = Vec3::new(20.0 * 0.78f64.det_cos(), 20.0 * 0.78f64.det_sin(), 15.0);
         let strip = points_region(&cylinder, middle, 10f64.to_radians(), false);
         let whole = points_region(&cylinder, middle, 10f64.to_radians(), true);
         assert!((0.15..0.35).contains(&share(&strip)), "a strip of it: {}", share(&strip));
@@ -2006,7 +2007,7 @@ mod tests {
         let profile: Vec<[f64; 2]> = (0..=48)
             .map(|k| {
                 let a = std::f64::consts::PI * f64::from(k) / 48.0;
-                [-20.0 * a.cos(), 20.0 * a.sin()]
+                [-20.0 * a.det_cos(), 20.0 * a.det_sin()]
             })
             .collect();
         revolved(&profile, 96, false)
@@ -2014,7 +2015,7 @@ mod tests {
 
     /// How far from the pole (+Z) a place is, in degrees.
     fn polar(p: Vec3) -> f64 {
-        (p.z / p.len()).clamp(-1.0, 1.0).acos().to_degrees()
+        (p.z / p.len()).clamp(-1.0, 1.0).det_acos().to_degrees()
     }
 
     fn count(selected: &[bool]) -> usize {
@@ -2034,7 +2035,7 @@ mod tests {
             for j in 0..=20 {
                 let x = (i as f64 - n as f64) * cell;
                 let y = j as f64 * cell;
-                positions.push(if x <= 0.0 { Vec3::new(x, y, 0.0) } else { Vec3::new(x * rise.cos(), y, x * rise.sin()) });
+                positions.push(if x <= 0.0 { Vec3::new(x, y, 0.0) } else { Vec3::new(x * rise.det_cos(), y, x * rise.det_sin()) });
             }
         }
         let at = |i: usize, j: usize| (i * 21 + j) as u32;
@@ -2078,7 +2079,7 @@ mod tests {
                 let (u, y) = (i as f64 * cell, j as f64 * cell);
                 let a = u / radius;
                 let r = radius + noise * wobble();
-                positions.push(Vec3::new(r * a.sin(), y, r * a.cos() - radius));
+                positions.push(Vec3::new(r * a.det_sin(), y, r * a.det_cos() - radius));
             }
         }
         let at = |i: usize, j: usize| (i * (n + 1) + j) as u32;
@@ -2208,7 +2209,7 @@ mod tests {
         let topology = Topology::new(&scan);
         let radius = |t: usize| {
             let m = topology.middle(t);
-            m.x.hypot(m.y)
+            m.x.det_hypot(m.y)
         };
         let angle = 30f64.to_radians();
         let top = topology.smooth_region(topology.nearest(Vec3::new(13.0, 0.0, 10.0)).unwrap().0, angle);
@@ -2316,7 +2317,7 @@ mod tests {
     #[test]
     fn a_polygon_takes_all_of_a_face_leaning_away() {
         let (n, step) = (200_u32, 0.1);
-        let (sin, cos) = 75.0_f64.to_radians().sin_cos();
+        let (sin, cos) = 75.0_f64.to_radians().det_sin_cos();
         let mut positions = Vec::new();
         for j in 0..=n {
             for i in 0..=n {
@@ -2392,8 +2393,8 @@ mod tests {
         let (positions, triangles) = ball();
         let scan = Scan::new(&positions, &triangles);
         let topology = Topology::new(&scan);
-        let axis = Vec3::new(30f64.to_radians().sin(), 0.0, 30f64.to_radians().cos());
-        let from_axis = |p: Vec3| (p.dot(axis) / p.len()).clamp(-1.0, 1.0).acos().to_degrees();
+        let axis = Vec3::new(30f64.to_radians().det_sin(), 0.0, 30f64.to_radians().det_cos());
+        let from_axis = |p: Vec3| (p.dot(axis) / p.len()).clamp(-1.0, 1.0).det_acos().to_degrees();
         let cap: Vec<bool> = (0..topology.triangle_count()).map(|t| from_axis(topology.middle(t)) < 40.0).collect();
         let (lines, left) = topology.edge_lines(&scan, &cap, false, 2.0 * topology.edge, 1.0).unwrap();
         assert_eq!((lines.len(), left), (1, 0));
@@ -2418,11 +2419,11 @@ mod tests {
         let (positions, triangles) = ball();
         let scan = Scan::new(&positions, &triangles);
         let topology = Topology::new(&scan);
-        let (r, z) = (20.0 * 40f64.to_radians().sin(), 20.0 * 40f64.to_radians().cos());
+        let (r, z) = (20.0 * 40f64.to_radians().det_sin(), 20.0 * 40f64.to_radians().det_cos());
         let circle: Vec<Vec3> = (0..=200)
             .map(|k| {
                 let a = std::f64::consts::TAU * f64::from(k) / 200.0;
-                Vec3::new(r * a.cos(), r * a.sin(), z)
+                Vec3::new(r * a.det_cos(), r * a.det_sin(), z)
             })
             .collect();
         let inside = topology.inside_curve(&circle, 1.0).unwrap();

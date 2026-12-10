@@ -13,6 +13,7 @@
 //!   A strip's back is the metal (a print gap off it), its front the band's plane.
 //! - Segments: each strip cut between its holes into pieces no longer than the printer takes.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -567,7 +568,7 @@ fn over_line(points: &[(f64, f64)], lean: bool) -> Option<(f64, f64)> {
         hull.push(p);
     }
     let mean = points.iter().map(|p| p.0).sum::<f64>() / points.len() as f64;
-    let most = MOST_LEAN.to_radians().tan();
+    let most = MOST_LEAN.to_radians().det_tan();
     let slope = hull
         .windows(2)
         .find(|w| w[0].0 <= mean && mean <= w[1].0 && w[1].0 > w[0].0)
@@ -698,7 +699,7 @@ fn axes(a: Vec2, c: Vec2) -> (Vec2, Vec2) {
 /// way, closer than `spacing`, is left.
 fn brackets(holes: &[panel::Hole], o: &Options) -> Vec<(Vec2, Vec2, Vec<panel::Hole>)> {
     let reach = o.width / 2.0 - o.bolt / 2.0 - 2.0;
-    let most = o.slant.to_radians().tan();
+    let most = o.slant.to_radians().det_tan();
     let under = |a: Vec2, d: Vec2, len: f64| -> Vec<panel::Hole> {
         let e = Vec2::new(d.y, -d.x);
         holes
@@ -827,7 +828,7 @@ fn battens(wall: &Wall, bands: &[Band], strips: &[Strip], o: &Options) -> (Vec<B
 fn runs(holes: &[panel::Hole], bands: &[Band], front: &Front, o: &Options) -> Vec<(Vec2, Vec2, Vec<panel::Hole>)> {
     let half = o.width / 2.0;
     let reach = half - o.bolt / 2.0 - 2.0;
-    let most = o.slant.to_radians().tan();
+    let most = o.slant.to_radians().det_tan();
     let (first, last) = bands.iter().fold((f64::MAX, f64::MIN), |(lo, hi), b| (lo.min(b.from), hi.max(b.to)));
     let recessed = |q: Vec2| front.back(q).is_none_or(|m| front_of(bands, q.y) - m >= RECESSED);
     let behind: Vec<panel::Hole> = holes.iter().copied().filter(|h| recessed(h.at)).collect();
@@ -1127,14 +1128,14 @@ fn solid(
             .iter()
             .map(|&g| {
                 let (i, j) = (g % (nu + 1), g / (nu + 1));
-                (gv(j) - k.c.y).atan2(gu(i) - k.c.x)
+                (gv(j) - k.c.y).det_atan2(gu(i) - k.c.x)
             })
             .collect();
         let circle = |r: f64, w: &dyn Fn(Vec2) -> f64, pos: &mut Vec<Vec3>| -> Vec<u32> {
             angles
                 .iter()
                 .map(|ang| {
-                    let q = wall_at(k.c.x + r * ang.cos(), k.c.y + r * ang.sin());
+                    let q = wall_at(k.c.x + r * ang.det_cos(), k.c.y + r * ang.det_sin());
                     pos.push(world(q, w(q)));
                     (pos.len() - 1) as u32
                 })
@@ -1286,7 +1287,7 @@ mod tests {
                 0.0
             }
         };
-        let hole = |y: f64, z: f64| [-400.0f64, 0.0, 400.0].iter().any(|c| (0..6).any(|k| (y - c).hypot(z - (75.0 + 150.0 * k as f64)) < 4.0));
+        let hole = |y: f64, z: f64| [-400.0f64, 0.0, 400.0].iter().any(|c| (0..6).any(|k| (y - c).det_hypot(z - (75.0 + 150.0 * k as f64)) < 4.0));
         for j in 0..=nz {
             for i in 0..=ny {
                 let (y, z) = (-600.0 + i as f64 * step, j as f64 * step);

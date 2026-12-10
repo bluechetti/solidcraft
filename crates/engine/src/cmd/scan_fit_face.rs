@@ -11,6 +11,7 @@
 //! - a torus: the arc of the tube the region spans, turned through the angle it spans round the
 //!   axis.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
@@ -170,8 +171,8 @@ fn area(ring: &[[f64; 2]]) -> f64 {
 
 fn off_line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len = dx.hypot(dy);
-    if len < 1e-12 { (p[0] - a[0]).hypot(p[1] - a[1]) } else { ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / len }
+    let len = dx.det_hypot(dy);
+    if len < 1e-12 { (p[0] - a[0]).det_hypot(p[1] - a[1]) } else { ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / len }
 }
 
 /// The corners of the open polyline `pts` kept by Douglas-Peucker within `eps`, ends included.
@@ -207,7 +208,7 @@ fn thin_open(pts: &[[f64; 2]], eps: f64, out: &mut Vec<[f64; 2]>) {
 fn thin_ring(ring: &[[f64; 2]], eps: f64) -> Vec<[f64; 2]> {
     let Some(&first) = ring.first() else { return Vec::new() };
     let far = (0..ring.len()).max_by(|&a, &b| {
-        let d = |k: usize| (ring[k][0] - first[0]).hypot(ring[k][1] - first[1]);
+        let d = |k: usize| (ring[k][0] - first[0]).det_hypot(ring[k][1] - first[1]);
         d(a).total_cmp(&d(b))
     });
     let Some(far) = far.filter(|&f| f > 0) else { return ring.to_vec() };
@@ -231,7 +232,7 @@ fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64, clo
     let Some(outer) = rings.first().cloned() else { return Vec::new() };
     let (lo, hi) =
         outer.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
-    let size = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+    let size = (hi[0] - lo[0]).det_hypot(hi[1] - lo[1]);
     // Inlets narrower than `close` of the outline's size filled (a crest's gap in the area round a
     // click); the holes inside are kept as they are.
     if close > 0.0 {
@@ -244,7 +245,7 @@ fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64, clo
     let whole = area(&rings[0]).abs();
     // An outline of triangle edges steps in and out by about an edge: thinned within an edge's
     // length, the steps go and the corners (the points farthest out) stay where they are.
-    let mut edges: Vec<f64> = outer.iter().zip(outer.iter().cycle().skip(1)).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).collect();
+    let mut edges: Vec<f64> = outer.iter().zip(outer.iter().cycle().skip(1)).map(|(a, b)| (b[0] - a[0]).det_hypot(b[1] - a[1])).collect();
     edges.sort_by(f64::total_cmp);
     let edge = edges.get(edges.len() / 2).copied().unwrap_or(0.0);
     let mut eps = (2.0 * tolerance).max(0.004 * size).max(edge);
@@ -371,10 +372,10 @@ pub(super) fn keep_face(s: &mut Session, mesh: &Mesh, fitted: &Fitted, tolerance
         }
         Shape::Cylinder { point, axis, radius } => turned(s, &points, point, axis, cmd, |_| radius),
         // From the apex, the radius grows by the half angle's tangent along the axis.
-        Shape::Cone { apex, axis, half_angle } => turned(s, &points, apex, axis, cmd, |h| h.max(0.0) * half_angle.tan()),
+        Shape::Cone { apex, axis, half_angle } => turned(s, &points, apex, axis, cmd, |h| h.max(0.0) * half_angle.det_tan()),
         Shape::Sphere { center, radius } => {
             let pole = points.iter().fold(Vec3::ZERO, |sum, p| sum + (*p - center)).normalized().unwrap_or(Vec3::Z);
-            let farthest = points.iter().filter_map(|p| (*p - center).normalized()).map(|d| d.dot(pole).clamp(-1.0, 1.0).acos()).fold(0.0, f64::max);
+            let farthest = points.iter().filter_map(|p| (*p - center).normalized()).map(|d| d.dot(pole).clamp(-1.0, 1.0).det_acos()).fold(0.0, f64::max);
             let polar = if farthest > PI - WRAPS_GAP { PI } else { farthest.max(1e-3) };
             let (y, _) = across(pole);
             let plane = Plane { origin: center, x: pole, y };
@@ -395,13 +396,13 @@ pub(super) fn keep_face(s: &mut Session, mesh: &Mesh, fitted: &Fitted, tolerance
                 let v = *p - center;
                 let h = v.dot(axis);
                 let out = v - axis * h;
-                round.push(out.dot(e2).atan2(out.dot(e1)));
-                tube.push(h.atan2(out.len() - major));
+                round.push(out.dot(e2).det_atan2(out.dot(e1)));
+                tube.push(h.det_atan2(out.len() - major));
             }
             let (start, sweep) = span(&mut round);
             let (tube_start, tube_sweep) = span(&mut tube);
             let mid = start + sweep / 2.0;
-            let plane = Plane { origin: center, x: axis, y: e1 * mid.cos() + e2 * mid.sin() };
+            let plane = Plane { origin: center, x: axis, y: e1 * mid.det_cos() + e2 * mid.det_sin() };
             let sketch = open_sketch(s, &plane, "Fitted Face")?;
             let ids = drawing(s, |s| {
                 // In the sketch, x along the axis and y out from it: the tube's middle at (0, major),
@@ -409,7 +410,7 @@ pub(super) fn keep_face(s: &mut Session, mesh: &Mesh, fitted: &Fitted, tolerance
                 let drawn = if tube_sweep >= TAU {
                     run(s, "sketch.circle.two_point", json!({"p0": [-minor, major], "p1": [minor, major]}))?
                 } else {
-                    let from = [minor * tube_start.sin(), major + minor * tube_start.cos()];
+                    let from = [minor * tube_start.det_sin(), major + minor * tube_start.det_cos()];
                     run(s, "sketch.arc.center_point", json!({"center": [0.0, major], "start": from, "sweep": -tube_sweep.to_degrees()}))?
                 };
                 Ok(curves(&drawn))
@@ -430,14 +431,14 @@ fn turned(s: &mut Session, points: &[Vec3], origin: Vec3, axis: Vec3, cmd: &str,
         let h = v.dot(axis);
         lo = lo.min(h);
         hi = hi.max(h);
-        round.push(v.dot(e2).atan2(v.dot(e1)));
+        round.push(v.dot(e2).det_atan2(v.dot(e1)));
     }
     if !(hi - lo > 1e-6) {
         return Err(bad(cmd, "the region has no height along the axis to make a face of"));
     }
     let (start, sweep) = span(&mut round);
     let mid = start + sweep / 2.0;
-    let plane = Plane { origin, x: axis, y: e1 * mid.cos() + e2 * mid.sin() };
+    let plane = Plane { origin, x: axis, y: e1 * mid.det_cos() + e2 * mid.det_sin() };
     let sketch = open_sketch(s, &plane, "Fitted Face")?;
     let lo = if radius_at(lo) <= 0.0 && radius_at(hi) > 0.0 { lo.max(0.0) } else { lo };
     let ids = drawing(s, |s| {

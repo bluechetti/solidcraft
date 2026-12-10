@@ -9,6 +9,7 @@
 //! ```
 #![allow(clippy::print_stderr, clippy::print_stdout)]
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel_solidcore::{EdgeSpec, FaceSpec, SurfSpec, sew_network};
@@ -39,7 +40,7 @@ fn main() {
     } else {
         args[2..].iter().filter_map(|a| a.parse().ok()).collect()
     };
-    let angle = |a: Vec3, b: Vec3| a.normalized().zip(b.normalized()).map_or(0.0, |(a, b)| a.dot(b).clamp(-1.0, 1.0).acos().to_degrees());
+    let angle = |a: Vec3, b: Vec3| a.normalized().zip(b.normalized()).map_or(0.0, |(a, b)| a.dot(b).clamp(-1.0, 1.0).det_acos().to_degrees());
     let mut refused = 0;
     for k in which {
         let Some(net) = nets.get(k) else { continue };

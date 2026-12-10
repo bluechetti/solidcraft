@@ -4,6 +4,7 @@
 //! case reproduces exactly, and nothing here uses the scan tools it feeds: plain arithmetic on
 //! points and triangles.
 
+use cad_geom::det::DetMath as _;
 use super::Rng;
 
 /// A triangle mesh: points, and triangles as three point indices.
@@ -150,7 +151,7 @@ pub fn even(mesh: &Scan, edge: f64) -> Scan {
     let fine = cut(mesh, edge / 2.0);
     // The grid is set off the origin, so a face lying on a whole number is not on a cell's wall.
     let cell = |p: &[f64; 3]| [0, 1, 2].map(|k| (p[k] / edge + 0.37 + 0.11 * k as f64).floor() as i64);
-    let off_middle = |p: &[f64; 3], c: &[i64; 3]| (0..3).map(|k| (p[k] / edge + 0.37 + 0.11 * k as f64 - c[k] as f64 - 0.5).powi(2)).sum::<f64>();
+    let off_middle = |p: &[f64; 3], c: &[i64; 3]| (0..3).map(|k| (p[k] / edge + 0.37 + 0.11 * k as f64 - c[k] as f64 - 0.5).det_powi(2)).sum::<f64>();
     let mut kept: std::collections::BTreeMap<[i64; 3], (f64, u32)> = std::collections::BTreeMap::new();
     for (i, p) in fine.points.iter().enumerate() {
         let c = cell(p);
@@ -251,7 +252,7 @@ pub fn cut(mesh: &Scan, edge: f64) -> Scan {
 fn gaussian(rng: &mut Rng) -> f64 {
     let unit = |rng: &mut Rng| ((rng.next() >> 11) as f64 + 1.0) / (1u64 << 53) as f64;
     let (u, v) = (unit(rng), unit(rng));
-    (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
+    (-2.0 * u.det_ln()).sqrt() * (std::f64::consts::TAU * v).det_cos()
 }
 
 /// `mesh` degraded as `how` says: cut even, patches taken away, noise added, specks added, turned
@@ -291,7 +292,7 @@ pub fn degraded(mesh: &Scan, how: &Degrade) -> Scan {
     }
     let l = len(how.axis);
     let axis = if l > 0.0 { times(how.axis, 1.0 / l) } else { [0.0, 0.0, 1.0] };
-    let (s, c) = how.angle.sin_cos();
+    let (s, c) = how.angle.det_sin_cos();
     for p in &mut out.points {
         // Rodrigues' rotation, then the shift, then the unit.
         let turned = add(add(times(*p, c), times(cross(axis, *p), s)), times(axis, dot(axis, *p) * (1.0 - c)));

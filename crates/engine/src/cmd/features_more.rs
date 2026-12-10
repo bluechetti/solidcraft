@@ -1,5 +1,6 @@
 //! Rib, Web, Emboss, Dome, Replace Face, Align and Remove.
 
+use cad_geom::det::DetMath as _;
 use cad_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::expr::Kind;
@@ -49,7 +50,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          base?: [x,y,z] (numbers in mm or length expressions; default: the origin); axis?: X|Y|Z|[x,y,z]|revolve axis reference|{face: [x,y,z]} on a flat end face (the coil starts at the face's centre, or its round outline's, and grows along its outward normal; reversed grows into the body) (default Z; use {type: sketch_axis, axis: x|y} for the profile sketch's axis; picked references supply their base and stay linked); start_angle?; clockwise?: bool; reversed?: bool (grow against the axis; the hand set by clockwise is kept); \
          end_cut?: axial|square (the wire's ends in a plane through the axis, the default, or square to the wire); \
          sketch? (a sketch; its plane is the section plane, so its placement sets the radius and start phase), profiles? (default: all; one closed profile without holes); \
-         operation?: new|join|cut|intersect|new_component (new_component: the new body in a new component under the active one, which stays active; the feature belongs to that component), component_name?: string (with new_component: the component's name; default Component1, Component2…), new_component?: bool (true: as operation new_component; false, in timeline.redefine: take the feature out of the component it started), targets?, name?, body_name?",
+         operation?: new|join|cut|intersect|new_component (new_component: the new body in a new component under the active one, which stays active; the feature belongs to that component), component_name?: string (with new_component: the component's name; default Component1, Component2…), new_component?: bool (true: as operation new_component; false, in timeline.redefine: take the feature out of the component it started), keep_removed?: bool (a cut only: each body the cut takes material from also gives a new body of that material; default false), targets?, name?, body_name?",
     ),
     CommandSpec::new("solid.rib", "Rib", crate::checked!("solid.rib", rib)).begins_edit()
         .at("SOLID", "CREATE")
@@ -183,7 +184,7 @@ fn coil_body(s: &mut Session, p: &Value) -> Result<Value> {
         (Some(n), _, Some(pt)) => (n, pt),
         (Some(n), Some(h), None) => {
             let [h] = length_operands(s, [(&h, &unit)]);
-            (n.clone(), format!("({h}) / ({n})").into())
+            (n.clone(), format!("({h}) / ({})", solidcraft_doc::expr::without_formula_marker(&n)).into())
         }
         (None, Some(h), Some(pt)) => {
             let [h, by] = length_operands(s, [(&h, &unit), (&pt, &unit)]);
@@ -899,7 +900,7 @@ fn tilt_face(s: &mut Session, p: &Value) -> Result<Value> {
     let line = line.or_else(|| axis_feature.map(|name| solidcraft_doc::construct::GeoRef::Axis { feature: name }));
     let off = axis_dir.normalized().map_or(1.0, |d| d.dot(normal).abs());
     if off > HINGE_ALONG {
-        return Err(bad(cmd, format!("the axis must run along the face, as a hinge: it is {:.1}° off", off.clamp(-1.0, 1.0).asin().to_degrees())));
+        return Err(bad(cmd, format!("the axis must run along the face, as a hinge: it is {:.1}° off", off.clamp(-1.0, 1.0).det_asin().to_degrees())));
     }
     let angle = req_expr(cmd, p, "angle")?;
     check_expr(s, &angle, Kind::Angle, cmd, "angle")?;

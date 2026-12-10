@@ -14,6 +14,7 @@
 //! read past. A file is refused with the reason: a header that does not agree with itself, data
 //! that ends early, a field of a type that is not a number.
 
+use cad_geom::det::DetMath as _;
 use std::io::Cursor;
 
 use crate::{IoError, Result};
@@ -197,7 +198,7 @@ fn read_e57(data: &[u8], most: usize) -> Result<Points> {
                 ([Some(_), Some(_), Some(_)], _) if state(c_invalid) == 0 => [number(cartesian[0]), number(cartesian[1]), number(cartesian[2])],
                 (_, [Some(_), Some(_), Some(_)]) if state(s_invalid) == 0 => {
                     match (number(spherical[0]), number(spherical[1]), number(spherical[2])) {
-                        (Some(r), Some(a), Some(e)) => [Some(r * e.cos() * a.cos()), Some(r * e.cos() * a.sin()), Some(r * e.sin())],
+                        (Some(r), Some(a), Some(e)) => [Some(r * e.det_cos() * a.det_cos()), Some(r * e.det_cos() * a.det_sin()), Some(r * e.det_sin())],
                         _ => [None; 3],
                     }
                 }
@@ -314,7 +315,7 @@ mod tests {
             let mut cloud = writer.add_pointcloud("cloud-guid", prototype).unwrap();
             let half = std::f64::consts::FRAC_PI_4;
             cloud.set_transform(Some(e57::Transform {
-                rotation: e57::Quaternion { w: half.cos(), x: 0.0, y: 0.0, z: half.sin() },
+                rotation: e57::Quaternion { w: half.det_cos(), x: 0.0, y: 0.0, z: half.det_sin() },
                 translation: e57::Translation { x: 10.0, y: 0.0, z: 0.0 },
             }));
             for (range, azimuth, elevation, colour) in [(2.0, 0.0, 0.0, [255, 128, 0]), (3.0, 0.0, std::f64::consts::FRAC_PI_2, [0, 0, 255])] {

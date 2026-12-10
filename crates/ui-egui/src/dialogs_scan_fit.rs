@@ -9,6 +9,7 @@
 //! clicking again. On a large scan the fit is worked out beside the window, the last one staying
 //! painted until the new one arrives.
 
+use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -444,7 +445,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     let ring = |centre: Vec3, axis: Vec3, radius: f64| -> Vec<Vec3> {
         let u = axis.any_perp().normalized().unwrap_or(Vec3::X);
         let v = axis.cross(u);
-        (0..=48).map(|i| f64::from(i) * std::f64::consts::TAU / 48.0).map(|t| centre + (u * t.cos() + v * t.sin()) * radius).collect()
+        (0..=48).map(|i| f64::from(i) * std::f64::consts::TAU / 48.0).map(|t| centre + (u * t.det_cos() + v * t.det_sin()) * radius).collect()
     };
     let corners: Vec<Vec3> = painted.found.region.iter().flatten().copied().collect();
     match fitted.shape {
@@ -483,7 +484,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
             let (s0, s1) = ((along - fitted.half_length).max(0.0), along + fitted.half_length);
             polyline(&[apex + axis * s0, apex + axis * s1]);
             for s in [s0, s1] {
-                polyline(&ring(apex + axis * s, axis, s * half_angle.tan()));
+                polyline(&ring(apex + axis * s, axis, s * half_angle.det_tan()));
             }
         }
         Fitted::Sphere { center, radius } => {
@@ -497,7 +498,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
             let v = axis.cross(u);
             for k in 0..4 {
                 let t = f64::from(k) * std::f64::consts::FRAC_PI_2;
-                let out = u * t.cos() + v * t.sin();
+                let out = u * t.det_cos() + v * t.det_sin();
                 let tube_axis = axis.cross(out);
                 polyline(&ring(center + out * major, tube_axis, minor));
             }
@@ -520,6 +521,7 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use serde_json::{Value, json};
     use cad_values::Vec3;
     use solidcraft_engine::Sel;
@@ -534,7 +536,7 @@ mod tests {
         for j in 0..=rings {
             for i in 0..n {
                 let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
-                obj.push_str(&format!("v {} {} {}\n", r * a.cos(), r * a.sin(), 2.0 * f64::from(j)));
+                obj.push_str(&format!("v {} {} {}\n", r * a.det_cos(), r * a.det_sin(), 2.0 * f64::from(j)));
             }
         }
         for j in 0..rings {
@@ -638,7 +640,7 @@ mod tests {
                 1,
                 "tube.obj",
                 false,
-                Box::new(|u, v| Vec3::new(5.0 * (TAU * u).cos(), 5.0 * (TAU * u).sin(), 24.0 * v)),
+                Box::new(|u, v| Vec3::new(5.0 * (TAU * u).det_cos(), 5.0 * (TAU * u).det_sin(), 24.0 * v)),
                 Vec3::new(5.0, 0.0, 12.0),
                 super::Held { radius: Some(6.0), ..Default::default() },
             ),
@@ -646,7 +648,7 @@ mod tests {
                 1,
                 "tube.obj",
                 false,
-                Box::new(|u, v| Vec3::new(5.0 * (TAU * u).cos(), 5.0 * (TAU * u).sin(), 24.0 * v)),
+                Box::new(|u, v| Vec3::new(5.0 * (TAU * u).det_cos(), 5.0 * (TAU * u).det_sin(), 24.0 * v)),
                 Vec3::new(5.0, 0.0, 12.0),
                 super::Held { axis: Some(tilted), ..Default::default() },
             ),
@@ -656,7 +658,7 @@ mod tests {
                 false,
                 Box::new(|u, v| {
                     let (a, b) = (TAU * u, PI * (0.15 + 0.7 * v));
-                    Vec3::new(8.0 * b.sin() * a.cos(), 8.0 * b.sin() * a.sin(), 8.0 * b.cos())
+                    Vec3::new(8.0 * b.det_sin() * a.det_cos(), 8.0 * b.det_sin() * a.det_sin(), 8.0 * b.det_cos())
                 }),
                 Vec3::new(8.0, 0.0, 0.0),
                 super::Held { radius: Some(7.0), ..Default::default() },
@@ -667,10 +669,10 @@ mod tests {
                 false,
                 Box::new(|u, v| {
                     let z = 5.0 + 15.0 * v;
-                    let r = z * (PI / 6.0).tan();
-                    Vec3::new(r * (TAU * u).cos(), r * (TAU * u).sin(), z)
+                    let r = z * (PI / 6.0).det_tan();
+                    Vec3::new(r * (TAU * u).det_cos(), r * (TAU * u).det_sin(), z)
                 }),
-                Vec3::new(12.5 * (PI / 6.0).tan(), 0.0, 12.5),
+                Vec3::new(12.5 * (PI / 6.0).det_tan(), 0.0, 12.5),
                 super::Held { half_angle: Some(25f64.to_radians()), ..Default::default() },
             ),
             (
@@ -679,10 +681,10 @@ mod tests {
                 false,
                 Box::new(|u, v| {
                     let z = 5.0 + 15.0 * v;
-                    let r = z * (PI / 6.0).tan();
-                    Vec3::new(r * (TAU * u).cos(), r * (TAU * u).sin(), z)
+                    let r = z * (PI / 6.0).det_tan();
+                    Vec3::new(r * (TAU * u).det_cos(), r * (TAU * u).det_sin(), z)
                 }),
-                Vec3::new(12.5 * (PI / 6.0).tan(), 0.0, 12.5),
+                Vec3::new(12.5 * (PI / 6.0).det_tan(), 0.0, 12.5),
                 super::Held { axis: Some(tilted), ..Default::default() },
             ),
             (
@@ -691,8 +693,8 @@ mod tests {
                 true,
                 Box::new(|u, v| {
                     let (a, b) = (TAU * u, TAU * v);
-                    let r = 10.0 + 3.0 * b.cos();
-                    Vec3::new(r * a.cos(), r * a.sin(), 3.0 * b.sin())
+                    let r = 10.0 + 3.0 * b.det_cos();
+                    Vec3::new(r * a.det_cos(), r * a.det_sin(), 3.0 * b.det_sin())
                 }),
                 Vec3::new(13.0, 0.0, 0.0),
                 super::Held { major: Some(11.0), ..Default::default() },
@@ -703,8 +705,8 @@ mod tests {
                 true,
                 Box::new(|u, v| {
                     let (a, b) = (TAU * u, TAU * v);
-                    let r = 10.0 + 3.0 * b.cos();
-                    Vec3::new(r * a.cos(), r * a.sin(), 3.0 * b.sin())
+                    let r = 10.0 + 3.0 * b.det_cos();
+                    Vec3::new(r * a.det_cos(), r * a.det_sin(), 3.0 * b.det_sin())
                 }),
                 Vec3::new(13.0, 0.0, 0.0),
                 super::Held { minor: Some(2.5), ..Default::default() },
@@ -715,8 +717,8 @@ mod tests {
                 true,
                 Box::new(|u, v| {
                     let (a, b) = (TAU * u, TAU * v);
-                    let r = 10.0 + 3.0 * b.cos();
-                    Vec3::new(r * a.cos(), r * a.sin(), 3.0 * b.sin())
+                    let r = 10.0 + 3.0 * b.det_cos();
+                    Vec3::new(r * a.det_cos(), r * a.det_sin(), 3.0 * b.det_sin())
                 }),
                 Vec3::new(13.0, 0.0, 0.0),
                 super::Held { axis: Some(tilted), ..Default::default() },

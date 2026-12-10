@@ -1,3 +1,4 @@
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 
@@ -12,7 +13,7 @@ fn ball_triangles() -> Vec<[Vec3; 3]> {
     let (rings, sides) = (48u32, 96u32);
     let at = |i: u32, j: u32| {
         let (a, b) = (std::f64::consts::PI * f64::from(i) / f64::from(rings), std::f64::consts::TAU * f64::from(j % sides) / f64::from(sides));
-        Vec3::new(20.0 * a.sin() * b.cos(), 20.0 * a.sin() * b.sin(), 20.0 * a.cos())
+        Vec3::new(20.0 * a.det_sin() * b.det_cos(), 20.0 * a.det_sin() * b.det_sin(), 20.0 * a.det_cos())
     };
     let mut out = Vec::new();
     for i in 0..rings {
@@ -70,7 +71,7 @@ fn a_ball_is_selected_kept_and_opened_again() {
     // The region facing within 30° of the bottom: the cap round it, (1 − cos 30°) / 2 of the ball.
     let cap = run(&mut s, "scan.select", json!({"region": {"point": [0, 0, -20]}}));
     let share = cap["area"].as_f64().unwrap() / (4.0 * std::f64::consts::PI * 400.0);
-    assert!((share - (1.0 - 30f64.to_radians().cos()) / 2.0).abs() < 0.01, "the cap: {share}");
+    assert!((share - (1.0 - 30f64.to_radians().det_cos()) / 2.0).abs() < 0.01, "the cap: {share}");
     assert_eq!(s.undo.len(), undo, "selecting is not an undo step");
 
     run(&mut s, "scan.select", json!({"brush": {"points": [[0, 0, 20]], "radius": "6 mm"}}));
@@ -163,11 +164,11 @@ fn a_selection_is_stamped_and_gives_way_while_its_scan_is_hidden() {
 #[test]
 fn inside_a_curve_and_the_curve_round_a_selection() {
     let (mut s, _) = session_with("inside", &ball_triangles());
-    let (r, z) = (20.0 * 40f64.to_radians().sin(), 20.0 * 40f64.to_radians().cos());
+    let (r, z) = (20.0 * 40f64.to_radians().det_sin(), 20.0 * 40f64.to_radians().det_cos());
     let round: Vec<[f64; 3]> = (0..8)
         .map(|k| {
             let a = std::f64::consts::TAU * f64::from(k) / 8.0;
-            [r * a.cos(), r * a.sin(), z]
+            [r * a.det_cos(), r * a.det_sin(), z]
         })
         .collect();
     run(&mut s, "scan.curve_on_scan", json!({"points": round, "closed": true}));
@@ -176,7 +177,7 @@ fn inside_a_curve_and_the_curve_round_a_selection() {
     let of = inside["of"].as_u64().unwrap() as f64;
     // The cap 40° round the pole is (1 − cos 40°) / 2 of the ball's area.
     let share = inside["area"].as_f64().unwrap() / (4.0 * std::f64::consts::PI * 400.0);
-    assert!((share - (1.0 - 40f64.to_radians().cos()) / 2.0).abs() < 0.01, "the cap: {share} of the ball, {cap} of {of} triangles");
+    assert!((share - (1.0 - 40f64.to_radians().det_cos()) / 2.0).abs() < 0.01, "the cap: {share} of the ball, {cap} of {of} triangles");
     let k = super::selected(&s).unwrap();
     let flags = k.selected.clone();
     drop(k);

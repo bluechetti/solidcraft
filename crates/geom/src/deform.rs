@@ -18,6 +18,7 @@
 //! Everything here is total: a map that is not finite, a spline that needs too many points or a
 //! knot vector that does not fit are errors, never a panic.
 
+use cad_geom::det::DetMath as _;
 use crate::bspline::{HPoint, NurbsSurface, SplineError, SplineResult, find_span};
 use crate::prelude::*;
 use solidcore_record::Vec3;
@@ -70,7 +71,7 @@ fn unit(v: Vec3, what: &str) -> DeformResult<Vec3> {
 
 /// Turning `v` about the unit `axis` by `angle` (Rodrigues).
 fn turn(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1.0 - c))
 }
 
@@ -145,8 +146,8 @@ impl SpaceMap {
                 // The neutral line's point and its frame at t along the bend.
                 let centre = *origin + *up * r;
                 let radial = *up * (-1.0);
-                let at = centre + (radial * theta.cos() + *along * theta.sin()) * r;
-                let tangent = *along * theta.cos() - radial * theta.sin();
+                let at = centre + (radial * theta.det_cos() + *along * theta.det_sin()) * r;
+                let tangent = *along * theta.det_cos() - radial * theta.det_sin();
                 let inward = (centre - at).normalized().unwrap_or(*up);
                 at + inward * h + side + tangent * (x - t)
             }
@@ -164,7 +165,7 @@ impl SpaceMap {
                 let bern = |n: usize, i: usize, t: f64| {
                     let deg = n - 1;
                     let choose = (0..i).fold(1.0, |acc, k| acc * (deg - k) as f64 / (k + 1) as f64);
-                    choose * t.powi(i as i32) * (1.0 - t).powi((deg - i) as i32)
+                    choose * t.det_powi(i as i32) * (1.0 - t).det_powi((deg - i) as i32)
                 };
                 let mut out = Vec3::ZERO;
                 for k in 0..counts[2] {

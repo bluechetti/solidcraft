@@ -8,6 +8,7 @@
 //! [`PatternError::Disconnected`], and `joins` itself accepts disconnected faces (it only reads
 //! them); it is the pattern that keeps the Free Form in one piece.
 
+use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, VecDeque};
 
 use solidcore_record::Vec3;
@@ -141,7 +142,7 @@ pub fn linear(faces: &[NurbsSurface], p: &Linear) -> Result<Vec<NurbsSurface>, P
 
 /// `q` turned `angle` radians about the line through `c` along the unit `k`.
 fn turned(q: Vec3, c: Vec3, k: Vec3, angle: f64) -> Vec3 {
-    let (s, cos) = angle.sin_cos();
+    let (s, cos) = angle.det_sin_cos();
     let r = q - c;
     c + r * cos + k.cross(r) * s + k * (k.dot(r) * (1.0 - cos))
 }
@@ -280,7 +281,7 @@ pub fn edge_chain(joins: &Joins, faces: &[NurbsSurface], start: usize) -> Vec<us
     let places = network_points(faces, joins);
     let at = |p: usize| places.get(p).copied();
     let irregular: std::collections::HashSet<usize> = joins.irregular().map(|c| c.point).collect();
-    let cos_limit = CORNER_DEGREES.to_radians().cos();
+    let cos_limit = CORNER_DEGREES.to_radians().det_cos();
     let walk = |toward: usize| -> Vec<usize> {
         let mut chain = vec![start];
         let (mut prev, mut p) = (start, toward);
@@ -373,7 +374,7 @@ mod tests {
             for i in 0..4 {
                 let t = f64::from(i) * 30.0_f64.to_radians();
                 let r = 10.0 + 4.0 * f64::from(j);
-                net.push(Vec3::new(r * t.cos(), r * t.sin(), 0.0));
+                net.push(Vec3::new(r * t.det_cos(), r * t.det_sin(), 0.0));
             }
         }
         net_surface(&net, [4, 4]).unwrap()

@@ -10,6 +10,7 @@
 //! of small ones round a feature too small for the triangles it has), and patches laid on them
 //! are as badly shaped. This keeps the reduction's sizes and gives them shape.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashSet;
 
 use solidcore_record::Vec3;
@@ -520,7 +521,7 @@ pub(crate) fn without_degenerate(positions: &mut Vec<Vec3>, triangles: &mut Vec<
             let p = mesh.corners(t);
             let angle = |i: usize| {
                 let (u, w) = (p[(i + 1) % 3] - p[i], p[(i + 2) % 3] - p[i]);
-                u.normalized().zip(w.normalized()).map_or(0.0, |(u, w)| u.dot(w).clamp(-1.0, 1.0).acos())
+                u.normalized().zip(w.normalized()).map_or(0.0, |(u, w)| u.dot(w).clamp(-1.0, 1.0).det_acos())
             };
             let angles = [angle(0), angle(1), angle(2)];
             let Some(widest) = (0..3).max_by(|&i, &j| angles[i].total_cmp(&angles[j])) else { continue };
@@ -735,7 +736,7 @@ mod tests {
         (0..3)
             .map(|i| {
                 let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
-                ((b - a).normalized().zip((c - a).normalized())).map_or(0.0, |(u, v)| u.dot(v).clamp(-1.0, 1.0).acos())
+                ((b - a).normalized().zip((c - a).normalized())).map_or(0.0, |(u, v)| u.dot(v).clamp(-1.0, 1.0).det_acos())
             })
             .fold(f64::INFINITY, f64::min)
     }

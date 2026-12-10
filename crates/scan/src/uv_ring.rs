@@ -2,6 +2,7 @@
 //! jagged edge carried to a smooth surface folds over itself by a fraction of a triangle, and
 //! the kernel refuses a loop that crosses itself.
 
+use cad_geom::det::DetMath as _;
 /// The signed area a closed ring holds (shoelace).
 fn area(ring: &[[f64; 2]]) -> f64 {
     let n = ring.len();
@@ -61,7 +62,7 @@ pub fn untangled(mut ring: Vec<[f64; 2]>, least: f64) -> (Vec<[f64; 2]>, usize, 
                 let (lo, hi) = small
                     .iter()
                     .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
-                largest = largest.max((hi[0] - lo[0]).hypot(hi[1] - lo[1]));
+                largest = largest.max((hi[0] - lo[0]).det_hypot(hi[1] - lo[1]));
                 cut += 1;
                 ring = keep;
                 ring.dedup();

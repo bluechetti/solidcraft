@@ -86,6 +86,7 @@ pub fn remove_and_fill(scan: &Scan, chosen: &[bool], fair: bool) -> Option<Defea
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     /// A plate `n` × `n` cells of 1 mm on z = 0, a bump of `height` raised round its middle
@@ -96,7 +97,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (x, y) = (f64::from(i), f64::from(j));
-                let r = ((x - middle).powi(2) + (y - middle).powi(2)).sqrt();
+                let r = ((x - middle).det_powi(2) + (y - middle).det_powi(2)).sqrt();
                 let z = if r < 3.0 { height * (1.0 - r / 3.0) } else { 0.0 };
                 positions.push(Vec3::new(x, y, z));
             }
@@ -118,7 +119,7 @@ mod tests {
     /// The triangles with a corner within `reach` of (x, y) in plan.
     fn round(scan: &Scan, x: f64, y: f64, reach: f64) -> Vec<bool> {
         (0..scan.triangle_count())
-            .map(|t| scan.corners(t).is_some_and(|c| c.iter().any(|p| ((p.x - x).powi(2) + (p.y - y).powi(2)).sqrt() < reach)))
+            .map(|t| scan.corners(t).is_some_and(|c| c.iter().any(|p| ((p.x - x).det_powi(2) + (p.y - y).det_powi(2)).sqrt() < reach)))
             .collect()
     }
 

@@ -8,6 +8,7 @@
 //! even steps along it cut the scan, each section drawn the same way in a sketch of its own on its
 //! plane, in order along the curve, ready to loft.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::Scan;
@@ -70,7 +71,7 @@ pub fn noise_tolerance(runs: &[solidcraft_scan::section::Run]) -> f64 {
     let Some(first) = points.next() else { return TOLERANCE };
     let (lo, hi) =
         points.fold(((first.x, first.y), (first.x, first.y)), |(lo, hi), p| ((lo.0.min(p.x), lo.1.min(p.y)), (hi.0.max(p.x), hi.1.max(p.y))));
-    let size = (hi.0 - lo.0).hypot(hi.1 - lo.1);
+    let size = (hi.0 - lo.0).det_hypot(hi.1 - lo.1);
     cut_noise(runs).map_or(TOLERANCE, |noise| (NOISE_TIMES * noise).min(MOST_SHARE * size).max(TOLERANCE))
 }
 
@@ -103,7 +104,7 @@ fn ring_of(outline: &Outline) -> Vec<cad_values::Vec2> {
     use cad_values::Vec2;
     match outline {
         Outline::Circle { center, radius } => {
-            (0..64).map(|k| std::f64::consts::TAU * f64::from(k) / 64.0).map(|a| *center + Vec2::new(a.cos(), a.sin()) * *radius).collect()
+            (0..64).map(|k| std::f64::consts::TAU * f64::from(k) / 64.0).map(|a| *center + Vec2::new(a.det_cos(), a.det_sin()) * *radius).collect()
         }
         Outline::Chain(pieces) => pieces
             .iter()
@@ -111,7 +112,7 @@ fn ring_of(outline: &Outline) -> Vec<cad_values::Vec2> {
                 Piece::Line { from, .. } => vec![from],
                 Piece::Arc { center, from, to, ccw, .. } => {
                     let (u, v) = (from - center, to - center);
-                    let mut turn = u.cross(v).atan2(u.dot(v));
+                    let mut turn = u.cross(v).det_atan2(u.dot(v));
                     if ccw && turn <= 0.0 {
                         turn += std::f64::consts::TAU;
                     } else if !ccw && turn >= 0.0 {
@@ -120,7 +121,7 @@ fn ring_of(outline: &Outline) -> Vec<cad_values::Vec2> {
                     (0..16)
                         .map(|k| {
                             let a = turn * f64::from(k) / 16.0;
-                            center + Vec2::new(u.x * a.cos() - u.y * a.sin(), u.x * a.sin() + u.y * a.cos())
+                            center + Vec2::new(u.x * a.det_cos() - u.y * a.det_sin(), u.x * a.det_sin() + u.y * a.det_cos())
                         })
                         .collect()
                 }
@@ -152,7 +153,7 @@ fn held_to_axis(outline: &mut Outline, reach: f64) {
     for piece in pieces.iter_mut() {
         let Piece::Arc { center, from, to, ccw, .. } = *piece else { continue };
         let (u, v) = (from - center, to - center);
-        let mut turn = u.cross(v).atan2(u.dot(v));
+        let mut turn = u.cross(v).det_atan2(u.dot(v));
         if ccw && turn <= 0.0 {
             turn += std::f64::consts::TAU;
         } else if !ccw && turn >= 0.0 {
@@ -160,7 +161,7 @@ fn held_to_axis(outline: &mut Outline, reach: f64) {
         }
         let dips = (1..16).any(|k| {
             let a = turn * f64::from(k) / 16.0;
-            center.y + u.x * a.sin() + u.y * a.cos() < -1e-9
+            center.y + u.x * a.det_sin() + u.y * a.det_cos() < -1e-9
         });
         if dips {
             *piece = Piece::Line { from, to };
@@ -244,7 +245,7 @@ pub(super) fn finish_dimensioned(s: &mut Session, dimensions: bool, round: Optio
         (longest > 0.0).then_some(longest)
     });
     if let Some(longest) = longest {
-        let level = (round.unwrap_or(LEVEL_MOVE) / longest).atan().to_degrees().clamp(LEVEL_LEAST, 1.0);
+        let level = (round.unwrap_or(LEVEL_MOVE) / longest).det_atan().to_degrees().clamp(LEVEL_LEAST, 1.0);
         asked["angle_tolerance"] = json!(level);
     }
     let why = match run(s, "sketch.finish_auto_constrain", asked) {
@@ -314,7 +315,7 @@ fn add_chain(sk: &mut Sketch, pieces: &[Piece], closed: bool, added: &mut Added)
         let (here, there) = (&pieces[k], &pieces[next]);
         let arcy = matches!(here, Piece::Arc { .. }) || matches!(there, Piece::Arc { .. });
         if let (true, Some(u), Some(v)) = (arcy, here.direction(true), there.direction(false))
-            && u.dot(v).clamp(-1.0, 1.0).acos() < SMOOTH
+            && u.dot(v).clamp(-1.0, 1.0).det_acos() < SMOOTH
             && sk.add_constraint(ConstraintKind::Tangent { a: curves[k], b: curves[next] }, None).is_ok()
         {
             added.tangents += 1;
@@ -480,7 +481,7 @@ fn half_plane(s: &Session, p: &Value, cmd: &str) -> Result<Option<(Value, f64)>>
     };
     // Square to the axis and as level as that allows; for an upright axis, along the world's X.
     let level = cad_values::Vec3::Z.cross(along).normalized().unwrap_or(cad_values::Vec3::X);
-    let across = level * angle.cos() + along.cross(level) * angle.sin();
+    let across = level * angle.det_cos() + along.cross(level) * angle.det_sin();
     let at = |v: cad_values::Vec3| [v.x, v.y, v.z];
     Ok(Some((json!({"origin": at(origin), "x_dir": at(along), "y_dir": at(across)}), side)))
 }

@@ -8,6 +8,7 @@
 //! [`remove`] takes each marker's cap off with a thin band round it and closes the holes it leaves
 //! with [`crate::holes`]' patches, so the surface the marker stood on carries on under it.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use solidcore_record::Vec3;
@@ -61,7 +62,7 @@ pub fn find(scan: &Scan, at: Vec3, tolerance: Option<f64>) -> Result<Markers, Ma
     // By default the fit's, and room for the scan's triangles: a coarse scan's triangle cuts
     // inside the ball by about edge² / radius (at 1 mm triangles on a 6 mm ball, one marker of four
     // was found), at most a tenth of the radius.
-    let coarse = (crate::mirror_fill::typical_edge(scan).powi(2) / radius).min(0.1 * radius);
+    let coarse = (crate::mirror_fill::typical_edge(scan).det_powi(2) / radius).min(0.1 * radius);
     let tolerance = tolerance.filter(|t| t.is_finite() && *t > 0.0).unwrap_or_else(|| (3.0 * fitted.rms).max(0.03 * radius).max(coarse));
     let facets = Facets::of(scan);
     let clicked = facets.cap(center, radius, tolerance);
@@ -291,7 +292,7 @@ mod tests {
             let phi = std::f64::consts::PI * f64::from(i) / f64::from(rings);
             for j in 0..segments {
                 let th = 2.0 * std::f64::consts::PI * f64::from(j) / f64::from(segments);
-                p.push(c + Vec3::new(phi.sin() * th.cos(), phi.sin() * th.sin(), phi.cos()) * radius);
+                p.push(c + Vec3::new(phi.det_sin() * th.det_cos(), phi.det_sin() * th.det_sin(), phi.det_cos()) * radius);
             }
         }
         let at = |i: u32, j: u32| base + i * segments + j % segments;
@@ -366,7 +367,7 @@ mod tests {
         let n = 24u32;
         for k in 0..n {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(n);
-            p.push(c + Vec3::new(a.cos(), a.sin(), 0.0) * 3.0);
+            p.push(c + Vec3::new(a.det_cos(), a.det_sin(), 0.0) * 3.0);
         }
         let corners = [Vec3::new(100.0, 100.0, 0.0), Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 0.0, 0.0)];
         let first = p.len() as u32;
@@ -430,7 +431,7 @@ mod tests {
                 let (x, y) = (f64::from(i) * spacing + 0.35 * spacing * rnd(), f64::from(j) * spacing + 0.35 * spacing * rnd());
                 let mut z = 0.03 * rnd();
                 for m in markers {
-                    let d = ((x - m.x).powi(2) + (y - m.y).powi(2)).sqrt();
+                    let d = ((x - m.x).det_powi(2) + (y - m.y).det_powi(2)).sqrt();
                     if d < radius {
                         z = z.max(m.z + (radius * radius - d * d).sqrt() + 0.02 * rnd());
                     }

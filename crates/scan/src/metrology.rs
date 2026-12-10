@@ -12,6 +12,7 @@
 //! face. A wall is read only where the ray finds a face looking away from it (the way out of the
 //! material), so a gap is never taken for a wall.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::Mesh;
 use solidcraft_geom::MeshIndex;
@@ -114,7 +115,7 @@ pub fn datum(planes: &[DatumPlane; 3], inside: Vec3) -> Result<Datum, MetrologyE
     let rotation = [[x.x, x.y, x.z], [y.x, y.y, y.z], [z.x, z.y, z.z]];
     let turn = Rigid { rotation, translation: Vec3::ZERO };
     let moved = Rigid { rotation, translation: -turn.turned(origin) };
-    let angle = |a: Vec3, b: Vec3| a.dot(b).clamp(-1.0, 1.0).acos().to_degrees();
+    let angle = |a: Vec3, b: Vec3| a.dot(b).clamp(-1.0, 1.0).det_acos().to_degrees();
     let angles = [angle(n1, n2), angle(n1, n3), angle(n2, n3)];
     let off_square = angles.iter().map(|a| (a - 90.0).abs()).fold(0.0, f64::max);
     Ok(Datum { moved, origin, axes: [x, y, z], normals: n, angles, off_square, third_inside: n3.dot(y) > 0.0 })
@@ -402,7 +403,7 @@ mod tests {
         let one = 1.0f64.to_radians();
         let planes = [
             DatumPlane { point: v(0.0, 0.0, 0.0), normal: v(0.0, 0.0, 1.0) },
-            DatumPlane { point: v(0.0, 0.0, 0.0), normal: v(one.cos(), 0.0, -one.sin()) },
+            DatumPlane { point: v(0.0, 0.0, 0.0), normal: v(one.det_cos(), 0.0, -one.det_sin()) },
             DatumPlane { point: v(0.0, 0.0, 0.0), normal: v(0.0, 1.0, 0.0) },
         ];
         let found = datum(&planes, v(5.0, 5.0, 5.0)).expect("a frame");

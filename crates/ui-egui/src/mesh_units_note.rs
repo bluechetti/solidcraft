@@ -9,6 +9,7 @@
 //! "Offer to scale a mesh that comes in tiny" turns it off. A file read in another unit its caller
 //! chose gets no note, and nor do 3MF and glTF files, which state their own.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 
 use crate::SolveApp;
@@ -120,7 +121,7 @@ pub(crate) fn note_due(app: &mut SolveApp, ctx: &egui::Context) -> Option<String
 
 /// `v` to two significant figures: 0.16, 2.5, 0.0042.
 fn two_figures(v: f64) -> String {
-    let decimals = (1.0 - v.log10().floor()).clamp(0.0, 12.0) as usize;
+    let decimals = (1.0 - v.det_log10().floor()).clamp(0.0, 12.0) as usize;
     format!("{v:.decimals$}")
 }
 

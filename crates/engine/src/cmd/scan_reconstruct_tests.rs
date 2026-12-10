@@ -1,6 +1,7 @@
 //! Find All and Reconstruct, end to end: a part is modelled here, meshed finely as a scan would
 //! be, inserted as a scan into a new design, and rebuilt from it as features.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -551,7 +552,7 @@ fn a_flanges_bolt_holes_read_through_noise_are_cut_square_to_the_disc() {
         .filter_map(|f| match &f.surface {
             solidcraft_kernel::api::record::brep::Surface::Cylinder { frame, radius } if (radius - 3.0).abs() < 0.1 => {
                 let [x, y] = [frame.x_axis, frame.y_axis].map(|a| Vec3::new(a[0], a[1], a[2]));
-                Some(x.cross(y).normalized().unwrap().cross(Vec3::Z).len().asin().to_degrees())
+                Some(x.cross(y).normalized().unwrap().cross(Vec3::Z).len().det_asin().to_degrees())
             }
             _ => None,
         })
@@ -588,7 +589,7 @@ fn a_wheels_stud_holes_too_small_for_find_all_are_read_along_its_axis() {
     assert_eq!(studs.len(), 1, "one stud hole, repeated: {read}");
     assert_eq!(studs[0]["repeat"].as_u64(), Some(6), "six round the axis: {read}");
     let mouth: Vec<f64> = studs[0]["mouth"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-    assert!((mouth[0].hypot(mouth[1]) - 69.85).abs() < 0.2, "on the 139.7 circle: {mouth:?}");
+    assert!((mouth[0].det_hypot(mouth[1]) - 69.85).abs() < 0.2, "on the 139.7 circle: {mouth:?}");
 }
 
 /// A wheel with spokes: a barrel R 100 × 60 with a 6 mm wall, a hub R 25 × 24 with a bore R 10, and
@@ -649,7 +650,7 @@ fn a_wheels_bolt_pattern_is_read_off_its_scan() {
     assert!(number(&read["hole_diameter_most"]) - number(&read["hole_diameter_least"]) < 0.1, "{read}");
     assert!(number(&read["off_circle"]) < 0.1 && number(&read["off_even"]) < 0.2, "{read}");
     assert!(number(&read["direction"][2]).abs() > 0.999, "along the wheel's axis: {read}");
-    assert!(number(&read["middle"][0]).hypot(number(&read["middle"][1])) < 0.1, "about the axis: {read}");
+    assert!(number(&read["middle"][0]).det_hypot(number(&read["middle"][1])) < 0.1, "about the axis: {read}");
     assert!((number(&read["bore"]["diameter"]) - 60.0).abs() < 0.1 && number(&read["bore_off"]) < 0.1, "{read}");
     assert!(read.get("face").is_none() && read.get("others").is_none(), "{read}");
     assert_eq!(s.doc, before, "it changes nothing");
@@ -1302,7 +1303,7 @@ fn a_scan_plan_and_its_verdict() {
 fn a_hexagon_with_a_recessed_web_is_a_prism_along_its_axis() {
     let mut part = Session::default();
     run(&mut part, "sketch.create", json!({"plane": "XY", "name": "Hex"}));
-    let corners: Vec<[f64; 2]> = (0..=6).map(|i| f64::from(i % 6) * std::f64::consts::PI / 3.0).map(|a| [20.0 * a.cos(), 20.0 * a.sin()]).collect();
+    let corners: Vec<[f64; 2]> = (0..=6).map(|i| f64::from(i % 6) * std::f64::consts::PI / 3.0).map(|a| [20.0 * a.det_cos(), 20.0 * a.det_sin()]).collect();
     run(&mut part, "sketch.line", json!({"points": corners}));
     run(&mut part, "sketch.finish", json!({}));
     let made = run(&mut part, "solid.extrude", json!({"sketch": "Hex", "distance": 15, "operation": "new"}));
@@ -1641,7 +1642,7 @@ fn a_blind_holes_bottom_is_at_its_flat_face_not_the_noisiest_corner_of_its_wall(
     let holes = read["holes"].as_array().unwrap();
     assert_eq!(holes.len(), 1, "one hole, repeated: {read}");
     let bottom: Vec<f64> = holes[0]["bottom"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-    let from_axis = bottom[0].hypot(bottom[1]);
+    let from_axis = bottom[0].det_hypot(bottom[1]);
     assert!((from_axis - 8.0).abs() < 0.05, "{from_axis}: {read}");
 }
 
@@ -1659,7 +1660,7 @@ fn a_drafted_shelled_housing_is_extruded_shelled_and_filleted_back_from_its_scan
         "solid.draft",
         json!({"faces": [[40, 0, 15], [-40, 0, 15], [0, 30, 15], [0, -30, 15]], "angle": "2 deg", "neutral": "XY", "pull": [0, 0, 1]}),
     );
-    let lean = 15.0 * 2f64.to_radians().tan();
+    let lean = 15.0 * 2f64.to_radians().det_tan();
     let (x, y) = (40.0 - lean, 30.0 - lean);
     run(&mut part, "solid.fillet", json!({"edges": [[x, y, 15], [-x, y, 15], [x, -y, 15], [-x, -y, 15]], "radius": 6}));
     run(&mut part, "solid.shell", json!({"faces": [[0, 0, 0]], "thickness": 2}));
@@ -1714,7 +1715,7 @@ fn a_drafted_housing_off_the_grids_axes_is_built_back_along_its_own_direction() 
         "solid.draft",
         json!({"faces": [[40, 0, 15], [-40, 0, 15], [0, 30, 15], [0, -30, 15]], "angle": "2 deg", "neutral": "XY", "pull": [0, 0, 1]}),
     );
-    let lean = 15.0 * 2f64.to_radians().tan();
+    let lean = 15.0 * 2f64.to_radians().det_tan();
     let (x, y) = (40.0 - lean, 30.0 - lean);
     run(&mut part, "solid.fillet", json!({"edges": [[x, y, 15], [-x, y, 15], [x, -y, 15], [-x, -y, 15]], "radius": 6}));
     run(&mut part, "solid.shell", json!({"faces": [[0, 0, 0]], "thickness": 2}));
@@ -1728,9 +1729,9 @@ fn a_drafted_housing_off_the_grids_axes_is_built_back_along_its_own_direction() 
     let prism = &read["prisms"][0];
     assert!((prism["draft"].as_f64().unwrap() - 2.0).abs() < 0.05, "drafted 2°: {read}");
     let d: Vec<f64> = prism["direction"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-    let turned = Vec3::new(0.0, -5f64.to_radians().sin(), 5f64.to_radians().cos());
+    let turned = Vec3::new(0.0, -5f64.to_radians().det_sin(), 5f64.to_radians().det_cos());
     let along = Vec3::new(d[0], d[1], d[2]).dot(turned).abs();
-    assert!(along >= 0.5f64.to_radians().cos(), "along the turned Z: {read}");
+    assert!(along >= 0.5f64.to_radians().det_cos(), "along the turned Z: {read}");
     assert!((read["shell"]["thickness"].as_f64().unwrap() - 2.0).abs() < 0.02, "{read}");
     for step in read["proposals"].as_array().unwrap() {
         let done = run(&mut s, step["command"].as_str().unwrap(), step["params"].clone());
@@ -1793,7 +1794,7 @@ fn a_turned_part_is_nested_on_its_side_with_its_clearance() {
     // axis; less half the part grown by 0.3 (Ø 20.6 × 40.3 and Ø 12.6 × 20.3, end to end).
     let pi = std::f64::consts::PI;
     let block = 80.6 * 40.6 * 20.3;
-    let pocket = 0.5 * pi * (10.3f64.powi(2) * 40.3 + 6.3f64.powi(2) * 20.3);
+    let pocket = 0.5 * pi * (10.3f64.det_powi(2) * 40.3 + 6.3f64.det_powi(2) * 20.3);
     let v = volume(&s, &nest);
     assert!((v - (block - pocket)).abs() < 0.01 * (block - pocket), "{v} against {}", block - pocket);
     run(&mut s, "parameters.change", json!({"name": "clearance", "expression": "0.5 mm"}));
@@ -1940,7 +1941,7 @@ fn one_side_of_a_skin_is_revolved_as_a_surface_and_thickened() {
     run(&mut part, "solid.hole", json!({"position": [0, 0, 20], "diameter": 24}));
     let outside = |[a, b, c]: [Vec3; 3]| {
         let m = (a + b + c) / 3.0;
-        m.z > 1e-3 && m.x.hypot(m.y) > 12.5
+        m.z > 1e-3 && m.x.det_hypot(m.y) > 12.5
     };
     let (mut drum, _) = scanned_where(&part, &body, 3, "skin-drum", outside);
     let closed = run(&mut drum, "scan.revolve_it", json!({}));
@@ -2132,9 +2133,9 @@ fn a_twisted_blade_is_lofted_back_with_loft_it() {
         (0..16)
             .map(|k| {
                 let t = std::f64::consts::TAU * f64::from(k) / 16.0;
-                let (x, y) = (0.5 * chord * t.cos(), 0.12 * chord * t.sin());
+                let (x, y) = (0.5 * chord * t.det_cos(), 0.12 * chord * t.det_sin());
                 let a = turn.to_radians();
-                [x * a.cos() - y * a.sin(), x * a.sin() + y * a.cos()]
+                [x * a.det_cos() - y * a.det_sin(), x * a.det_sin() + y * a.det_cos()]
             })
             .collect()
     };
@@ -2665,7 +2666,7 @@ fn stack_its_slice_of_two_crossing_loops_keeps_the_crescents_and_not_the_lens() 
     let ring = |cx: f64| -> Vec<cad_values::Vec2> {
         (0..64)
             .map(|k| std::f64::consts::TAU * f64::from(k) / 64.0)
-            .map(|a| cad_values::Vec2::new(cx + 10.0 * a.cos(), 10.0 * a.sin()))
+            .map(|a| cad_values::Vec2::new(cx + 10.0 * a.det_cos(), 10.0 * a.det_sin()))
             .collect()
     };
     s.refresh();
@@ -2689,11 +2690,11 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
     run(&mut part, "sketch.create", json!({"plane": "XY"}));
     run(&mut part, "sketch.circle.center", json!({"center": [0, 0], "radius": 30}));
     run(&mut part, "sketch.finish", json!({}));
-    run(&mut part, "solid.extrude", json!({"distance": 20, "taper": -(0.25f64.atan().to_degrees()), "body_name": "Tube"}));
+    run(&mut part, "solid.extrude", json!({"distance": 20, "taper": -(0.25f64.det_atan().to_degrees()), "body_name": "Tube"}));
     run(&mut part, "sketch.create", json!({"plane": "XY"}));
     run(&mut part, "sketch.circle.center", json!({"center": [0, 0], "radius": 20}));
     run(&mut part, "sketch.finish", json!({}));
-    run(&mut part, "solid.extrude", json!({"distance": 20, "taper": 0.1f64.atan().to_degrees(), "operation": "cut", "targets": ["Tube"]}));
+    run(&mut part, "solid.extrude", json!({"distance": 20, "taper": 0.1f64.det_atan().to_degrees(), "operation": "cut", "targets": ["Tube"]}));
     let truth = volume(&part, "Tube");
     let (mut s, scan) = scanned(&part, "Tube", 1, "stacked-tube");
     let done = run(&mut s, "scan.stack_it", json!({"body": scan}));
@@ -2746,7 +2747,7 @@ fn stack_it_builds_a_drafted_loop_whose_arc_meets_a_line_at_a_corner() {
         }
     }
     let lean = wall(&part, "Pad", 15.0, -1.0, 18.0).unwrap() - wall(&part, "Pad", 15.0, -1.0, 2.0).unwrap();
-    assert!((lean.abs() - 16.0 * 4f64.to_radians().tan()).abs() < 0.01, "the part's own wall leans 4°: {lean}");
+    assert!((lean.abs() - 16.0 * 4f64.to_radians().det_tan()).abs() < 0.01, "the part's own wall leans 4°: {lean}");
 }
 
 /// A feature the kernel refuses is taken out of the timeline again when a scan step goes on
@@ -2908,8 +2909,8 @@ fn scan_to_cad_names_the_wrap_its_route_made_as_the_model() {
     let (round, up) = (96u32, 48u32);
     let at = |i: u32, j: u32| {
         let (a, b) = (std::f64::consts::TAU * f64::from(i % round) / f64::from(round), std::f64::consts::PI * f64::from(j) / f64::from(up));
-        let wave = 1.0 + 0.04 * (3.0 * a).sin() * (2.0 * b).sin() + 0.03 * (5.0 * b).cos() * (2.0 * a).cos();
-        Vec3::new(30.0 * wave * b.sin() * a.cos(), 20.0 * wave * b.sin() * a.sin(), 15.0 * wave * b.cos())
+        let wave = 1.0 + 0.04 * (3.0 * a).det_sin() * (2.0 * b).det_sin() + 0.03 * (5.0 * b).det_cos() * (2.0 * a).det_cos();
+        Vec3::new(30.0 * wave * b.det_sin() * a.det_cos(), 20.0 * wave * b.det_sin() * a.det_sin(), 15.0 * wave * b.det_cos())
     };
     let mut stl = String::from("solid pebble\n");
     let mut facet = |t: [Vec3; 3]| {
@@ -3024,7 +3025,7 @@ fn about(axis: &solidcraft_scan::reconstruct::Axis, x: Vec3, y: Vec3, p: Vec3) -
     let q = p - axis.point;
     let h = q.dot(axis.direction);
     let radial = q - axis.direction * h;
-    (h, radial.len(), radial.dot(y).atan2(radial.dot(x)).to_degrees().rem_euclid(360.0))
+    (h, radial.len(), radial.dot(y).det_atan2(radial.dot(x)).to_degrees().rem_euclid(360.0))
 }
 
 /// Stack It on the rim (job `rim-whole`), then its join and speck steps taken out again so each
@@ -3340,7 +3341,7 @@ fn the_rims_spoke_cut_square_to_its_run() {
         (u, axis.direction.cross(u))
     };
     for &angle in spokes.angles.iter().take(2) {
-        let out = u * angle.cos() + v * angle.sin();
+        let out = u * angle.det_cos() + v * angle.det_sin();
         let across = axis.direction.cross(out);
         println!("spoke at {:.1}°:", angle.to_degrees());
         let mut r = (near / 5.0).floor() * 5.0 - 10.0;
@@ -3393,7 +3394,7 @@ fn the_rims_spoke_lofted_along_its_run() {
         (u, axis.direction.cross(u))
     };
     let frame = |angle: f64| {
-        let out = u * angle.cos() + v * angle.sin();
+        let out = u * angle.det_cos() + v * angle.det_sin();
         (out, axis.direction.cross(out))
     };
     let (out, across) = frame(spokes.angles[0]);
@@ -3423,7 +3424,7 @@ fn the_rims_spoke_lofted_along_its_run() {
         let mut along = vec![0.0; n + 1];
         for i in 0..n {
             let (a, b) = (ring[i], ring[(i + 1) % n]);
-            along[i + 1] = along[i] + ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            along[i + 1] = along[i] + ((b[0] - a[0]).det_powi(2) + (b[1] - a[1]).det_powi(2)).sqrt();
         }
         let (length, half) = (along[n], along[n] / count as f64 / 2.0);
         (0..count)
@@ -3949,7 +3950,7 @@ fn an_outlines_box_takes_in_the_far_side_of_each_arc_it_passes() {
     use cad_values::Vec2;
     use solidcraft_scan::chain::{Outline, Piece};
     let boxed = |outline: &Outline| super::shapes::outline_box(outline).expect("a box");
-    let near = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y) < 1e-12;
+    let near = |a: Vec2, b: Vec2| (a.x - b.x).det_hypot(a.y - b.y) < 1e-12;
     let (low, high) = boxed(&Outline::Circle { center: Vec2::new(3.0, -2.0), radius: 5.0 });
     assert!(near(low, Vec2::new(-2.0, -7.0)) && near(high, Vec2::new(8.0, 3.0)), "{low:?} {high:?}");
     let slot = Outline::Chain(vec![

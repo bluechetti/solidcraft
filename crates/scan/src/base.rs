@@ -2,6 +2,7 @@
 //! a table, and the directions of its own axes, ranked the steadiest first ([`bases`]); and a
 //! flat face grown from a triangle the person clicked ([`grow`]).
 
+use cad_geom::det::DetMath as _;
 use std::f64::consts::PI;
 
 use solidcore_record::{Vec2, Vec3};
@@ -78,7 +79,7 @@ const NEAR_BEST: f64 = 0.8;
 /// that stands well is not turned over or tipped for a tie or a hair's difference; else the first.
 pub fn preferred(found: &[Base], down: Vec3) -> usize {
     let best = found.iter().map(Base::score).fold(0.0, f64::max);
-    found.iter().position(|b| b.normal.dot(down) >= STANDING.cos() && (b.kind == BaseKind::End || b.score() >= NEAR_BEST * best)).unwrap_or(0)
+    found.iter().position(|b| b.normal.dot(down) >= STANDING.det_cos() && (b.kind == BaseKind::End || b.score() >= NEAR_BEST * best)).unwrap_or(0)
 }
 
 /// The most bases [`bases`] gives.
@@ -86,7 +87,7 @@ pub const MAX_BASES: usize = 8;
 
 /// Bases whose directions are within 15° are the same way of standing.
 fn same_way() -> f64 {
-    (15.0 * PI / 180.0).cos()
+    (15.0 * PI / 180.0).det_cos()
 }
 
 /// A face's normals may turn this far (radians) across it, beyond its noise, and it is still flat.
@@ -94,7 +95,7 @@ const MAX_TURN: f64 = 4.0 * PI / 180.0;
 
 /// The triangles within 10° of a face's direction are the ones whose turning is measured.
 fn nearly_facing() -> f64 {
-    (10.0 * PI / 180.0).cos()
+    (10.0 * PI / 180.0).det_cos()
 }
 
 /// How far (mm) a point may be from a plane and still touch it, for a scan `extent` across.
@@ -213,7 +214,7 @@ pub fn planes_anywhere(scan: &Scan, extent: f64) -> Vec<Base> {
             face.normal = -face.normal;
         }
         let same_plane =
-            |b: &Base| b.normal.dot(face.normal) > (2.0 * PI / 180.0).cos() && (b.anchor - face.anchor).dot(face.normal).abs() <= tolerance;
+            |b: &Base| b.normal.dot(face.normal) > (2.0 * PI / 180.0).det_cos() && (b.anchor - face.anchor).dot(face.normal).abs() <= tolerance;
         if face.share < PLANE_LEAST_SHARE || found.iter().any(same_plane) {
             continue;
         }
@@ -624,7 +625,7 @@ fn rest(normal: Vec3, points: &[Vec3], centroid: Vec3, tolerance: f64) -> Option
     if !(margin > 0.0 && height > 1e-9) {
         return None;
     }
-    let tip = margin.atan2(height);
+    let tip = margin.det_atan2(height);
     if !(tip > 2.0 * PI / 180.0) {
         return None;
     }
@@ -816,7 +817,7 @@ pub fn through(scan: &Scan, at: &[Vec3]) -> Option<Base> {
     let flat: Vec<Vec2> = at.iter().map(|p| Vec2::new((*p - middle).dot(u), (*p - middle).dot(v))).collect();
     let hull: Vec<Vec2> = hull2(&flat).into_iter().filter_map(|i| flat.get(i).copied()).collect();
     let area = 0.5 * (0..hull.len()).map(|i| hull[i].cross(hull[(i + 1) % hull.len()])).sum::<f64>().abs();
-    let rms = (at.iter().map(|p| (*p - middle).dot(normal).powi(2)).sum::<f64>() / at.len() as f64).sqrt();
+    let rms = (at.iter().map(|p| (*p - middle).dot(normal).det_powi(2)).sum::<f64>() / at.len() as f64).sqrt();
     Some(Base { kind: BaseKind::Resting, normal, anchor: middle, area, share: 0.0, tip: 0.0, rms })
 }
 
@@ -839,7 +840,7 @@ fn grow_face_with(scan: &Scan, seed: usize, neighbours: &EdgeNeighbours, total: 
     // Moments about the seed, so that a scan far from the origin keeps its precision.
     let origin = (a + b + c) / 3.0;
     let local = |[a, b, c]: [Vec3; 3]| [a - origin, b - origin, c - origin];
-    let cos_limit = GROW_ANGLE.cos();
+    let cos_limit = GROW_ANGLE.det_cos();
     let spread = |start: Plane, refits: bool| -> (Vec<usize>, Plane) {
         let mut plane = start;
         let mut moments = Moments::default();
@@ -1034,14 +1035,14 @@ mod tests {
         let (on, direction) = turned_about(&Scan::new(&moved, &triangles)).expect("turned");
         let its_axis = turned(&[Vec3::ZERO, Vec3::Z], axis, 0.7, shift);
         let along = its_axis[1] - its_axis[0];
-        assert!(direction.dot(along).abs() > 0.5f64.to_radians().cos(), "{direction:?} against {along:?}");
+        assert!(direction.dot(along).abs() > 0.5f64.to_radians().det_cos(), "{direction:?} against {along:?}");
         let off = on - its_axis[0];
         assert!((off - along * off.dot(along)).len() < 0.05, "on the axis: {on:?}");
         for size in [Vec3::new(40.0, 40.0, 40.0), Vec3::new(80.0, 50.0, 10.0), Vec3::new(30.0, 20.0, 60.0)] {
             let (p, t) = fine_cuboid(Vec3::ZERO, size, 8);
             assert!(turned_about(&Scan::new(&p, &t)).is_none(), "a box {size:?}");
         }
-        let ball: Vec<[f64; 2]> = (0..=24).map(|i| std::f64::consts::PI * f64::from(i) / 24.0).map(|a| [-20.0 * a.cos(), 20.0 * a.sin()]).collect();
+        let ball: Vec<[f64; 2]> = (0..=24).map(|i| std::f64::consts::PI * f64::from(i) / 24.0).map(|a| [-20.0 * a.det_cos(), 20.0 * a.det_sin()]).collect();
         let (p, t) = revolved(&ball, 48, false);
         assert!(turned_about(&Scan::new(&p, &t)).is_none(), "a ball has no one axis");
     }
@@ -1143,7 +1144,7 @@ mod tests {
         for k in 0..sides {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
             for z in [0.0, 30.0] {
-                positions.push(Vec3::new(200.0 * a.cos(), 200.0 * a.sin(), z));
+                positions.push(Vec3::new(200.0 * a.det_cos(), 200.0 * a.det_sin(), z));
             }
         }
         for k in 0..sides {

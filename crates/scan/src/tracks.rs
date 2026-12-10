@@ -13,6 +13,7 @@
 //! a circle all the way and whose radius is in no line (a dome, a spherical seat) is turned: its
 //! radius at each height is its profile.
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeMap;
 
 use solidcore_record::{Plane, Vec2};
@@ -67,7 +68,7 @@ impl Track {
         let kind = if self.hole() { "hole" } else { "outline" };
         let wall = match &self.form {
             Form::Straight { slope } if *slope == 0.0 => "square".to_string(),
-            Form::Straight { slope } => format!("draft {:.1}°", slope.atan().to_degrees()),
+            Form::Straight { slope } => format!("draft {:.1}°", slope.det_atan().to_degrees()),
             Form::Turned { profile, .. } => format!("turned, {} radii", profile.len()),
         };
         let round = |r: Option<f64>| r.map_or("-".to_string(), |r| format!("{r:.1}"));
@@ -275,9 +276,9 @@ fn round_of(points: &[(f64, f64)], reach: f64, tolerance: f64) -> Option<f64> {
     if points.is_empty() || !(reach > 0.0) || !points.iter().any(|(_, off)| *off > tolerance) {
         return None;
     }
-    let miss = |radius: f64| (points.iter().map(|(t, off)| (off - round_off(radius, *t)).powi(2)).sum::<f64>() / points.len() as f64).sqrt();
+    let miss = |radius: f64| (points.iter().map(|(t, off)| (off - round_off(radius, *t)).det_powi(2)).sum::<f64>() / points.len() as f64).sqrt();
     // From a quarter of the reach to four times it, in steps of 5 %.
-    let best = (0..58).map(|k| 0.25 * reach * 1.05f64.powi(k)).min_by(|a, b| miss(*a).total_cmp(&miss(*b)))?;
+    let best = (0..58).map(|k| 0.25 * reach * 1.05f64.det_powi(k)).min_by(|a, b| miss(*a).total_cmp(&miss(*b)))?;
     (miss(best) <= tolerance).then_some(best)
 }
 
@@ -566,7 +567,7 @@ mod tests {
         for &(r, z) in profile {
             for k in 0..n {
                 let a = std::f64::consts::TAU * f64::from(k) / f64::from(n);
-                positions.push(Vec3::new(wide * r * a.cos(), r * a.sin(), z));
+                positions.push(Vec3::new(wide * r * a.det_cos(), r * a.det_sin(), z));
             }
         }
         let rows = profile.len() as u32;
@@ -607,7 +608,7 @@ mod tests {
         let mut profile = vec![(20.0, 0.0), (20.0, 8.0)];
         for k in 1..=16 {
             let a = std::f64::consts::FRAC_PI_2 * f64::from(k) / 16.0;
-            profile.push((18.0 + 2.0 * a.cos(), 8.0 + 2.0 * a.sin()));
+            profile.push((18.0 + 2.0 * a.det_cos(), 8.0 + 2.0 * a.det_sin()));
         }
         let read = tracks_wide(&profile, 1.4);
         assert_eq!(read.tracks.len(), 1, "{:?}", read.tracks);
@@ -637,7 +638,7 @@ mod tests {
         let dome: Vec<(f64, f64)> = (0..=24)
             .map(|k| {
                 let a = 1.2 * f64::from(k) / 24.0;
-                (30.0 * a.cos(), 30.0 * a.sin())
+                (30.0 * a.det_cos(), 30.0 * a.det_sin())
             })
             .collect();
         let read = tracks_of(&dome);
@@ -671,7 +672,7 @@ mod tests {
         let profile: Vec<(f64, f64)> = (0..=24)
             .map(|k| {
                 let a = std::f64::consts::FRAC_PI_2 * f64::from(k) / 24.0;
-                (28.8 + 1.2 * a.cos(), 1.2 * a.sin())
+                (28.8 + 1.2 * a.det_cos(), 1.2 * a.det_sin())
             })
             .collect();
         let (mut positions, mut triangles) = (Vec::new(), Vec::new());

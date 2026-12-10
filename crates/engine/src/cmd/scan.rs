@@ -6,6 +6,7 @@
 //! other working tools (Insert Mesh, Insert Point Cloud, Convert Mesh, Fit Curves to Mesh Section,
 //! Section Analysis, Compare Bodies) live with their own areas.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::Scan;
@@ -1531,7 +1532,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     let wide = beyond
         .regions
         .iter()
-        .filter(|r| r.area > (FEATURE_EDGES * edge).powi(2))
+        .filter(|r| r.area > (FEATURE_EDGES * edge).det_powi(2))
         .max_by(|a, b| a.area.total_cmp(&b.area))
         .and_then(|r| Some((r.area, *mesh.positions.get(r.at)?)));
     let why_not = why_not(within_all, far_off, d.unmatched, d.measured + d.unmatched, borne.as_ref(), far, wide, &model_name, needs);

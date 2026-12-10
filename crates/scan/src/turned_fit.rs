@@ -7,6 +7,7 @@
 //! their noise averages out: the profile's rounds and cones lie where the part's are, not where
 //! one cut's few points put them.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -69,7 +70,7 @@ fn folded_steps(scan: &Scan, origin: Vec3, axis: Vec3, along: (f64, f64), out: f
             continue;
         }
         let outward = radial.normalized().map_or(0.0, |way| normal.dot(way));
-        let angle = radial.dot(v).atan2(radial.dot(u)).rem_euclid(std::f64::consts::TAU);
+        let angle = radial.dot(v).det_atan2(radial.dot(u)).rem_euclid(std::f64::consts::TAU);
         let step = ((angle / std::f64::consts::TAU * f64::from(ROUND_STEPS)) as u32).min(ROUND_STEPS - 1);
         read.push(((Vec2::new(z, r), Vec2::new(normal.dot(axis), outward)), step));
     }
@@ -275,7 +276,7 @@ mod tests {
         for j in 0..=up {
             for i in 0..round {
                 let a = std::f64::consts::TAU * f64::from(i) / f64::from(round);
-                positions.push(Vec3::new(5.0 + 10.0 * a.cos(), 7.0 + 10.0 * a.sin(), f64::from(j)));
+                positions.push(Vec3::new(5.0 + 10.0 * a.det_cos(), 7.0 + 10.0 * a.det_sin(), f64::from(j)));
             }
         }
         let mut triangles = Vec::new();

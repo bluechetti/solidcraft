@@ -8,6 +8,7 @@
 //! at (so the cut leaves the body's own wall there cleanly, with no sliver along it), and held
 //! where a step of the scan rises from the face (the cut stops at the step's foot).
 
+use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, HashSet};
 
 use solidcore_record::{Plane, Vec2, Vec3};
@@ -201,13 +202,13 @@ pub fn face(topology: &Topology, piece: &[usize], tolerance: f64, margin: f64, o
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
     let mut outline = false;
     for (points, risers) in &walked {
-        if enclosed(points).abs() < (LEAST_RING_MARGINS * margin).powi(2) {
+        if enclosed(points).abs() < (LEAST_RING_MARGINS * margin).det_powi(2) {
             continue;
         }
         let main = !outline && enclosed(points) > 0.0;
         // Thinned coarser, up to five times, until the grown ring does not cross itself.
         let simple = (0..6)
-            .map(|k| grown(points, risers, tolerance * 1.6f64.powi(k), margin))
+            .map(|k| grown(points, risers, tolerance * 1.6f64.det_powi(k), margin))
             .find(|ring| ring.len() >= 3 && !crate::wall_outline::crosses_itself(ring));
         match simple {
             Some(ring) => {

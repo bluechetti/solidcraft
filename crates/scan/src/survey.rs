@@ -256,6 +256,7 @@ pub(crate) fn piece_of(scan: &Scan, list: &[usize]) -> (Vec<Vec3>, Vec<[u32; 3]>
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::test_meshes::fine_cuboid;
 
@@ -374,7 +375,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (u, v) = (uniform().max(1e-12), uniform());
-                let gaussian = (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos();
+                let gaussian = (-2.0 * u.det_ln()).sqrt() * (std::f64::consts::TAU * v).det_cos();
                 let z = (sigma * gaussian / step).round() * step;
                 positions.push(Vec3::new(f64::from(i) * edge, f64::from(j) * edge, z));
             }

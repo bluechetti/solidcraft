@@ -7,6 +7,7 @@
 //! it, `scan.cut_it` cuts a round hole, and `scan.pattern_it` repeats a cut hole as its row or
 //! ring does. The first body built is new (`<scan> Reconstructed`) and each after joins it.
 
+use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -1120,7 +1121,7 @@ fn draw(sk: &mut Sketch, outline: &Outline, level: &Level<'_>, drawn: &mut Drawn
         let u = piece_direction(&pieces(k), outline.corners[k], outline.corners[(k + 1) % n], true);
         let v = piece_direction(&pieces(j), outline.corners[j], outline.corners[(j + 1) % n], false);
         if let (true, Some(u), Some(v)) = (arcy, u, v)
-            && u.dot(v) > 3f64.to_radians().cos()
+            && u.dot(v) > 3f64.to_radians().det_cos()
             && sk.add_constraint(ConstraintKind::Tangent { a: here, b: there }, None).is_ok()
         {
             drawn.tangents += 1;
@@ -1572,7 +1573,7 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
                     points.push(*corner);
                     if let Piece::Arc { center, .. } = piece {
                         let d = *corner - *center;
-                        let r = d.x.hypot(d.y);
+                        let r = d.x.det_hypot(d.y);
                         points.extend([Vec2::new(center.x - r, center.y - r), Vec2::new(center.x + r, center.y + r)]);
                     }
                 }
@@ -2120,7 +2121,7 @@ fn round_corners(
         let edges: Vec<[f64; 3]> = group
             .iter()
             .map(|corner| {
-                let halfway = corner.moved(0.5 * depth * draft.tan());
+                let halfway = corner.moved(0.5 * depth * draft.det_tan());
                 at(plane.origin + plane.x * halfway.x + plane.y * halfway.y + up * (0.5 * depth))
             })
             .collect();

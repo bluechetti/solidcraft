@@ -10,6 +10,8 @@
 // Small fixed-size matrix loops read clearer indexed.
 #![allow(clippy::needless_range_loop)]
 
+use cad_geom::det::DetMath as _;
+
 use solidcore_record::Vec3;
 use solidcraft_geom::Vec3Geom;
 
@@ -173,7 +175,7 @@ pub fn project(primitive: &Primitive, p: Vec3) -> Vec3 {
             let radial = sub(w, scale(a, t));
             let rho = norm(radial);
             let dir = normalized(radial).unwrap_or_else(|| frame(a).0);
-            let (sn, cs) = half_angle.sin_cos();
+            let (sn, cs) = half_angle.det_sin_cos();
             let side = if t < 0.0 { -1.0 } else { 1.0 };
             let along = (t.abs() * cs + rho * sn).max(0.0);
             add(o, add(scale(a, side * along * cs), scale(dir, along * sn)))
@@ -558,7 +560,7 @@ fn fit_circle(q: &[V]) -> Option<Local> {
     let (e1, e2) = frame(n);
     let flat: Vec<[f64; 2]> = q.iter().map(|p| [dot(*p, e1), dot(*p, e2)]).collect();
     let (c0, r0) = kasa(&flat)?;
-    let resid = |x: &[f64; 3]| -> Vec<f64> { flat.iter().map(|p| ((p[0] - x[0]).powi(2) + (p[1] - x[1]).powi(2)).sqrt() - x[2]).collect() };
+    let resid = |x: &[f64; 3]| -> Vec<f64> { flat.iter().map(|p| ((p[0] - x[0]).det_powi(2) + (p[1] - x[1]).det_powi(2)).sqrt() - x[2]).collect() };
     let (x, _) = levenberg([c0[0], c0[1], r0], &resid)?;
     let r = x[2].abs();
     if !(r > 0.0) || r > MAX_RADIUS {
@@ -595,7 +597,7 @@ fn axis_candidates() -> Vec<V> {
             let z = (i as f64 + 0.5) / COUNT as f64;
             let r = (1.0 - z * z).max(0.0).sqrt();
             let phi = golden * i as f64;
-            [r * phi.cos(), r * phi.sin(), z]
+            [r * phi.det_cos(), r * phi.det_sin(), z]
         })
         .collect()
 }
@@ -619,7 +621,7 @@ fn fit_cylinder(q: &[V]) -> Option<Local> {
         let (e1, e2) = frame(a);
         let flat: Vec<[f64; 2]> = q.iter().map(|p| [dot(*p, e1), dot(*p, e2)]).collect();
         let Some((o, r)) = kasa(&flat) else { continue };
-        let cost: f64 = flat.iter().map(|p| (((p[0] - o[0]).powi(2) + (p[1] - o[1]).powi(2)).sqrt() - r).powi(2)).sum();
+        let cost: f64 = flat.iter().map(|p| (((p[0] - o[0]).det_powi(2) + (p[1] - o[1]).det_powi(2)).sqrt() - r).det_powi(2)).sum();
         starts.push((cost, (a, add(scale(e1, o[0]), scale(e2, o[1])), r)));
     }
     let mut result: Option<(f64, Local)> = None;
@@ -651,7 +653,7 @@ fn fit_cylinder(q: &[V]) -> Option<Local> {
 fn cone_distance(w: V, a: V, half: f64) -> f64 {
     let t = dot(w, a);
     let rho = norm(sub(w, scale(a, t)));
-    let (sn, cs) = half.sin_cos();
+    let (sn, cs) = half.det_sin_cos();
     rho * cs - t.abs() * sn
 }
 
@@ -675,11 +677,11 @@ fn fit_cone(q: &[V]) -> Option<Local> {
         let m = slope2.sqrt();
         let t0 = -(b2 / (2.0 * m)) / m;
         let apex = add(add(scale(e1, x[0]), scale(e2, x[1])), scale(a, t0));
-        let half = m.atan();
+        let half = m.det_atan();
         if !(norm(apex) < MAX_RADIUS) {
             continue;
         }
-        let cost: f64 = q.iter().map(|p| cone_distance(sub(*p, apex), a, half).powi(2)).sum();
+        let cost: f64 = q.iter().map(|p| cone_distance(sub(*p, apex), a, half).det_powi(2)).sum();
         starts.push((cost, (a, apex, half)));
     }
     let mut result: Option<(f64, Local)> = None;
@@ -730,7 +732,7 @@ mod tests {
         let (e1, e2) = frame(unit(1.0, 2.0, 3.0));
         (0..n)
             .map(|i| {
-                let (u, v) = ((i as f64 * 0.7).sin() * 5.0, (i as f64 * 1.3).cos() * 3.0 + i as f64 * 0.1);
+                let (u, v) = ((i as f64 * 0.7).det_sin() * 5.0, (i as f64 * 1.3).det_cos() * 3.0 + i as f64 * 0.1);
                 vec(add([10.0, -4.0, 2.0], add(scale(e1, u), scale(e2, v))))
             })
             .collect()
@@ -743,7 +745,7 @@ mod tests {
                 let a = i as f64 * 2.399963;
                 let z = 0.9 - 1.5 * (i as f64 + 0.5) / n as f64;
                 let r = (1.0 - z * z).sqrt();
-                vec(add(c, scale([r * a.cos(), r * a.sin(), z], 4.0)))
+                vec(add(c, scale([r * a.det_cos(), r * a.det_sin(), z], 4.0)))
             })
             .collect()
     }
@@ -756,8 +758,8 @@ mod tests {
         let pts = (0..n)
             .map(|i| {
                 let a = 0.3 + i as f64 * 0.37;
-                let t = (i as f64 * 0.61).sin() * 6.0;
-                vec(add(add(o, scale(axis, t)), scale(add(scale(e1, a.cos()), scale(e2, a.sin())), r)))
+                let t = (i as f64 * 0.61).det_sin() * 6.0;
+                vec(add(add(o, scale(axis, t)), scale(add(scale(e1, a.det_cos()), scale(e2, a.det_sin())), r)))
             })
             .collect();
         (pts, o, axis, r)
@@ -771,9 +773,9 @@ mod tests {
         let pts = (0..n)
             .map(|i| {
                 let a = 0.2 + i as f64 * 0.9;
-                let t = 2.0 + (i as f64 * 0.77).sin().abs() * 6.0;
-                let rho = t * half.tan();
-                vec(add(add(apex, scale(axis, t)), scale(add(scale(e1, a.cos()), scale(e2, a.sin())), rho)))
+                let t = 2.0 + (i as f64 * 0.77).det_sin().abs() * 6.0;
+                let rho = t * half.det_tan();
+                vec(add(add(apex, scale(axis, t)), scale(add(scale(e1, a.det_cos()), scale(e2, a.det_sin())), rho)))
             })
             .collect();
         (pts, apex, axis, half)
@@ -833,7 +835,7 @@ mod tests {
         let pts: Vec<Vec3> = (0..9)
             .map(|i| {
                 let a = 0.4 + i as f64 * 0.5;
-                vec(add(c, scale(add(scale(e1, a.cos()), scale(e2, a.sin())), 3.0)))
+                vec(add(c, scale(add(scale(e1, a.det_cos()), scale(e2, a.det_sin())), 3.0)))
             })
             .collect();
         let f = fit(Kind::Circle, &pts).expect("circle");

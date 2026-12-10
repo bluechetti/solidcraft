@@ -2,6 +2,9 @@
 //! (a reference sphere), every marker of its radius found is ringed, and a confirmation takes them
 //! off as one Scan Clean step. Pressing the button again, or Cancel, ends it.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::cell::RefCell;
 
 use serde_json::json;
@@ -153,7 +156,7 @@ mod tests {
             let (rings, segments) = (20, 40);
             let p = |i: usize, j: usize| {
                 let (phi, th) = (std::f64::consts::PI * i as f64 / rings as f64, std::f64::consts::TAU * j as f64 / segments as f64);
-                [cx + 3.0 * phi.sin() * th.cos(), cy + 3.0 * phi.sin() * th.sin(), 3.0 * phi.cos()]
+                [cx + 3.0 * phi.det_sin() * th.det_cos(), cy + 3.0 * phi.det_sin() * th.det_sin(), 3.0 * phi.det_cos()]
             };
             for i in 0..rings {
                 for j in 0..segments {

@@ -1,3 +1,4 @@
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom as _;
@@ -11,7 +12,7 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
 /// An ASCII STL of the box `size`, turned by `angle` radians about the unit `axis` through the
 /// origin and then moved by `shift`, as a scan arrives lying any way at all.
 fn box_stl(size: Vec3, axis: Vec3, angle: f64, shift: Vec3) -> String {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     let place = |p: Vec3| p * c + axis.cross(p) * s + axis * (axis.dot(p) * (1.0 - c)) + shift;
     let corner = |i: usize| {
         place(Vec3::new(if i & 1 == 0 { 0.0 } else { size.x }, if i & 2 == 0 { 0.0 } else { size.y }, if i & 4 == 0 { 0.0 } else { size.z }))
@@ -307,7 +308,7 @@ fn session_with_part_of_the_block(tag: &str, keep: impl Fn(&[Vec3; 3]) -> bool) 
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let axis = Vec3::new(0.3, 0.2, 1.0).normalized().unwrap();
-    let (s, c) = 0.6f64.sin_cos();
+    let (s, c) = 0.6f64.det_sin_cos();
     let place = move |p: Vec3| p * c + axis.cross(p) * s + axis * (axis.dot(p) * (1.0 - c)) + Vec3::new(50.0, 10.0, 5.0);
     let mut stl = String::from("solid l\n");
     for t in fine_box(Vec3::ZERO, Vec3::new(60.0, 20.0, 10.0), 12)
@@ -390,7 +391,7 @@ fn find_symmetry_on_a_region_finds_that_regions_plane() {
     assert_eq!(reply["region"].as_u64(), Some(region.len() as u64), "{reply}");
     let normal = normal_of(&reply);
     // Within 0.05° of the block's own X.
-    assert!(normal.dot(x).abs() > 0.05f64.to_radians().cos(), "side to side: {reply}");
+    assert!(normal.dot(x).abs() > 0.05f64.to_radians().det_cos(), "side to side: {reply}");
     let point: Vec<f64> = reply["mirror"]["point"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
     let off = (Vec3::new(point[0], point[1], point[2]) - (origin + x * 30.0)).dot(normal);
     assert!(off.abs() < 0.05, "through X = 30: {off} {reply}");
@@ -535,7 +536,7 @@ fn session_with_a_plate_and_boss(tag: &str) -> (Session, String) {
     let sides = 96;
     let ring = |k: u32, z: f64| {
         let a = std::f64::consts::TAU * f64::from(k % sides) / f64::from(sides);
-        Vec3::new(30.0 + 10.0 * a.cos(), 20.0 + 10.0 * a.sin(), z)
+        Vec3::new(30.0 + 10.0 * a.det_cos(), 20.0 + 10.0 * a.det_sin(), z)
     };
     for k in 0..sides {
         for j in 0..12 {
@@ -909,7 +910,7 @@ fn scan_deviation_measures_the_volume_and_the_region_of_a_dent() {
         .into_iter()
         .map(|t| {
             t.map(|p| {
-                let r = (p.x - 20.0).hypot(p.y - 20.0) / radius;
+                let r = (p.x - 20.0).det_hypot(p.y - 20.0) / radius;
                 if (p.z - 10.0).abs() < 1e-9 && r < 1.0 { Vec3::new(p.x, p.y, p.z - depth * (1.0 - r * r)) } else { p }
             })
         })
@@ -1159,7 +1160,7 @@ fn fit_sphere_keeps_the_centre() {
     let at = |i: u32, k: u32| {
         let polar = std::f64::consts::PI * f64::from(i) / f64::from(rings);
         let a = std::f64::consts::TAU * f64::from(k % sides) / f64::from(sides);
-        Vec3::new(5.0 + 12.0 * polar.sin() * a.cos(), -3.0 + 12.0 * polar.sin() * a.sin(), 20.0 + 12.0 * polar.cos())
+        Vec3::new(5.0 + 12.0 * polar.det_sin() * a.det_cos(), -3.0 + 12.0 * polar.det_sin() * a.det_sin(), 20.0 + 12.0 * polar.det_cos())
     };
     let mut stl = String::from("solid b\n");
     for i in 0..rings {
@@ -1311,7 +1312,7 @@ fn fit_surface_trims_in_the_surfaces_own_uv() {
         .filter_map(|(t, c)| {
             let [a, b, c] = c.map(|v| mesh.positions[v as usize]);
             let m = (a + b + c) / 3.0;
-            let inside = m.x.hypot(m.y) < 20.0 && (m.x - 6.0).hypot(m.y) > 5.0;
+            let inside = m.x.det_hypot(m.y) < 20.0 && (m.x - 6.0).det_hypot(m.y) > 5.0;
             if inside {
                 region_area += 0.5 * (b - a).cross(c - a).len();
             }
@@ -1319,12 +1320,12 @@ fn fit_surface_trims_in_the_surfaces_own_uv() {
         })
         .collect();
     let a = 40.0f64;
-    let disc = 2.0 * PI * a * a / 3.0 * ((1.0 + 400.0 / (a * a)).powf(1.5) - 1.0);
+    let disc = 2.0 * PI * a * a / 3.0 * ((1.0 + 400.0 / (a * a)).det_powf(1.5) - 1.0);
     let hole: f64 = (0..400)
         .flat_map(|i| (0..400).map(move |j| (i, j)))
         .map(|(i, j)| {
             let (r, th) = (5.0 * (f64::from(i) + 0.5) / 400.0, 2.0 * PI * (f64::from(j) + 0.5) / 400.0);
-            let (x, y) = (6.0 + r * th.cos(), r * th.sin());
+            let (x, y) = (6.0 + r * th.det_cos(), r * th.det_sin());
             (1.0 + (x * x + y * y) / (a * a)).sqrt() * r * (5.0 / 400.0) * (2.0 * PI / 400.0)
         })
         .sum();
@@ -2433,7 +2434,7 @@ fn a_section_left_to_itself_is_fitted_at_three_times_its_noise() {
     assert!((0.5..1.0).contains(&noisy), "{noisy}");
     // Never more than a hundredth of the cut's size (its box 99.75 × 10 mm).
     let wild = super::section::noise_tolerance(&line(5.0));
-    assert!((wild - 0.01 * 99.75f64.hypot(10.0)).abs() < 1e-9, "{wild}");
+    assert!((wild - 0.01 * 99.75f64.det_hypot(10.0)).abs() < 1e-9, "{wild}");
 }
 
 /// A ring (torus) about Z: its core a circle of radius 30, its tube of radius 5.
@@ -2442,8 +2443,8 @@ fn ring_triangles() -> Vec<[Vec3; 3]> {
     let at = |i: u32, j: u32| {
         let (a, b) =
             (std::f64::consts::TAU * f64::from(i % around) / f64::from(around), std::f64::consts::TAU * f64::from(j % across) / f64::from(across));
-        let r = 30.0 + 5.0 * b.cos();
-        Vec3::new(r * a.cos(), r * a.sin(), 5.0 * b.sin())
+        let r = 30.0 + 5.0 * b.det_cos();
+        Vec3::new(r * a.det_cos(), r * a.det_sin(), 5.0 * b.det_sin())
     };
     let mut out = Vec::new();
     for i in 0..around {
@@ -2464,7 +2465,7 @@ fn sections_along_a_curve_over_a_ring_are_its_tube() {
     let over: Vec<[f64; 3]> = (0..6)
         .map(|k| {
             let a = std::f64::consts::TAU * f64::from(k) / 6.0;
-            [30.0 * a.cos(), 30.0 * a.sin(), 5.0]
+            [30.0 * a.det_cos(), 30.0 * a.det_sin(), 5.0]
         })
         .collect();
     run(&mut s, "scan.curve_on_scan", json!({"points": over, "closed": true}));
@@ -2485,7 +2486,7 @@ fn sections_along_a_curve_over_a_ring_are_its_tube() {
         assert!((r - 5.0).abs() < 0.1, "the tube's radius: {r}");
         let q = ss.sketch.points[*c].pos;
         let centre = plane.origin + plane.x * q.x + plane.y * q.y;
-        assert!(((centre.x.hypot(centre.y)) - 30.0).abs() < 0.2 && centre.z.abs() < 0.2, "round the core: {centre:?}");
+        assert!(((centre.x.det_hypot(centre.y)) - 30.0).abs() < 0.2 && centre.z.abs() < 0.2, "round the core: {centre:?}");
     }
     assert!(s.doc.features.iter().any(|f| f.name == "Curve Section 8"));
     run(&mut s, "edit.undo", json!({}));
@@ -2515,7 +2516,7 @@ fn a_plane_given_is_kept_however_little_matches() {
 fn dome_triangles(n: u32) -> Vec<[Vec3; 3]> {
     let at = |i: u32, j: u32| {
         let (x, y) = (60.0 * f64::from(i) / f64::from(n), 60.0 * f64::from(j) / f64::from(n));
-        Vec3::new(x, y, 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2)))
+        Vec3::new(x, y, 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2)))
     };
     let mut out = Vec::new();
     for i in 0..n {
@@ -2602,7 +2603,7 @@ fn free_form_over_an_edge_too_sharp_for_one_face_says_so() {
 #[test]
 fn free_form_from_four_boundary_curves_follows_them_and_lies_on_the_scan() {
     let (mut s, _) = session_with_triangles("free-form-curves", &dome_triangles(40));
-    let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+    let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
     let line = |a: [f64; 2], b: [f64; 2]| -> Vec<[f64; 3]> {
         (0..=8)
             .map(|i| {
@@ -2825,7 +2826,7 @@ fn crease_makes_a_shared_edge_follow_a_ridge_and_uncrease_makes_it_smooth_again(
 fn the_smoothing_brush_evens_out_points_and_keeps_them_on_the_scan() {
     let (mut s, _) = session_with_triangles("brush", &dome_triangles(40));
     run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 0], [50, 10, 0], [50, 50, 0], [10, 50, 0]], "count": 5}));
-    let dome = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+    let dome = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
     let height = |s: &Session| -> f64 {
         let faces = super::surface::editable(s, Some("FreeForm1"), "test").unwrap().faces;
         let joins = solidcraft_scan::network::joins(&faces).unwrap();
@@ -3000,7 +3001,7 @@ fn a_crease_set_by_hand_is_kept_by_the_design_and_smooth_evens_the_surface() {
         let joins = solidcraft_scan::network::joins(&faces).unwrap();
         let dots = solidcraft_scan::network::dots(&faces, &joins);
         let d = dots.iter().min_by(|a, b| a.at.dist(Vec3::new(20.0, 30.0, 8.0)).total_cmp(&b.at.dist(Vec3::new(20.0, 30.0, 8.0)))).unwrap();
-        d.at.z - (8.0 - 0.004 * ((d.at.x - 30.0).powi(2) + (d.at.y - 30.0).powi(2)))
+        d.at.z - (8.0 - 0.004 * ((d.at.x - 30.0).det_powi(2) + (d.at.y - 30.0).det_powi(2)))
     };
     assert!(peak(&s) < 2.0, "smoothed down toward the dome: {}", peak(&s));
     run(&mut s, "edit.undo", json!({}));
@@ -3101,7 +3102,7 @@ fn tube_triangles(turn: f64) -> Vec<[Vec3; 3]> {
     let (rings, segments) = (20u32, 48u32);
     let at = |r: u32, k: u32| {
         let a = turn * f64::from(k) / f64::from(segments);
-        Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 40.0 * f64::from(r) / f64::from(rings))
+        Vec3::new(10.0 * a.det_cos(), 10.0 * a.det_sin(), 40.0 * f64::from(r) / f64::from(rings))
     };
     let mut out = Vec::new();
     for r in 0..rings {
@@ -3118,7 +3119,7 @@ fn tube_triangles(turn: f64) -> Vec<[Vec3; 3]> {
 #[test]
 fn wrap_surface_wraps_a_net_on_a_tube() {
     let (mut s, _) = session_with_triangles("wrap", &tube_triangles(std::f64::consts::FRAC_PI_2));
-    let point = json!([10.0 * 0.7f64.cos(), 10.0 * 0.7f64.sin(), 20.0]);
+    let point = json!([10.0 * 0.7f64.det_cos(), 10.0 * 0.7f64.det_sin(), 20.0]);
     let made = run(&mut s, "scan.wrap_surface", json!({"point": point, "reach": "60 mm"}));
     assert_eq!((made["surface"].as_str(), made["controls"].clone()), (Some("FreeForm1"), json!([8, 20])), "{made}");
     assert!((made["radius"].as_f64().unwrap() - 10.0).abs() < 0.05 && made["rms"].as_f64().unwrap() < 0.05, "{made}");
@@ -3142,7 +3143,7 @@ fn wrap_surface_wraps_a_net_on_a_tube() {
 #[test]
 fn wrap_surface_takes_the_part_chosen_any_way() {
     let (mut s, body) = session_with_triangles("wrap-any", &tube_triangles(std::f64::consts::PI));
-    let point = json!([10.0 * 0.7f64.cos(), 10.0 * 0.7f64.sin(), 20.0]);
+    let point = json!([10.0 * 0.7f64.det_cos(), 10.0 * 0.7f64.det_sin(), 20.0]);
     let radius = |r: &Value| (r["radius"].as_f64().unwrap() - 10.0).abs() < 0.1;
     let grown = run(&mut s, "scan.wrap_surface", json!({"point": point, "grow": true, "details": "low"}));
     assert!(radius(&grown), "{grown}");
@@ -3421,7 +3422,7 @@ fn flat_template_can_make_a_free_form_face_with_the_cutout_as_a_hole() {
 #[test]
 fn flat_template_finds_the_whole_outline_from_the_scan() {
     let z = |x: f64, y: f64| {
-        if ((x - 300.0) / 100.0).powi(2) + (y / 80.0).powi(2) < 1.0 {
+        if ((x - 300.0) / 100.0).det_powi(2) + (y / 80.0).det_powi(2) < 1.0 {
             120.0
         } else if (400.0..=460.0).contains(&x) && (200.0..=280.0).contains(&y) {
             25.0
@@ -3580,8 +3581,8 @@ fn panel_wall_holes() -> Vec<(f64, f64)> {
 /// The panel wall's scan with holes at `centres`, mirrored left to right when asked (the wall
 /// opposite, seen from the room).
 fn panel_wall_triangles(centres: &[(f64, f64)], mirror: bool) -> Vec<[Vec3; 3]> {
-    let hole = |x: f64, y: f64| centres.iter().any(|(cx, cy)| (x - cx).powi(2) + (y - cy).powi(2) < 16.0);
-    let z = |x: f64, y: f64| if ((x - 300.0) / 100.0).powi(2) + (y / 80.0).powi(2) < 1.0 { 120.0 } else { 0.0 };
+    let hole = |x: f64, y: f64| centres.iter().any(|(cx, cy)| (x - cx).det_powi(2) + (y - cy).det_powi(2) < 16.0);
+    let z = |x: f64, y: f64| if ((x - 300.0) / 100.0).det_powi(2) + (y / 80.0).det_powi(2) < 1.0 { 120.0 } else { 0.0 };
     let (w, h) = (600u32, 400u32);
     let at = |i: u32, j: u32| {
         let (x, y) = (f64::from(i), f64::from(j));
@@ -3635,7 +3636,7 @@ fn flat_template_panel_proposes_seams_between_the_rows_of_holes() {
     assert_eq!(holes.len(), centres.len(), "all near a seam: {r}");
     for hl in holes {
         let (x, y) = (hl["center"][0].as_f64().unwrap(), hl["center"][1].as_f64().unwrap());
-        assert!(centres.iter().any(|(cx, cy)| (x - cx).hypot(y - cy) < 0.3), "a hole's centre is where it is: {hl}");
+        assert!(centres.iter().any(|(cx, cy)| (x - cx).det_hypot(y - cy) < 0.3), "a hole's centre is where it is: {hl}");
         assert!((hl["diameter"].as_f64().unwrap() - 8.0).abs() < 1.0, "{hl}");
     }
 
@@ -3700,7 +3701,7 @@ fn flat_template_panel_proposes_seams_between_the_rows_of_holes() {
 /// stays level; asked to square to the outline, it is not turned.
 #[test]
 fn panel_is_squared_to_the_rows_and_columns_of_holes() {
-    let (c, sn) = (1.5f64.to_radians().cos(), 1.5f64.to_radians().sin());
+    let (c, sn) = (1.5f64.to_radians().det_cos(), 1.5f64.to_radians().det_sin());
     let centres: Vec<(f64, f64)> = panel_wall_holes()
         .into_iter()
         // On whole millimetres, so each hole is as round on the 1 mm grid as the plain wall's.
@@ -3733,7 +3734,7 @@ fn panel_openings_behind_the_wall_become_insert_pieces() {
         for i in 0..600u32 {
             let (cx, cy) = (f64::from(i) + 0.5, f64::from(j) + 0.5);
             // The wheel well standing out into the room, as on a van's wall: which way the room is.
-            let well = ((cx - 150.0) / 100.0).powi(2) + (cy / 80.0).powi(2) < 1.0;
+            let well = ((cx - 150.0) / 100.0).det_powi(2) + (cy / 80.0).det_powi(2) < 1.0;
             let z = if bay(cx, cy) {
                 -120.0
             } else if well {
@@ -3870,7 +3871,7 @@ fn panel_holes_are_checked_against_the_mirror_scan() {
     let holes = r["holes"].as_array().unwrap();
     for h in holes {
         let at = (h["center"][0].as_f64().unwrap(), h["center"][1].as_f64().unwrap());
-        let gone = missing.iter().any(|m| (m.0 - at.0).hypot(m.1 - at.1) < 1.0);
+        let gone = missing.iter().any(|m| (m.0 - at.0).det_hypot(m.1 - at.1) < 1.0);
         assert_eq!(h["seen"], if gone { "not_found" } else { "both" }, "{h}");
     }
     assert_eq!(c["not_found"], 2, "{c}");
@@ -4016,7 +4017,7 @@ fn floor_with_balls_stl(balls: &[(Vec3, f64)]) -> String {
         let (rings, segments) = (20, 40);
         let p = |i: usize, j: usize| {
             let (phi, th) = (std::f64::consts::PI * i as f64 / rings as f64, std::f64::consts::TAU * j as f64 / segments as f64);
-            c + Vec3::new(phi.sin() * th.cos(), phi.sin() * th.sin(), phi.cos()) * r
+            c + Vec3::new(phi.det_sin() * th.det_cos(), phi.det_sin() * th.det_sin(), phi.det_cos()) * r
         };
         for i in 0..rings {
             for j in 0..segments {
@@ -4223,7 +4224,7 @@ fn fit_together_holds_two_bores_on_one_axis_with_one_radius() {
         let (around, along) = (48, 10);
         let at = |i: usize, j: usize| {
             let a = std::f64::consts::TAU * i as f64 / around as f64;
-            Vec3::new(cx + r * a.cos(), r * a.sin(), z0 + (z1 - z0) * j as f64 / along as f64)
+            Vec3::new(cx + r * a.det_cos(), r * a.det_sin(), z0 + (z1 - z0) * j as f64 / along as f64)
         };
         for i in 0..around {
             for j in 0..along {
@@ -4368,7 +4369,7 @@ fn deviation_takes_the_shown_model_and_tells_a_scan_from_its_cad_mesh() {
             Some(rest) => {
                 let v: Vec<f64> = rest.split_whitespace().map(|x| x.parse().unwrap()).collect();
                 // The same jitter for the same point, so the sheet stays one piece.
-                let k = ((v[0] * 12.9898 + v[1] * 78.233).sin() * 43758.5453).rem_euclid(1.0);
+                let k = ((v[0] * 12.9898 + v[1] * 78.233).det_sin() * 43758.5453).rem_euclid(1.0);
                 format!("vertex {} {} {}", v[0], v[1], v[2] + 0.1 * (k - 0.5))
             }
             None => l.to_owned(),
@@ -4479,7 +4480,7 @@ fn thicken_makes_a_free_form_network_of_curved_faces_a_solid() {
     run(&mut s, "parameters.add", json!({"name": "wall", "expression": "3 mm"}));
     run(&mut s, "surface.thicken", json!({"bodies": ["FreeForm1"], "thickness": "wall", "body_name": "Cup"}));
     // Five sixths of the shell between the sphere and the sphere grown (or shrunk) by the wall.
-    let shell = |r0: f64, r1: f64| 5.0 / 6.0 * 4.0 / 3.0 * std::f64::consts::PI * (r1.powi(3) - r0.powi(3)).abs();
+    let shell = |r0: f64, r1: f64| 5.0 / 6.0 * 4.0 / 3.0 * std::f64::consts::PI * (r1.det_powi(3) - r0.det_powi(3)).abs();
     let volume = |s: &Session| s.model.state().body("Cup").and_then(|b| b.body.volume_at(0.0)).unwrap_or(0.0);
     // Outward: a Free Form faces out of the scan it is made on, however its sides were given.
     let near = |v: f64, t: f64| (v - shell(radius, radius + t)).abs() < 0.02 * shell(radius, radius + t);
@@ -4495,7 +4496,7 @@ fn thicken_makes_a_free_form_network_of_curved_faces_a_solid() {
     run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 20}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "Top", "to": [0, 0, radius + 5.0], "operation": "join", "targets": ["Cup"]}));
-    let boss = std::f64::consts::PI * 100.0 * 60.0 - 2.0 * std::f64::consts::PI / 3.0 * (45f64.powi(3) - (45f64.powi(2) - 100.0).powf(1.5));
+    let boss = std::f64::consts::PI * 100.0 * 60.0 - 2.0 * std::f64::consts::PI / 3.0 * (45f64.det_powi(3) - (45f64.det_powi(2) - 100.0).det_powf(1.5));
     let v = volume(&s);
     assert!((v - v5 - boss).abs() < 0.02 * boss, "the boss up to the curved face: {} against {boss}", v - v5);
 }
@@ -4566,7 +4567,7 @@ fn wrap_scan_makes_a_closed_scan_one_solid_within_its_tolerance() {
     let surface = r["surface"].as_str().unwrap().to_string();
     let m = run(&mut s, "inspect.measure", json!({"bodies": [surface]}));
     let volume = m["bodies"][0]["volume_mm3"].as_f64().unwrap();
-    let sphere = 4.0 / 3.0 * std::f64::consts::PI * radius.powi(3);
+    let sphere = 4.0 / 3.0 * std::f64::consts::PI * radius.det_powi(3);
     assert!((volume - sphere).abs() <= 0.005 * sphere, "volume {volume} against {sphere}");
     let refused = s.execute("scan.wrap_scan", &json!({"body": scan, "max_patches": 10})).unwrap_err().to_string();
     assert!(refused.contains("max_patches"), "{refused}");
@@ -4756,7 +4757,7 @@ fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
         (body.body.record().faces.len(), body.body.volume_at(1e-3).unwrap())
     };
     let (faces, volume) = faces_and_volume(&s);
-    let ball = 4.0 / 3.0 * std::f64::consts::PI * 20f64.powi(3);
+    let ball = 4.0 / 3.0 * std::f64::consts::PI * 20f64.det_powi(3);
     assert!((volume - ball).abs() < 1e-3 * ball, "{volume} against the ball's {ball}");
     let dir = std::env::temp_dir().join(format!("solidcraft-scan-wrap-36k-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -4864,7 +4865,7 @@ fn a_wrap_whose_tolerance_asks_for_more_than_the_most_says_what_its_patches_hold
 fn reconstruct_proposes_wrap_scan_when_it_has_no_route() {
     let lump = |p: Vec3| {
         let d = p.normalized().unwrap_or(Vec3::Z);
-        d * (20.0 * (1.0 + 0.2 * (3.0 * d.x).sin() * (2.0 * d.y + 1.0).cos() + 0.1 * (4.0 * d.z).sin()))
+        d * (20.0 * (1.0 + 0.2 * (3.0 * d.x).det_sin() * (2.0 * d.y + 1.0).det_cos() + 0.1 * (4.0 * d.z).det_sin()))
     };
     let blob: Vec<[Vec3; 3]> = sphere_triangles(20.0, 24).into_iter().map(|t| t.map(lump)).collect();
     let (mut s, scan) = session_with_triangles("lump", &blob);
@@ -4914,7 +4915,7 @@ fn the_fits_run_on_a_point_cloud_directly() {
     for j in 0..30 {
         for i in 0..90 {
             let (z, a) = (40.0 * f64::from(j) / 29.0, std::f64::consts::TAU * f64::from(i) / 90.0);
-            points.push(Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), z));
+            points.push(Vec3::new(10.0 * a.det_cos(), 10.0 * a.det_sin(), z));
         }
     }
     let part = points.len();
@@ -5108,7 +5109,7 @@ fn the_helmets_fit_surface_trims_click_by_click() {
     for (ring, up) in [(1, 65.0f64), (2, 45.0), (3, 25.0)] {
         for k in 0..7 {
             let turn = (360.0 / 7.0 * f64::from(k) + 17.0 * f64::from(ring)).to_radians();
-            let direction = Vec3::new(up.to_radians().cos() * turn.cos(), up.to_radians().cos() * turn.sin(), up.to_radians().sin());
+            let direction = Vec3::new(up.to_radians().det_cos() * turn.det_cos(), up.to_radians().det_cos() * turn.det_sin(), up.to_radians().det_sin());
             if let Some(at) = on_the_dome(direction) {
                 for radius in [60.0, 80.0] {
                     clicks.push((format!("{up:.0}° up, {:.0}° round", turn.to_degrees()), at, radius));

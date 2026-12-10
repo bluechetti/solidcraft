@@ -3,6 +3,7 @@
 //! whose tube is as thick as the cylinders, each run on from the one before where they meet. The
 //! path through their axes, lines and arcs in one plane, is what Pipe sweeps a circle along.
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
@@ -112,7 +113,7 @@ pub fn read(
                 let axis = unit(axis);
                 let (u, v) = in_plane(axis);
                 let (start, end) = angles(k, center, axis, u)?;
-                let on = |t: f64| center + (u * t.cos() + v * t.sin()) * major;
+                let on = |t: f64| center + (u * t.det_cos() + v * t.det_sin()) * major;
                 runs.push(Run { face: k, piece: Piece::Arc { centre: center, from: on(start), to: on(end), clockwise: false } });
                 // `v` is axis × u: counter-clockwise about `axis`.
                 let _ = v;
@@ -267,7 +268,7 @@ fn tangent(mut pieces: Vec<Piece>, normal: Vec3) -> Vec<Piece> {
 /// starts and ends at, counter-clockwise, across the widest gap between them.
 pub fn angular_extent(points: impl Iterator<Item = Vec3>, centre: Vec3, axis: Vec3, u: Vec3) -> Option<(f64, f64)> {
     let v = axis.cross(u);
-    let mut angles: Vec<f64> = points.map(|p| p - centre).map(|d| d.dot(v).atan2(d.dot(u))).collect();
+    let mut angles: Vec<f64> = points.map(|p| p - centre).map(|d| d.dot(v).det_atan2(d.dot(u))).collect();
     if angles.len() < 2 {
         return None;
     }
@@ -308,7 +309,7 @@ mod tests {
         let angles = |_: usize, centre: Vec3, axis: Vec3, u: Vec3| {
             let arc = (0..=20).map(|i| {
                 let t = std::f64::consts::FRAC_PI_2 * i as f64 / 20.0;
-                Vec3::new(30.0 - 30.0 * t.cos(), 0.0, 50.0 + 30.0 * t.sin())
+                Vec3::new(30.0 - 30.0 * t.det_cos(), 0.0, 50.0 + 30.0 * t.det_sin())
             });
             angular_extent(arc, centre, axis, u)
         };

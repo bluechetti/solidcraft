@@ -2,6 +2,7 @@
 //! panel's plane over an area (a van's wall bays, the outer skin seen through the inner sheet), each
 //! traced at its lip so a piece (insulation board, a filler) can be cut to drop into it.
 
+use cad_geom::det::DetMath as _;
 use std::collections::VecDeque;
 
 use solidcore_record::Vec2;
@@ -98,7 +99,7 @@ pub fn rounded_box(ring: &[Vec2]) -> Option<RoundedBox> {
     let radius = (0..=most)
         .map(|r| r as f64)
         .min_by(|a, b| {
-            let sq = |r: f64| along.iter().map(|p| off_at(r, *p).powi(2)).sum::<f64>();
+            let sq = |r: f64| along.iter().map(|p| off_at(r, *p).det_powi(2)).sum::<f64>();
             sq(*a).total_cmp(&sq(*b))
         })
         .unwrap_or(0.0);
@@ -396,7 +397,7 @@ mod tests {
         let bay = |x: f64, y: f64, lo: Vec2, hi: Vec2, r: f64| {
             let cx = x.clamp(lo.x + r, hi.x - r);
             let cy = y.clamp(lo.y + r, hi.y - r);
-            (x - cx).hypot(y - cy) <= r && x >= lo.x && x <= hi.x && y >= lo.y && y <= hi.y
+            (x - cx).det_hypot(y - cy) <= r && x >= lo.x && x <= hi.x && y >= lo.y && y <= hi.y
         };
         let depth = |x: f64, y: f64| {
             if bay(x, y, Vec2::new(100.0, 200.0), Vec2::new(500.0, 650.0), 60.0) || bay(x, y, Vec2::new(620.0, 200.0), Vec2::new(1100.0, 650.0), 60.0)
@@ -493,7 +494,7 @@ mod tests {
         for (cx, cy, a0) in [(450.0, 50.0, -90.0f64), (450.0, 250.0, 0.0), (50.0, 250.0, 90.0), (50.0, 50.0, 180.0)] {
             for k in 0..=9 {
                 let a = (a0 + 10.0 * f64::from(k)).to_radians();
-                ring.push(Vec2::new(cx + 50.0 * a.cos(), cy + 50.0 * a.sin()));
+                ring.push(Vec2::new(cx + 50.0 * a.det_cos(), cy + 50.0 * a.det_sin()));
             }
         }
         let b = rounded_box(&ring).expect("a box");

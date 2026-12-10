@@ -3,6 +3,7 @@
 //! a spoked wheel as a whole (the rim and hub with the openings filled); one opening's outline cut
 //! through it and patterned round the axis gives the spokes back.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -246,7 +247,7 @@ pub fn spokes_seen(scan: &Scan, axis: &Axis) -> Option<SeenSpokes> {
             let (middle, far) = seen.middle(cells);
             let area = cells.len() as f64 * seen.cell * seen.cell;
             let round = area >= ROUND * std::f64::consts::PI * far * far;
-            (!round).then_some((cells.len(), middle.len(), middle.y.atan2(middle.x).rem_euclid(std::f64::consts::TAU)))
+            (!round).then_some((cells.len(), middle.len(), middle.y.det_atan2(middle.x).rem_euclid(std::f64::consts::TAU)))
         })
         .collect();
     windows.sort_by_key(|w| std::cmp::Reverse(w.0));
@@ -456,7 +457,7 @@ fn solve_spd(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 
 /// How far from `o` a ray at angle `a` first meets the closed `ring`.
 fn ray_reach(ring: &[Vec2], o: Vec2, a: f64) -> Option<f64> {
-    let d = Vec2::new(a.cos(), a.sin());
+    let d = Vec2::new(a.det_cos(), a.det_sin());
     let n = ring.len();
     (0..n)
         .filter_map(|k| {
@@ -538,8 +539,8 @@ pub fn window_wall(scan: &Scan, axis: &Axis, opening: &Opening) -> Option<Window
     let terms = |th: f64| -> Vec<f64> {
         let mut f = vec![1.0];
         for k in 1..=WALL_HARMONICS {
-            f.push((k as f64 * th).cos());
-            f.push((k as f64 * th).sin());
+            f.push((k as f64 * th).det_cos());
+            f.push((k as f64 * th).det_sin());
         }
         f
     };
@@ -567,7 +568,7 @@ pub fn window_wall(scan: &Scan, axis: &Axis, opening: &Opening) -> Option<Window
         solve_spd(ata, atb)
     };
     let off = |c: &[f64], (row, r): &(Vec<f64>, f64)| (row.iter().zip(c).map(|(x, y)| x * y).sum::<f64>() - r).abs();
-    let rms_of = |c: &[f64], rows: &[&(Vec<f64>, f64)]| (rows.iter().map(|s| off(c, s).powi(2)).sum::<f64>() / rows.len().max(1) as f64).sqrt();
+    let rms_of = |c: &[f64], rows: &[&(Vec<f64>, f64)]| (rows.iter().map(|s| off(c, s).det_powi(2)).sum::<f64>() / rows.len().max(1) as f64).sqrt();
     let all: Vec<&(Vec<f64>, f64)> = rows.iter().collect();
     let first = fit(&all)?;
     let rms = rms_of(&first, &all);
@@ -580,7 +581,7 @@ pub fn window_wall(scan: &Scan, axis: &Axis, opening: &Opening) -> Option<Window
                 let th = std::f64::consts::TAU * k as f64 / WALL_POINTS as f64;
                 let f = terms(th);
                 let r: f64 = f.iter().enumerate().map(|(i, x)| x * (c[i] + c[i + f.len()] * (z - mean))).sum();
-                (r > 0.0 && r.is_finite()).then(|| middle + Vec2::new(th.cos(), th.sin()) * r)
+                (r > 0.0 && r.is_finite()).then(|| middle + Vec2::new(th.det_cos(), th.det_sin()) * r)
             })
             .collect()
     };
@@ -672,7 +673,7 @@ pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], toler
     let side = plane.x.cross(plane.y);
     let between: Vec<Vec<Vec<Vec2>>> = turns
         .iter()
-        .map(|t| halves(&solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * t.cos() + side * t.sin() }))
+        .map(|t| halves(&solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * t.det_cos() + side * t.det_sin() }))
         .filter(|rings| !rings.is_empty())
         .collect();
     if spoke.is_empty() {
@@ -711,7 +712,7 @@ pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], toler
     let mut cuts = 0usize;
     for k in 0..HUB_TURNS {
         let turn = std::f64::consts::TAU * k as f64 / HUB_TURNS as f64;
-        let turned = solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * turn.cos() + side * turn.sin() };
+        let turned = solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * turn.det_cos() + side * turn.det_sin() };
         let rings: Vec<Vec<Vec2>> = crate::section::half(&crate::section::section_welded(scan, &weld, &turned), 1.0, 2.0 * tolerance)
             .into_iter()
             .filter(|(points, closed)| *closed && points.len() >= 3)
@@ -865,9 +866,9 @@ impl Splice {
 pub fn spoke_turn(axis: &Axis, angle: f64) -> f64 {
     let along = axis.direction;
     let (across, other) = crate::in_plane(along);
-    let spoke = across * angle.cos() + other * angle.sin();
+    let spoke = across * angle.det_cos() + other * angle.det_sin();
     let level = Vec3::Z.cross(along).normalized().unwrap_or(Vec3::X);
-    spoke.dot(along.cross(level)).atan2(spoke.dot(level)).to_degrees()
+    spoke.dot(along.cross(level)).det_atan2(spoke.dot(level)).to_degrees()
 }
 
 #[cfg(test)]
@@ -885,7 +886,7 @@ mod tests {
             triangles.extend([[k, k + 1, k + 2], [k, k + 2, k + 3]]);
         };
         let polar = |r: f64, deg: f64| {
-            let (s, c) = deg.to_radians().sin_cos();
+            let (s, c) = deg.to_radians().det_sin_cos();
             Vec3::new(r * c, r * s, 0.0)
         };
         for k in 0..72 {
@@ -894,7 +895,7 @@ mod tests {
             quad(polar(15.0, a), polar(30.0, a), polar(30.0, b), polar(15.0, b));
         }
         for k in 0..spokes {
-            let (s, c) = (360.0 * k as f64 / spokes as f64).to_radians().sin_cos();
+            let (s, c) = (360.0 * k as f64 / spokes as f64).to_radians().det_sin_cos();
             let (along, side) = (Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0));
             quad(along * 29.0 - side * 6.0, along * 91.0 - side * 6.0, along * 91.0 + side * 6.0, along * 29.0 + side * 6.0);
         }
@@ -930,7 +931,7 @@ mod tests {
         let seen = spokes_seen(&scan, &axis).expect("five spokes");
         assert_eq!(seen.count, 5);
         let (x, y) = crate::in_plane(Vec3::Z);
-        let spoke = Vec3::X.dot(y).atan2(Vec3::X.dot(x));
+        let spoke = Vec3::X.dot(y).det_atan2(Vec3::X.dot(x));
         for (k, w) in seen.windows.iter().enumerate() {
             let off = (w - spoke - std::f64::consts::TAU / 10.0).rem_euclid(std::f64::consts::TAU / 5.0);
             let off = off.min(std::f64::consts::TAU / 5.0 - off);
@@ -944,13 +945,13 @@ mod tests {
         let mut triangles: Vec<[u32; 3]> = Vec::new();
         let holes: Vec<Vec3> = (0..6)
             .map(|k| {
-                let (s, c) = (60.0 * f64::from(k)).to_radians().sin_cos();
+                let (s, c) = (60.0 * f64::from(k)).to_radians().det_sin_cos();
                 Vec3::new(60.0 * c, 60.0 * s, 0.0)
             })
             .collect();
         let (steps, rings) = (360u32, 170u32);
         let at = |i: u32, j: u32| {
-            let (s, c) = (f64::from(i) * 360.0 / f64::from(steps)).to_radians().sin_cos();
+            let (s, c) = (f64::from(i) * 360.0 / f64::from(steps)).to_radians().det_sin_cos();
             let r = 15.0 + 85.0 * f64::from(j) / f64::from(rings);
             Vec3::new(r * c, r * s, 0.0)
         };
@@ -986,14 +987,14 @@ mod tests {
         };
         let holes: Vec<Vec3> = (0..4)
             .map(|k| {
-                let (s, c) = (90.0 * f64::from(k)).to_radians().sin_cos();
+                let (s, c) = (90.0 * f64::from(k)).to_radians().det_sin_cos();
                 Vec3::new(60.0 * c, 60.0 * s, 0.0)
             })
             .collect();
         let (steps, rings) = (360u32, 170u32);
         for (z, hole) in [(0.0, 12.0), (20.0, 16.0)] {
             let at = |i: u32, j: u32| {
-                let (s, c) = (f64::from(i) * 360.0 / f64::from(steps)).to_radians().sin_cos();
+                let (s, c) = (f64::from(i) * 360.0 / f64::from(steps)).to_radians().det_sin_cos();
                 let r = 15.0 + 85.0 * f64::from(j) / f64::from(rings);
                 Vec3::new(r * c, r * s, z)
             };
@@ -1010,7 +1011,7 @@ mod tests {
         for h in &holes {
             for k in 0..72 {
                 let at = |k: i32, r: f64, z: f64| {
-                    let (s, c) = (5.0 * f64::from(k % 72)).to_radians().sin_cos();
+                    let (s, c) = (5.0 * f64::from(k % 72)).to_radians().det_sin_cos();
                     Vec3::new(h.x + r * c, h.y + r * s, z)
                 };
                 // Welded round: each quad's corners are its neighbours' own.
@@ -1048,7 +1049,7 @@ mod tests {
             let base = positions.len() as u32;
             let corners = [(r0, z0), (r1, z0), (r1, z1), (r0, z1)];
             for i in 0..360u32 {
-                let (s, c) = (f64::from(i) + 0.5).to_radians().sin_cos();
+                let (s, c) = (f64::from(i) + 0.5).to_radians().det_sin_cos();
                 positions.extend(corners.iter().map(|&(r, z)| Vec3::new(r * c, r * s, z)));
             }
             for i in 0..360u32 {
@@ -1063,7 +1064,7 @@ mod tests {
         ring(80.0, 90.0, -10.0, 40.0);
         // A box from `r0` to `r1` out along the direction at `turn` degrees, `half` wide each way.
         let mut boxed = |turn: f64, r0: f64, r1: f64, half: f64, z0: f64, z1: f64| {
-            let (s, c) = turn.to_radians().sin_cos();
+            let (s, c) = turn.to_radians().det_sin_cos();
             let (out, side) = (Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0));
             let base = positions.len() as u32;
             for z in [z0, z1] {

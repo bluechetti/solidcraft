@@ -19,6 +19,9 @@
 //! plain (another irregular corner or the rim within two steps). After SurfaceCraft's Auto
 //! Freeform, which solved the same faces as one cage.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use solidcore_record::Vec3;
@@ -469,7 +472,7 @@ pub(crate) mod kit {
         for i in 0..around {
             for j in 0..across {
                 let (a, b) = (std::f64::consts::TAU * f64::from(i) / f64::from(around), std::f64::consts::TAU * f64::from(j) / f64::from(across));
-                points.push(Vec3::new((3.0 + b.cos()) * a.cos(), (3.0 + b.cos()) * a.sin(), b.sin()));
+                points.push(Vec3::new((3.0 + b.det_cos()) * a.det_cos(), (3.0 + b.det_cos()) * a.det_sin(), b.det_sin()));
             }
         }
         let id = |i: u32, j: u32| (i % around) * across + j % across;

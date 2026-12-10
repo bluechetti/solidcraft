@@ -12,6 +12,7 @@
 
 #![allow(clippy::print_stderr)]
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel_solidcore::{EdgeSpec, FaceSpec, MeshSpec, SurfSpec, sew_network};
@@ -141,7 +142,7 @@ fn describe(what: &str, fi: usize, nets: &[Net]) {
     let Some(n) = nets.get(fi) else { return };
     let angle = |o: usize, p: usize, q: usize| {
         let (u, v) = (n[p] - n[o], n[q] - n[o]);
-        (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees()
+        (u.dot(v) / (u.len() * v.len()).max(1e-300)).clamp(-1.0, 1.0).det_acos().to_degrees()
     };
     let chords = [angle(0, 3, 12), angle(3, 15, 0), angle(15, 12, 3), angle(12, 0, 15)];
     let tangents = [angle(0, 1, 4), angle(3, 2, 7), angle(15, 14, 11), angle(12, 13, 8)];

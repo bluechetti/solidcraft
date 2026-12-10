@@ -4,6 +4,9 @@
 //! The sections are drawn over the picture as they will be sketched; OK keeps each as a sketch on
 //! its plane, in order along the curve, ready to loft.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::section::{self, Along, Outline};
@@ -190,8 +193,8 @@ mod tests {
                 std::f64::consts::TAU * f64::from(i % around) / f64::from(around),
                 std::f64::consts::TAU * f64::from(j % across) / f64::from(across),
             );
-            let r = 30.0 + 5.0 * b.cos();
-            [r * a.cos(), r * a.sin(), 5.0 * b.sin()]
+            let r = 30.0 + 5.0 * b.det_cos();
+            [r * a.det_cos(), r * a.det_sin(), 5.0 * b.det_sin()]
         };
         let mut stl = String::from("solid r\n");
         for i in 0..around {
@@ -219,7 +222,7 @@ mod tests {
         let over: Vec<[f64; 3]> = (0..6)
             .map(|k| {
                 let a = std::f64::consts::TAU * f64::from(k) / 6.0;
-                [30.0 * a.cos(), 30.0 * a.sin(), 5.0]
+                [30.0 * a.det_cos(), 30.0 * a.det_sin(), 5.0]
             })
             .collect();
         h.app.run("scan.curve_on_scan", json!({"points": over, "closed": true})).unwrap();

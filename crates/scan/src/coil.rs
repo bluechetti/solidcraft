@@ -5,6 +5,7 @@
 //! the points' angles round the axis and heights along it); the turns are as many as the scan's
 //! height holds.
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
@@ -111,22 +112,22 @@ pub fn read(faces: &[Face], points: &dyn Fn(usize) -> Vec<Vec3>, tolerance: f64)
         .iter()
         .map(|p| {
             let d = *p - centre;
-            (d.dot(v).atan2(d.dot(u)), d.dot(axis))
+            (d.dot(v).det_atan2(d.dot(u)), d.dot(axis))
         })
         .collect();
     let (low, high) = samples.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), s| (l.min(s.1), h.max(s.1)));
     // The pitch the lean says, then searched about it (both hands) for the one that lines the
     // points up best on one helix.
-    let leaning: f64 = alike.iter().map(|t| t.2.dot(axis).abs().clamp(-1.0, 1.0).acos()).sum::<f64>() / alike.len() as f64;
-    let guess = (TAU * major * leaning.tan()).max(2.0 * minor);
+    let leaning: f64 = alike.iter().map(|t| t.2.dot(axis).abs().clamp(-1.0, 1.0).det_acos()).sum::<f64>() / alike.len() as f64;
+    let guess = (TAU * major * leaning.det_tan()).max(2.0 * minor);
     let lined_up = |pitch: f64| {
         let (mut c, mut s) = (0.0, 0.0);
         for &(theta, h) in &samples {
             let phase = TAU * h / pitch - theta;
-            c += phase.cos();
-            s += phase.sin();
+            c += phase.det_cos();
+            s += phase.det_sin();
         }
-        ((c * c + s * s).sqrt() / samples.len() as f64, s.atan2(c))
+        ((c * c + s * s).sqrt() / samples.len() as f64, s.det_atan2(c))
     };
     let mut best = (0.0, 0.0, 0.0);
     for hand in [1.0, -1.0] {
@@ -164,13 +165,13 @@ pub fn read(faces: &[Face], points: &dyn Fn(usize) -> Vec<Vec3>, tolerance: f64)
             let (mut c, mut s, mut h) = (0.0, 0.0, 0.0);
             for p in &ps {
                 let d = *p - centre;
-                let a = d.dot(v).atan2(d.dot(u));
-                c += a.cos();
-                s += a.sin();
+                let a = d.dot(v).det_atan2(d.dot(u));
+                c += a.det_cos();
+                s += a.det_sin();
                 h += d.dot(axis);
             }
             let h = h / ps.len() as f64;
-            let theta = s.atan2(c);
+            let theta = s.det_atan2(c);
             let expected = TAU * h / coarse - coarse_phase;
             Some((theta + TAU * ((expected - theta) / TAU).round(), h))
         })
@@ -192,7 +193,7 @@ pub fn read(faces: &[Face], points: &dyn Fn(usize) -> Vec<Vec3>, tolerance: f64)
     }
     // On the helix, 2π h / pitch − θ = phase: the angle the wire starts at, at the start height.
     let theta = TAU * start_height / pitch - phase;
-    let start = unit(u * theta.cos() + v * theta.sin());
+    let start = unit(u * theta.det_cos() + v * theta.det_sin());
     let base = centre + axis * start_height;
     Some(Coil { base, axis, start, diameter, wire, pitch: climb, turns, clockwise, faces: alike.iter().map(|t| t.0).collect() })
         .filter(|c| c.diameter > c.wire && (c.turns * PI).is_finite())
@@ -325,12 +326,12 @@ pub fn helix_phase(samples: &[(Vec3, f64)], point: Vec3, axis: Vec3, pitch: f64,
         if !(radius >= low && radius <= high && w > 0.0) {
             continue;
         }
-        let phase = TAU * h / pitch - way * r.dot(v).atan2(r.dot(u));
-        cs += w * phase.cos();
-        sn += w * phase.sin();
+        let phase = TAU * h / pitch - way * r.dot(v).det_atan2(r.dot(u));
+        cs += w * phase.det_cos();
+        sn += w * phase.det_sin();
         n += 1;
     }
-    (n >= 12 && (cs * cs + sn * sn).sqrt() > 0.0).then(|| sn.atan2(cs))
+    (n >= 12 && (cs * cs + sn * sn).sqrt() > 0.0).then(|| sn.det_atan2(cs))
 }
 
 /// Where round a thread's axis the crests of its teeth stand, read from points `samples` (each a
@@ -357,13 +358,13 @@ pub fn tooth_phase(samples: &[(Vec3, f64)], point: Vec3, axis: Vec3, pitch: f64,
         if !(radius >= low && radius <= high && w > 0.0) {
             continue;
         }
-        let phase = TAU * h / pitch - way * r.dot(v).atan2(r.dot(u));
+        let phase = TAU * h / pitch - way * r.dot(v).det_atan2(r.dot(u));
         let pull = w * (radius - middle);
-        cs += pull * phase.cos();
-        sn += pull * phase.sin();
+        cs += pull * phase.det_cos();
+        sn += pull * phase.det_sin();
         n += 1;
     }
-    (n >= 12 && (cs * cs + sn * sn).sqrt() > 0.0).then(|| sn.atan2(cs))
+    (n >= 12 && (cs * cs + sn * sn).sqrt() > 0.0).then(|| sn.det_atan2(cs))
 }
 
 /// How far below a thread's root and past its crest, as a share of its depth, [`tooth_phase`]
@@ -534,7 +535,7 @@ fn inverse3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
     let scale = m.iter().flatten().fold(0.0f64, |s, x| s.max(x.abs()));
-    if !(det.abs() > 1e-12 * scale.powi(3)) {
+    if !(det.abs() > 1e-12 * scale.det_powi(3)) {
         return None;
     }
     let mut out = [[0.0; 3]; 3];
@@ -592,7 +593,7 @@ pub fn read_by_motion(scan: &crate::Scan, faces: &[Face], tolerance: f64) -> Opt
     let mean = radial.iter().sum::<f64>() / weight;
     // A tube's points stray from its centre line's radius by up to the wire's radius, as a circle's
     // cos does: their spread across the mean is r / √2.
-    let spread = (radial.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / weight).sqrt();
+    let spread = (radial.iter().map(|r| (r - mean).det_powi(2)).sum::<f64>() / weight).sqrt();
     let minor = spread * std::f64::consts::SQRT_2;
     if !(minor > 0.0 && mean > minor && pitch.abs() >= 2.0 * minor * (1.0 - 0.05)) {
         return None;
@@ -610,15 +611,15 @@ pub fn read_by_motion(scan: &crate::Scan, faces: &[Face], tolerance: f64) -> Opt
     let (mut cs, mut sn) = (0.0, 0.0);
     for (p, h) in points.iter().zip(&heights) {
         let d = *p - point;
-        let theta = d.dot(v).atan2(d.dot(u));
+        let theta = d.dot(v).det_atan2(d.dot(u));
         let phase = TAU * h / pitch - theta;
-        cs += phase.cos();
-        sn += phase.sin();
+        cs += phase.det_cos();
+        sn += phase.det_sin();
     }
     if (cs * cs + sn * sn).sqrt() / weight < LEAST_LINED_UP {
         return None;
     }
-    let phase = sn.atan2(cs);
+    let phase = sn.det_atan2(cs);
     let wire = snapped(2.0 * minor, (0.01 * 2.0 * minor).max(0.25 * tolerance));
     let diameter = snapped(2.0 * mean, 0.01 * 2.0 * mean);
     let climb = snapped(pitch.abs(), 0.01 * pitch.abs());
@@ -628,7 +629,7 @@ pub fn read_by_motion(scan: &crate::Scan, faces: &[Face], tolerance: f64) -> Opt
         return None;
     }
     let theta = TAU * start_height / pitch - phase;
-    let start = unit(u * theta.cos() + v * theta.sin());
+    let start = unit(u * theta.det_cos() + v * theta.det_sin());
     let base = point + axis * start_height;
     let faces = (0..faces.len()).collect();
     Some(Coil { base, axis, start, diameter, wire, pitch: climb, turns, clockwise: pitch < 0.0, faces })
@@ -643,7 +644,7 @@ fn line_through(points: &[(f64, f64)]) -> Option<(f64, f64)> {
         return None;
     }
     let (mx, my) = (points.iter().map(|p| p.0).sum::<f64>() / n, points.iter().map(|p| p.1).sum::<f64>() / n);
-    let sxx: f64 = points.iter().map(|p| (p.0 - mx).powi(2)).sum();
+    let sxx: f64 = points.iter().map(|p| (p.0 - mx).det_powi(2)).sum();
     let sxy: f64 = points.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
     (sxx > 0.0).then(|| (my - sxy / sxx * mx, sxy / sxx))
 }
@@ -675,24 +676,24 @@ mod tests {
     /// a turn from height 0, and the tori a fit to every quarter turn would give.
     fn spring(big: f64, r: f64, pitch: f64, turns: f64) -> (Vec<Face>, Vec<Vec<Vec3>>) {
         let quarters = (turns * 4.0) as usize;
-        let lean = (pitch / (TAU * big)).atan();
+        let lean = (pitch / (TAU * big)).det_atan();
         let mut faces = Vec::new();
         let mut points = Vec::new();
         for q in 0..quarters {
             let mut ps = Vec::new();
             for i in 0..40 {
                 let t = (q as f64 + i as f64 / 40.0) * PI / 2.0;
-                let along = Vec3::new(-t.sin(), t.cos(), pitch / (TAU * big));
-                let out = Vec3::new(t.cos(), t.sin(), 0.0);
+                let along = Vec3::new(-t.det_sin(), t.det_cos(), pitch / (TAU * big));
+                let out = Vec3::new(t.det_cos(), t.det_sin(), 0.0);
                 let up = along.cross(out).normalized().unwrap();
-                let c = Vec3::new(big * t.cos(), big * t.sin(), pitch * t / TAU);
+                let c = Vec3::new(big * t.det_cos(), big * t.det_sin(), pitch * t / TAU);
                 for j in 0..12 {
                     let a = TAU * j as f64 / 12.0;
-                    ps.push(c + (out * a.cos() + up * a.sin()) * r);
+                    ps.push(c + (out * a.det_cos() + up * a.det_sin()) * r);
                 }
             }
             let t = (q as f64 + 0.5) * PI / 2.0;
-            let tilt = Vec3::new(-t.sin(), t.cos(), 0.0) * -lean.sin() + Vec3::Z * lean.cos();
+            let tilt = Vec3::new(-t.det_sin(), t.det_cos(), 0.0) * -lean.det_sin() + Vec3::Z * lean.det_cos();
             faces.push(Face {
                 shape: Shape::Torus { center: Vec3::new(0.0, 0.0, pitch * t / TAU), axis: tilt, major: big * 1.005, minor: r },
                 area: 100.0,
@@ -709,13 +710,13 @@ mod tests {
         let mut positions = Vec::new();
         for i in 0..=rings {
             let t = hand * TAU * turns * i as f64 / rings as f64;
-            let along = Vec3::new(-t.sin() * hand, t.cos() * hand, pitch / (TAU * big)).normalized().unwrap();
-            let out = Vec3::new(t.cos(), t.sin(), 0.0);
+            let along = Vec3::new(-t.det_sin() * hand, t.det_cos() * hand, pitch / (TAU * big)).normalized().unwrap();
+            let out = Vec3::new(t.det_cos(), t.det_sin(), 0.0);
             let up = along.cross(out).normalized().unwrap();
-            let c = Vec3::new(big * t.cos(), big * t.sin(), pitch * t.abs() / TAU);
+            let c = Vec3::new(big * t.det_cos(), big * t.det_sin(), pitch * t.abs() / TAU);
             for j in 0..around {
                 let a = TAU * j as f64 / around as f64;
-                positions.push(c + (out * a.cos() + up * a.sin()) * r);
+                positions.push(c + (out * a.det_cos() + up * a.det_sin()) * r);
             }
         }
         let mut triangles = Vec::new();
@@ -757,7 +758,7 @@ mod tests {
         for i in 0..=rings {
             for j in 0..around {
                 let a = TAU * j as f64 / around as f64;
-                p.push(Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 40.0 * i as f64 / rings as f64));
+                p.push(Vec3::new(10.0 * a.det_cos(), 10.0 * a.det_sin(), 40.0 * i as f64 / rings as f64));
             }
         }
         let mut t = Vec::new();

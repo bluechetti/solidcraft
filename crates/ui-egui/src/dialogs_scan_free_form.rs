@@ -13,6 +13,9 @@
 //! Merge Surfaces (`scan.merge_surfaces`): choose the surfaces (or none, for every one); the sides
 //! that will be made one are drawn over the picture. OK makes them meet and sews them together.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -952,7 +955,7 @@ mod tests {
 
     /// A dome scanned as a grid, `n` squares a side over 60 mm, as an STL.
     fn dome_stl(n: u32) -> String {
-        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         let at = |i: u32, j: u32| {
             let (x, y) = (60.0 * f64::from(i) / f64::from(n), 60.0 * f64::from(j) / f64::from(n));
             [x, y, z(x, y)]
@@ -988,7 +991,7 @@ mod tests {
             "opened: {:?}",
             h.app.dialog.as_ref().map(|d| d.error.clone())
         );
-        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         // Near the middle, clear of the panels round the view.
         for [x, y] in [[22.0, 22.0], [38.0, 22.0], [38.0, 38.0], [22.0, 38.0]] {
             h.step(&json!({"click": {"world": [x, y, z(x, y)]}})).unwrap();
@@ -1025,7 +1028,7 @@ mod tests {
         h.step(&json!({"view_anim": "top"})).unwrap();
         h.app.start("scan.free_form");
         h.frames(2);
-        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         let mut under_way = false;
         for [x, y] in [[22.0, 22.0], [38.0, 22.0], [38.0, 38.0], [22.0, 38.0]] {
             h.step(&json!({"click": {"world": [x, y, z(x, y)]}})).unwrap();
@@ -1070,7 +1073,7 @@ mod tests {
         h.step(&json!({"view_anim": "top"})).unwrap();
         h.app.start("scan.free_form");
         h.frames(2);
-        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2));
+        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
         for [x, y] in [[16.0, 16.0], [44.0, 16.0], [44.0, 44.0], [16.0, 44.0]] {
             h.step(&json!({"click": {"world": [x, y, z(x, y)]}})).unwrap();
             h.frames(2);
@@ -1206,7 +1209,7 @@ mod tests {
     fn half_tube_stl(n: u32) -> String {
         let at = |i: u32, j: u32| {
             let a = std::f64::consts::PI * f64::from(i) / f64::from(n);
-            [20.0 * a.cos(), 40.0 * f64::from(j) / f64::from(n), 20.0 * a.sin()]
+            [20.0 * a.det_cos(), 40.0 * f64::from(j) / f64::from(n), 20.0 * a.det_sin()]
         };
         let mut stl = String::from("solid t\n");
         for i in 0..n {

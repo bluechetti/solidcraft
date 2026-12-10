@@ -1,6 +1,7 @@
 //! Split Mesh on a box scan: by a plane, a fitted shape, another body, a 3D curve and a sketch,
 //! keeping one side, both as scans, an envelope's slab, or only the crossing.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 
@@ -184,7 +185,7 @@ fn a_sketch_circle_cuts_and_only_the_crossing_can_be_kept_as_curves() {
     let state = s.model.state();
     let wires = &state.sketch(sketch).unwrap().sketch.wires;
     for w in wires {
-        let off = w.pts.iter().map(|q| ((q.x - 20.0).hypot(q.y - 15.0) - 6.0).abs()).fold(0.0, f64::max);
+        let off = w.pts.iter().map(|q| ((q.x - 20.0).det_hypot(q.y - 15.0) - 6.0).abs()).fold(0.0, f64::max);
         assert!(off < 0.05, "each curve lies on the circle: {off}");
     }
 }

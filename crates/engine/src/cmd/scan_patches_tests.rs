@@ -1,6 +1,7 @@
 //! Fit Patches on a sheet bent a third of the way round a cylinder: too curved for one height
 //! field, it fits as one patch, as blocks sewn into one body, and as a quad on its own edges.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 
@@ -14,7 +15,7 @@ fn bent_scan(s: &mut Session) -> String {
     let n = 30u32;
     let at = |i: u32, j: u32| {
         let a = f64::from(i) / f64::from(n) * 2.1 - 1.05;
-        Vec3::new(20.0 * a.sin(), f64::from(j), 20.0 * (1.0 - a.cos()))
+        Vec3::new(20.0 * a.det_sin(), f64::from(j), 20.0 * (1.0 - a.det_cos()))
     };
     let mut stl = String::from("solid s\n");
     for j in 0..30 {

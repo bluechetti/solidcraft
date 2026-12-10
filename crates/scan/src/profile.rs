@@ -16,6 +16,7 @@
 //!   profile, the corners where their curves cross nearest where the scan has them meet; a face
 //!   that comes down to the axis meets the axis itself, which closes the profile there.
 
+use cad_geom::det::DetMath as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
@@ -55,12 +56,12 @@ fn unit2(v: Vec2) -> Vec2 {
 
 /// The signed angle from `a` to `b`.
 fn angle_to(a: Vec2, b: Vec2) -> f64 {
-    a.cross(b).atan2(a.dot(b))
+    a.cross(b).det_atan2(a.dot(b))
 }
 
 /// `v` turned `angle` radians counter-clockwise.
 fn rotated(v: Vec2, angle: f64) -> Vec2 {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.det_sin_cos();
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
@@ -125,7 +126,7 @@ pub fn wall_of(shape: &Shape, plane: &Plane) -> Option<Wall> {
                 return None;
             }
             let along = (plane.origin - apex).dot(d) / a.dot(d);
-            let radius = (along * half_angle.tan()).abs();
+            let radius = (along * half_angle.det_tan()).abs();
             (radius > 0.0).then(|| Wall::Circle { center: plane.to_local(apex + a * along), radius })
         }
         _ => None,
@@ -368,9 +369,9 @@ fn rounded_as_the_rest(outline: Outline, points: &[Vec2], tolerance: f64) -> Out
             .then(|| {
                 // The turn's half angle, how far back along each wall the round starts, and how far
                 // its middle passes from the tip.
-                let half = 0.5 * before.dot(after).clamp(-1.0, 1.0).acos();
-                let back = radius * half.tan();
-                let clear = radius / half.cos() - radius;
+                let half = 0.5 * before.dot(after).clamp(-1.0, 1.0).det_acos();
+                let back = radius * half.det_tan();
+                let clear = radius / half.det_cos() - radius;
                 let room = back < 0.9 * tip.dist(corner(k + n - 1)).min(tip.dist(corner(k + 1)));
                 let at_tip = points.iter().any(|p| p.dist(tip) < 0.5 * clear);
                 (room && clear > 4.0 * tolerance && !at_tip).then(|| {
@@ -421,7 +422,7 @@ const OTHER_LEVELS: f64 = 0.25;
 /// levels along the prism, each its runs' points) pass within `reach` of it, so the same outline
 /// is there too. A prism too short for other levels to tell (`others` empty) goes by facing alone.
 fn runs_along(scan: &Scan, loops: &[(&[Vec2], &[usize])], direction: Vec3, draft: f64, others: &[Vec<Vec<Vec2>>], reach: f64) -> Vec<Vec<bool>> {
-    let lean = (RUNS_ALONG + draft.abs()).sin();
+    let lean = (RUNS_ALONG + draft.abs()).det_sin();
     // The other levels' segments in a grid of cells `reach` wide or wider, so each point looks
     // only at the segments near it.
     let segments: Vec<Vec<(Vec2, Vec2)>> =
@@ -525,7 +526,7 @@ pub fn rotational(ring: &[Vec2], tolerance: f64) -> Option<Rotational> {
     let mut reach = vec![0.0f64; SIGNATURE];
     for i in 0..n {
         let (a, b) = (ring[i] - centre, ring[(i + 1) % n] - centre);
-        let (from, to) = (a.y.atan2(a.x), b.y.atan2(b.x));
+        let (from, to) = (a.y.det_atan2(a.x), b.y.det_atan2(b.x));
         let mut sweep = to - from;
         if sweep > PI {
             sweep -= TAU;
@@ -537,7 +538,7 @@ pub fn rotational(ring: &[Vec2], tolerance: f64) -> Option<Rotational> {
         let (first, last) = ((low / step).ceil() as i64, (high / step).floor() as i64);
         for k in first..=last {
             let angle = k as f64 * step;
-            let ray = Vec2::new(angle.cos(), angle.sin());
+            let ray = Vec2::new(angle.det_cos(), angle.det_sin());
             // Where the ray from the middle crosses the line through a and b.
             let across = ray.cross(b - a);
             if across.abs() < 1e-15 {
@@ -732,7 +733,7 @@ pub fn roomy(outline: &Outline, reach: f64) -> Outline {
             let before = tangents((k + n - 1) % n)?.1;
             let next = tangents((k + 1) % n)?.0;
             // A corner's turn, positive the way the outline goes round (an outside corner).
-            let corner = |from: Vec2, to: Vec2| reach * (around * angle_to(from, to) / 2.0).clamp(-1.5, 1.5).tan();
+            let corner = |from: Vec2, to: Vec2| reach * (around * angle_to(from, to) / 2.0).clamp(-1.5, 1.5).det_tan();
             Some(length + corner(before, leaves) + corner(arrives, next))
         };
         let gone = (0..n).filter_map(|k| Some((after(k)?, k))).filter(|(left, _)| *left <= 0.0).min_by(|a, b| a.0.total_cmp(&b.0));
@@ -1298,7 +1299,7 @@ fn circle_through(points: &[Vec2]) -> Option<(Vec2, f64)> {
         yz += d.y * z;
     }
     let det = xx * yy - xy * xy;
-    if !(det.abs() > 1e-12 * (xx + yy).powi(2)) {
+    if !(det.abs() > 1e-12 * (xx + yy).det_powi(2)) {
         return None;
     }
     let mut center = middle + Vec2::new((xz * yy - yz * xy) / det, (xx * yz - xy * xz) / det) * 0.5;
@@ -1444,7 +1445,7 @@ impl Turned {
                 Shape::Cone {
                     apex: axis.point + axis.direction * apex,
                     axis: if slope > 0.0 { axis.direction } else { -axis.direction },
-                    half_angle: slope.abs().atan(),
+                    half_angle: slope.abs().det_atan(),
                 }
             }
             Turned::Torus { major, height, minor } => {
@@ -1475,7 +1476,7 @@ pub fn face_about(shape: &Shape, axis: &Axis, tolerance: f64) -> Option<Turned> 
         Shape::Plane { point, normal } if along(normal) => Some(Turned::Plane { height: height(point) }),
         Shape::Cylinder { point, axis: own, radius } if along(own) && on_axis(point) => Some(Turned::Cylinder { radius }),
         Shape::Cone { apex, axis: own, half_angle } if along(own) && on_axis(apex) => {
-            let slope = half_angle.tan() * own.dot(d).signum();
+            let slope = half_angle.det_tan() * own.dot(d).signum();
             Some(Turned::Cone { slope, offset: -slope * height(apex) })
         }
         Shape::Torus { center, axis: own, major, minor } if along(own) && on_axis(center) => {
@@ -1923,7 +1924,7 @@ pub(crate) fn prism_profile_from(
     let tolerance = outcome.tolerance;
     let step = OTHER_LEVELS * prism.depth();
     // A drafted prism's outline at another level is this much in or out of the middle one's.
-    let level_reach = (4.0 * tolerance).max(reach) + step * prism.most_lean().tan();
+    let level_reach = (4.0 * tolerance).max(reach) + step * prism.most_lean().det_tan();
     // The outlines the slice at `level` (along the prism from halfway) gives, and how many of the
     // prism's walls they run on. A run of the cut whose ends nearly meet is a loop too: the
     // outline is drawn from the walls' own crossings, so it needs the order the cut meets the
@@ -2347,7 +2348,7 @@ fn median_section(
     let mut halves: Vec<Vec<Vec2>> = Vec::new();
     for i in 0..MEDIAN_SLICES {
         let angle = PI * (i as f64 + 0.5) / MEDIAN_SLICES as f64;
-        let plane = Plane { origin: axis.point, x: axis.direction, y: u * angle.cos() + v * angle.sin() };
+        let plane = Plane { origin: axis.point, x: axis.direction, y: u * angle.det_cos() + v * angle.det_sin() };
         for run in crate::section::section_welded(scan, weld, &plane) {
             if !run.closed {
                 continue;
@@ -2601,7 +2602,7 @@ fn turned_sliced(
         between.iter().map(|&a| (a, &[1.0][..])).collect()
     };
     for (angle, sides) in slices {
-        let plane = Plane { origin: axis.point, x: axis.direction, y: u * angle.cos() + v * angle.sin() };
+        let plane = Plane { origin: axis.point, x: axis.direction, y: u * angle.det_cos() + v * angle.det_sin() };
         for run in crate::section::section_welded(scan, &weld, &plane) {
             let on: Vec<Option<usize>> = run.triangles.iter().map(|&t| owner.get(t).and_then(|&f| place.get(f).copied().flatten())).collect();
             for &side in sides {
@@ -2737,7 +2738,7 @@ mod tests {
         let turn: f64 = (0..points.len())
             .map(|k| {
                 let (a, b) = (points[k] - middle, points[(k + 1) % points.len()] - middle);
-                (a.x * b.y - a.y * b.x).atan2(a.x * b.x + a.y * b.y)
+                (a.x * b.y - a.y * b.x).det_atan2(a.x * b.x + a.y * b.y)
             })
             .sum();
         assert!((turn.abs() - std::f64::consts::TAU).abs() < 1e-6, "{turn}");
@@ -2775,7 +2776,7 @@ mod tests {
         // is 28.3).
         let (center, radius) = (Vec2::new(5.0, 25.0), 4.0);
         let points: Vec<Vec2> =
-            (0..=46).map(|i| (200.0 + 5.0 * f64::from(i)).to_radians()).map(|a| center + Vec2::new(a.cos(), a.sin()) * radius).collect();
+            (0..=46).map(|i| (200.0 + 5.0 * f64::from(i)).to_radians()).map(|a| center + Vec2::new(a.det_cos(), a.det_sin()) * radius).collect();
         let hole = crate::section::Run { triangles: vec![4; points.len()], points, closed: false };
         let walls = [
             Wall::Line { point: Vec2::ZERO, direction: Vec2::X },
@@ -2915,20 +2916,20 @@ mod tests {
         let off = 0.2f64.to_radians();
         let walls = vec![
             (0, Wall::Line { point: Vec2::new(0.0, -10.0), direction: Vec2::new(1.0, 0.0) }),
-            (1, Wall::Line { point: Vec2::new(20.0, 0.0), direction: Vec2::new(off.sin(), off.cos()) }),
-            (2, Wall::Line { point: Vec2::new(0.0, 10.0), direction: Vec2::new(2f64.to_radians().cos(), 2f64.to_radians().sin()) }),
+            (1, Wall::Line { point: Vec2::new(20.0, 0.0), direction: Vec2::new(off.det_sin(), off.det_cos()) }),
+            (2, Wall::Line { point: Vec2::new(0.0, 10.0), direction: Vec2::new(2f64.to_radians().det_cos(), 2f64.to_radians().det_sin()) }),
             (3, Wall::Circle { center: Vec2::new(14.0, -4.0), radius: 5.99 }),
             (4, Wall::Circle { center: Vec2::new(-14.0, -4.0), radius: 6.03 }),
             (5, Wall::Circle { center: Vec2::new(0.0, 0.0), radius: 3.0 }),
         ];
         let areas = [500.0, 100.0, 100.0, 10.0, 10.0, 10.0];
         // The slice's points on the second side, round its middle at y = 5.
-        let points: Vec<Vec2> = (0..5).map(|k| Vec2::new(20.0 + (3.0 + f64::from(k)) * off.sin(), (3.0 + f64::from(k)) * off.cos())).collect();
+        let points: Vec<Vec2> = (0..5).map(|k| Vec2::new(20.0 + (3.0 + f64::from(k)) * off.det_sin(), (3.0 + f64::from(k)) * off.det_cos())).collect();
         let loops = vec![(points, vec![Some(1); 5])];
         let out = as_designed(&walls, &areas, &loops);
         let Wall::Line { point, direction } = out[1].1 else { panic!("a line") };
         assert!((direction.x).abs() < 1e-12 && (direction.y - 1.0).abs() < 1e-12, "square: {direction:?}");
-        assert!((point.x - (20.0 + 5.0 * off.sin())).abs() < 1e-9, "turned about its middle: {point:?}");
+        assert!((point.x - (20.0 + 5.0 * off.det_sin())).abs() < 1e-9, "turned about its middle: {point:?}");
         assert_eq!(out[2].1, walls[2].1, "2° off is a side of its own");
         let radius = |i: usize| match out[i].1 {
             Wall::Circle { radius, .. } => radius,
@@ -3041,7 +3042,7 @@ mod tests {
     fn a_threaded_band_is_read_as_its_mean_cylinder() {
         let n = 180usize;
         let mut rings: Vec<(f64, Box<dyn Fn(f64) -> f64>)> = Vec::new();
-        let band = |z: f64| -> Box<dyn Fn(f64) -> f64> { Box::new(move |t: f64| 12.0 + (TAU * (z / 3.0 - t / TAU)).sin()) };
+        let band = |z: f64| -> Box<dyn Fn(f64) -> f64> { Box::new(move |t: f64| 12.0 + (TAU * (z / 3.0 - t / TAU)).det_sin()) };
         for k in 0..=80 {
             let z = 20.0 * k as f64 / 80.0;
             rings.push((z, Box::new(|_| 15.0)));
@@ -3059,7 +3060,7 @@ mod tests {
             for j in 0..n {
                 let t = TAU * j as f64 / n as f64;
                 let r = r(t);
-                positions.push(Vec3::new(r * t.cos(), r * t.sin(), *z));
+                positions.push(Vec3::new(r * t.det_cos(), r * t.det_sin(), *z));
             }
         }
         let mut triangles: Vec<[u32; 3]> = Vec::new();
@@ -3144,7 +3145,7 @@ mod tests {
     fn a_turned_parts_profile_is_its_faces_held_to_the_axis() {
         let mut profile = vec![[-4.0, 0.0]];
         profile.extend(steps([-4.0, 0.5], [-4.0, 15.5], 30));
-        profile.extend((0..=24).map(|i| f64::from(i) / 24.0 * std::f64::consts::FRAC_PI_2).map(|a| [-4.0 * a.cos(), 16.0 + 4.0 * a.sin()]));
+        profile.extend((0..=24).map(|i| f64::from(i) / 24.0 * std::f64::consts::FRAC_PI_2).map(|a| [-4.0 * a.det_cos(), 16.0 + 4.0 * a.det_sin()]));
         profile.extend(steps([0.0, 20.0], [20.0, 20.0], 40).into_iter().skip(1));
         profile.extend(steps([20.0, 20.0], [25.0, 15.0], 14).into_iter().skip(1));
         profile.extend(steps([25.0, 15.0], [25.0, 0.5], 29).into_iter().skip(1));
@@ -3279,7 +3280,7 @@ mod tests {
         let Some(Turned::Cone { slope, offset }) = held(crate::fit::Kind::Cone, &cone) else { panic!() };
         assert!((slope + 0.5).abs() < 1e-12 && (offset - 20.0).abs() < 1e-12);
         let round: Vec<(Vec2, f64)> =
-            (0..10).map(|i| f64::from(i) * 0.15).map(|a| (Vec2::new(5.0 + 3.0 * a.cos(), 12.0 + 3.0 * a.sin()), 1.0)).collect();
+            (0..10).map(|i| f64::from(i) * 0.15).map(|a| (Vec2::new(5.0 + 3.0 * a.det_cos(), 12.0 + 3.0 * a.det_sin()), 1.0)).collect();
         let Some(Turned::Torus { major, height, minor }) = held(crate::fit::Kind::Torus, &round) else { panic!() };
         assert!((major - 12.0).abs() < 1e-9 && (height - 5.0).abs() < 1e-9 && (minor - 3.0).abs() < 1e-9);
     }
@@ -3482,7 +3483,7 @@ mod tests {
         for tooth in 0..teeth {
             let at = |part: f64, radius: f64| {
                 let angle = TAU * (tooth as f64 + part) / teeth as f64;
-                centre + Vec2::new(angle.cos(), angle.sin()) * radius
+                centre + Vec2::new(angle.det_cos(), angle.det_sin()) * radius
             };
             // Tip land, flank down, root land, flank up.
             corners.extend([at(0.0, 20.0), at(0.3, 20.0), at(0.45, 16.0), at(0.85, 16.0)]);
@@ -3534,8 +3535,8 @@ mod tests {
         for i in 0..40 {
             // A hair of noise on the round, well inside the tolerance.
             let a: f64 = -PI / 2.0 + PI * f64::from(i) / 40.0;
-            let r = 10.0 + 0.01 * (7.0 * a).sin();
-            points.push(Vec2::new(30.0 + r * a.cos(), 10.0 + r * a.sin()));
+            let r = 10.0 + 0.01 * (7.0 * a).det_sin();
+            points.push(Vec2::new(30.0 + r * a.det_cos(), 10.0 + r * a.det_sin()));
             on.push(Some(1));
         }
         for i in 0..30 {
@@ -3726,7 +3727,7 @@ mod tests {
                 let wobble = 0.02 * ((tooth * 7 % 5) as f64 - 2.0);
                 for (part, radius) in [(0.0, 17.5), (0.2, 17.5), (0.3, 20.0), (0.4, 22.0 + wobble), (0.6, 22.0 + wobble), (0.7, 20.0), (0.8, 17.5)] {
                     let angle = TAU * (tooth as f64 + part) / teeth as f64;
-                    ring.push(shift + Vec2::new(angle.cos(), angle.sin()) * radius);
+                    ring.push(shift + Vec2::new(angle.det_cos(), angle.det_sin()) * radius);
                 }
             }
             ring
@@ -3737,7 +3738,7 @@ mod tests {
         assert_eq!(rotational(&gear(37, Vec2::ZERO), 0.08).map(|r| r.order), Some(37));
         let square = [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)];
         assert_eq!(rotational(&square, 0.05).map(|r| r.order), Some(4));
-        let circle: Vec<Vec2> = (0..96).map(|k| TAU * f64::from(k) / 96.0).map(|a| Vec2::new(a.cos(), a.sin()) * 12.0).collect();
+        let circle: Vec<Vec2> = (0..96).map(|k| TAU * f64::from(k) / 96.0).map(|a| Vec2::new(a.det_cos(), a.det_sin()) * 12.0).collect();
         assert_eq!(rotational(&circle, 0.05), None, "a circle repeats any number of times");
         let ell = [Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 8.0), Vec2::new(8.0, 8.0), Vec2::new(8.0, 20.0), Vec2::new(0.0, 20.0)];
         assert_eq!(rotational(&ell, 0.05), None);

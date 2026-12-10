@@ -12,6 +12,7 @@
 //! - A scan so noisy against its triangles that next to nothing is found is read again on a copy
 //!   smoothed with its edges kept, each shape then fitted on the scan itself ([`find_all`]).
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 
@@ -250,7 +251,7 @@ impl<'a> Reading<'a> {
     fn patch_with(&self, visits: &mut Visits, seed: usize, reach: f64, limit: usize, smooth: bool) -> Vec<usize> {
         let visit = visits.visit();
         let at = self.middles[seed];
-        let cos = CREASE.cos();
+        let cos = CREASE.det_cos();
         visits.seen(seed, visit);
         let mut found = vec![seed];
         let mut head = 0;
@@ -300,7 +301,7 @@ impl<'a> Reading<'a> {
     /// With the visits `visits` (a thread's own).
     fn grow_in(&self, visits: &mut Visits, seeds: &[usize], shape: &Shape, tolerance: f64, bend: f64) -> Vec<usize> {
         let visit = visits.visit();
-        let cos = LEAN.cos();
+        let cos = LEAN.det_cos();
         let mut found = Vec::new();
         for &s in seeds {
             if self.is_open(s) && !visits.seen(s, visit) {
@@ -331,7 +332,7 @@ impl<'a> Reading<'a> {
                     continue;
                 }
                 if let (Some(a), Some(b), Some(u), Some(v)) = (a, b, shape.normal_at(from), shape.normal_at(to)) {
-                    let turn = |x: Vec3, y: Vec3| x.dot(y).abs().min(1.0).acos();
+                    let turn = |x: Vec3, y: Vec3| x.dot(y).abs().min(1.0).det_acos();
                     if (turn(a, b) - turn(u, v)).abs() > bend {
                         continue;
                     }
@@ -356,7 +357,7 @@ impl<'a> Reading<'a> {
                 *s = visit;
             }
         }
-        let turn = |x: Vec3, y: Vec3| x.dot(y).abs().min(1.0).acos();
+        let turn = |x: Vec3, y: Vec3| x.dot(y).abs().min(1.0).det_acos();
         let mut offs = Vec::new();
         for &t in region {
             for n in self.beside(t).filter(|&n| n > t && self.visits.stamp.get(n) == Some(&visit)) {
@@ -429,7 +430,7 @@ fn degenerate(shape: &Shape, at: Vec3, across: f64, size: f64) -> bool {
         // Its bend across at the region: the radius there over the cosine.
         Shape::Cone { apex, axis, half_angle } => {
             let v = at - apex;
-            !(1.0f64.to_radians()..=89.0f64.to_radians()).contains(&half_angle) || wide((v - axis * v.dot(axis)).len() / half_angle.cos())
+            !(1.0f64.to_radians()..=89.0f64.to_radians()).contains(&half_angle) || wide((v - axis * v.dot(axis)).len() / half_angle.det_cos())
         }
         Shape::Torus { major, minor, .. } => wide(minor) || major > size,
     }
@@ -594,7 +595,7 @@ fn depths(reading: &Reading) -> Vec<u32> {
     let n = reading.count();
     let mut depth = vec![u32::MAX; n];
     let mut queue = Vec::new();
-    let cos = CREASE.cos();
+    let cos = CREASE.det_cos();
     for (t, slot) in depth.iter_mut().enumerate() {
         let edge = reading.across[t].iter().any(|&a| {
             a == NONE
@@ -1330,7 +1331,7 @@ fn retaken(
     least_triangles: usize,
     least_area: f64,
 ) -> Vec<(Shape, Vec<usize>)> {
-    let cos = LEAN.cos();
+    let cos = LEAN.det_cos();
     let worst = |reading: &Reading, t: usize, shape: &Shape| {
         reading.scan.corners(t).map_or(f64::INFINITY, |c| c.iter().map(|p| shape.distance(*p).abs()).fold(0.0, f64::max))
     };
@@ -1367,7 +1368,7 @@ fn retaken(
                         continue;
                     }
                     if let (Some(a), Some(b), Some(u), Some(v)) = (a, b, shape.normal_at(from), shape.normal_at(to)) {
-                        let turn = |x: Vec3, y: Vec3| x.dot(y).abs().min(1.0).acos();
+                        let turn = |x: Vec3, y: Vec3| x.dot(y).abs().min(1.0).det_acos();
                         if (turn(a, b) - turn(u, v)).abs() > bend {
                             continue;
                         }
@@ -1425,7 +1426,7 @@ fn retaken(
 
 /// Whether two shapes of one kind are one: the same plane, round or ball, within `tolerance`.
 fn same_shape(a: &Shape, b: &Shape, tolerance: f64) -> bool {
-    let parallel = |x: Vec3, y: Vec3| x.dot(y).abs() >= 2f64.to_radians().cos();
+    let parallel = |x: Vec3, y: Vec3| x.dot(y).abs() >= 2f64.to_radians().det_cos();
     let off_line = |p: Vec3, (q, d): (Vec3, Vec3)| {
         let v = p - q;
         (v - d * v.dot(d)).len()
@@ -1439,7 +1440,7 @@ fn same_shape(a: &Shape, b: &Shape, tolerance: f64) -> bool {
             c.dist(e) <= 2.0 * tolerance && (r - s).abs() <= 2.0 * tolerance
         }
         (Shape::Cone { apex: p, axis: d, half_angle: x }, Shape::Cone { apex: q, axis: e, half_angle: y }) => {
-            d.dot(e) >= 2f64.to_radians().cos() && p.dist(q) <= 4.0 * tolerance && (x - y).abs() <= 1f64.to_radians()
+            d.dot(e) >= 2f64.to_radians().det_cos() && p.dist(q) <= 4.0 * tolerance && (x - y).abs() <= 1f64.to_radians()
         }
         (Shape::Torus { center: c, axis: d, major: r, minor: s }, Shape::Torus { center: e, axis: f, major: t, minor: u }) => {
             parallel(d, f) && c.dist(e) <= 2.0 * tolerance && (r - t).abs() <= 2.0 * tolerance && (s - u).abs() <= 2.0 * tolerance
@@ -1600,7 +1601,7 @@ mod tests {
                 for j in 0..=n {
                     for i in 0..=n {
                         let (u, v) = (uniform().max(1e-12), uniform());
-                        let gaussian = (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos();
+                        let gaussian = (-2.0 * u.det_ln()).sqrt() * (std::f64::consts::TAU * v).det_cos();
                         positions.push(Vec3::new(f64::from(i) * edge, f64::from(j) * edge, sigma * gaussian));
                     }
                 }
@@ -1648,7 +1649,7 @@ mod tests {
     fn a_turned_part_is_its_faces() {
         let mut profile = vec![[-4.0, 0.0]];
         profile.extend(steps([-4.0, 0.5], [-4.0, 15.5], 30));
-        profile.extend((0..=24).map(|i| f64::from(i) / 24.0 * std::f64::consts::FRAC_PI_2).map(|a| [-4.0 * a.cos(), 16.0 + 4.0 * a.sin()]));
+        profile.extend((0..=24).map(|i| f64::from(i) / 24.0 * std::f64::consts::FRAC_PI_2).map(|a| [-4.0 * a.det_cos(), 16.0 + 4.0 * a.det_sin()]));
         profile.extend(steps([0.0, 20.0], [20.0, 20.0], 40).into_iter().skip(1));
         profile.extend(steps([20.0, 20.0], [25.0, 15.0], 14).into_iter().skip(1));
         profile.extend(steps([25.0, 15.0], [25.0, 0.5], 29).into_iter().skip(1));
@@ -1694,7 +1695,7 @@ mod tests {
     /// A draw about as spread as a normal one of deviation 1: three uniform draws summed.
     fn draw(i: usize) -> f64 {
         let uniform = |k: usize| {
-            let s = ((k as f64) * 12.9898 + 78.233).sin() * 43_758.545;
+            let s = ((k as f64) * 12.9898 + 78.233).det_sin() * 43_758.545;
             s - s.floor() - 0.5
         };
         2.0 * (uniform(3 * i) + uniform(3 * i + 1) + uniform(3 * i + 2))

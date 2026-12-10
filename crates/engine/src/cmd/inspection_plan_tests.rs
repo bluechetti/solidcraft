@@ -1,3 +1,4 @@
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 
@@ -38,7 +39,7 @@ fn made_stl() -> String {
     }
     let ring = |k: usize, z: f64| {
         let th = std::f64::consts::TAU * k as f64 / 90.0;
-        hole + Vec3::new(r * th.cos(), r * th.sin(), z)
+        hole + Vec3::new(r * th.det_cos(), r * th.det_sin(), z)
     };
     for i in 0..20 {
         let (z0, z1) = (0.5 * i as f64, 0.5 * (i + 1) as f64);

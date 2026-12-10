@@ -325,6 +325,7 @@ pub(crate) fn cholesky_back(l: &[f64], rhs: &[f64], k: usize) -> Option<Vec<f64>
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     /// Distances by step: 6 and 8 control points gain nothing, the aim is met at 20.
@@ -381,7 +382,7 @@ mod tests {
     /// of a millimetre, and its control net lies over the region.
     #[test]
     fn a_smooth_dome_is_fitted_closely() {
-        let (positions, triangles) = field(60.0, 60, |x, y| 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2)));
+        let (positions, triangles) = field(60.0, 60, |x, y| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2)));
         let axis = Vec3::new(0.3, 0.8, 0.2).normalized().unwrap();
         let moved = turned(&positions, axis, 0.6, Vec3::new(10.0, -40.0, 25.0));
         let scan = Scan::new(&moved, &triangles);
@@ -400,7 +401,7 @@ mod tests {
     /// first count that comes within the aim.
     #[test]
     fn close_fitting_adds_control_points_until_within_the_aim() {
-        let (positions, triangles) = field(60.0, 60, |x, y| 3.0 * (x / 9.0).sin() * (y / 11.0).cos());
+        let (positions, triangles) = field(60.0, 60, |x, y| 3.0 * (x / 9.0).det_sin() * (y / 11.0).det_cos());
         let scan = Scan::new(&positions, &triangles);
         let seed = nearest_triangle(&scan, Vec3::new(30.0, 30.0, 0.0)).unwrap();
         let six = fit_surface(&scan, seed, 100.0, 6, 0.0).unwrap();
@@ -415,7 +416,7 @@ mod tests {
     /// points but never wild.
     #[test]
     fn smoothing_holds_the_surface_against_noise() {
-        let noisy = |x: f64, y: f64| 0.002 * (x - 20.0) * (y - 20.0) + 0.05 * ((x * 7.3).sin() * (y * 5.1).cos());
+        let noisy = |x: f64, y: f64| 0.002 * (x - 20.0) * (y - 20.0) + 0.05 * ((x * 7.3).det_sin() * (y * 5.1).det_cos());
         let (positions, triangles) = field(40.0, 50, noisy);
         let scan = Scan::new(&positions, &triangles);
         let seed = nearest_triangle(&scan, Vec3::new(20.0, 20.0, 0.0)).unwrap();
@@ -445,7 +446,7 @@ mod tests {
         for k in 0..sides {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
             for j in 0..=rows {
-                positions.push(Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 3.0 * f64::from(j)));
+                positions.push(Vec3::new(10.0 * a.det_cos(), 10.0 * a.det_sin(), 3.0 * f64::from(j)));
             }
         }
         let mut triangles = Vec::new();

@@ -12,6 +12,7 @@
 //!   the four outline points nearest the corners of its pattern), so the patch's edges follow the
 //!   region's edge.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Vec2, Vec3};
 use solidcraft_geom::bspline::{Dir, NurbsSurface};
 use solidcraft_geom::prelude::*;
@@ -267,7 +268,7 @@ fn round_cylinder(scan: &Scan, region: &[usize], points: &[Vec3]) -> Option<Vec<
         .iter()
         .map(|p| {
             let r = across(*p);
-            (r.dot(side).atan2(r.dot(middle)), (*p - point).dot(axis))
+            (r.dot(side).det_atan2(r.dot(middle)), (*p - point).dot(axis))
         })
         .collect();
     let (lo, hi) = placed
@@ -306,7 +307,7 @@ fn boxed(points: &[Vec2]) -> Vec<Vec2> {
         sxy += d.x * d.y;
         syy += d.y * d.y;
     }
-    let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    let angle = 0.5 * (2.0 * sxy).det_atan2(sxx - syy);
     let (a, b) = (Vec2::from_angle(angle), Vec2::from_angle(angle + std::f64::consts::FRAC_PI_2));
     let turned: Vec<Vec2> = points.iter().map(|p| Vec2::new((*p - middle).dot(a), (*p - middle).dot(b))).collect();
     let (lo, hi) = turned.iter().fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(lo, hi), p| {
@@ -491,7 +492,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let a = f64::from(i) / f64::from(n) * 2.1 - 1.05;
-                positions.push(Vec3::new(20.0 * a.sin(), f64::from(j) * 30.0 / f64::from(n), 20.0 * (1.0 - a.cos())));
+                positions.push(Vec3::new(20.0 * a.det_sin(), f64::from(j) * 30.0 / f64::from(n), 20.0 * (1.0 - a.det_cos())));
             }
         }
         let mut triangles = Vec::new();
@@ -509,7 +510,7 @@ mod tests {
     /// skin's): `n` squares along x.
     fn creased_panel(n: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let m = n * 2 / 3;
-        let height = |x: f64, y: f64| -x * x / 2000.0 - y * y / 5000.0 - 0.06 * (((y - 30.0).powi(2) + 16.0).sqrt() - 4.0);
+        let height = |x: f64, y: f64| -x * x / 2000.0 - y * y / 5000.0 - 0.06 * (((y - 30.0).det_powi(2) + 16.0).sqrt() - 4.0);
         let mut positions = Vec::new();
         for j in 0..=m {
             for i in 0..=n {
@@ -557,7 +558,7 @@ mod tests {
         for a in 0..=10 {
             for b in 0..=10 {
                 let q = s.eval(f64::from(a) / 10.0, f64::from(b) / 10.0).unwrap();
-                worst = worst.max(((q.x * q.x + (q.z - 20.0).powi(2)).sqrt() - 20.0).abs());
+                worst = worst.max(((q.x * q.x + (q.z - 20.0).det_powi(2)).sqrt() - 20.0).abs());
             }
         }
         worst
@@ -609,7 +610,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let a = (f64::from(i) / f64::from(n) - 0.5) * turn;
-                positions.push(Vec3::new(20.0 * a.sin(), f64::from(j) * 30.0 / f64::from(n), 20.0 * (1.0 - a.cos())));
+                positions.push(Vec3::new(20.0 * a.det_sin(), f64::from(j) * 30.0 / f64::from(n), 20.0 * (1.0 - a.det_cos())));
             }
         }
         for j in 0..n {
@@ -631,7 +632,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (x, y) = (60.0 * f64::from(i) / f64::from(n), 60.0 * f64::from(j) / f64::from(n));
-                positions.push(Vec3::new(x, y, 8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2))));
+                positions.push(Vec3::new(x, y, 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2))));
             }
         }
         for j in 0..n {

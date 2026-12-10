@@ -12,6 +12,7 @@
 //! from a general-tolerance class by size. A check of a design saved before nominals were kept
 //! reads the model each time (`nominal_from: model`) until it is updated.
 
+use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -518,7 +519,7 @@ fn measure_one(points: &[Vec3], c: &Check, found: &Nominal, band: f64) -> Option
     match (found, c.kind) {
         (Nominal::Round { cyl }, CheckKind::Diameter) => inspect_plan::fit_cylinder(points, cyl, band).map(|f| (2.0 * f.radius, f.points)),
         (Nominal::Round { cyl }, CheckKind::Position) => {
-            inspect_plan::fit_cylinder(points, cyl, band).map(|f| (2.0 * f.centre[0].hypot(f.centre[1]), f.points))
+            inspect_plan::fit_cylinder(points, cyl, band).map(|f| (2.0 * f.centre[0].det_hypot(f.centre[1]), f.points))
         }
         (Nominal::Flat { point, normal, outline }, CheckKind::Flatness) => {
             inspect_plan::fit_plane(points, *point, *normal, band, |q| inspect_plan::inside_outline(q, *normal, outline, band))

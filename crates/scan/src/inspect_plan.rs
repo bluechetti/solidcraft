@@ -8,6 +8,7 @@
 //! - A flat face (flatness, a distance): a plane through the points (the smallest eigenvector of
 //!   their scatter); flatness is the spread of the points about it.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 
@@ -66,7 +67,7 @@ fn on_cylinder(points: &[Vec3], c: &Cylinder, band: f64) -> Vec<[f64; 2]> {
                 return None;
             }
             let q = [d.dot(u), d.dot(v)];
-            ((q[0].hypot(q[1]) - c.radius).abs() <= band).then_some(q)
+            ((q[0].det_hypot(q[1]) - c.radius).abs() <= band).then_some(q)
         })
         .collect()
 }
@@ -98,7 +99,7 @@ pub(crate) fn circle(q: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
         let mut jtr = [0.0f64; 3];
         for p in q {
             let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
-            let l = dx.hypot(dy);
+            let l = dx.det_hypot(dy);
             if l <= 1e-12 {
                 continue;
             }
@@ -151,12 +152,12 @@ pub fn fit_cylinder(points: &[Vec3], c: &Cylinder, band: f64) -> Option<Circle> 
         return None;
     }
     let (centre, radius) = circle(&q)?;
-    let off = |p: &[f64; 2]| (p[0] - centre[0]).hypot(p[1] - centre[1]) - radius;
-    let sigma = (q.iter().map(|p| off(p).powi(2)).sum::<f64>() / q.len() as f64).sqrt();
+    let off = |p: &[f64; 2]| (p[0] - centre[0]).det_hypot(p[1] - centre[1]) - radius;
+    let sigma = (q.iter().map(|p| off(p).det_powi(2)).sum::<f64>() / q.len() as f64).sqrt();
     let kept: Vec<[f64; 2]> = q.iter().copied().filter(|p| off(p).abs() <= 3.0 * sigma + 1e-12).collect();
     let (centre, radius) = if kept.len() >= LEAST_POINTS { circle(&kept).unwrap_or((centre, radius)) } else { (centre, radius) };
     let used = if kept.len() >= LEAST_POINTS { &kept } else { &q };
-    let rms = (used.iter().map(|p| ((p[0] - centre[0]).hypot(p[1] - centre[1]) - radius).powi(2)).sum::<f64>() / used.len() as f64).sqrt();
+    let rms = (used.iter().map(|p| ((p[0] - centre[0]).det_hypot(p[1] - centre[1]) - radius).det_powi(2)).sum::<f64>() / used.len() as f64).sqrt();
     Some(Circle { centre, radius, points: used.len(), rms })
 }
 
@@ -207,7 +208,7 @@ pub fn fit_plane(points: &[Vec3], at: Vec3, normal: Vec3, band: f64, on_face: im
     }
     let (c, n) = plane(&near, normal)?;
     let off = |p: &Vec3| (*p - c).dot(n);
-    let sigma = (near.iter().map(|p| off(p).powi(2)).sum::<f64>() / near.len() as f64).sqrt();
+    let sigma = (near.iter().map(|p| off(p).det_powi(2)).sum::<f64>() / near.len() as f64).sqrt();
     let kept: Vec<Vec3> = near.iter().copied().filter(|p| off(p).abs() <= 3.0 * sigma + 1e-12).collect();
     let used = if kept.len() >= LEAST_POINTS { kept } else { near };
     let (c, n) = plane(&used, normal).unwrap_or((c, n));
@@ -243,7 +244,7 @@ pub fn inside_outline(p: Vec3, normal: Vec3, loops: &[Vec<Vec3>], margin: f64) -
             let (dx, dy) = (bx - ax, by - ay);
             let l2 = dx * dx + dy * dy;
             let t = if l2 > 0.0 { (((x - ax) * dx + (y - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            (x - ax - t * dx).hypot(y - ay - t * dy) >= margin
+            (x - ax - t * dx).det_hypot(y - ay - t * dy) >= margin
         })
     };
     let loops: Vec<&Vec<Vec3>> = loops.iter().filter(|l| l.len() >= 3).collect();
@@ -280,7 +281,7 @@ mod tests {
                 let noise = (f64::from(k >> 16) / 65536.0 - 0.5) * 0.01;
                 let th = std::f64::consts::TAU * f64::from(j) / 72.0;
                 let r = 5.05 + noise + if (i * 72 + j) % 400 == 0 { 0.3 } else { 0.0 };
-                out.push(Vec3::new(0.03 + r * th.cos(), -0.02 + r * th.sin(), 0.5 * f64::from(i)));
+                out.push(Vec3::new(0.03 + r * th.det_cos(), -0.02 + r * th.det_sin(), 0.5 * f64::from(i)));
             }
         }
         out
@@ -306,7 +307,7 @@ mod tests {
         for i in 0..=40 {
             for j in 0..=40 {
                 let (x, y) = (0.5 * f64::from(i), 0.5 * f64::from(j));
-                let bow = 0.04 * (1.0 - ((x - 10.0).powi(2) + (y - 10.0).powi(2)) / 200.0);
+                let bow = 0.04 * (1.0 - ((x - 10.0).det_powi(2) + (y - 10.0).det_powi(2)) / 200.0);
                 pts.push(Vec3::new(x, y, bow));
                 pts.push(Vec3::new(x + 30.0, y, 0.5));
             }

@@ -285,6 +285,7 @@ fn refit(s: &mut Session, p: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use serde_json::json;
     use cad_values::Vec3;
 
@@ -299,7 +300,7 @@ mod tests {
     fn dome_stl(n: u32, height: f64) -> String {
         let at = |i: u32, j: u32| {
             let (x, y) = (60.0 * f64::from(i) / f64::from(n), 60.0 * f64::from(j) / f64::from(n));
-            Vec3::new(x, y, height - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2)))
+            Vec3::new(x, y, height - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2)))
         };
         let mut stl = String::from("solid d\n");
         for i in 0..n {

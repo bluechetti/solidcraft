@@ -1149,6 +1149,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         annotations: _,
         // Plugin data is kept beside the design; no feature reads it.
         plugin_data: _,
+        plugin_data_omissions: _,
         // Review pictures: no feature reads them.
         markup_images: _,
         // Display only: where a plugin's canvas is drawn shapes nothing.
@@ -1247,6 +1248,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         plain_face_names,
         participants,
         touching,
+        keep_removed,
         shell_piece_order,
         kernel_piece_order,
         least_face_piece_order,
@@ -1274,6 +1276,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *plain_face_names == b.plain_face_names
         && *participants == b.participants
         && *touching == b.touching
+        && *keep_removed == b.keep_removed
         && *profile_frame == b.profile_frame
         && *shell_piece_order == b.shell_piece_order
         && *kernel_piece_order == b.kernel_piece_order

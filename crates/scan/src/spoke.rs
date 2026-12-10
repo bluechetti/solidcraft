@@ -12,6 +12,7 @@
 //! the last loop is carried straight on, narrowing inside the barrel's wall, so that end is
 //! buried too. The root's own flare into the barrel's flange is not followed.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Plane, Vec2, Vec3};
 
 use solidcraft_geom::prelude::*;
@@ -182,7 +183,7 @@ pub fn spokes(
 /// its origin the axis' point, its X along the axis, its Y out through the spoke.
 pub fn through(axis: &Axis, angle: f64) -> Plane {
     let (u, v) = crate::in_plane(axis.direction);
-    Plane { origin: axis.point, x: axis.direction, y: u * angle.cos() + v * angle.sin() }
+    Plane { origin: axis.point, x: axis.direction, y: u * angle.det_cos() + v * angle.det_sin() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,7 +201,7 @@ fn spoke_welded(
         return Err("the windows beside the spoke have no size");
     }
     let (u, v) = crate::in_plane(axis.direction);
-    let out = u * angle.cos() + v * angle.sin();
+    let out = u * angle.det_cos() + v * angle.det_sin();
     let across = axis.direction.cross(out);
     let cut = |station: f64| -> Vec<Vec<Vec2>> {
         let plane = Plane { origin: axis.point + out * station, x: across, y: axis.direction };

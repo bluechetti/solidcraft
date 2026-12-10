@@ -4,6 +4,7 @@
 //! a 3D printer takes; `scan.furring` makes them mesh bodies (one Insert Mesh) and can write their
 //! STL files and a CSV.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
@@ -118,7 +119,7 @@ fn work(s: &Session, p: &Value, cmd: &str) -> Result<Worked> {
                 to: b.to,
                 face_point: arr(point),
                 face_normal: arr(normal),
-                lean: b.lean.atan().to_degrees(),
+                lean: b.lean.det_atan().to_degrees(),
                 raised: b.raised,
                 holes_found: b.holes_found,
                 proud: b.proud.iter().map(|x| FurringProud { center: arr(x.center), most: x.most, area: x.area, size: x.size }).collect(),

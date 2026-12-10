@@ -6,6 +6,7 @@
 //! not only its control points. Overall Shape leaves out the places far off the face as fitted,
 //! so a face spans openings, dents and ribs; Stiffness keeps the net from bending to the scan.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::bspline::{NurbsSurface, basis_derivatives};
 use solidcraft_geom::prelude::*;
@@ -65,7 +66,7 @@ const LEAST_BEND: f64 = 1e-6;
 const MOST_BEND: f64 = 10.0;
 
 fn bend_weight(fitting: &Fitting, places: usize, terms: usize) -> f64 {
-    (LEAST_BEND + MOST_BEND * fitting.stiffness.clamp(0.0, 1.0).powi(2)) * places.max(1) as f64 / terms.max(1) as f64
+    (LEAST_BEND + MOST_BEND * fitting.stiffness.clamp(0.0, 1.0).det_powi(2)) * places.max(1) as f64 / terms.max(1) as f64
 }
 
 /// Which of the places at `distances` are kept: all, or for Overall Shape those within `LEFT_OUT`
@@ -490,7 +491,7 @@ pub fn worst_off(surface: &NurbsSurface, snap: impl Fn(&[Vec3], Option<Vec3>) ->
     let places: Vec<(usize, usize, Vec3)> =
         (0..=mv).flat_map(|j| (0..=mu).map(move |i| (i, j))).filter_map(|(i, j)| Some((i, j, at(i, j)?))).collect();
     let on: Vec<Vec3> = places.iter().map(|p| p.2).collect();
-    let across = ACROSS.cos();
+    let across = ACROSS.det_cos();
     snap(&on, None)
         .iter()
         .zip(&places)
@@ -669,7 +670,7 @@ mod tests {
     }
 
     fn dome(x: f64, y: f64) -> f64 {
-        8.0 - 0.004 * ((x - 30.0).powi(2) + (y - 30.0).powi(2))
+        8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2))
     }
 
     /// `p` on the scan: along `along` where the line meets it, else its nearest place.
@@ -681,7 +682,7 @@ mod tests {
     /// the net stays even: its edges do not zigzag as the bumps would draw them.
     #[test]
     fn on_a_rough_scan_the_net_stays_even() {
-        let rough = |x: f64, y: f64| dome(x, y) + 0.6 * ((x * 1.7).sin() * (y * 1.3).cos());
+        let rough = |x: f64, y: f64| dome(x, y) + 0.6 * ((x * 1.7).det_sin() * (y * 1.3).det_cos());
         let (positions, triangles) = field(90, rough);
         let scan = Scan::new(&positions, &triangles);
         let on = Projector::new(&scan);
@@ -854,7 +855,7 @@ mod tests {
         }
         for k in 1..=30 {
             let a = std::f64::consts::FRAC_PI_2 * f64::from(k) / 30.0;
-            profile.push((-f + f * a.sin(), -f + f * a.cos()));
+            profile.push((-f + f * a.det_sin(), -f + f * a.det_cos()));
         }
         for k in 1..=60 {
             profile.push((0.0, -f - (30.0 - f) * f64::from(k) / 60.0));

@@ -8,6 +8,7 @@
 //! in the design by a name, to open again from the list; each kept one can be deleted. What is
 //! selected shows on the scan in the selection colour; it is a view, not an undo step.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 use solidcraft_engine::cmd::scan::curve as engine_curve;
@@ -202,7 +203,7 @@ pub(crate) fn radius_wheel(app: &mut SolveApp, ctx: &egui::Context, rect: egui::
         return;
     }
     if points != 0.0 && points.is_finite() {
-        k.radius = (k.radius * f64::from((0.0025 * points).exp())).clamp(1e-3, 1e4);
+        k.radius = (k.radius * f64::from((0.0025 * points).det_exp())).clamp(1e-3, 1e4);
     }
     crate::navigation::claim_wheel(ctx);
 }

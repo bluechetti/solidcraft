@@ -9,6 +9,7 @@
 //! tolerance of a round size (a whole millimetre, a half, a tenth) is that size, an angle within
 //! a few degrees of a drill's or a countersink's usual angle is that angle.
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeSet;
 
 use solidcore_record::Vec3;
@@ -223,7 +224,7 @@ pub fn read(
                 // At the mouth, growing toward it: its radius there, from its apex.
                 mouth_at = mouth_at.max(b);
                 sunk = Some((apex * up, half));
-                countersink = Some((radius + (b - a) * half.tan(), 2.0 * half));
+                countersink = Some((radius + (b - a) * half.det_tan(), 2.0 * half));
                 faces_of.insert(j);
             } else if tip.is_none() && near(b, inner) && b > a {
                 let full = 2.0 * half;
@@ -242,7 +243,7 @@ pub fn read(
             counterbore = Some((r, mouth_at - face_at(a).unwrap_or(a)));
         }
         if let Some((apex, half)) = sunk {
-            countersink = Some(((mouth_at - apex) * half.tan(), 2.0 * half));
+            countersink = Some(((mouth_at - apex) * half.det_tan(), 2.0 * half));
         }
         let inner = if tip.is_none() { face_at(inner).unwrap_or(inner) } else { inner };
         if tip.is_none()

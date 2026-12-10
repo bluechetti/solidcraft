@@ -11,6 +11,7 @@
 //! is modelled as the two together, and the strength with the least is suggested, when it clearly
 //! beats leaving the scan alone; between whole passes the positions are blended.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 
@@ -176,7 +177,7 @@ impl Mesh {
     /// triangles' slope as millimetres of noise.
     fn roughness_where(&self, positions: &[Vec3], off_creases: bool, on_drawn: Option<f64>) -> (f64, usize) {
         let faces = self.faces_at(positions);
-        let crease_cos = CREASE.cos();
+        let crease_cos = CREASE.det_cos();
         let mut residuals: Vec<f64> = (0..positions.len())
             .filter(|&v| !self.fixed[v])
             .filter_map(|v| {
@@ -225,8 +226,8 @@ impl Mesh {
                 let (m, d, b) = faces[g as usize];
                 // Faces wound the other way are the same surface.
                 let m = if m.dot(n) < 0.0 { -m } else { m };
-                let wc = (-(c.dist(d).powi(2)) / two_c).exp();
-                let ws = (-(n.dist(m).powi(2)) / two_s).exp();
+                let wc = (-(c.dist(d).det_powi(2)) / two_c).det_exp();
+                let ws = (-(n.dist(m).det_powi(2)) / two_s).det_exp();
                 sum += m * (b * wc * ws);
             }
             sum.normalized().unwrap_or(n)
@@ -399,7 +400,7 @@ pub fn study_within(scan: &Scan, area: Option<&[bool]>) -> Option<Study> {
     }
     let tail = MOST_PASSES / 2;
     let shrinkage = ((stages[MOST_PASSES].rms_moved - stages[tail].rms_moved) / (MOST_PASSES - tail) as f64).max(0.0);
-    let error: Vec<f64> = (0..=MOST_PASSES).map(|k| stages[k].roughness.hypot(k as f64 * shrinkage)).collect();
+    let error: Vec<f64> = (0..=MOST_PASSES).map(|k| stages[k].roughness.det_hypot(k as f64 * shrinkage)).collect();
     let blend = |values: &[f64], s: f64| {
         let lo = (s.floor() as usize).min(MOST_PASSES - 1);
         let f = s - lo as f64;
@@ -533,7 +534,7 @@ mod tests {
 
     /// A deterministic noise in −½ … ½.
     fn noise(i: usize) -> f64 {
-        let s = ((i as f64) * 12.9898).sin() * 43_758.545;
+        let s = ((i as f64) * 12.9898).det_sin() * 43_758.545;
         s - s.floor() - 0.5
     }
 
@@ -572,7 +573,7 @@ mod tests {
         let done = denoise(&scan, None).unwrap();
         assert!(done.suggested.is_some_and(|k| k > 0.0), "smoothing helps a noisy scan: {done:?}");
         assert!(done.roughness < 0.5 * done.noise, "{} from {}", done.roughness, done.noise);
-        let rms = |ps: &[Vec3]| (ps.iter().map(|p| off_box(*p, size).powi(2)).sum::<f64>() / ps.len() as f64).sqrt();
+        let rms = |ps: &[Vec3]| (ps.iter().map(|p| off_box(*p, size).det_powi(2)).sum::<f64>() / ps.len() as f64).sqrt();
         assert!(rms(&done.positions) < 0.7 * rms(&positions), "{} from {}", rms(&done.positions), rms(&positions));
         // At the edges: the vertices within a millimetre of two faces, no further off than before.
         let near_edge = |p: Vec3| [p.x.min(size.x - p.x), p.y.min(size.y - p.y), p.z.min(size.z - p.z)].iter().filter(|d| d.abs() < 1.0).count() >= 2;

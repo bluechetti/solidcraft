@@ -10,6 +10,7 @@
 //! [`constraint_residual`]): zero where the other constraints hold means it is implied, not in
 //! conflict.
 
+use cad_geom::det::DetMath as _;
 use super::{Block, Hold, Layout, State, block_residuals, build_blocks, columns, initial_x, layout, local_system, max_abs, points_on_curves};
 use crate::linalg::{Mat, cholesky, cholesky_solve, solve as lin_solve};
 use crate::model::Sketch;
@@ -461,7 +462,7 @@ pub fn first_order_moves(sk: &Sketch, changes: &[(usize, f64)]) -> Option<Vec<f6
             .iter()
             .enumerate()
             .filter_map(|(i, _)| lay.pvar.get(i).copied().flatten())
-            .map(|v| g.get(v).copied().unwrap_or(0.0).hypot(g.get(v + 1).copied().unwrap_or(0.0)))
+            .map(|v| g.get(v).copied().unwrap_or(0.0).det_hypot(g.get(v + 1).copied().unwrap_or(0.0)))
             .fold(0.0_f64, |m, d| if d.is_finite() { m.max(d) } else { f64::INFINITY });
         out.push(far);
     }

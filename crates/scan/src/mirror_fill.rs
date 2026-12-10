@@ -331,6 +331,7 @@ pub fn complete(scan: &Scan, mirror: &Mirror, reach: Option<f64>) -> Option<Mirr
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     /// A sphere of radius `r` as a UV grid of `rings` × `segments`, poles shared.
@@ -340,7 +341,7 @@ mod tests {
             let polar = std::f64::consts::PI * f64::from(i) / f64::from(rings);
             for j in 0..segments {
                 let around = std::f64::consts::TAU * f64::from(j) / f64::from(segments);
-                positions.push(Vec3::new(r * polar.sin() * around.cos(), r * polar.sin() * around.sin(), r * polar.cos()));
+                positions.push(Vec3::new(r * polar.det_sin() * around.det_cos(), r * polar.det_sin() * around.det_sin(), r * polar.det_cos()));
             }
         }
         let at = |i: u32, j: u32| 2 + (i - 1) * segments + j % segments;

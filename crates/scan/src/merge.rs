@@ -359,6 +359,7 @@ pub fn halves(s: &NurbsSurface, d: usize) -> Result<(NurbsSurface, NurbsSurface)
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::free_form::{net_over, surface};
 
@@ -425,7 +426,7 @@ mod tests {
         for j in 0..nv {
             for i in 0..nu {
                 let a = -3.1 + 6.2 * i as f64 / (nu - 1) as f64;
-                net.push(Vec3::new(10.0 * a.cos(), 10.0 * a.sin(), 10.0 * j as f64));
+                net.push(Vec3::new(10.0 * a.det_cos(), 10.0 * a.det_sin(), 10.0 * j as f64));
             }
         }
         let wrapped = crate::free_form::net_surface(&net, [nu, nv]).unwrap();

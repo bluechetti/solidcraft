@@ -4,6 +4,7 @@
 //! tolerance asked for, a random-sample consensus first picks the shape most points lie on, so a
 //! few stray points (the table under a part, a hand in the capture) do not pull it.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::inertia::{Tensor3, principal};
 use solidcraft_geom::prelude::*;
@@ -218,7 +219,7 @@ pub(super) fn solve(points: &[Vec3], directions: &[Vec3], kind: Kind) -> Option<
 /// Whether the point lies on the shape within `tolerance`, facing as the shape does there when its
 /// normal is known.
 pub(super) fn on(shape: &Shape, p: Vec3, n: Vec3, tolerance: f64) -> bool {
-    shape.distance(p).abs() <= tolerance && (n.len2() < 0.5 || shape.normal_at(p).is_none_or(|s| s.dot(n).abs() >= MAX_LEAN.cos()))
+    shape.distance(p).abs() <= tolerance && (n.len2() < 0.5 || shape.normal_at(p).is_none_or(|s| s.dot(n).abs() >= MAX_LEAN.det_cos()))
 }
 
 /// How many points are on the shape.
@@ -339,7 +340,7 @@ mod tests {
             for i in 0..around {
                 let (z, a) = (40.0 * f64::from(j) / f64::from(rings - 1), sweep * f64::from(i) / f64::from(around));
                 let r = 10.0 + noise * (((i * 7 + j * 13) % 11) as f64 / 5.0 - 1.0);
-                out.push(Vec3::new(r * a.cos(), r * a.sin(), z));
+                out.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), z));
             }
         }
         out
@@ -409,7 +410,7 @@ mod tests {
             .flat_map(|j| {
                 (0..40).map(move |i| {
                     let a = f64::from(i) * 0.1 / 10_000.0;
-                    Vec3::new(10_000.0 * a.sin(), f64::from(j), 10_000.0 * (1.0 - a.cos()))
+                    Vec3::new(10_000.0 * a.det_sin(), f64::from(j), 10_000.0 * (1.0 - a.det_cos()))
                 })
             })
             .collect();

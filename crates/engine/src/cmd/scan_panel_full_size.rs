@@ -6,6 +6,7 @@
 //! own coordinates (so a page can also be placed by measuring from the piece's 0, 0) and a
 //! 100 mm bar to check the print's scale.
 
+use cad_geom::det::DetMath as _;
 use super::paper::{Anchor, Item, Page};
 use cad_values::{Seg2, Vec2};
 use solidcraft_geom::prelude::*;
@@ -68,7 +69,7 @@ fn drawn(part: &Part, sizes: &[f64], fixing: f64) -> Drawn {
         const SIDES: usize = 48;
         for k in 0..SIDES {
             let t = |k: usize| std::f64::consts::TAU * k as f64 / SIDES as f64;
-            let on = |t: f64| pt.at + Vec2::new(t.cos(), t.sin()) * r;
+            let on = |t: f64| pt.at + Vec2::new(t.det_cos(), t.det_sin()) * r;
             marks.push((on(t(k)), on(t(k + 1)), HOLE));
         }
         let arm = r + 4.0;

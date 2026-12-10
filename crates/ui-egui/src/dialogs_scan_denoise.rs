@@ -5,6 +5,9 @@
 //! be and how far it would move. The roughness and movement over the passes are drawn, the
 //! suggested and chosen strengths marked. OK smooths the scan at that strength, one undo step.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -243,7 +246,7 @@ mod tests {
     fn noisy_plate_stl(path: &std::path::Path) {
         let (n, size) = (40u32, [40.0f64, 30.0, 6.0]);
         let shake = |i: u64| {
-            let s = ((i as f64) * 12.9898).sin() * 43_758.545;
+            let s = ((i as f64) * 12.9898).det_sin() * 43_758.545;
             0.06 * (s - s.floor() - 0.5)
         };
         let mut triangles: Vec<[[f64; 3]; 3]> = Vec::new();

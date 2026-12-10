@@ -15,6 +15,7 @@
 //! the surface), and whether the rim stays put; OK reduces it, one undo step, and the status line
 //! says how far the scan was measured to lie from the result.
 
+use cad_geom::det::DetMath as _;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -51,7 +52,7 @@ pub struct Floating {
 
 impl Default for Floating {
     fn default() -> Self {
-        Floating { log_percent: (100.0 * clean::FLOATING_SHARE).log10(), shown: None }
+        Floating { log_percent: (100.0 * clean::FLOATING_SHARE).det_log10(), shown: None }
     }
 }
 
@@ -89,7 +90,7 @@ pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::S
 /// A tool's dialog `kind` set to the settings of the Scan Clean `step` being edited.
 pub fn refill(kind: &mut Kind, step: &CleanStep) {
     match (kind, step) {
-        (Kind::ScanFloating(k), CleanStep::RemoveFloating { below, .. }) => k.log_percent = (100.0 * below).max(MIN_PERCENT).log10(),
+        (Kind::ScanFloating(k), CleanStep::RemoveFloating { below, .. }) => k.log_percent = (100.0 * below).max(MIN_PERCENT).det_log10(),
         (Kind::ScanHoles(k), CleanStep::FillHoles { max_edges, fair, at }) => {
             k.max_edges = *max_edges as usize;
             k.fair = *fair;
@@ -137,7 +138,7 @@ const MIN_PERCENT: f64 = 0.01;
 impl Floating {
     /// The share of the largest piece, 0 to 0.5.
     pub fn share(&self) -> f64 {
-        (10f64.powf(self.log_percent) / 100.0).clamp(0.0, 0.5)
+        (10f64.det_powf(self.log_percent) / 100.0).clamp(0.0, 0.5)
     }
 }
 
@@ -206,7 +207,7 @@ fn mark(app: &SolveApp, k: &mut Floating, inputs: &[crate::selection::SelInput])
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Floating, inputs: &[crate::selection::SelInput]) -> bool {
     mark(app, k, inputs);
     // 0.05 % to 50 % of the largest piece, on a log scale.
-    let format = |v: f64| format!("{:.2} %", 10f64.powf(v));
+    let format = |v: f64| format!("{:.2} %", 10f64.det_powf(v));
     form_row(ui, solidcraft_ui_text::tr("ui.scan_floating_below"), |ui| {
         ui_kit::slider(ui, &mut k.log_percent, -1.3..=1.7, ui_kit::Slider { format, ..ui_kit::Slider::default() })
     });
@@ -300,7 +301,7 @@ fn across(points: &[Vec3]) -> f64 {
             hi[k] = hi[k].max(v);
         }
     }
-    let d: f64 = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt();
+    let d: f64 = (0..3).map(|k| (hi[k] - lo[k]).det_powi(2)).sum::<f64>().sqrt();
     if d.is_finite() { d } else { 0.0 }
 }
 

@@ -517,6 +517,7 @@ pub fn along(scan: &Scan, path: &[Vec3], count: usize, every: bool, reach: f64) 
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     /// A sphere of radius `r` as a UV mesh, made into a scan by `degraded` (triangles `edge` long,
     /// noise `sigma`, seed fixed): its points and triangles.
     fn scanned_sphere(r: f64, edge: f64, sigma: f64, seed: u64) -> (Vec<solidcore_record::Vec3>, Vec<[u32; 3]>) {
@@ -527,7 +528,7 @@ mod tests {
             let lat = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * j as f64 / nv as f64;
             for i in 0..nu {
                 let lon = 2.0 * std::f64::consts::PI * i as f64 / nu as f64;
-                points.push([r * lat.cos() * lon.cos(), r * lat.cos() * lon.sin(), r * lat.sin()]);
+                points.push([r * lat.det_cos() * lon.det_cos(), r * lat.det_cos() * lon.det_sin(), r * lat.det_sin()]);
             }
         }
         points.push([0.0, 0.0, r]);
@@ -573,7 +574,7 @@ mod tests {
                 // triangles' chords sag e²/8R inside; the worst of a few hundred points within 5σ.
                 let rho = (900.0f64 - z * z).sqrt();
                 let bound = 5.0 * 0.03 / (rho / 30.0) + 1.0 / (8.0 * 30.0);
-                let worst = runs[0].points.iter().map(|q| (q.x.hypot(q.y) - rho).abs()).fold(0.0f64, f64::max);
+                let worst = runs[0].points.iter().map(|q| (q.x.det_hypot(q.y) - rho).abs()).fold(0.0f64, f64::max);
                 assert!(worst < bound, "seed {seed} z {z}: {worst} mm off the circle, bound {bound}");
             }
         }
@@ -721,7 +722,7 @@ mod tests {
         let tube: Vec<[f64; 2]> = (0..48)
             .map(|k| {
                 let a = std::f64::consts::TAU * f64::from(k) / 48.0;
-                [5.0 * a.sin(), 30.0 + 5.0 * a.cos()]
+                [5.0 * a.det_sin(), 30.0 + 5.0 * a.det_cos()]
             })
             .collect();
         revolved(&tube, 96, true)
@@ -731,7 +732,7 @@ mod tests {
         (0..=n)
             .map(|k| {
                 let a = std::f64::consts::TAU * k as f64 / n as f64;
-                Vec3::new(30.0 * a.cos(), 30.0 * a.sin(), 0.0)
+                Vec3::new(30.0 * a.det_cos(), 30.0 * a.det_sin(), 0.0)
             })
             .collect()
     }

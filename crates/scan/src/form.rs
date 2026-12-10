@@ -17,6 +17,7 @@
 //!
 //! The split is a reading: it changes no verdict.
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeMap;
 
 use solidcore_record::Vec3;
@@ -424,7 +425,7 @@ fn nudged(shape: &Shape, about: Vec3, size: f64, step: f64) -> Vec<Shape> {
     };
     let angle = step / size.max(step);
     // `v` turned by `angle` about the unit `u` (Rodrigues).
-    let turn = |v: Vec3, u: Vec3| v * angle.cos() + u.cross(v) * angle.sin() + u * (u.dot(v) * (1.0 - angle.cos()));
+    let turn = |v: Vec3, u: Vec3| v * angle.det_cos() + u.cross(v) * angle.det_sin() + u * (u.dot(v) * (1.0 - angle.det_cos()));
     let turned = |point: Vec3, axis: Vec3, u: Vec3| (about + turn(point - about, u), turn(axis, u));
     let xyz = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)];
     let mut out = Vec::with_capacity(7);
@@ -635,7 +636,7 @@ mod tests {
             for i in 0..round {
                 let a = std::f64::consts::TAU * f64::from(i) / f64::from(round);
                 let r = radius(a);
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), 2.0 * f64::from(j)));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), 2.0 * f64::from(j)));
             }
         }
         let mut triangles = Vec::new();
@@ -680,7 +681,7 @@ mod tests {
     fn a_bore_out_of_round_is_not_the_models() {
         // 0.25 mm out of round each way: no cylinder holds it within 0.1. Within it where
         // |cos 2a| <= 0.4, 0.26 of the turn.
-        let (positions, triangles) = tube(|a| 10.0 + 0.25 * (2.0 * a).cos());
+        let (positions, triangles) = tube(|a| 10.0 + 0.25 * (2.0 * a).det_cos());
         let form = against(&positions, &triangles, bore(10.0), 0.1);
         // The best cylinder on the sampled points is 0.03 mm larger than the model's, and holds
         // a little the model's does not.
@@ -693,7 +694,7 @@ mod tests {
 
     #[test]
     fn a_bore_out_of_round_and_too_small_is_split_between_the_two() {
-        let (positions, triangles) = tube(|a| 10.4 + 0.15 * (2.0 * a).cos());
+        let (positions, triangles) = tube(|a| 10.4 + 0.15 * (2.0 * a).det_cos());
         let form = against(&positions, &triangles, bore(10.0), 0.1);
         // Against the model all of it is off; the best cylinder (10.4) holds where the lobes are
         // within 0.1: |cos 2a| <= 2/3, 0.465 of the turn.
@@ -751,7 +752,7 @@ mod tests {
                 let a = std::f64::consts::TAU * f64::from(i) / f64::from(round);
                 let z = 0.5 * f64::from(j);
                 let r = radius(a, z);
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), z));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), z));
             }
         }
         let mut triangles = Vec::new();
@@ -821,7 +822,7 @@ mod tests {
         // 0.05 mm of scatter on a bore too small by 0.3: all round, the cylinder is settled to
         // a few microns; on a 20° arc of it the surface is settled less well, and still well
         // within the tolerance (its radius alone is not, and is not what is asked).
-        let wobble = |a: f64, z: f64| 10.3 + 0.05 * ((37.0 * a).sin() * (5.3 * z).cos());
+        let wobble = |a: f64, z: f64| 10.3 + 0.05 * ((37.0 * a).det_sin() * (5.3 * z).det_cos());
         let (positions, triangles) = fine_tube(wobble);
         let model = bore(10.0);
         let values: Vec<f32> = positions.iter().map(|p| model.distance(*p) as f32).collect();

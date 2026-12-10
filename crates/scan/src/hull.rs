@@ -161,6 +161,7 @@ fn closes(rim: &[(usize, usize)]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     #[test]
@@ -185,7 +186,7 @@ mod tests {
             let z = f64::from(ring) * 5.0;
             for k in 0..48 {
                 let a = std::f64::consts::TAU * f64::from(k) / 48.0;
-                points.push(Vec3::new(20.0 * a.cos(), 20.0 * a.sin(), z));
+                points.push(Vec3::new(20.0 * a.det_cos(), 20.0 * a.det_sin(), z));
             }
         }
         let tolerance = 1e-6;

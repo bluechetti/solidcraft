@@ -5,6 +5,7 @@
 //! the part may hold several tubes, each bending in any direction: each is read as the path
 //! through its pieces' axes, points along it a Pipe sweeps a circle along (through a 3D spline).
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
@@ -79,9 +80,9 @@ impl Tube {
         // Each corner's turn and how far back along each side its arc starts.
         let turn = |k: usize| {
             let (a, b) = (unit(c[k] - c[k - 1]), unit(c[k + 1] - c[k]));
-            a.dot(b).clamp(-1.0, 1.0).acos()
+            a.dot(b).clamp(-1.0, 1.0).det_acos()
         };
-        let back: Vec<f64> = (0..n).map(|k| if k == 0 || k + 1 == n { 0.0 } else { self.bend_radii[k - 1] * (0.5 * turn(k)).tan() }).collect();
+        let back: Vec<f64> = (0..n).map(|k| if k == 0 || k + 1 == n { 0.0 } else { self.bend_radii[k - 1] * (0.5 * turn(k)).det_tan() }).collect();
         // Each side's share of what its two arcs ask for, and each corner the smaller of its two.
         let share: Vec<f64> = (0..n - 1)
             .map(|k| {
@@ -103,7 +104,7 @@ impl Tube {
             }
             let (from, to) = (c[k] - a * t, c[k] + b * t);
             let half = 0.5 * turn(k);
-            let centre = c[k] + unit(b - a) * (radius / half.cos());
+            let centre = c[k] + unit(b - a) * (radius / half.det_cos());
             let through = centre + unit(c[k] - centre) * radius;
             if at.dist(from) > 1e-9 {
                 pieces.push(PathPiece::Line(at, from));
@@ -182,8 +183,8 @@ pub fn read(
                     continue;
                 }
                 let steps = (turn / STEP).ceil().max(1.0) as usize;
-                let on = |t: f64| center + (u * t.cos() + v * t.sin()) * major;
-                let along = |t: f64| v * t.cos() - u * t.sin();
+                let on = |t: f64| center + (u * t.det_cos() + v * t.det_sin()) * major;
+                let along = |t: f64| v * t.det_cos() - u * t.det_sin();
                 let points = (0..=steps).map(|i| on(start + turn * i as f64 / steps as f64)).collect();
                 let round = Some(Round { centre: center, u, v, major, start, end });
                 pieces.push(Piece { face: k, radius: minor, area: face.area, bend: true, points, out: [-along(start), along(end)], round });
@@ -301,7 +302,7 @@ fn tube_of(pieces: &[Piece], chain: &[(usize, usize)]) -> Option<Tube> {
         let mut at: Vec<Vec3> = (0..parts)
             .map(|j| {
                 let middle = round.start + step * (j as f64 + 0.5);
-                round.centre + (round.u * middle.cos() + round.v * middle.sin()) * (round.major / (0.5 * step).cos())
+                round.centre + (round.u * middle.det_cos() + round.v * middle.det_sin()) * (round.major / (0.5 * step).det_cos())
             })
             .collect();
         if entered == 1 {
@@ -342,7 +343,7 @@ const GAP: f64 = 0.35;
 /// [`crate::pipe::angular_extent`], but `None` where a second gap inside is wider than [`GAP`].
 pub fn bend_extent(points: impl Iterator<Item = Vec3>, centre: Vec3, axis: Vec3, u: Vec3) -> Option<(f64, f64)> {
     let v = axis.cross(u);
-    let mut angles: Vec<f64> = points.map(|p| p - centre).map(|d| d.dot(v).atan2(d.dot(u))).collect();
+    let mut angles: Vec<f64> = points.map(|p| p - centre).map(|d| d.dot(v).det_atan2(d.dot(u))).collect();
     if angles.len() < 2 {
         return None;
     }
@@ -354,7 +355,7 @@ pub fn bend_extent(points: impl Iterator<Item = Vec3>, centre: Vec3, axis: Vec3,
     if gaps.get(1).is_some_and(|&g| g > GAP) {
         return None;
     }
-    crate::pipe::angular_extent(angles.iter().map(|&t| centre + u * t.cos() + v * t.sin()), centre, axis, u)
+    crate::pipe::angular_extent(angles.iter().map(|&t| centre + u * t.det_cos() + v * t.det_sin()), centre, axis, u)
 }
 
 #[cfg(test)]
@@ -381,7 +382,7 @@ mod tests {
             (0..=n)
                 .map(|i| {
                     let t = quarter * i as f64 / n as f64;
-                    centre + (from - centre) * t.cos() + (to - centre) * t.sin()
+                    centre + (from - centre) * t.det_cos() + (to - centre) * t.det_sin()
                 })
                 .collect()
         };
@@ -435,7 +436,7 @@ mod tests {
                 PathPiece::Line(a, b) => a.dist(b),
                 PathPiece::Arc(a, m, b) => {
                     let r = radius_of((a, m, b));
-                    2.0 * r * (0.5 * a.dist(b) / r).asin()
+                    2.0 * r * (0.5 * a.dist(b) / r).det_asin()
                 }
             })
             .sum();
@@ -452,7 +453,7 @@ mod tests {
         // A ring all the way round is no bend of a tube.
         let ring = [Face { shape: Shape::Torus { center: Vec3::ZERO, axis: Vec3::Z, major: 30.0, minor: 5.0 }, area: 6000.0 }];
         let round = |_: usize, centre: Vec3, axis: Vec3, u: Vec3| {
-            angular_extent((0..72).map(|i| Vec3::new(30.0 * (i as f64 * 0.0873).cos(), 30.0 * (i as f64 * 0.0873).sin(), 0.0)), centre, axis, u)
+            angular_extent((0..72).map(|i| Vec3::new(30.0 * (i as f64 * 0.0873).det_cos(), 30.0 * (i as f64 * 0.0873).det_sin(), 0.0)), centre, axis, u)
         };
         assert!(read(&ring, &|_| false, &spans, &round).is_empty());
         // A path stepping back where two pieces overlap runs forward only.
@@ -460,7 +461,7 @@ mod tests {
         assert_eq!(forward(back).len(), 4);
         // A torus face in two pieces 90° apart (two runners on one fitted torus) is no bend.
         let two = (0..10).map(|i| i as f64 * 0.05).chain((0..10).map(|i| 2.0 + i as f64 * 0.05));
-        let points: Vec<Vec3> = two.map(|t| Vec3::new(30.0 * t.cos(), 30.0 * t.sin(), 0.0)).collect();
+        let points: Vec<Vec3> = two.map(|t| Vec3::new(30.0 * t.det_cos(), 30.0 * t.det_sin(), 0.0)).collect();
         let (u, _) = in_plane(Vec3::Z);
         assert!(bend_extent(points.iter().copied(), Vec3::ZERO, Vec3::Z, u).is_none());
         assert!(bend_extent(points[..10].iter().copied(), Vec3::ZERO, Vec3::Z, u).is_some());

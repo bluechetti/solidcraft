@@ -19,6 +19,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use cad_geom::det::DetMath as _;
 use std::f64::consts::PI;
 
 use serde_json::Value;
@@ -104,7 +105,7 @@ fn flat_wheel() -> (Session, f64) {
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": FLAT_BARREL[0], "p1": FLAT_BARREL[1]}));
     run(&mut s, "sketch.finish", json!({}));
     revolve(&mut s);
-    let want = PI * (190f64.powi(2) - 30f64.powi(2)) * 20.0 + PI * (200f64.powi(2) - 190f64.powi(2)) * 160.0;
+    let want = PI * (190f64.det_powi(2) - 30f64.det_powi(2)) * 20.0 + PI * (200f64.det_powi(2) - 190f64.det_powi(2)) * 160.0;
     // Pappus on the two rectangles agrees with the closed form: the check checks itself.
     assert_rel("flat wheel by Pappus", turned_volume(&rect(FLAT_DISC)) + turned_volume(&rect(FLAT_BARREL)), want, "closed form");
     (s, want)
@@ -164,10 +165,10 @@ fn blind_pocket(s: &mut Session) {
 /// W 85, H 50, r 8, D 12: T = 2.5507, V ≈ 46,500.6 mm³ (r − T > 0: no corner closes).
 fn blind_pocket_volume() -> f64 {
     let (w, h, r, d) = (85.0f64, 50.0f64, 8.0f64, 12.0f64);
-    let k = 12f64.to_radians().tan();
+    let k = 12f64.to_radians().det_tan();
     let t = k * d;
     assert!(r - t > 0.0);
-    d * (w * h - (w + h) * t + 4.0 * t * t / 3.0) - (4.0 - PI) * (r.powi(3) - (r - t).powi(3)) / (3.0 * k)
+    d * (w * h - (w + h) * t + 4.0 * t * t / 3.0) - (4.0 - PI) * (r.det_powi(3) - (r - t).det_powi(3)) / (3.0 * k)
 }
 
 #[test]
@@ -249,9 +250,9 @@ fn a_drafted_spline_pocket_grazing_the_barrel_patterns_five_times() {
 /// Returns (area, u of its centroid).
 fn rim_round_section(r: f64) -> (f64, f64) {
     let theta = 102f64.to_radians();
-    let a = r / (theta / 2.0).tan();
-    let d = r / (theta / 2.0).sin();
-    let wall = [-(12f64.to_radians().sin()), -(12f64.to_radians().cos())];
+    let a = r / (theta / 2.0).det_tan();
+    let d = r / (theta / 2.0).det_sin();
+    let wall = [-(12f64.to_radians().det_sin()), -(12f64.to_radians().det_cos())];
     let bis = {
         let b = [1.0 + wall[0], wall[1]];
         let n = (b[0] * b[0] + b[1] * b[1]).sqrt();
@@ -266,7 +267,7 @@ fn rim_round_section(r: f64) -> (f64, f64) {
     let (k2, u2) = tri(o, c, t2);
     let phi = PI - theta;
     let sector = 0.5 * r * r * phi;
-    let along = 4.0 * r * (phi / 2.0).sin() / (3.0 * phi);
+    let along = 4.0 * r * (phi / 2.0).det_sin() / (3.0 * phi);
     let us = c[0] - along * bis[0];
     let area = k1 + k2 - sector;
     assert!((k1 + k2 - r * a).abs() < 1e-9);
@@ -318,11 +319,11 @@ fn segment(a: [f64; 2], b: [f64; 2], h: f64) -> (f64, f64, [f64; 2]) {
     let left = [-dy / c, dx / c];
     let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
     let r = (c * c / 4.0 + h * h) / (2.0 * h);
-    let alpha = (c / (2.0 * r)).asin();
-    let k = alpha - alpha.sin() * alpha.cos();
+    let alpha = (c / (2.0 * r)).det_asin();
+    let k = alpha - alpha.det_sin() * alpha.det_cos();
     let area = r * r * k;
     let centre = [mid[0] - (r - h) * left[0], mid[1] - (r - h) * left[1]];
-    let dist = 2.0 / 3.0 * r * alpha.sin().powi(3) / k;
+    let dist = 2.0 / 3.0 * r * alpha.det_sin().det_powi(3) / k;
     (area, centre[0] + dist * left[0], [mid[0] + h * left[0], mid[1] + h * left[1]])
 }
 
@@ -387,7 +388,7 @@ fn pocket_outline(points: &[cad_values::Vec3], triangles: &[[u32; 3]], z: f64) -
     use cad_values::{Plane, Vec3};
     let plane = Plane { origin: Vec3::new(0.0, 0.0, z), x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0) };
     let runs = solidcraft_scan::section::section(&solidcraft_scan::Scan::new(points, triangles), &plane);
-    let near: Vec<_> = runs.iter().filter(|r| r.points.iter().all(|p| (p.x - 130.0).hypot(p.y) < 38.0)).collect();
+    let near: Vec<_> = runs.iter().filter(|r| r.points.iter().all(|p| (p.x - 130.0).det_hypot(p.y) < 38.0)).collect();
     assert!(!near.is_empty(), "nothing cut round the pocket at z {z}");
     let closed = near.iter().filter(|r| r.closed).count();
     let pieces = near
@@ -406,7 +407,7 @@ fn pocket_outline(points: &[cad_values::Vec3], triangles: &[[u32; 3]], z: f64) -
 /// Where a ray from `o` at angle `a` leaves the outline made of `pieces` (polylines; the
 /// farthest crossing), if it crosses it.
 fn ray_exit(pieces: &[Vec<[f64; 2]>], o: [f64; 2], a: f64) -> Option<[f64; 2]> {
-    let d = [a.cos(), a.sin()];
+    let d = [a.det_cos(), a.det_sin()];
     let mut far: Option<f64> = None;
     for (p, q) in pieces.iter().flat_map(|l| l.windows(2).map(|w| (w[0], w[1]))) {
         let e = [q[0] - p[0], q[1] - p[1]];
@@ -475,8 +476,8 @@ fn rebuilt_from(points: &[cad_values::Vec3], triangles: &[[u32; 3]], at: &[f64],
     let terms = |th: f64| -> Vec<f64> {
         let mut f = vec![1.0];
         for k in 1..=harmonics {
-            f.push((k as f64 * th).cos());
-            f.push((k as f64 * th).sin());
+            f.push((k as f64 * th).det_cos());
+            f.push((k as f64 * th).det_sin());
         }
         f
     };
@@ -500,7 +501,7 @@ fn rebuilt_from(points: &[cad_values::Vec3], triangles: &[[u32; 3]], at: &[f64],
                 continue;
             };
             let f = terms(th);
-            rows.push((f.iter().copied().chain(f.iter().map(|x| x * (z - zbar))).collect(), (q[0] - middle[0]).hypot(q[1] - middle[1])));
+            rows.push((f.iter().copied().chain(f.iter().map(|x| x * (z - zbar))).collect(), (q[0] - middle[0]).det_hypot(q[1] - middle[1])));
         }
     }
     let fit = |rows: &[&(Vec<f64>, f64)]| -> Vec<f64> {
@@ -518,7 +519,7 @@ fn rebuilt_from(points: &[cad_values::Vec3], triangles: &[[u32; 3]], at: &[f64],
     let residual = |c: &[f64], (row, r): &(Vec<f64>, f64)| (row.iter().zip(c).map(|(x, y)| x * y).sum::<f64>() - r).abs();
     let all: Vec<&(Vec<f64>, f64)> = rows.iter().collect();
     let first = fit(&all);
-    let rms = (rows.iter().map(|s| residual(&first, s).powi(2)).sum::<f64>() / rows.len() as f64).sqrt();
+    let rms = (rows.iter().map(|s| residual(&first, s).det_powi(2)).sum::<f64>() / rows.len() as f64).sqrt();
     // Samples more than 5 rms off the wall (a folded flap's crossing beyond it) are left out once.
     let kept: Vec<&(Vec<f64>, f64)> = rows.iter().filter(|s| residual(&first, s) <= 5.0 * rms).collect();
     let c = fit(&kept);
@@ -533,7 +534,7 @@ fn rebuilt_from(points: &[cad_values::Vec3], triangles: &[[u32; 3]], at: &[f64],
                 let th = 2.0 * PI * k as f64 / LOOP_POINTS as f64;
                 let f = terms(th);
                 let r: f64 = f.iter().enumerate().map(|(i, x)| x * (c[i] + c[i + f.len()] * (z - zbar))).sum();
-                [middle[0] + r * th.cos(), middle[1] + r * th.sin()]
+                [middle[0] + r * th.det_cos(), middle[1] + r * th.det_sin()]
             })
             .collect()
     };
@@ -601,13 +602,13 @@ fn a_lofted_pocket_read_back_off_a_noisy_scan_rebuilds_the_wheel() {
 /// fading to nothing at the sector's ends. `mid` is the spoke's own angle.
 fn spoke_section(s: &mut Session, name: &str, turn: f64, mid: f64, half: f64) {
     let t = (turn - mid) / half;
-    let (groove, rib) = (8.0 * (1.0 - t * t).powi(2), 6.0 * (1.0 - t * t).powi(2));
+    let (groove, rib) = (8.0 * (1.0 - t * t).det_powi(2), 6.0 * (1.0 - t * t).det_powi(2));
     let front = |r: f64| -6.0 - groove - 0.05 * (r - 115.0);
     let back = |r: f64| -30.0 - rib - 0.03 * (r - 115.0);
     let radii = [115.0, 135.0, 155.0, 175.0, 195.0];
     let mut points: Vec<[f64; 2]> = radii.iter().map(|&r| [r, front(r)]).collect();
     points.extend(radii.iter().rev().map(|&r| [r, back(r)]));
-    let (c, n) = (turn.to_radians().cos(), turn.to_radians().sin());
+    let (c, n) = (turn.to_radians().det_cos(), turn.to_radians().det_sin());
     run(s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, 0], "x_dir": [c, n, 0], "y_dir": [0, 0, 1]}}));
     run(s, "sketch.spline.fit_point", json!({"points": points, "periodic": true}));
     run(s, "sketch.finish", json!({}));
@@ -648,7 +649,7 @@ fn lofted_spokes(stations: usize, half: f64) -> Result<(), String> {
         json!({"sketch": "Barrel", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "operation": "join", "targets": ["Wheel"], "name": "Barrel Turn"}),
     );
     let whole = grade(&s, &format!("{case}: barrel on"));
-    let barrel = PI * (200f64.powi(2) - 190f64.powi(2)) * 160.0;
+    let barrel = PI * (200f64.det_powi(2) - 190f64.det_powi(2)) * 160.0;
     eprintln!("{case}: the barrel adds {:.3} of its {barrel:.3} mm³; smlib {}", whole.volume - five.volume, whole.smlib);
     assert!(whole.volume > five.volume && whole.volume < five.volume + barrel, "{case}: the barrel did not join the spokes' ends");
     spline_sketch(&mut s, "Loft top", 0.0, &LOFT_TOP);
@@ -668,12 +669,12 @@ fn lofted_spokes(stations: usize, half: f64) -> Result<(), String> {
 /// (across, z), 132 wide growing to 149, 34 thick, its front grooved 8 mm down the middle, and
 /// held inside radius 197 so that its outer stations end inside the barrel's wall (190 to 200).
 fn run_section(s: &mut Session, name: &str, station: f64, points: usize) {
-    let wide = (66.0 + 0.1 * (station - 108.0)).min((197f64.powi(2) - station * station).sqrt());
+    let wide = (66.0 + 0.1 * (station - 108.0)).min((197f64.det_powi(2) - station * station).sqrt());
     let loop_: Vec<[f64; 2]> = (0..points)
         .map(|k| {
             let a = 2.0 * PI * k as f64 / points as f64;
-            let (x, up) = (wide * a.cos(), a.sin());
-            let groove = if up > 0.0 { 8.0 * up * (1.0 - (x / wide).powi(2)).powi(2) } else { 0.0 };
+            let (x, up) = (wide * a.det_cos(), a.det_sin());
+            let groove = if up > 0.0 { 8.0 * up * (1.0 - (x / wide).det_powi(2)).det_powi(2) } else { 0.0 };
             [x, -23.0 - 0.04 * (station - 108.0) + 17.0 * up.signum() * up.abs().sqrt() - groove]
         })
         .collect();
@@ -714,7 +715,7 @@ fn spokes_along_their_run(stations: usize, points: usize) -> Result<(), String> 
         json!({"sketch": "Barrel", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "operation": "join", "targets": ["Wheel"], "name": "Barrel Turn"}),
     );
     let whole = grade(&s, &format!("{case}: barrel on"));
-    let barrel = PI * (200f64.powi(2) - 190f64.powi(2)) * 160.0;
+    let barrel = PI * (200f64.det_powi(2) - 190f64.det_powi(2)) * 160.0;
     eprintln!("{case}: the barrel adds {:.3} of its {barrel:.3} mm³; smlib {}", whole.volume - five.volume, whole.smlib);
     assert!(whole.volume > five.volume && whole.volume < five.volume + barrel, "{case}: the barrel did not join the spokes' ends");
     Ok(())

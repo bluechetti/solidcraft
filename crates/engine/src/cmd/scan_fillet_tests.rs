@@ -1,6 +1,7 @@
 //! Fillet from Scan on a scan of a block whose top front edge is rounded at 3 mm, measured
 //! against the sharp block it was modelled as.
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 
@@ -90,7 +91,7 @@ fn the_round_the_scan_shows_is_measured_and_filleted() {
 fn a_tap_on_the_scan_reads_the_round_and_fillets_its_edge() {
     let mut s = Session::default();
     let scan = rounded_scan(&mut s);
-    let tap = [30.0, 3.0 - 3.0 * std::f64::consts::FRAC_PI_4.cos(), 17.0 + 3.0 * std::f64::consts::FRAC_PI_4.sin()];
+    let tap = [30.0, 3.0 - 3.0 * std::f64::consts::FRAC_PI_4.det_cos(), 17.0 + 3.0 * std::f64::consts::FRAC_PI_4.det_sin()];
     let r = run(&mut s, "scan.radius", json!({"at": tap, "scan": scan}));
     assert_eq!(r["radius"].as_f64(), Some(3.0), "{r}");
     assert_eq!(r["convex"].as_bool(), Some(true), "{r}");

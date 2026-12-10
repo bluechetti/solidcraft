@@ -7,6 +7,9 @@
 //! tapped round, a confirmation offers to fillet that edge at the radius. Pressing the button
 //! again ends it.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use std::cell::RefCell;
 
 use serde_json::json;
@@ -343,7 +346,7 @@ mod tests {
         }
         assert!((pts[pts.len() / 2] - r.middle).len() < 1e-9, "centred on the middle");
         let (a, b) = (pts[0] - r.centre, pts[pts.len() - 1] - r.centre);
-        assert!((a.dot(b) / 25.0).acos().to_degrees().round() == 90.0, "spans the angle it turns");
+        assert!((a.dot(b) / 25.0).det_acos().to_degrees().round() == 90.0, "spans the angle it turns");
     }
 
     /// The button turns tapping on and off; a round read is offered for its edge once.
@@ -406,7 +409,7 @@ mod tests {
         h.app.run("file.insert_mesh", json!({"path": stl})).unwrap();
         h.step(&json!({"view_anim": "iso"})).unwrap();
         h.app.start("scan.radius");
-        let c = 5.0 * std::f64::consts::FRAC_PI_4.cos();
+        let c = 5.0 * std::f64::consts::FRAC_PI_4.det_cos();
         h.step(&json!({"move": {"world": [30.0, 5.0 - c, 15.0 + c]}})).unwrap();
         let mut read = None;
         for _ in 0..200 {
@@ -450,7 +453,7 @@ mod tests {
         h.app.start("scan.radius");
         crate::scan_job::force(true);
         let gate = crate::scan_job::hold();
-        let c = 5.0 * std::f64::consts::FRAC_PI_4.cos();
+        let c = 5.0 * std::f64::consts::FRAC_PI_4.det_cos();
         h.step(&json!({"move": {"world": [30.0, 5.0 - c, 15.0 + c]}})).unwrap();
         let mut first = None;
         for _ in 0..200 {
@@ -500,7 +503,7 @@ mod tests {
         h.app.run("edit.undo", json!({})).unwrap();
         h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"})).unwrap();
         let scan = h.app.run("file.insert_mesh", json!({"path": stl})).unwrap()["bodies"][0].as_str().unwrap().to_owned();
-        let c = 5.0 * std::f64::consts::FRAC_PI_4.cos();
+        let c = 5.0 * std::f64::consts::FRAC_PI_4.det_cos();
         let at = [30.0, 5.0 - c, 15.0 + c];
         let middle = Vec3::new(at[0], at[1], at[2]);
         let r = Round { scan, at, edge_on: Some("Part".into()), ..round_at(middle, 5.0) };

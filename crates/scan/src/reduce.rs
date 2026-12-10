@@ -8,6 +8,7 @@
 //! four children a node; a collapse leaves its point's old entries behind, which are dropped as
 //! they come up and purged in bulk once there are many.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 
@@ -284,7 +285,7 @@ impl Quadric {
         let m = [[a, b, c], [b, e, f], [c, f, h]];
         let trace = a + e + h;
         let det = a * (e * h - f * f) - b * (b * h - f * c) + c * (b * f - e * c);
-        if !(trace > 0.0 && det.abs() > 1e-9 * (trace / 3.0).powi(3)) {
+        if !(trace > 0.0 && det.abs() > 1e-9 * (trace / 3.0).det_powi(3)) {
             return None;
         }
         let [x, y, z] = crate::symmetry::solve3(&m, [-d, -g, -i])?;
@@ -945,7 +946,7 @@ fn smallest_corner(t: &[Vec3; 3]) -> f64 {
         .map(|k| {
             let (u, v) = (t[(k + 1) % 3] - t[k], t[(k + 2) % 3] - t[k]);
             let l = u.len() * v.len();
-            if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).acos() } else { 0.0 }
+            if l > 0.0 { (u.dot(v) / l).clamp(-1.0, 1.0).det_acos() } else { 0.0 }
         })
         .fold(std::f64::consts::PI, f64::min)
 }
@@ -981,7 +982,7 @@ mod tests {
         for i in 1..=rings {
             for j in 0..spokes {
                 let (r, a) = (radius * f64::from(i) / f64::from(rings), std::f64::consts::TAU * f64::from(j) / f64::from(spokes));
-                positions.push(Vec3::new(r * a.cos(), r * a.sin(), 0.0));
+                positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), 0.0));
             }
         }
         let at = |i: u32, j: u32| 1 + (i - 1) * spokes + j % spokes;
@@ -1038,13 +1039,13 @@ mod tests {
     #[test]
     fn a_cap_reduced_to_a_tenth_stays_within_two_hundredths_rim_included() {
         let (rings, spokes, radius) = (100u32, 300u32, 80.0f64);
-        let open = (50.0 / radius).asin();
+        let open = (50.0 / radius).det_asin();
         let mut positions = vec![Vec3::new(0.0, 0.0, radius)];
         for i in 1..=rings {
             let down = open * f64::from(i) / f64::from(rings);
             for j in 0..spokes {
                 let round = std::f64::consts::TAU * f64::from(j) / f64::from(spokes);
-                positions.push(Vec3::new(radius * down.sin() * round.cos(), radius * down.sin() * round.sin(), radius * down.cos()));
+                positions.push(Vec3::new(radius * down.det_sin() * round.det_cos(), radius * down.det_sin() * round.det_sin(), radius * down.det_cos()));
             }
         }
         let at = |i: u32, j: u32| 1 + (i - 1) * spokes + j % spokes;
@@ -1075,7 +1076,7 @@ mod tests {
         assert!(was_to_now <= 0.02 && now_to_was <= 0.02, "{was_to_now} {now_to_was}");
         // The rim is where it was: every point of the old rim within 0.02 of the reduced cap is
         // part of the above; and the new rim's points are on the old rim's circle.
-        let rim = |p: &Vec3| ((p.x.hypot(p.y) - 50.0).abs() < 1e-6) && (p.z - radius * open.cos()).abs() < 1e-6;
+        let rim = |p: &Vec3| ((p.x.det_hypot(p.y) - 50.0).abs() < 1e-6) && (p.z - radius * open.det_cos()).abs() < 1e-6;
         assert!(done.positions.iter().filter(|p| rim(p)).count() >= 30, "the rim keeps its points");
         // The error reported is the worst collapse's root mean square, so a little under the
         // farthest point measured (0.0083 against 0.0101 here), and never a different size.
@@ -1092,7 +1093,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (x, y) = (f64::from(i), f64::from(j));
-                positions.push(Vec3::new(x, y, 0.02 * ((x - 20.0).powi(2) + (y - 20.0).powi(2))));
+                positions.push(Vec3::new(x, y, 0.02 * ((x - 20.0).det_powi(2) + (y - 20.0).det_powi(2))));
             }
         }
         let mut triangles = Vec::new();
@@ -1128,7 +1129,7 @@ mod tests {
             let down = std::f64::consts::PI * f64::from(i) / f64::from(rings);
             for j in 0..spokes {
                 let round = std::f64::consts::TAU * f64::from(j) / f64::from(spokes);
-                positions.push(Vec3::new(radius * down.sin() * round.cos(), radius * down.sin() * round.sin(), radius * down.cos()));
+                positions.push(Vec3::new(radius * down.det_sin() * round.det_cos(), radius * down.det_sin() * round.det_sin(), radius * down.det_cos()));
             }
         }
         positions.push(Vec3::new(0.0, 0.0, -radius));
@@ -1187,7 +1188,7 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (x, y) = (f64::from(i) / 2.0, f64::from(j) / 2.0);
-                positions.push(Vec3::new(x, y, 0.02 * ((x - 20.0).powi(2) + (y - 20.0).powi(2)) + 0.3 * (x / 3.0).sin() * (y / 4.0).cos()));
+                positions.push(Vec3::new(x, y, 0.02 * ((x - 20.0).det_powi(2) + (y - 20.0).det_powi(2)) + 0.3 * (x / 3.0).det_sin() * (y / 4.0).det_cos()));
             }
         }
         let mut triangles = Vec::new();

@@ -4,6 +4,7 @@
 //! model's, where the scan's surface lies), how well it fits against the sharp edge, and how the
 //! radius varies station by station.
 
+use cad_geom::det::DetMath as _;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -135,7 +136,7 @@ pub fn facing_out(scan: &crate::Scan, edges: &[Vec<Station>], reach: f64, outwar
     let pad = Vec3::new(1.0, 1.0, 1.0) * reach;
     let (lo, hi) = (lo - pad, hi + pad);
     let inside = |q: Vec3| q.x >= lo.x && q.y >= lo.y && q.z >= lo.z && q.x <= hi.x && q.y <= hi.y && q.z <= hi.z;
-    let lean = ALONG.sin();
+    let lean = ALONG.det_sin();
     let mut out = Vec::new();
     for t in 0..scan.triangle_count() {
         let Some([a, b, c]) = scan.corners(t) else { continue };
@@ -191,7 +192,7 @@ pub fn measure(points: &[Vec3], edges: &[Vec<Station>], reach: f64, step: f64) -
             let e2 = t.cross(d1).normalized().ok_or(FilletError::NoCorner)?;
             let flat = |v: Vec3| unit2(Vec2::new(v.dot(e1), v.dot(e2)));
             let corner = Corner { d: (flat(d1), flat(d2)), m: (flat(s.faces[0].0), flat(s.faces[1].0)) };
-            let angle = corner.d.0.dot(corner.d.1).clamp(-1.0, 1.0).acos();
+            let angle = corner.d.0.dot(corner.d.1).clamp(-1.0, 1.0).det_acos();
             if !(angle > 0.05 && angle < PI - 0.05) {
                 return Err(FilletError::NoCorner);
             }
@@ -241,7 +242,7 @@ pub fn measure(points: &[Vec3], edges: &[Vec<Station>], reach: f64, step: f64) -
     // A start: the best of radii spread from a hundredth of the reach to most of it.
     let mut best_start = f64::INFINITY;
     for i in 0..60 {
-        let r = reach * 0.01 * 90f64.powf(f64::from(i) / 59.0);
+        let r = reach * 0.01 * 90f64.det_powf(f64::from(i) / 59.0);
         let mut trial = x.clone();
         trial[0] = r;
         let c = cost(&trial, &sections);
@@ -319,10 +320,10 @@ fn shape(c: Corner, r: f64, h: (f64, f64)) -> (Vec2, Vec2, Vec2, Vec2) {
     // apex · m1 = h1, apex · m2 = h2.
     let det = c.m.0.x * c.m.1.y - c.m.0.y * c.m.1.x;
     let apex = if det.abs() > 1e-12 { Vec2::new((h.0 * c.m.1.y - h.1 * c.m.0.y) / det, (c.m.0.x * h.1 - c.m.1.x * h.0) / det) } else { Vec2::ZERO };
-    let angle = c.d.0.dot(c.d.1).clamp(-1.0, 1.0).acos();
-    let along = r / (angle / 2.0).tan();
+    let angle = c.d.0.dot(c.d.1).clamp(-1.0, 1.0).det_acos();
+    let along = r / (angle / 2.0).det_tan();
     let bisector = (c.d.0 + c.d.1).normalized().unwrap_or(Vec2::X);
-    (apex, apex + bisector * (r / (angle / 2.0).sin()), apex + c.d.0 * along, apex + c.d.1 * along)
+    (apex, apex + bisector * (r / (angle / 2.0).det_sin()), apex + c.d.0 * along, apex + c.d.1 * along)
 }
 
 /// How far a point is from the rounded corner: the two faces from where the round touches them
@@ -471,7 +472,7 @@ pub fn round_arc(axis: Vec3, centre: Vec3, middle: Vec3, swept_deg: f64) -> Vec<
     let v = axis.cross(u / len) * len;
     let half = swept_deg.to_radians().clamp(0.0, 2.0 * PI) / 2.0;
     let n = 2 * (swept_deg.clamp(0.0, 360.0) / 8.0).ceil().max(1.0) as usize;
-    (0..=n).map(|i| -half + 2.0 * half * i as f64 / n as f64).map(|t| centre + along + u * t.cos() + v * t.sin()).collect()
+    (0..=n).map(|i| -half + 2.0 * half * i as f64 / n as f64).map(|t| centre + along + u * t.det_cos() + v * t.det_sin()).collect()
 }
 
 /// Why no round was found where the scan was tapped.
@@ -551,7 +552,7 @@ pub fn measure_at(scan: &crate::Scan, at: Vec3, step: f64, outward: f64) -> Resu
         let near = grow(&|t| facet(t).is_some_and(|(c, _, _)| c.dist(at) <= reach));
         let normals: Vec<Vec3> = near.iter().filter_map(|&t| smooth(t)).collect();
         let mean = normals.iter().fold(Vec3::ZERO, |s, n| s + *n).normalized();
-        let spread = mean.map_or(0.0, |m| normals.iter().map(|n| n.dot(m).clamp(-1.0, 1.0).acos()).fold(0.0, f64::max));
+        let spread = mean.map_or(0.0, |m| normals.iter().map(|n| n.dot(m).clamp(-1.0, 1.0).det_acos()).fold(0.0, f64::max));
         if spread >= SPREAD && near.len() >= 12 {
             break near;
         }
@@ -600,7 +601,7 @@ fn finish(f: Found, step: f64) -> Result<Tapped, TapError> {
         return Err(TapError::NotRound);
     }
     let radius = if step > 0.0 { ((f.radius / step).round() * step).max(step) } else { f.radius };
-    let corner = (f.swept < 170f64.to_radians()).then(|| f.centre + f.mid * (f.radius / (f.swept / 2.0).cos()));
+    let corner = (f.swept < 170f64.to_radians()).then(|| f.centre + f.mid * (f.radius / (f.swept / 2.0).det_cos()));
     Ok(Tapped {
         fitted: f.radius,
         radius,
@@ -710,7 +711,7 @@ fn straight(
         let grown = grow(&|t| {
             let (Some((c, _, _)), Some(n)) = (facet(t), smooth(t)) else { return false };
             let (r, out) = radial(c, centre, axis);
-            (r - radius).abs() <= tolerance && out.is_some_and(|o| (n.dot(o) * sign).clamp(-1.0, 1.0).acos() <= ROUND_LEAN)
+            (r - radius).abs() <= tolerance && out.is_some_and(|o| (n.dot(o) * sign).clamp(-1.0, 1.0).det_acos() <= ROUND_LEAN)
         });
         if grown.len() < 6 {
             return None;
@@ -744,7 +745,7 @@ fn straight(
     // The turn read from the directions, not the places: the flat faces' first stretch, kept
     // within the lean, adds no turn.
     let sign = if convex { 1.0 } else { -1.0 };
-    let (from, swept) = trimmed_span(region.iter().filter_map(|&t| smooth(t)).map(|n| n * sign).map(|n| n.dot(v).atan2(n.dot(u))).collect())?;
+    let (from, swept) = trimmed_span(region.iter().filter_map(|&t| smooth(t)).map(|n| n * sign).map(|n| n.dot(v).det_atan2(n.dot(u))).collect())?;
     let along: Vec<f64> = points.iter().map(|&p| (p - centre).dot(axis)).collect();
     let (low, high) = along.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &t| (l.min(t), h.max(t)));
     let half = from + swept / 2.0;
@@ -754,7 +755,7 @@ fn straight(
         swept,
         axis,
         centre: centre + axis * ((low + high) / 2.0),
-        mid: u * half.cos() + v * half.sin(),
+        mid: u * half.det_cos() + v * half.det_sin(),
         length: (high - low).max(0.0),
         residuals: off(&region, centre, radius),
         along_circle: None,
@@ -773,22 +774,22 @@ fn torus_round(f: crate::fit::Fitted, facet: &Facet) -> Option<Found> {
     let u = axis.any_perp().normalized()?;
     let v = axis.cross(u);
     // Round the circle (azimuth), and round the tube in the plane through the axis (meridian).
-    let azimuth: Vec<f64> = points.iter().map(|(p, _)| (*p - center).dot(v).atan2((*p - center).dot(u))).collect();
+    let azimuth: Vec<f64> = points.iter().map(|(p, _)| (*p - center).dot(v).det_atan2((*p - center).dot(u))).collect();
     let (from, turn) = span(azimuth)?;
     let middle = from + turn / 2.0;
-    let w = u * middle.cos() + v * middle.sin();
+    let w = u * middle.det_cos() + v * middle.det_sin();
     let tube = center + w * major;
     let meridian: Vec<f64> = points
         .iter()
         .map(|(p, _)| {
             let d = *p - center;
             let t = d.dot(axis);
-            t.atan2((d - axis * t).len() - major)
+            t.det_atan2((d - axis * t).len() - major)
         })
         .collect();
     let (start, swept) = trimmed_span(meridian)?;
     let half = start + swept / 2.0;
-    let mid = w * half.cos() + axis * half.sin();
+    let mid = w * half.det_cos() + axis * half.det_sin();
     let convex = points
         .iter()
         .map(|(p, n)| {
@@ -836,7 +837,7 @@ mod tests {
     #[test]
     fn a_tap_on_an_outside_round_reads_its_radius() {
         let (positions, triangles) = extruded(&rounded_rectangle(60.0, 40.0, 5.0, 1.0), 0.0, 20.0, 20);
-        let tap = Vec3::new(60.0 - 5.0 + 5.0 * FRAC_PI_4.cos(), 5.0 - 5.0 * FRAC_PI_4.sin(), 10.0);
+        let tap = Vec3::new(60.0 - 5.0 + 5.0 * FRAC_PI_4.det_cos(), 5.0 - 5.0 * FRAC_PI_4.det_sin(), 10.0);
         for (noise, close) in [(0.0, 0.03), (0.02, 0.15)] {
             let positions = shaken(&positions, noise);
             let scan = crate::Scan::new(&positions, &triangles);
@@ -856,7 +857,7 @@ mod tests {
     fn a_tap_on_an_inside_round_reads_concave() {
         let mut outline: Vec<[f64; 2]> = Vec::new();
         let edge = |from: [f64; 2], to: [f64; 2], out: &mut Vec<[f64; 2]>| {
-            let n = ((to[0] - from[0]).hypot(to[1] - from[1]).ceil() as u32).max(1);
+            let n = ((to[0] - from[0]).det_hypot(to[1] - from[1]).ceil() as u32).max(1);
             out.extend(crate::test_meshes::steps(from, to, n).into_iter().take(n as usize));
         };
         edge([0.0, 0.0], [40.0, 0.0], &mut outline);
@@ -864,14 +865,14 @@ mod tests {
         edge([40.0, 15.0], [19.0, 15.0], &mut outline);
         for i in 0..24 {
             let a = -FRAC_PI_2 - FRAC_PI_2 * f64::from(i) / 24.0;
-            outline.push([19.0 + 4.0 * a.cos(), 19.0 + 4.0 * a.sin()]);
+            outline.push([19.0 + 4.0 * a.det_cos(), 19.0 + 4.0 * a.det_sin()]);
         }
         edge([15.0, 19.0], [15.0, 40.0], &mut outline);
         edge([15.0, 40.0], [0.0, 40.0], &mut outline);
         edge([0.0, 40.0], [0.0, 0.0], &mut outline);
         let (positions, triangles) = extruded(&outline, 0.0, 10.0, 10);
         let scan = crate::Scan::new(&positions, &triangles);
-        let tap = Vec3::new(19.0 - 4.0 * FRAC_PI_4.cos(), 19.0 - 4.0 * FRAC_PI_4.sin(), 5.0);
+        let tap = Vec3::new(19.0 - 4.0 * FRAC_PI_4.det_cos(), 19.0 - 4.0 * FRAC_PI_4.det_sin(), 5.0);
         let m = measure_at(&scan, tap, 0.0, crate::reconstruct::outward(&scan)).unwrap();
         assert!((m.radius - 4.0).abs() < 0.05, "{m:?}");
         assert!(!m.convex, "{m:?}");
@@ -886,12 +887,12 @@ mod tests {
         let mut profile = vec![[0.0, 0.0], [0.0, 20.0], [7.0, 20.0]];
         for i in 1..=12 {
             let a = FRAC_PI_2 * f64::from(i) / 12.0;
-            profile.push([7.0 + 3.0 * a.sin(), 17.0 + 3.0 * a.cos()]);
+            profile.push([7.0 + 3.0 * a.det_sin(), 17.0 + 3.0 * a.det_cos()]);
         }
         profile.extend([[10.0, 0.0]]);
         let (positions, triangles) = revolved(&profile, 180, false);
         let scan = crate::Scan::new(&positions, &triangles);
-        let tap = Vec3::new(17.0 + 3.0 * FRAC_PI_4.cos(), 0.0, 7.0 + 3.0 * FRAC_PI_4.sin());
+        let tap = Vec3::new(17.0 + 3.0 * FRAC_PI_4.det_cos(), 0.0, 7.0 + 3.0 * FRAC_PI_4.det_sin());
         let m = measure_at(&scan, tap, 0.0, crate::reconstruct::outward(&scan)).unwrap();
         assert!((m.radius - 3.0).abs() < 0.1, "{m:?}");
         assert!(m.along_circle.is_some_and(|r| (r - 17.0).abs() < 0.3), "{m:?}");
@@ -916,7 +917,7 @@ mod tests {
     fn corner_scan(angle: f64, r: f64, noise: f64) -> (Vec<Station>, Vec<Vec3>) {
         // Face 1 runs along +Y in z = 0, outward +Z; face 2 runs from the edge at `angle` below it.
         let d1 = Vec3::new(0.0, 1.0, 0.0);
-        let d2 = Vec3::new(0.0, angle.cos(), -angle.sin());
+        let d2 = Vec3::new(0.0, angle.det_cos(), -angle.det_sin());
         let n1 = Vec3::Z;
         // Face 2's outward normal: square to the edge and d2, away from face 1's side.
         // Face 2's outward normal: square to the edge and d2, away from face 1 (a convex corner).
@@ -924,11 +925,11 @@ mod tests {
         let stations: Vec<Station> =
             (0..=10).map(|k| Station { point: Vec3::new(f64::from(k) * 3.0, 0.0, 0.0), tangent: Vec3::X, faces: [(n1, d1), (n2, d2)] }).collect();
         // The round in the YZ plane: centre on the bisector, tangent to both rays.
-        let (a, b) = (Vec2::new(1.0, 0.0), Vec2::new(angle.cos(), -angle.sin()));
+        let (a, b) = (Vec2::new(1.0, 0.0), Vec2::new(angle.det_cos(), -angle.det_sin()));
         let bis = (a + b).normalized().unwrap();
-        let theta = a.dot(b).acos();
-        let centre = bis * (r / (theta / 2.0).sin());
-        let along = r / (theta / 2.0).tan();
+        let theta = a.dot(b).det_acos();
+        let centre = bis * (r / (theta / 2.0).det_sin());
+        let along = r / (theta / 2.0).det_tan();
         let (t1, t2) = (a * along, b * along);
         let mut seed = 7u64;
         let mut rand = || {
@@ -971,8 +972,8 @@ mod tests {
     fn rounded_plate_corner() -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let (r, top, far) = (2.0, 8.0, 30.0);
         let angles: Vec<f64> = (0..=12).map(|i| FRAC_PI_2 * f64::from(i) / 12.0).collect();
-        let across = |phi: f64| r - r * phi.cos();
-        let up = |phi: f64| top - r + r * phi.sin();
+        let across = |phi: f64| r - r * phi.det_cos();
+        let up = |phi: f64| top - r + r * phi.det_sin();
         let along: Vec<f64> = (0..=56).map(|k| r + 0.5 * f64::from(k)).collect();
         let mut positions: Vec<Vec3> = Vec::new();
         let mut triangles: Vec<[u32; 3]> = Vec::new();

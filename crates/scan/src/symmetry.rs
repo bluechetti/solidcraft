@@ -8,6 +8,7 @@
 //! surface's direction, by a few steps of Tukey-weighted Gauss–Newton on the plane's two turns and
 //! its place.
 
+use cad_geom::det::DetMath as _;
 use std::f64::consts::PI;
 
 use solidcore_record::Vec3;
@@ -476,7 +477,7 @@ pub fn find_guided(scan: &Scan, guide: &Guide) -> Option<Mirror> {
     // The plane stays near the guide: within GUIDE_TURN of its direction and a quarter of the scan
     // of where it was drawn, whatever matches better further off (on a scan of one side, a plane
     // turned well away can match more of what is there).
-    let near = |n: Vec3, p: Vec3| n.dot(seed_normal).abs() >= GUIDE_TURN.cos() && (p - seed_point).dot(n).abs() <= scene.size / 4.0;
+    let near = |n: Vec3, p: Vec3| n.dot(seed_normal).abs() >= GUIDE_TURN.det_cos() && (p - seed_point).dot(n).abs() <= scene.size / 4.0;
     // The turns about the line (up to GUIDE_TURN either way, 5° apart) and the places along the
     // normal (to a quarter of the scan either way).
     let step = 5.0 * PI / 180.0;
@@ -491,7 +492,7 @@ pub fn find_guided(scan: &Scan, guide: &Guide) -> Option<Mirror> {
     }
     trials.sort_by(|a, b| a.2.total_cmp(&b.2));
     let apart = |kept: &[(Vec3, Vec3)], n: Vec3, p: Vec3| {
-        kept.iter().all(|k| k.0.dot(n) < (8.0 * PI / 180.0).cos() || (k.1 - p).dot(n).abs() > scene.size / 10.0)
+        kept.iter().all(|k| k.0.dot(n) < (8.0 * PI / 180.0).det_cos() || (k.1 - p).dot(n).abs() > scene.size / 10.0)
     };
     let mut seeds: Vec<(Vec3, Vec3)> = Vec::new();
     for &(n, p, _) in &trials {
@@ -663,10 +664,10 @@ impl Edges {
         for _ in 0..400 {
             let (e1, e2) = crate::in_plane(n);
             let tries = [
-                ((n + e1 * step_a.tan()).normalized(), p),
-                ((n - e1 * step_a.tan()).normalized(), p),
-                ((n + e2 * step_a.tan()).normalized(), p),
-                ((n - e2 * step_a.tan()).normalized(), p),
+                ((n + e1 * step_a.det_tan()).normalized(), p),
+                ((n - e1 * step_a.det_tan()).normalized(), p),
+                ((n + e2 * step_a.det_tan()).normalized(), p),
+                ((n - e2 * step_a.det_tan()).normalized(), p),
                 (Some(n), p + n * step_d),
                 (Some(n), p - n * step_d),
             ];
@@ -973,7 +974,7 @@ mod tests {
     }
 
     fn plane_error(m: &Mirror, normal: Vec3, point: Vec3) -> (f64, f64) {
-        let angle = m.normal.dot(normal).abs().clamp(-1.0, 1.0).acos();
+        let angle = m.normal.dot(normal).abs().clamp(-1.0, 1.0).det_acos();
         let offset = (m.point - point).dot(normal).abs();
         (angle, offset)
     }
@@ -1052,8 +1053,8 @@ mod tests {
         let scan = Scan::new(&positions, &triangles);
         let tilt = 20.0f64.to_radians();
         let guide = Guide {
-            from: Vec3::new(36.0 - 15.0 * tilt.sin(), 10.0 - 15.0 * tilt.cos(), 30.0),
-            to: Vec3::new(36.0 + 15.0 * tilt.sin(), 10.0 + 15.0 * tilt.cos(), 30.0),
+            from: Vec3::new(36.0 - 15.0 * tilt.det_sin(), 10.0 - 15.0 * tilt.det_cos(), 30.0),
+            to: Vec3::new(36.0 + 15.0 * tilt.det_sin(), 10.0 + 15.0 * tilt.det_cos(), 30.0),
             toward: Vec3::Z,
         };
         let mirror = find_guided(&scan, &guide).unwrap();
@@ -1130,7 +1131,7 @@ mod tests {
         let scan = Scan::new(&positions, &triangles);
         let tilt = 8.0f64.to_radians();
         let c = Vec3::new(115.0, 40.0, 30.0);
-        let along = Vec3::new(tilt.sin(), tilt.cos(), 0.0);
+        let along = Vec3::new(tilt.det_sin(), tilt.det_cos(), 0.0);
         let guide = Guide { from: c - along * 50.0, to: c + along * 50.0, toward: Vec3::Z };
         let mirror = find_guided(&scan, &guide).unwrap();
         let (a, o) = plane_error(&mirror, Vec3::X, Vec3::new(100.0, 40.0, 2.0));

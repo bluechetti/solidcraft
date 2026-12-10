@@ -5,6 +5,7 @@
 //! five tolerances while the verdict judged at one, so a slab 0.6 mm too tall at 0.2 mm failed
 //! the verdict and was never proposed).
 
+use cad_geom::det::DetMath as _;
 use crate::selection::Topology;
 
 /// How many tolerances from the body a part of the scan may be and still be explained by it.
@@ -152,7 +153,7 @@ impl Budget {
     /// The area (mm²) a region beyond the tolerance must have to be a feature, on a scan whose
     /// triangles are `edge` long: a square [`FEATURE_EDGES`] edges wide.
     pub fn feature_area(edge: f64) -> f64 {
-        (FEATURE_EDGES * edge).powi(2)
+        (FEATURE_EDGES * edge).det_powi(2)
     }
 
     /// The triangles of the scan a body leaves unexplained, from each triangle's signed distance

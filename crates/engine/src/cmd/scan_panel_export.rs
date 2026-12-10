@@ -5,6 +5,7 @@
 //! van before cutting (CSV); and the drawings (PDF: the whole panel with the lists, a page for
 //! each piece with its corners and holes, the sheets). Nothing in the design changes.
 
+use cad_geom::det::DetMath as _;
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
@@ -59,7 +60,7 @@ fn dimension(out: &mut Vec<DxfEntity>, a: Vec2, b: Vec2, off: Vec2, text: String
     let layer = "DIMENSIONS".to_owned();
     let (pa, pb) = (a + off, b + off);
     let along = b - a;
-    let angle = along.y.atan2(along.x).to_degrees();
+    let angle = along.y.det_atan2(along.x).to_degrees();
     out.push(DxfEntity { layer: layer.clone(), shape: DxfShape::Line(pa, pb) });
     for (p, q) in [(a, pa), (b, pb)] {
         out.push(DxfEntity { layer: layer.clone(), shape: DxfShape::Line(p, q + off * 0.15) });

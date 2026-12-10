@@ -3,6 +3,9 @@
 //! XY, XZ or YZ and how far along it. The fitted cut is drawn over the picture as it will be
 //! sketched (lines in the sketch colour, arcs in the accent, the joints as dots); OK sketches it.
 
+// Some of the calls are in its tests alone.
+#[cfg_attr(not(test), allow(unused_imports))]
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::{Plane, Vec2};
 use solidcraft_engine::cmd::scan::section::{self, Outline, Piece};
@@ -236,7 +239,7 @@ mod tests {
         let n = 96;
         let ring = |k: u32, z: f64| {
             let a = std::f64::consts::TAU * f64::from(k % n) / f64::from(n);
-            [10.0 * a.cos(), 10.0 * a.sin(), z]
+            [10.0 * a.det_cos(), 10.0 * a.det_sin(), z]
         };
         for k in 0..n {
             for tri in [[ring(k, 0.0), ring(k + 1, 0.0), ring(k + 1, 20.0)], [ring(k, 0.0), ring(k + 1, 20.0), ring(k, 20.0)]] {

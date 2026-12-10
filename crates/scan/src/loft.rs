@@ -5,6 +5,7 @@
 //! closed loop, which is laid out from a matching start round the same way, so the loft through
 //! them does not twist.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -103,7 +104,7 @@ fn enveloped(ring: &[Vec2], specks: &[(&[Vec2], bool)]) -> Option<Vec<Vec2>> {
     }
     let along = (b - a) / chord;
     let up = Vec2::new(-along.y, along.x);
-    let stations: Vec<f64> = (1..OUTLINE_STATIONS).map(|j| 0.5 * (1.0 - (std::f64::consts::PI * j as f64 / OUTLINE_STATIONS as f64).cos())).collect();
+    let stations: Vec<f64> = (1..OUTLINE_STATIONS).map(|j| 0.5 * (1.0 - (std::f64::consts::PI * j as f64 / OUTLINE_STATIONS as f64).det_cos())).collect();
     let (mut most, mut least) = (vec![f64::NEG_INFINITY; stations.len()], vec![f64::INFINITY; stations.len()]);
     let mut span = |p: Vec2, q: Vec2| {
         let ((x0, v0), (x1, v1)) = (((p - a).dot(along) / chord, (p - a).dot(up)), ((q - a).dot(along) / chord, (q - a).dot(up)));
@@ -202,7 +203,7 @@ pub fn aerofoil(ring: &[Vec2], tolerance: f64) -> Option<Aerofoil> {
         let count = middles.len().max(1) as f64;
         let (mx, my) = (middles.iter().map(|m| m.0).sum::<f64>() / count, middles.iter().map(|m| m.1).sum::<f64>() / count);
         let (sxx, sxy) = middles.iter().fold((0.0, 0.0), |(sxx, sxy), (x, v)| (sxx + (x - mx) * (x - mx), sxy + (x - mx) * (v - my)));
-        if sxx > 0.0 { (sxy / sxx).atan() } else { 0.0 }
+        if sxx > 0.0 { (sxy / sxx).det_atan() } else { 0.0 }
     } else {
         0.0
     };
@@ -210,7 +211,7 @@ pub fn aerofoil(ring: &[Vec2], tolerance: f64) -> Option<Aerofoil> {
         leading,
         trailing,
         chord,
-        twist: direction.y.atan2(direction.x) + level,
+        twist: direction.y.det_atan2(direction.x) + level,
         thickness,
         thickest_at: from_leading(thickest),
         camber,
@@ -225,7 +226,7 @@ pub fn aerofoil(ring: &[Vec2], tolerance: f64) -> Option<Aerofoil> {
     let signed = across[crest].map_or(0.0, |(hi, lo)| (hi + lo) / 2.0);
     let (t, m) = (thickness / chord, signed / chord);
     let p = if m.abs() * chord > tolerance { from_leading(crest).clamp(0.1, 0.9) } else { 0.0 };
-    let half = |x: f64| 5.0 * t * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.powi(3) - 0.1015 * x.powi(4));
+    let half = |x: f64| 5.0 * t * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.det_powi(3) - 0.1015 * x.det_powi(4));
     // The standard section is 20 % thick where its formula's `t` is 20 %, at 30 % of the chord.
     let line = |x: f64| {
         if p <= 0.0 {
@@ -537,7 +538,7 @@ fn by_chord(ring: &[Vec2], shape: &Aerofoil) -> Option<Vec<Vec2>> {
     let side = POINTS / 2 - 1;
     let along = (shape.leading - shape.trailing).normalized()?;
     let up = Vec2::new(-along.y, along.x);
-    let stations: Vec<f64> = (1..=side).map(|j| 0.5 * (1.0 - (std::f64::consts::PI * j as f64 / (side + 1) as f64).cos())).collect();
+    let stations: Vec<f64> = (1..=side).map(|j| 0.5 * (1.0 - (std::f64::consts::PI * j as f64 / (side + 1) as f64).det_cos())).collect();
     let (mut most, mut least) = (vec![f64::NEG_INFINITY; side], vec![f64::INFINITY; side]);
     let n = ring.len();
     for i in 0..n {
@@ -587,7 +588,7 @@ mod tests {
             let mut positions = Vec::new();
             for j in 0..=rows {
                 let z = f64::from(j);
-                let (s, c) = angle_at(z).sin_cos();
+                let (s, c) = angle_at(z).det_sin_cos();
                 positions.extend(outline.iter().map(|&[x, y]| {
                     let (x, y) = (x - 20.0, y - 10.0);
                     Vec3::new(x * c - y * s, x * s + y * c, z)
@@ -650,11 +651,11 @@ mod tests {
     #[test]
     fn a_wings_section_is_read_by_its_chord_twist_and_thickness() {
         let (chord, turn) = (80.0, 12f64.to_radians());
-        let half = |x: f64| 5.0 * 0.12 * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.powi(3) - 0.1015 * x.powi(4));
+        let half = |x: f64| 5.0 * 0.12 * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.det_powi(3) - 0.1015 * x.det_powi(4));
         let line = |x: f64| if x < 0.4 { 0.02 / 0.16 * (0.8 * x - x * x) } else { 0.02 / 0.36 * (0.2 + 0.8 * x - x * x) };
         // From the trailing edge forward along the top, then back along the bottom; x from the
         // leading edge, the section's leading edge toward +x once turned half round.
-        let stations: Vec<f64> = (0..=200).map(|i| 0.5 * (1.0 - (std::f64::consts::PI * f64::from(i) / 200.0).cos())).collect();
+        let stations: Vec<f64> = (0..=200).map(|i| 0.5 * (1.0 - (std::f64::consts::PI * f64::from(i) / 200.0).det_cos())).collect();
         let mut ring: Vec<Vec2> = stations.iter().rev().map(|&x| Vec2::new(-x, line(x) + half(x))).collect();
         ring.extend(stations.iter().skip(1).take(199).map(|&x| Vec2::new(-x, line(x) - half(x))));
         let placed: Vec<Vec2> = ring
@@ -662,7 +663,7 @@ mod tests {
             .rev()
             .map(|q| {
                 let q = *q * chord;
-                Vec2::new(q.x * turn.cos() - q.y * turn.sin() + 7.0, q.x * turn.sin() + q.y * turn.cos() - 3.0)
+                Vec2::new(q.x * turn.det_cos() - q.y * turn.det_sin() + 7.0, q.x * turn.det_sin() + q.y * turn.det_cos() - 3.0)
             })
             .collect();
         assert!(signed_area(&placed) > 0.0, "counter-clockwise");
@@ -672,7 +673,7 @@ mod tests {
         assert!((found.thickness - 0.12 * chord).abs() < 0.05 && (found.thickest_at - 0.3).abs() < 0.03, "{found:?}");
         assert!((found.camber - 0.02 * chord).abs() < 0.05 && found.leading.dist(Vec2::new(7.0, -3.0)) < 0.05, "{found:?}");
         assert_eq!(found.naca, Some([2, 4, 12]), "{found:?}");
-        let ellipse: Vec<Vec2> = (0..360).map(|k| f64::from(k).to_radians()).map(|a| Vec2::new(30.0 * a.cos(), 7.2 * a.sin())).collect();
+        let ellipse: Vec<Vec2> = (0..360).map(|k| f64::from(k).to_radians()).map(|a| Vec2::new(30.0 * a.det_cos(), 7.2 * a.det_sin())).collect();
         let found = aerofoil(&ellipse, 0.05).unwrap();
         assert!((found.chord - 60.0).abs() < 0.01 && (found.thickness - 14.4).abs() < 0.01 && found.camber < 0.01, "{found:?}");
         assert!(found.twist.abs() < 1e-3 && found.naca.is_none(), "{found:?}");

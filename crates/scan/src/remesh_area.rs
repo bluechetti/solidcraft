@@ -8,6 +8,7 @@
 //! rim, or of a crease (sharper than 70°, or 45° with `sharp`) stays where it is, so the area
 //! keeps its outline and its edges.
 
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
 
@@ -243,7 +244,7 @@ impl Work {
                 let open = faces.len() != 2;
                 let creased = faces.len() == 2
                     && match (self.normal(faces[0]), self.normal(faces[1])) {
-                        (Some(n), Some(m)) => n.dot(m) < crease.cos(),
+                        (Some(n), Some(m)) => n.dot(m) < crease.det_cos(),
                         _ => true,
                     };
                 if open || creased {
@@ -470,7 +471,7 @@ impl Work {
             }
             let p = |v: u32| self.pos[v as usize];
             let angle =
-                |at: Vec3, x: Vec3, y: Vec3| (x - at).normalized().zip((y - at).normalized()).map_or(0.0, |(u, w)| u.dot(w).clamp(-1.0, 1.0).acos());
+                |at: Vec3, x: Vec3, y: Vec3| (x - at).normalized().zip((y - at).normalized()).map_or(0.0, |(u, w)| u.dot(w).clamp(-1.0, 1.0).det_acos());
             if angle(p(c), p(a), p(b)) + angle(p(d), p(a), p(b)) <= std::f64::consts::PI + 1e-9 {
                 continue;
             }
@@ -608,7 +609,7 @@ mod tests {
             assert!((r - 10.0).abs() < 0.05, "off the tube: {p:?} r {r}");
         }
         // No sliver: every triangle's smallest angle above 15°, at the held open ends too.
-        let angle = |p: Vec3, q: Vec3, r: Vec3| (q - p).normalized().zip((r - p).normalized()).map_or(0.0, |(u, w)| u.dot(w).clamp(-1.0, 1.0).acos());
+        let angle = |p: Vec3, q: Vec3, r: Vec3| (q - p).normalized().zip((r - p).normalized()).map_or(0.0, |(u, w)| u.dot(w).clamp(-1.0, 1.0).det_acos());
         let thin = done
             .triangles
             .iter()

@@ -17,6 +17,7 @@
 //! points move. The points a user drags are on the surface ([`dots`]: the surface at each point's
 //! Greville place), the surface's feature points; the control net is the cage behind them.
 
+use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
 use solidcore_record::Vec3;
@@ -320,7 +321,7 @@ pub fn joins(faces: &[NurbsSurface]) -> Result<Joins, NetworkError> {
             }
             let (da, db) = (pia - pe, pe - pib);
             let straight = match (da.normalized(), db.normalized()) {
-                (Some(a), Some(b)) => a.dot(b) >= SMOOTH_DEGREES.to_radians().cos(),
+                (Some(a), Some(b)) => a.dot(b) >= SMOOTH_DEGREES.to_radians().det_cos(),
                 _ => false,
             };
             if straight {
@@ -1167,7 +1168,7 @@ pub fn brushed(faces: &[NurbsSurface], joins: &Joins, under: &[(usize, f64)], sc
     weights.sort_by(f64::total_cmp);
     let middle = weights.get(weights.len() / 2).copied().unwrap_or(1.0);
     let per_point = (middle * weights.len() as f64 / n_free).max(1.0);
-    let bend = strength.min(1.0).powi(2) / per_point;
+    let bend = strength.min(1.0).det_powi(2) / per_point;
     moved(faces, joins, &Moves { free: &free, goals: &goals, tangent: 40.0, even: 0.0, bend, also_smooth: &[] })
 }
 
@@ -1432,7 +1433,7 @@ pub fn seam_angle(faces: &[NurbsSurface], seam: &Seam) -> f64 {
             let t = f64::from(k) / 8.0;
             let na = normal_along(a, seam.a_side, t)?;
             let nb = normal_along(b, seam.b_side, if seam.reversed { 1.0 - t } else { t })?;
-            Some(na.dot(nb).abs().clamp(-1.0, 1.0).acos().to_degrees())
+            Some(na.dot(nb).abs().clamp(-1.0, 1.0).det_acos().to_degrees())
         })
         .collect();
     if angles.is_empty() { 0.0 } else { angles.iter().sum::<f64>() / angles.len() as f64 }
@@ -1450,7 +1451,7 @@ pub fn flattest_corner(s: &NurbsSurface) -> f64 {
             flattest = 0.0;
             continue;
         };
-        let angle = a.dot(b).clamp(-1.0, 1.0).acos().to_degrees();
+        let angle = a.dot(b).clamp(-1.0, 1.0).det_acos().to_degrees();
         flattest = flattest.min(angle).min(180.0 - angle);
     }
     flattest
@@ -1663,7 +1664,7 @@ fn end_held(irregular: bool, border: bool, a: Vec3, e: Vec3, b: Vec3) -> bool {
         return true;
     }
     match ((e - a).normalized(), (b - e).normalized()) {
-        (Some(da), Some(db)) => da.dot(db) >= CONTINUES_DEGREES.to_radians().cos(),
+        (Some(da), Some(db)) => da.dot(db) >= CONTINUES_DEGREES.to_radians().det_cos(),
         _ => false,
     }
 }
@@ -2004,7 +2005,7 @@ pub fn worst_kink(faces: &[NurbsSurface], joins: &Joins) -> f64 {
             };
             let tb = if seam.reversed { 1.0 - t } else { t };
             if let (Some(a), Some(b)) = (normal(seam.a, seam.a_side, t), normal(seam.b, seam.b_side, tb)) {
-                worst = worst.max(a.dot(b).abs().clamp(-1.0, 1.0).acos().to_degrees());
+                worst = worst.max(a.dot(b).abs().clamp(-1.0, 1.0).det_acos().to_degrees());
             }
         }
     }
@@ -2039,7 +2040,7 @@ mod tests {
     }
 
     fn dome(x: f64, y: f64) -> f64 {
-        10.0 - 0.002 * ((x - 60.0).powi(2) + 2.0 * (y - 30.0).powi(2))
+        10.0 - 0.002 * ((x - 60.0).det_powi(2) + 2.0 * (y - 30.0).det_powi(2))
     }
 
     fn snapper(on: &Projector) -> impl Fn(&[Vec3], Option<Vec3>) -> Vec<Option<Vec3>> + '_ {

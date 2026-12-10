@@ -18,6 +18,7 @@
 //!   the surface (1 amid them, about ½ at a scanned patch's edge, 0 far off); vertices below the
 //!   trim go, so the surface stops where the points do.
 
+use cad_geom::det::DetMath as _;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
@@ -403,7 +404,7 @@ pub fn layer_thickness(points: &[Vec3], spacing: f64) -> f64 {
         }
         let (_, axes) = solidcraft_geom::inertia::principal(&spread, 0.0)?;
         let normal = axes[0].normalized()?;
-        Some((near.iter().map(|q| (*q - middle).dot(normal).powi(2)).sum::<f64>() / near.len() as f64).sqrt())
+        Some((near.iter().map(|q| (*q - middle).dot(normal).det_powi(2)).sum::<f64>() / near.len() as f64).sqrt())
     })
     .into_iter()
     .flatten()
@@ -1393,7 +1394,7 @@ mod tests {
                 let z = 1.0 - 2.0 * (k as f64 + 0.5) / count as f64;
                 let r = (1.0 - z * z).sqrt();
                 let a = golden * k as f64;
-                centre + Vec3::new(r * a.cos(), r * a.sin(), z) * radius
+                centre + Vec3::new(r * a.det_cos(), r * a.det_sin(), z) * radius
             })
             .collect()
     }
@@ -1409,7 +1410,7 @@ mod tests {
         let points = sphere(20_000, 25.0, Vec3::new(10.0, -4.0, 7.0));
         let made = reconstruct(&points, None, &Settings { depth: 7, trim: 0.0 }).unwrap();
         let v = volume(&made.positions, &made.triangles);
-        let exact = 4.0 / 3.0 * std::f64::consts::PI * 25.0f64.powi(3);
+        let exact = 4.0 / 3.0 * std::f64::consts::PI * 25.0f64.det_powi(3);
         assert!((v - exact).abs() < 0.02 * exact, "{v} against {exact}");
         assert!(made.distances.rms < 0.15, "{:?}", made.distances);
         assert!(made.estimated_normals);
@@ -1473,7 +1474,7 @@ mod tests {
         assert!(cell_size(51.0, settings.depth) >= LAYERED_CELLS * thick, "cells no finer than the layer: depth {}", settings.depth);
         let made = reconstruct(&merged, None, &Settings { trim: 0.0, ..settings }).unwrap();
         let v = volume(&made.positions, &made.triangles);
-        let exact = 4.0 / 3.0 * std::f64::consts::PI * 25.0f64.powi(3);
+        let exact = 4.0 / 3.0 * std::f64::consts::PI * 25.0f64.det_powi(3);
         assert!((v - exact).abs() < 0.1 * exact, "one sphere through the layer: {v} against {exact}");
     }
 
@@ -1526,10 +1527,10 @@ mod tests {
                 for j in 0..160u32 {
                     let (x, y) = (f64::from(i) * 0.5 + 0.17 * f64::from(pass), f64::from(j) * 0.5 + 0.11 * f64::from(pass));
                     // A ragged rim, as a scan's: the points stop at a wavy line.
-                    if x + 6.0 * (y * 0.3).sin() > 100.0 {
+                    if x + 6.0 * (y * 0.3).det_sin() > 100.0 {
                         continue;
                     }
-                    points.push(Vec3::new(x, y, 3.0 * (x * 0.05).sin() * (y * 0.07).cos() + lift));
+                    points.push(Vec3::new(x, y, 3.0 * (x * 0.05).det_sin() * (y * 0.07).det_cos() + lift));
                 }
             }
         }
@@ -1550,8 +1551,8 @@ mod tests {
             let t = std::f64::consts::TAU * f64::from(i) / f64::from(around);
             for j in 0..=across {
                 let w = 4.0 * (f64::from(j) / f64::from(across) - 0.5);
-                let (r, z) = (20.0 + w * (t / 2.0).cos(), w * (t / 2.0).sin());
-                positions.push(Vec3::new(r * t.cos(), r * t.sin(), z));
+                let (r, z) = (20.0 + w * (t / 2.0).det_cos(), w * (t / 2.0).det_sin());
+                positions.push(Vec3::new(r * t.det_cos(), r * t.det_sin(), z));
             }
         }
         let v = |i: u32, j: u32| (i % around) * (across + 1) + j;

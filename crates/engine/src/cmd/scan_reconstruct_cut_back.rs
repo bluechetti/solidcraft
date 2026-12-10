@@ -9,6 +9,7 @@
 //! plug: one flat face has no walls to read a plug from, so the rounds built nothing there and a
 //! body 2 mm taller than its scan kept the 2 mm (scan audit, rank 6).
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
 use cad_values::Vec3;
 use solidcraft_kernel::PointClass;
@@ -53,7 +54,7 @@ pub(super) fn cut_back_it(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let face = solidcraft_scan::cut_back::face(&topology, &piece, tolerance, margin, &over).map_err(|e| bad(cmd, e))?;
     let whole: f64 = (0..topology.triangle_count()).map(|t| topology.area(t)).sum();
-    let least = (LEAST_FACE_TOLERANCES * tolerance).powi(2).max(LEAST_FACE_SHARE * whole);
+    let least = (LEAST_FACE_TOLERANCES * tolerance).det_powi(2).max(LEAST_FACE_SHARE * whole);
     if face.area < least {
         return Err(bad(
             cmd,

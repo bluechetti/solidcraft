@@ -1,6 +1,7 @@
 //! Mesh bodies: triangles without a B-rep (imported 3MF/STL). They render, measure, move and
 //! export; B-rep features refuse them.
 
+use cad_geom::det::DetMath as _;
 use solidcraft_geom::prelude::*;
 use std::collections::HashMap;
 
@@ -434,7 +435,7 @@ fn outlines_in(positions: &[Vec3], triangles: &[[u32; 3]], piece: usize) -> Vec<
     }
     drop(has_area);
     crate::par::sort_unstable(&mut sides);
-    let cos = 30f64.to_radians().cos();
+    let cos = 30f64.to_radians().det_cos();
     // Each outline side, in the sorted order, and whether it is a crease: runs of whole sides
     // tried on the pool, joined in order.
     let mut runs: Vec<&[(u32, u32, u32)]> = Vec::new();
@@ -928,7 +929,7 @@ mod tests {
         // Flat (0 degrees), the sides from Y through the origin to -Y run straight on: one line.
         for (degrees, expected) in [(0.0f64, 3), (15.0, 4), (30.0, 5), (45.0, 5), (90.0, 5)] {
             let angle = degrees.to_radians();
-            let p = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::new(0., -angle.cos(), angle.sin())];
+            let p = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::new(0., -angle.det_cos(), angle.det_sin())];
             let triangles = [[0, 1, 2], [1, 0, 3]];
             let edges = outlines(&p, &triangles);
             assert_eq!(edges.len(), expected, "hinge angle {degrees}");
@@ -947,7 +948,7 @@ mod tests {
         for z in [0., 10.] {
             p.extend((0..n).map(|i| {
                 let a = f64::from(i) * std::f64::consts::TAU / f64::from(n);
-                Vec3::new(a.cos(), a.sin(), z)
+                Vec3::new(a.det_cos(), a.det_sin(), z)
             }));
         }
         let triangles: Vec<_> = (0..n)

@@ -429,6 +429,7 @@ pub fn edge_deviation(boundary: &Boundary, face: &NurbsSurface) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     fn dome(x: f64, y: f64) -> f64 {
@@ -459,7 +460,7 @@ mod tests {
         for i in 0..=40 {
             for j in 0..=40 {
                 let (x, y) = (-1.0 + i as f64 * 0.05, -1.0 + j as f64 * 0.05);
-                let bump = 0.4 * (x * std::f64::consts::FRAC_PI_2).cos().powi(2) * (y * std::f64::consts::FRAC_PI_2).cos().powi(2);
+                let bump = 0.4 * (x * std::f64::consts::FRAC_PI_2).det_cos().det_powi(2) * (y * std::f64::consts::FRAC_PI_2).det_cos().det_powi(2);
                 out.push(p(x, y) + Vec3::new(0.0, 0.0, bump));
             }
         }

@@ -7,6 +7,7 @@
 //! the analysis yellow, built again only when the choice changes. Symmetry's colouring by mismatch
 //! goes the same way.
 
+use cad_geom::det::DetMath as _;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -562,7 +563,7 @@ pub(crate) fn sheet(point: Vec3, normal: Vec3, lo: Vec3, hi: Vec3) -> Vec<Vec3> 
     let Some(u) = (cut[0] - middle).normalized() else { return Vec::new() };
     let v = normal.cross(u);
     cut.sort_by(|a, b| {
-        let angle = |p: &Vec3| (*p - middle).dot(v).atan2((*p - middle).dot(u));
+        let angle = |p: &Vec3| (*p - middle).dot(v).det_atan2((*p - middle).dot(u));
         angle(a).total_cmp(&angle(b))
     });
     cut.into_iter().map(|p| middle + (p - middle) * 1.08).collect()

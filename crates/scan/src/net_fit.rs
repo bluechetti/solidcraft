@@ -323,6 +323,7 @@ pub(crate) fn row(ku: &[f64], kv: &[f64], nu: usize, nv: usize, s: f64, t: f64) 
 
 #[cfg(test)]
 mod tests {
+    use cad_geom::det::DetMath as _;
     use super::*;
 
     /// A banded matrix factored as its band alone answers as the full matrix does, to the last
@@ -366,8 +367,8 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let a = (i as f64 / n as f64 - 0.5) * std::f64::consts::FRAC_PI_2;
-                let p = Vec3::new(20.0 * a.sin(), j as f64 * 30.0 / n as f64, 20.0 * a.cos());
-                let x = 20.0 * a.sin() / (20.0 * std::f64::consts::FRAC_PI_4.sin());
+                let p = Vec3::new(20.0 * a.det_sin(), j as f64 * 30.0 / n as f64, 20.0 * a.det_cos());
+                let x = 20.0 * a.det_sin() / (20.0 * std::f64::consts::FRAC_PI_4.det_sin());
                 out.push((Vec2::new((x + 1.0) / 2.0, j as f64 / n as f64), p));
             }
         }
@@ -406,7 +407,7 @@ mod tests {
             .flat_map(|j| (0..=40).map(move |i| (i, j)))
             .map(|(i, j)| {
                 let a = (i as f64 / 40.0 - 0.5) * std::f64::consts::FRAC_PI_2;
-                (Vec2::new(i as f64 / 40.0, j as f64 / 40.0), Vec3::new(20.0 * a.sin(), j as f64 * 0.75, 20.0 * a.cos()))
+                (Vec2::new(i as f64 / 40.0, j as f64 / 40.0), Vec3::new(20.0 * a.det_sin(), j as f64 * 0.75, 20.0 * a.det_cos()))
             })
             .collect();
         let good = fit(&even, None, [6, 6], 1e-4, ROUNDS).unwrap();
