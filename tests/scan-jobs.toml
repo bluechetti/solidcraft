@@ -396,24 +396,24 @@ what = "the model's faces (features, not a step for each slice)"
 step = 2
 value = "/bodies/0/faces"
 at_most = 400.0
-now = 353
-recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
+now = 218
+recorded = "2026-12-10: a boss's radii read on the scan that goes round; tracks thinner than twice the tolerance are no feature"
 
 [[job.check]]
 what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.9069
-recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
+now = 0.9048
+recorded = "2026-12-10: a boss's radii read on the scan that goes round; tracks thinner than twice the tolerance are no feature"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8633
-recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
+now = 0.8677
+recorded = "2026-12-10: a boss's radii read on the scan that goes round; tracks thinner than twice the tolerance are no feature"
 
 # A water pump's housing: a thin-walled casting, 8.1 million triangles, no prism and no turned
 # part, so its model is a wrap. Until 2026-12-08 it got none: the wrap's pieces meet at one

@@ -200,11 +200,44 @@ fn straight(
     }
 }
 
+/// How far (in tolerances) a turned track's slice radius may be from the radius the scan that goes
+/// round has there, to be read again from it ([`solidcraft_scan::turned_fit::round_radii`]).
+const ROUND_REACH: f64 = 10.0;
+
 /// A turned track: its radius at each height as a closed profile against its axis, sketched on
 /// a plane through the axis and revolved. `None` when the profile fits no outline or the kernel
 /// will not revolve it.
 #[allow(clippy::too_many_arguments)]
 fn turned(
+    s: &mut Session,
+    view: &View,
+    scan: &str,
+    stack: &Stack,
+    centre: Vec2,
+    profile: &[(f64, f64)],
+    tolerance: f64,
+    name: &str,
+    operation: &Value,
+) -> Result<Option<Built>> {
+    // The radii read again on the scan that goes round the turn: a slice that takes in ribs or
+    // pockets round a boss gives a short radius (a cast bracket's boss, 1.2 mm at its foot). As
+    // the slices gave them where that profile builds nothing.
+    let axis_at = stack.origin + stack.x * centre.x + stack.y * centre.y;
+    let round = super::super::with_shown(s, scan, |pos, tri| {
+        solidcraft_scan::turned_fit::round_radii(&view.scan(pos, tri), axis_at, stack.direction, profile, ROUND_REACH * tolerance, 0.5 * tolerance, 2.0 * tolerance)
+    });
+    if let Some(round) = round.filter(|r| r.as_slice() != profile) {
+        let tried = turned_from(s, view, scan, stack, centre, &round, tolerance, name, operation);
+        if let Some(built) = tried? {
+            return Ok(Some(built));
+        }
+    }
+    turned_from(s, view, scan, stack, centre, profile, tolerance, name, operation)
+}
+
+/// [`turned`] of the profile given.
+#[allow(clippy::too_many_arguments)]
+fn turned_from(
     s: &mut Session,
     view: &View,
     scan: &str,

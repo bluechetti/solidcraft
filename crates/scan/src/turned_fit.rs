@@ -110,6 +110,55 @@ pub fn folded_round(scan: &Scan, origin: Vec3, axis: Vec3, along: (f64, f64), ou
     all_round(&folded_steps(scan, origin, axis, along, out), cell)
 }
 
+/// The radii of a turned profile read again on the scan that goes round (`folded_round`): at
+/// each of `profile`'s heights (along the axis through `origin`), the middle radius of the
+/// all-round points within half a `cell` of that height and within `reach` of the radius the
+/// slice gave, where there are [`RADII_LEAST`] or more and that is more than `short` out from the
+/// slice's; else the slice's. A slice's loop that
+/// takes in ribs or pockets standing round a boss is no circle, its middle is pulled off the
+/// axis and its radius comes out short (a cast bracket's boss, 1.2 mm at its foot, 2026-12-10);
+/// what goes round more than half the turn is the boss's own wall.
+pub fn round_radii(scan: &Scan, origin: Vec3, axis: Vec3, profile: &[(f64, f64)], reach: f64, short: f64, cell: f64) -> Vec<(f64, f64)> {
+    let (Some(&(low, _)), Some(&(high, _))) = (profile.first(), profile.last()) else { return profile.to_vec() };
+    let out = profile.iter().map(|(_, r)| *r).fold(0.0, f64::max) + reach;
+    if !(reach > 0.0 && cell > 0.0 && out.is_finite()) {
+        return profile.to_vec();
+    }
+    // The wall alone: a flat square to the axis (the boss's top, a floor) goes round as well,
+    // at every radius out to its rim.
+    let mut round: Vec<Vec2> = folded_round(scan, origin, axis, (low.min(high) - cell, low.max(high) + cell), out, cell)
+        .into_iter()
+        .filter(|(_, facing)| facing.y.abs() >= WALL_FACING)
+        .map(|(p, _)| p)
+        .collect();
+    round.sort_by(|a, b| a.x.total_cmp(&b.x));
+    profile
+        .iter()
+        .map(|&(at, r)| {
+            let from = round.partition_point(|p| p.x < at - 0.5 * cell);
+            let mut near: Vec<f64> =
+                round[from..].iter().take_while(|p| p.x <= at + 0.5 * cell).map(|p| p.y).filter(|y| (y - r).abs() <= reach).collect();
+            if near.len() < RADII_LEAST {
+                return (at, r);
+            }
+            near.sort_by(f64::total_cmp);
+            // Only a slice short of the wall is read again: that is what a loop pulled off the
+            // axis gives; anywhere else the slice's own radius stands, so a profile is not
+            // made of two readings in turn.
+            let wall = near[near.len() / 2];
+            if wall > r + short { (at, wall) } else { (at, r) }
+        })
+        .collect()
+}
+
+/// [`round_radii`] reads a wall from points facing out from (or in to) the axis by at least this
+/// (a cosine: within about 45° of square to it).
+const WALL_FACING: f64 = 0.7;
+
+/// [`round_radii`] takes a height's radius from the scan that goes round only where this many of
+/// its points or more are there.
+const RADII_LEAST: usize = 8;
+
 /// A profile judged against the scan folded about its axis as a verdict judges a model, both
 /// ways: the share of the scan beside it that lies within the tolerance of it, and the share of
 /// the surface it turns that has the scan within the tolerance, round the turn.
@@ -302,5 +351,80 @@ mod tests {
         };
         let [Piece::Line { from, to }] = pieces.as_slice() else { panic!("one line: {pieces:?}") };
         assert!((from.y - 10.0).abs() < 0.01 && (to.y - 10.0).abs() < 0.01, "{pieces:?}");
+    }
+
+    /// A boss r 26 on a plate, with eight ribs standing round its foot: what goes round is the
+    /// boss's wall, so a slice's short radius there is read again as 26.
+    #[test]
+    fn a_boss_with_ribs_at_its_foot_reads_its_own_radius() {
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        // The boss: a tube r 26 from z 0 to 10, 144 round by 40 along.
+        let (round, along) = (144u32, 40u32);
+        for j in 0..=along {
+            for i in 0..round {
+                let a = std::f64::consts::TAU * f64::from(i) / f64::from(round);
+                positions.push(Vec3::new(26.0 * a.det_cos(), 26.0 * a.det_sin(), 0.25 * f64::from(j)));
+            }
+        }
+        for j in 0..along {
+            for i in 0..round {
+                let (a, b) = (j * round + i, j * round + (i + 1) % round);
+                triangles.push([a, b, a + round]);
+                triangles.push([b, b + round, a + round]);
+            }
+        }
+        // Its top: a flat disc at z 10, rings out to r 26 (it goes round at every radius).
+        let centre = positions.len() as u32;
+        positions.push(Vec3::new(0.0, 0.0, 10.0));
+        for ring in 1..=26u32 {
+            for i in 0..round {
+                let a = std::f64::consts::TAU * f64::from(i) / f64::from(round);
+                positions.push(Vec3::new(f64::from(ring) * a.det_cos(), f64::from(ring) * a.det_sin(), 10.0));
+            }
+        }
+        for i in 0..round {
+            triangles.push([centre, centre + 1 + i, centre + 1 + (i + 1) % round]);
+        }
+        for ring in 1..26u32 {
+            for i in 0..round {
+                let (a, b) = (centre + 1 + (ring - 1) * round + i, centre + 1 + (ring - 1) * round + (i + 1) % round);
+                triangles.push([a, a + round, b]);
+                triangles.push([b, a + round, b + round]);
+            }
+        }
+        // Eight ribs: flat plates out from r 26 to 34, 0 to 3 high, each a few degrees wide.
+        for k in 0..8u32 {
+            let a = std::f64::consts::TAU * f64::from(k) / 8.0;
+            let base = positions.len() as u32;
+            for j in 0..=12u32 {
+                for i in 0..=16u32 {
+                    let (r, z) = (26.0 + 0.5 * f64::from(i), 0.25 * f64::from(j));
+                    positions.push(Vec3::new(r * a.det_cos(), r * a.det_sin(), z));
+                }
+            }
+            for j in 0..12u32 {
+                for i in 0..16u32 {
+                    let at = base + j * 17 + i;
+                    triangles.push([at, at + 1, at + 17]);
+                    triangles.push([at + 1, at + 18, at + 17]);
+                }
+            }
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let profile = [(0.5, 24.8), (1.5, 25.2), (5.0, 26.0), (9.0, 26.0), (9.9, 25.5)];
+        // At 9.9 the wall still goes round at 26 (the top's flat does too, at every radius, and is
+        // not read as wall).
+        let read = round_radii(&scan, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), &profile, 2.0, 0.1, 0.5);
+        // (A triangle's middle lies inside the circle by the chord's sag: 26 cos(π / 144).)
+        for (&(at, _), &(at2, r)) in profile.iter().zip(&read) {
+            assert_eq!(at, at2);
+            assert!((r - 26.0).abs() < 0.01, "{read:?}");
+        }
+        // A slice already on the wall, or out past it, stands as read.
+        let kept = round_radii(&scan, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), &[(5.0, 26.05), (6.0, 27.0)], 2.0, 0.1, 0.5);
+        assert_eq!(kept, vec![(5.0, 26.05), (6.0, 27.0)]);
+        // Out of reach of what goes round, a slice's radius stands.
+        let far = round_radii(&scan, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), &[(5.0, 20.0)], 2.0, 0.1, 0.5);
+        assert_eq!(far, vec![(5.0, 20.0)]);
     }
 }

@@ -589,6 +589,21 @@ Order (the user's "go ahead", 2026-12-08):
      `cargo test -p solidcraft-engine --lib stack_it_builds_a_drafted_loop_whose_arc_meets`.
      Kernel lib: 1,661 pass, 6 fail as before the change (four blend and corner tests, a round
      round a boss's foot, the fan diagonals).
+   - **2026-12-10, the boss read round and the thin loops gone (the 12-10 research, report 2,
+     decisions 4 and 5).** A turned track's radii are read again on the scan that goes round
+     the turn (`turned_fit::round_radii`: wall-facing points over half the turn, within ten
+     tolerances), where a slice is short of that wall by more than half the tolerance: the
+     bracket's boss has eight ribs round its foot that pulled each slice's middle off the axis,
+     and its foot came out 25.1 to 25.7 for 26.2. Where that profile builds nothing the slices'
+     stands. And a track less tall than twice the tolerance is no feature (`tracks::THIN_TRACK`):
+     the 25 loops 0.2 to 0.4 mm tall that 0.14 mm slices made of pocket-floor rounds and
+     lettering are gone. `bracket-editable` **0.9048 / 0.8677**, **218 faces** (0.9069 / 0.8632,
+     353); the boss's far-off model share 1.4 % to 0.1 %. Thin loops alone gave 0.8990 / 0.8576.
+     `cargo xtask scan-jobs`: 25 met, 2 short, 0 worse. Files: `crates/scan/src/turned_fit.rs`,
+     `tracks.rs`; `crates/engine/src/cmd/scan_reconstruct_tracks.rs`. **Test:**
+     `cargo test -p solidcraft-scan --lib -- a_boss_with_ribs a_layer_thinner`. Next of report
+     2: level the stack to the flats, flats by place, an extruded outline fitted to all its wall,
+     then `scan.fit_features`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

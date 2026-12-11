@@ -98,6 +98,9 @@ pub struct Tracks {
     pub held: f64,
 }
 
+/// A track less tall than this many of the tolerances a body is held to is no feature.
+const THIN_TRACK: f64 = 2.0;
+
 /// A loop lasting fewer slices than this is no feature (a flat a slice grazes); two slices are a
 /// layer a slice or two thick, a plate's underside stepped by 1 mm. (In slices as they are: a
 /// layer 1 mm thick and 6,300 mm² across is a feature however finely it is sliced.)
@@ -531,6 +534,13 @@ pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64
             // A wall in no line that is no circle: freeform, not held.
             _ => continue,
         };
+        // A track thinner than the tolerance tells apart, end to end, is no feature: a pocket
+        // floor's round or a letter read as a layer a few slices thick (a cast bracket sliced
+        // every 0.14 mm read 25 of them 0.2 to 0.4 mm tall, 2026-12-10). The round is a fillet
+        // and the letter detail; neither is built as a slab.
+        if high - low < THIN_TRACK * measures.guard {
+            continue;
+        }
         let (at, of) = &run.loops[middle.min(n - 1)];
         held_length += length;
         tracks.push(Track {
@@ -687,5 +697,21 @@ mod tests {
         let as_was = Measures { guard: 0.05, ..fine };
         let leant = super::read(&scan, &stack, &as_was, None).unwrap();
         assert!(matches!(leant.tracks[0].form, Form::Straight { slope } if slope.abs() > 0.05), "{:?}", leant.tracks[0].form);
+    }
+
+    /// A layer 0.3 mm thick on a plate is thinner than twice the tolerance (0.2) and is not a
+    /// track, however finely it is sliced; a layer 1 mm thick is.
+    #[test]
+    fn a_layer_thinner_than_twice_the_tolerance_is_no_track() {
+        let fine = Measures { step: 0.07, guard: 0.2, ..Measures::one(0.1) };
+        for (thick, tracks) in [(0.3, 1), (1.0, 2)] {
+            let profile = [(30.0, 0.0), (30.0, 5.0), (12.0, 5.0), (12.0, 5.0 + thick)];
+            let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+            turned(&profile, 1.0, &mut positions, &mut triangles);
+            let scan = Scan::new(&positions, &triangles);
+            let stack = crate::stack::read(&scan, Vec3::ZERO, Vec3::Z, &fine).unwrap();
+            let read = read(&scan, &stack, &fine, None).unwrap();
+            assert_eq!(read.tracks.len(), tracks, "{thick} mm: {:?}", read.tracks);
+        }
     }
 }
