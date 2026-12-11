@@ -158,6 +158,11 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
                 match measured {
                     Some(after) if better(after, now) => {
                         (kept, now) = (next, after);
+                        // Said as soon as it is kept: the time can run out at the next try.
+                        match changed.iter_mut().find(|c: &&mut ScanFitChange| c.parameter == t.name) {
+                            Some(c) => c.to = kept,
+                            None => changed.push(ScanFitChange { feature: t.feature.clone(), parameter: t.name.clone(), from: t.value, to: kept }),
+                        }
                     }
                     _ => {
                         run(s, "parameters.change", json!({"name": t.name, "expression": expression(kept, t.angle)}))?;
@@ -169,9 +174,6 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             if kept != t.value {
                 break;
             }
-        }
-        if kept != t.value {
-            changed.push(ScanFitChange { feature: t.feature.clone(), parameter: t.name.clone(), from: t.value, to: kept });
         }
     }
     let note = format!(

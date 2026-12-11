@@ -637,8 +637,9 @@ Order (the user's "go ahead", 2026-12-08):
      bracket after Stack It: 5 min **0.9245 / 0.8906** (Outline 4's draft halves 1.87° to 2.87°
      and -1.87° to -3.37°); all 38 values (84 tries, 819 s, about 10 s a try: each rebuilds the
      ~40 features after it) 0.9255 / 0.8916, also Pocket 14's draft -3.69° to -5.69° and a round
-     1.89 to 1.69. Past 5 minutes it adds 0.1 point a side, so speed is not chased yet. Not in the
-     Scan to CAD route yet. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
+     1.89 to 1.69. Past 5 minutes it adds 0.1 point a side. At its 120 s on a busy Pro (about 19 s
+     a try) it made 7 tries: 0.9234 / 0.8891; a try's speed is the lasting fix. Not in the Scan to
+     CAD route yet. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
      `schema/scan_fit_features.rs`. **Test:**
      `cargo test -p solidcraft-engine --lib fit_features_sets_a_depth_read_wrong_back`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
