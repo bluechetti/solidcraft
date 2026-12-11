@@ -1653,6 +1653,21 @@ fn extrude_runs_to_kept_regions_of_a_scan_on_both_sides() {
     assert!(kept_slant.is_err(), "the slanted second side is refused: {kept_slant:?}");
 }
 
+/// A command that changes the scan says that Find All's shapes are gone with it: a Denoise after
+/// Find All left them behind unseen, and the next Select by shape was refused (RE-UX research
+/// 2026-12-10). A command that leaves the scan as it is says nothing of them.
+#[test]
+fn changing_the_scan_says_find_alls_shapes_are_gone() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 8, "body_name": "Part"}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.1, "shapes-gone");
+    run(&mut s, "scan.find_all", json!({"body": scan}));
+    let looked = run(&mut s, "scan.fit_plane", json!({"body": scan, "point": [30, 20, 8], "keep": false}));
+    assert!(looked["warning"].as_str().is_none_or(|w| !w.contains("Find All")), "{looked}");
+    let smoothed = run(&mut s, "scan.denoise", json!({"body": scan}));
+    assert!(smoothed["warning"].as_str().is_some_and(|w| w.contains("Find All found on it are gone")), "{smoothed}");
+}
+
 /// One hole of a plate under 0.3 mm of noise, picked as the shape Find All found it as, kept by a
 /// name and fitted as a cylinder: its axis and radius, as Find All read them. A noisy hole's own
 /// triangle directions mislead an axis; fitted as a region with them it was refused ("pick the

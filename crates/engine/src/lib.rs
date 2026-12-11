@@ -5138,6 +5138,10 @@ impl Session {
         }
         // The scan a scan command works on, so what it makes is noted as made from it.
         let made_from = if outermost { cmd::scan::made_from::source(self, spec.id, params) } else { None };
+        // Whether Find All's shapes were read on the scan as it is: a command that changes the scan
+        // leaves them behind, and said nothing until a tool asked for one (RE-UX research
+        // 2026-12-10).
+        let shapes_current = outermost && spec.id != "scan.find_all" && self.scan_shapes.as_ref().is_some_and(|k| k.current(self));
         // The scans with kept selections, as they are before it, so the selections follow a
         // scan the command cleans or reduces.
         let kept_scans = if outermost && !self.doc.scan_selections.is_empty() { cmd::scan::select::kept_scans(self) } else { Vec::new() };
@@ -5330,6 +5334,17 @@ impl Session {
         let result = match r {
             Ok((v, live_edit)) => {
                 let mut v = if changed { self.with_created(spec.id, params, &before, v) } else { v };
+                if shapes_current
+                    && !self.scan_shapes.as_ref().is_some_and(|k| k.current(self))
+                    && let Some(o) = v.as_object_mut()
+                {
+                    let note = "the scan changed, so the shapes Find All found on it are gone: run scan.find_all again (keep a shape you need by name first, scan.keep_selection: a kept selection follows the scan)";
+                    let warning = match o.get("warning").and_then(Value::as_str).filter(|w| !w.is_empty()) {
+                        Some(w) => format!("{w}; {note}"),
+                        None => note.to_owned(),
+                    };
+                    o.insert("warning".into(), Value::String(warning));
+                }
                 if changed && *self.doc != *before.doc && self.replacements == replacements && !matches!(spec.id, "file.save" | "file.save_as") {
                     self.commit_design_token();
                 }
