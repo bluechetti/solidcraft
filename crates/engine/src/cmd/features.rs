@@ -1662,7 +1662,85 @@ fn carry_looks(s: &mut Session, pieces: &[(String, String)]) {
 }
 
 fn extrude(s: &mut Session, p: &Value) -> Result<Value> {
-    super::extrude_component::construct(s, p, "solid.extrude", extrude_profiles)
+    let (p, notes) = scan_ends(s, p, "solid.extrude")?;
+    let mut reply = super::extrude_component::construct(s, &p, "solid.extrude", extrude_profiles)?;
+    for note in notes {
+        append_reply_warning(&mut reply, &note);
+    }
+    Ok(reply)
+}
+
+/// How far (radians) a plane fitted to a scan may be from parallel to the sketch and be taken as
+/// parallel to it (`parallel`).
+const FITTED_PARALLEL: f64 = 0.5 * std::f64::consts::PI / 180.0;
+
+/// Extrude's ends on a scan, read before the extrude (RE-UX research 2026-12-10): `to` or `to2`
+/// naming a kept region of a scan (`{region: name}`) has a plane fitted to it, kept as Fit Plane
+/// keeps one; and a plane fitted to a scan within [`FITTED_PARALLEL`] of parallel to the sketch
+/// is taken as parallel through its middle (`parallel`, default true): a plane fitted to a face
+/// meant parallel is never exactly so, and its slant refused a second side. The parameters as
+/// the extrude reads them, and a line for each change.
+fn scan_ends(s: &mut Session, p: &Value, cmd: &str) -> Result<(Value, Vec<String>)> {
+    let parallel = match p.get("parallel").filter(|v| !v.is_null()) {
+        Some(v) => v.as_bool().ok_or_else(|| bad(cmd, "`parallel` must be true or false"))?,
+        None => true,
+    };
+    let mut q = p.clone();
+    if let Some(o) = q.as_object_mut() {
+        o.remove("parallel");
+    }
+    let mut notes = Vec::new();
+    for key in ["to", "to2"] {
+        let Some(end) = q.get(key).cloned() else { continue };
+        let mut plane = end.get("plane").and_then(Value::as_str).map(str::to_owned).or_else(|| end.as_str().map(str::to_owned));
+        if let Some(region) = end.get("region").and_then(Value::as_str) {
+            let mut fit = json!({"saved": region, "keep": true});
+            if let Some(body) = end.get("body") {
+                fit["body"] = body.clone();
+            }
+            let had: std::collections::BTreeSet<u64> = s.doc.features.iter().map(|f| f.id).collect();
+            let (before, scan) = (s.doc.clone(), super::scan::made_from::source(s, "scan.fit_plane", &fit));
+            super::find_command("scan.fit_plane")
+                .ok_or_else(|| EngineError::UnknownCommand("scan.fit_plane".into()))?
+                .run_nested(s, &fit)
+                .map_err(|e| bad(cmd, format!("`{key}`: region `{region}`: {e}")))?;
+            // Made from the scan, as a Fit Plane of its own is: it moves with it.
+            if let Some(scan) = scan {
+                super::scan::made_from::note(s, &before, &scan);
+            }
+            let made = s
+                .doc
+                .features
+                .iter()
+                .find(|f| !had.contains(&f.id) && matches!(f.kind, FeatureKind::ConstructionPlane { .. }))
+                .map(|f| f.name.clone())
+                .ok_or_else(|| bad(cmd, format!("`{key}`: no plane was fitted to the region `{region}`")))?;
+            notes.push(format!("`{key}`: the plane {made} is fitted to the kept region `{region}`"));
+            q[key] = json!({"plane": made});
+            plane = Some(made);
+        }
+        let Some(name) = plane.filter(|_| parallel) else { continue };
+        let Some(f) = s.doc.resolve_feature_name_in(&name, s.active_component).ok().filter(|f| !f.made_from.is_empty()) else { continue };
+        let id = f.id;
+        let Ok(sketch) = feature_sketch(s, &q, cmd) else { continue };
+        let state = s.model.state();
+        let fitted = state.construct.iter().find(|c| c.feature == id).and_then(|c| match &c.geom {
+            solidcraft_doc::construct::ConstructGeom::Plane(pl) => Some(*pl),
+            _ => None,
+        });
+        let Some((fitted, sketch_plane)) = fitted.zip(state.sketch(sketch).map(|ss| ss.plane)) else { continue };
+        let (Some(a), Some(b)) = (fitted.x.cross(fitted.y).normalized(), sketch_plane.x.cross(sketch_plane.y).normalized()) else { continue };
+        let off = cad_geom::det::DetMath::det_acos(a.dot(b).abs().min(1.0));
+        if off > 0.0 && off <= FITTED_PARALLEL {
+            let at = fitted.origin;
+            q[key] = json!([at.x, at.y, at.z]);
+            notes.push(format!(
+                "`{key}`: {name} is {:.2}° off parallel to the sketch, fitted to a scan: the end is parallel to the sketch through its middle (`parallel: false` keeps its slant)",
+                off.to_degrees()
+            ));
+        }
+    }
+    Ok((q, notes))
 }
 
 /// The extrusions `p` asks for, in the active component.
@@ -2549,10 +2627,15 @@ fn object_param(s: &Session, v: Option<&Value>, cmd: &str, key: &str, what: &str
         return Ok((Some(FacePick(p)), None));
     }
     let wrong = || {
-        bad(
-            cmd,
-            format!("`{key}` must be a point [x, y, z] {what}, a plane ({{plane: XY|name}}) or a construction point ({{construct_point: name}})"),
-        )
+        // Extrude's ends also take a kept region of a scan ([`scan_ends`] fits a plane to it).
+        let message = if cmd == "solid.extrude" && key.starts_with("to") {
+            format!(
+                "`{key}` must be a point [x, y, z] {what}, a plane ({{plane: XY|name}}), a construction point ({{construct_point: name}}) or a kept region of a scan ({{region: name}})"
+            )
+        } else {
+            format!("`{key}` must be a point [x, y, z] {what}, a plane ({{plane: XY|name}}) or a construction point ({{construct_point: name}})")
+        };
+        bad(cmd, message)
     };
     if !v.is_object() && !v.is_string() {
         return Err(wrong());

@@ -397,3 +397,57 @@ fn a_folding_loft_preview_left_behind_stops_inside_its_check() {
     assert!(error.contains("cancelled"), "the loft ends cancelled: {error}");
     assert!(stopped < std::time::Duration::from_secs(2), "the check ran on for {stopped:?} after the cancel");
 }
+
+/// With a scan in the design, an Extrude's preview measures its new faces against the scan beside
+/// them, as the depth changes (RE-UX research 2026-12-10): a plate's outline extruded to the
+/// scanned plate's 8 mm lies on it, nearly all of the scan there within its tolerance; to 5 mm it
+/// does not, and the line says so before OK.
+#[test]
+fn an_extrude_preview_reads_its_new_faces_against_the_scan() {
+    let mut s = solidcraft_engine::Session::default();
+    // The scanned plate: 60 × 40 × 8, each face a grid of small squares, as a scan's faces are.
+    let (n, size) = (24usize, [60.0f64, 40.0, 8.0]);
+    let mut stl = String::from("solid p\n");
+    for (axis, high) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        let (u, v) = if high { (u, v) } else { (v, u) };
+        let at = |i: usize, j: usize| {
+            let mut p = [0.0f64; 3];
+            p[axis] = if high { size[axis] } else { 0.0 };
+            p[u] = size[u] * i as f64 / n as f64;
+            p[v] = size[v] * j as f64 / n as f64;
+            p
+        };
+        for i in 0..n {
+            for j in 0..n {
+                let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                    stl.push_str("facet normal 0 0 0\nouter loop\n");
+                    for [x, y, z] in t {
+                        stl.push_str(&format!("vertex {x} {y} {z}\n"));
+                    }
+                    stl.push_str("endloop\nendfacet\n");
+                }
+            }
+        }
+    }
+    stl.push_str("endsolid p\n");
+    let dir = std::env::temp_dir().join(format!("solidcraft-preview-scan-fit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("plate.stl");
+    std::fs::write(&path, stl).unwrap();
+    s.execute("file.insert_mesh", &json!({"path": path.to_string_lossy()})).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    s.execute("sketch.create", &json!({"plane": "XY", "name": "Base"})).unwrap();
+    s.execute("sketch.rectangle.two_point", &json!({"p0": [0, 0], "p1": [60, 40]})).unwrap();
+    s.execute("sketch.finish", &json!({})).unwrap();
+    let fit = |s: &solidcraft_engine::Session, depth: f64| {
+        let cmds = vec![("solid.extrude".to_string(), json!({"sketch": "Base", "distance": depth, "operation": "new"}))];
+        let p = s.preview(&cmds).unwrap();
+        crate::preview::scan_fit(s, &cmds, &p.before, &p.after, &[]).expect("a line beside the scan")
+    };
+    let on = fit(&s, 8.0);
+    assert!(on.within > 0.95, "to the plate's depth: {on:?}");
+    let short = fit(&s, 5.0);
+    assert!(short.within < on.within - 0.2, "3 mm short: {short:?} against {on:?}");
+}

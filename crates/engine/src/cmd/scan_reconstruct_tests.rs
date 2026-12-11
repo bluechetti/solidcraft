@@ -1600,7 +1600,8 @@ fn clicks_on_a_noisy_plates_faces_fit_each_whole_face() {
     // A plane kept from the top before the 3-2-1 goes with the scan: on the new XY, not left
     // where the top was (as a plane did when the scan was moved by Align Scan, a component's move).
     run(&mut s, "scan.fit_plane", json!({"body": scan, "point": [30, 20, 8]}));
-    let squared = run(&mut s, "scan.align_datum", json!({"body": scan, "planes": [{"point": [30, 20, 8]}, {"point": [30, 0, 4]}, {"point": [0, 20, 4]}]}));
+    let squared =
+        run(&mut s, "scan.align_datum", json!({"body": scan, "planes": [{"point": [30, 20, 8]}, {"point": [30, 0, 4]}, {"point": [0, 20, 4]}]}));
     assert!(squared["planes"].as_array().unwrap().iter().all(|p| p["fitted"] == true), "{squared}");
     let state = s.model.state();
     let kept = state
@@ -1614,6 +1615,42 @@ fn clicks_on_a_noisy_plates_faces_fit_each_whole_face() {
         .expect("the kept plane");
     let normal = kept.x.cross(kept.y);
     assert!(kept.origin.z.abs() < 0.3 && normal.z.abs() > 0.999, "the kept plane on the new XY: {kept:?}");
+}
+
+/// Extrude up to kept regions of a scan, both sides: a plate under 0.1 mm of noise, its top and
+/// bottom kept by name, a rectangle sketched half way up extruded to the one and the other. Each
+/// region has a plane fitted to it, and the planes, a few hundredths of a degree off parallel as
+/// fitted planes are, are taken as parallel: the body is the plate's 8 mm, the reply says how. A
+/// fitted plane's slant refused the second side, and no extent took a region (RE-UX research
+/// 2026-12-10). With `parallel: false` the slant is kept, and the second side refused as before.
+#[test]
+fn extrude_runs_to_kept_regions_of_a_scan_on_both_sides() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 8, "body_name": "Part"}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.1, "extrude-regions");
+    run(&mut s, "scan.find_all", json!({"body": scan}));
+    for (name, z) in [("Top", 8.0), ("Bottom", 0.0)] {
+        run(&mut s, "scan.select", json!({"body": scan, "shape": {"point": [30, 20, z]}}));
+        run(&mut s, "scan.keep_selection", json!({"name": name}));
+    }
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 4, "name": "Mid"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let made = run(
+        &mut s,
+        "solid.extrude",
+        json!({"sketch": "Mid", "to": {"region": "Top"}, "to2": {"region": "Bottom"}, "operation": "new", "body_name": "Block"}),
+    );
+    let warning = made["warning"].as_str().unwrap_or_default();
+    assert!(warning.contains("fitted to the kept region `Top`") && warning.contains("off parallel"), "{made}");
+    let b = s.model.state().body("Block").and_then(|b| b.body.exact_bounds().ok()).expect("the block");
+    assert!(b.min.z.abs() < 0.1 && (b.max.z - 8.0).abs() < 0.1, "the plate's 8 mm: {b:?}");
+    run(&mut s, "edit.undo", json!({}));
+    let kept_slant = s.execute(
+        "solid.extrude",
+        &json!({"sketch": "Mid", "to": {"region": "Top"}, "to2": {"region": "Bottom"}, "parallel": false, "operation": "new"}),
+    );
+    assert!(kept_slant.is_err(), "the slanted second side is refused: {kept_slant:?}");
 }
 
 /// One hole of a plate under 0.3 mm of noise, picked as the shape Find All found it as, kept by a

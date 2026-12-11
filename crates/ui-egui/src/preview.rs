@@ -157,6 +157,9 @@ pub struct Built {
     /// The smallest and largest radius a fillet used when it reduced one too large for its edges
     /// (`fit: reduce`).
     pub applied: Option<(f64, f64)>,
+    /// How well the faces the feature makes explain the scan beside them, with a scan in the
+    /// design ([`scan_fit`]).
+    pub scan_fit: Option<ScanFit>,
     /// The radius spline of each edge a fillet tapered (`fit: taper`), with a point on the edge.
     pub tapered: Vec<(Vec3, solidcraft_engine::kernel::Taper)>,
     /// The faces a previewed Delete Face deletes beyond its pick: `scene` marks them on the body
@@ -349,6 +352,8 @@ pub struct PreviewState {
     started: f64,
     /// The smallest and largest radius the previewed fillet used when it reduced the one asked for.
     pub applied: Option<(f64, f64)>,
+    /// How well the previewed feature's new faces explain the scan beside them ([`scan_fit`]).
+    pub scan_fit: Option<ScanFit>,
     /// The reply of a previewed drive that stopped short (see [`Built::stopped`]).
     pub stopped: Option<serde_json::Value>,
     /// The reply of a previewed assembly constraint (see [`Built::placed`]).
@@ -553,6 +558,7 @@ impl PreviewState {
         self.plugin_view = None;
         self.warning = None;
         self.applied = None;
+        self.scan_fit = None;
         self.stopped = None;
         self.placed = None;
         self.report = None;
@@ -653,6 +659,7 @@ impl PreviewState {
                 self.error = b.error;
                 self.warning = b.warning;
                 self.applied = b.applied;
+                self.scan_fit = b.scan_fit;
                 self.stopped = b.stopped;
                 self.placed = b.placed;
                 self.report = b.report;
@@ -702,6 +709,7 @@ impl PreviewState {
                 self.error = Some(e);
                 self.warning = None;
                 self.applied = None;
+                self.scan_fit = None;
                 self.stopped = None;
                 self.placed = None;
                 self.report = None;
@@ -1418,11 +1426,52 @@ pub fn compute(s: &Session, cmds: &[(String, Value)], colors: Colors) -> Job {
     match as_new_body(cmds) {
         Some(_) => {
             let mut b = compute_tool(s, cmds, colors)?;
-            b.error = s.preview(cmds).err().map(|e| e.to_string());
+            match s.preview(cmds) {
+                Ok(p) => b.scan_fit = scan_fit(s, cmds, &p.before, &p.after, &b.replaced),
+                Err(e) => b.error = Some(e.to_string()),
+            }
             Ok(b)
         }
         None => compute_whole(s, cmds, colors, &[]),
     }
+}
+
+/// How well the faces a previewed feature makes explain the scan beside them: the scan's points
+/// near the bodies it makes or changes (within their box, a few tolerances out), each one's
+/// distance from them, and the share within the scan's tolerance. A reverse-engineering user
+/// reads the deviation while dragging an extrude's depth, not only after OK (RE-UX research
+/// 2026-12-10). Points farther than the reach from the new shape (the rest of the part, a cut's
+/// tool standing out of the material) are left out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScanFit {
+    pub within: f64,
+    pub rms: f64,
+    pub tolerance: f64,
+    pub measured: usize,
+}
+
+/// The fewest scan points near the new faces worth a line.
+const SCAN_FIT_LEAST: usize = 20;
+
+pub(crate) fn scan_fit(s: &Session, cmds: &[(String, Value)], before: &ModelState, after: &ModelState, replaced: &[String]) -> Option<ScanFit> {
+    // Features only (an extrude, a revolve, a fillet), not sketches or the scan tools' own.
+    if !cmds.iter().any(|(c, _)| c.starts_with("solid.")) {
+        return None;
+    }
+    let scan = after.bodies.iter().find(|b| b.body.is_mesh())?;
+    let scan_mesh = scan.body.kept_mesh()?;
+    let tolerance = solidcraft_engine::cmd::scan::tolerance::of(s, &scan.name);
+    let made = after
+        .bodies
+        .iter()
+        .filter(|b| !b.body.is_mesh() && (before.body(&b.name).is_none() || replaced.contains(&b.name)))
+        .find_map(|b| b.body.mesh(&solidcraft_engine::kernel::MeshTolerance { chord: tolerance / 4.0, angle: Some(5f64.to_radians()) }).ok())?;
+    let cut = cmds.iter().any(|(_, p)| p.get("operation").and_then(Value::as_str) == Some("cut"));
+    // Beside the new shape: a few tolerances; off it, as far as a face meant to lie on the scan
+    // could be off it (a depth mistyped by millimetres).
+    let (reach, far) = (4.0 * tolerance, (50.0 * tolerance).max(5.0));
+    let (within, rms, measured) = solidcraft_engine::cmd::scan::near_fit(&scan_mesh, &made, tolerance, reach, far, cut)?;
+    (measured >= SCAN_FIT_LEAST).then_some(ScanFit { within, rms, tolerance, measured })
 }
 
 /// The whole result of `cmds`, drawn in place of the bodies it changes (a Join as the joined body,
@@ -1461,6 +1510,7 @@ fn compute_whole(s: &Session, cmds: &[(String, Value)], colors: Colors, lit: &[S
     // fillet or an edited one: the feature the replies name).
     let features = || p.replies.iter().filter_map(|r| r.get("feature").and_then(Value::as_u64));
     b.applied = features().find_map(|id| p.after.fitted_range(id));
+    b.scan_fit = scan_fit(s, cmds, &p.before, &p.after, &b.replaced);
     // What the features warn of while they build: the sheet metal hardware dialog says so.
     let warnings: Vec<&str> = p.replies.iter().filter_map(|r| r.get("warning").and_then(Value::as_str)).filter(|w| !w.is_empty()).collect();
     b.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
@@ -1669,6 +1719,7 @@ fn build_copies(before: &ModelState, after: &ModelState, sources: &[String], c: 
         warning: None,
         bounds: Aabb3::EMPTY,
         applied: None,
+        scan_fit: None,
         tapered: Vec::new(),
         grown: None,
         stopped: None,
@@ -1753,6 +1804,7 @@ fn build_tool(before: &ModelState, after: &ModelState, c: Colors, op: &str) -> B
         warning: None,
         bounds: Aabb3::EMPTY,
         applied: None,
+        scan_fit: None,
         tapered: Vec::new(),
         grown: None,
         stopped: None,
@@ -2173,6 +2225,7 @@ fn build_scene(
         warning: None,
         bounds: Aabb3::EMPTY,
         applied: None,
+        scan_fit: None,
         tapered: Vec::new(),
         grown: None,
         stopped: None,
@@ -2701,6 +2754,7 @@ mod tests {
             warning: None,
             bounds: Aabb3::EMPTY,
             applied: None,
+            scan_fit: None,
             tapered: Vec::new(),
             grown: None,
             stopped: None,

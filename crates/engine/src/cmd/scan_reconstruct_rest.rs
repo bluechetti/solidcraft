@@ -396,7 +396,8 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => v.as_bool().ok_or_else(|| bad(cmd, "`square` is true or false"))?,
         None => true,
     };
-    let placed = s.doc.features.iter().any(|f| matches!(&f.kind, solidcraft_doc::FeatureKind::Move { bodies, .. } if bodies.iter().any(|b| *b == scan)));
+    let placed =
+        s.doc.features.iter().any(|f| matches!(&f.kind, solidcraft_doc::FeatureKind::Move { bodies, .. } if bodies.iter().any(|b| *b == scan)));
     if square && !placed {
         stage("Scan to CAD: squaring the scan to the world");
         let done = run(s, "scan.quick_align", json!({"body": scan}));

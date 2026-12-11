@@ -20,7 +20,7 @@ use super::types::{
     AngleExpr, AxisDirExpr, CombineOperation, ConventionParam, Direction3, DirectionParam, EdgeRefs, ExtentKeyword, ExtrudeOperation, FaceRefs,
     FacesParam, FeatureCommon, FilletCornerParam, FilletFitParam, FilletTurnParam, FilletTypeParam, FromObject, GeoRefParam, IdOrName, LengthExpr,
     NumberExpr, OffsetBase, OffsetEdgesParam, OperationParam, PathList, PatternAxis, PlaneAxis, PlaneCommon, PlaneOrFace, PlaneParam, Point3,
-    PointExpr3, ProfilesParam, ScaleFactors, SketchRef, StringList, ThinSideParam, ThreadFromPoint, ToObject, ToPoint, ToolFacesParam, TouchingParam,
+    PointExpr3, ProfilesParam, ScaleFactors, SketchRef, StringList, ThinSideParam, ThreadFromPoint, ToObject, ToolFacesParam, TouchingParam,
     feature_common, present,
 };
 use super::types::{RevolveAxis, RevolveConventionParam, RevolveDirection, RevolveToPoint};
@@ -194,11 +194,18 @@ pub struct ExtrudeParams {
     #[serde(default)]
     pub through_all2: Option<bool>,
     /// Two Sides: the second side extrudes up to this vertex, point or face parallel to the
-    /// sketch (To Object for the second side) instead of `distance2`. A curved or slanted face is
-    /// not supported yet and is refused.
+    /// sketch (To Object for the second side) instead of `distance2`; or up to a plane fitted to a
+    /// scan, or a kept region of one, within half a degree of parallel (see `parallel`). A curved
+    /// or slanted face or plane is not supported yet and is refused.
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "ToPoint")]
-    pub to2: Option<ToPoint>,
+    #[schemars(with = "ToObject")]
+    pub to2: Option<ToObject>,
+    /// A plane fitted to a scan (or to a kept region of one) that `to` or `to2` names, within half
+    /// a degree of parallel to the sketch, is taken as parallel to it through its middle: a plane
+    /// fitted to a face meant parallel is never exactly so, and the second side refused it. The
+    /// reply says so. Default: true; false keeps the plane as it is.
+    #[serde(default)]
+    pub parallel: Option<bool>,
     /// How far past `to2` to go.
     #[serde(default)]
     pub to_offset2: Option<LengthExpr>,

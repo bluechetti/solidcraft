@@ -85,6 +85,7 @@ fn schemas_and_the_key_check_agree() {
             "name",
             "new_component",
             "operation",
+            "parallel",
             "participants",
             "profiles",
             "side",

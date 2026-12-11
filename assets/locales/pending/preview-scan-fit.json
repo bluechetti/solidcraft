@@ -1,0 +1,34 @@
+{
+  "ar": {
+    "ui.preview_scan_fit": "{within}% ضمن ±{tolerance}، RMS {rms}",
+    "ui.preview_scan_fit_row": "المسح بجوار الأوجه الجديدة"
+  },
+  "de": {
+    "ui.preview_scan_fit": "{within} % innerhalb ±{tolerance}, RMS {rms}",
+    "ui.preview_scan_fit_row": "Scan an den neuen Flächen"
+  },
+  "en": {
+    "ui.preview_scan_fit": "{within}% within ±{tolerance}, rms {rms}",
+    "ui.preview_scan_fit_row": "Scan at New Faces"
+  },
+  "he": {
+    "ui.preview_scan_fit": "{within}% בתוך ±{tolerance}, RMS {rms}",
+    "ui.preview_scan_fit_row": "סריקה ליד המשטחים החדשים"
+  },
+  "ja": {
+    "ui.preview_scan_fit": "{within}% が ±{tolerance} 以内、RMS {rms}",
+    "ui.preview_scan_fit_row": "新しい面のスキャン"
+  },
+  "ko": {
+    "ui.preview_scan_fit": "{within}%가 ±{tolerance} 이내, RMS {rms}",
+    "ui.preview_scan_fit_row": "새 면의 스캔"
+  },
+  "vi": {
+    "ui.preview_scan_fit": "{within}% trong ±{tolerance}, RMS {rms}",
+    "ui.preview_scan_fit_row": "Bản quét ở các mặt mới"
+  },
+  "zh": {
+    "ui.preview_scan_fit": "{within}% 在 ±{tolerance} 内，RMS {rms}",
+    "ui.preview_scan_fit_row": "新面处的扫描"
+  }
+}

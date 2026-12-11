@@ -275,7 +275,10 @@ macro_rules! object_target {
                 use crate::cmd::GeoForm;
                 use solidcraft_doc::construct::GeoRef;
                 let v = Value::deserialize(d)?;
+                // A kept region of a scan (`{region: name}`): a plane is fitted to it.
+                let region = v.get("region").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty());
                 let fits = params::vec3(&v).is_some()
+                    || region
                     || (v.is_object() || v.is_string())
                         && match crate::cmd::geo_form(&v) {
                             Ok(GeoForm::Plane(plane)) => plane_problem(plane).is_none(),
@@ -302,6 +305,7 @@ macro_rules! object_target {
                         point,
                         {"type": "object", "properties": {"plane": plane}, "required": ["plane"], "description": "A plane the extent follows when it moves: XY, XZ, YZ or a construction plane's name. A plane parallel to the sketch ends the extrude on it; a plane at a slant cuts the end along it; a plane the extrusion runs along is refused."},
                         {"type": "object", "properties": {"construct_point": {"type": "string"}}, "required": ["construct_point"], "description": "A construction point by name: the extrude ends on the plane through it, parallel to the sketch, and follows it when it moves."},
+                        {"type": "object", "properties": {"region": {"type": "string"}, "body": {"type": "string"}}, "required": ["region"], "description": "A kept region of a scan by name (scan.keep_selection), Extrude's `to` and `to2` only: a plane is fitted to it (kept, as Fit Plane keeps one) and the extrude ends on it."},
                         {"type": "string", "description": "A plane's name, as {plane: name}."}
                     ]
                 })
@@ -313,7 +317,7 @@ macro_rules! object_target {
 object_target!(
     /// Extrude's `to`: a point, a plane or a construction point, with the handler's message.
     ToObject,
-    "must be a point [x, y, z] on the face, vertex or point to extrude to, a plane ({plane: XY|name}) or a construction point ({construct_point: name})"
+    "must be a point [x, y, z] on the face, vertex or point to extrude to, a plane ({plane: XY|name}), a construction point ({construct_point: name}) or a kept region of a scan ({region: name})"
 );
 object_target!(
     /// Extrude's `from`: a point, a plane or a construction point, with the handler's message.

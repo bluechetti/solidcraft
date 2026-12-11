@@ -165,6 +165,7 @@ impl StraightPreview {
             scene,
             sketches: Vec::new(),
             applied: None,
+            scan_fit: None,
             stopped: None,
             mirror_meets: None,
             points: Vec::new(),

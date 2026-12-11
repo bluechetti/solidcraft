@@ -2580,6 +2580,85 @@ fn keep_shape(s: &mut Session, fitted: &Fitted, extent: f64) -> Result<Value> {
     }
 }
 
+/// How well a feature's new shape (`model`, as a preview builds it) and the scan (`scan`) agree,
+/// both ways, as the verdict reads a model: the scan's points beside the new shape (within
+/// `reach` of it) against it, and points spread over the new shape's surface against the scan
+/// (within `far` of it: a face 3 mm short of the scan counts as off). `cut`: the new shape is a
+/// cut's tool, part of which stands out of the material, and only the first way is read. The
+/// share within `tolerance` (the less of the two), the larger root mean square, and how many
+/// points were read. A feature dialog's live line beside a scan (RE-UX research 2026-12-10).
+pub fn near_fit(
+    scan: &std::sync::Arc<solidcraft_geom::Mesh>,
+    model: &solidcraft_geom::Mesh,
+    tolerance: f64,
+    reach: f64,
+    far: f64,
+    cut: bool,
+) -> Option<(f64, f64, usize)> {
+    use solidcraft_scan::deviation;
+    let first = model.positions.first().copied()?;
+    let (lo, hi) = model.positions.iter().fold((first, first), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+    let (lo, hi) = (lo - Vec3::new(reach, reach, reach), hi + Vec3::new(reach, reach, reach));
+    let inside = |q: &Vec3| q.x >= lo.x && q.y >= lo.y && q.z >= lo.z && q.x <= hi.x && q.y <= hi.y && q.z <= hi.z;
+    let near: Vec<Vec3> = scan.positions.iter().copied().filter(inside).collect();
+    let scan_side = deviation::measure(&near, model, tolerance, reach);
+    let mut read = vec![(scan_side.within, scan_side.rms, scan_side.measured)];
+    if !cut {
+        let samples = spread_over(model, NEAR_FIT_SAMPLES);
+        let tree = scan_model(scan);
+        let model_side = deviation::measure_on(&samples, &tree, tolerance, far);
+        read.push((model_side.within, model_side.rms, model_side.measured));
+    }
+    read.retain(|r| r.2 > 0);
+    let within = read.iter().map(|r| r.0).reduce(f64::min)?;
+    let rms = read.iter().map(|r| r.1).fold(0.0, f64::max);
+    Some((within, rms, read.iter().map(|r| r.2).sum()))
+}
+
+/// How many points [`near_fit`] spreads over a new shape's surface.
+const NEAR_FIT_SAMPLES: usize = 4000;
+
+/// About `count` points spread evenly by area over `mesh`'s triangles (each triangle's share by its
+/// area, at fixed places inside it: the same points each time).
+fn spread_over(mesh: &solidcraft_geom::Mesh, count: usize) -> Vec<Vec3> {
+    let tris: Vec<[Vec3; 3]> = mesh.triangles.iter().filter_map(|t| mesh.tri(t)).collect();
+    let area = |[a, b, c]: &[Vec3; 3]| 0.5 * (*b - *a).cross(*c - *a).len();
+    let total: f64 = tris.iter().map(area).sum();
+    if !(total > 0.0) {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(count + tris.len());
+    for t in &tris {
+        let k = ((area(t) / total) * count as f64).ceil().max(1.0) as usize;
+        let side = (k as f64).sqrt().ceil() as usize;
+        for i in 0..side {
+            for j in 0..side - i {
+                let (u, v) = ((i as f64 + 1.0 / 3.0) / side as f64, (j as f64 + 1.0 / 3.0) / side as f64);
+                out.push(t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * v);
+            }
+        }
+    }
+    out
+}
+
+/// The scan's triangles sorted for nearest-point reads, kept for the scan last asked about: a
+/// preview reads it again at each change of a dialog's values.
+fn scan_model(scan: &std::sync::Arc<solidcraft_geom::Mesh>) -> std::sync::Arc<solidcraft_scan::deviation::Model> {
+    type Kept = Option<(std::sync::Weak<solidcraft_geom::Mesh>, std::sync::Arc<solidcraft_scan::deviation::Model>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
+    if let Ok(kept) = KEPT.lock()
+        && let Some((mesh, model)) = kept.as_ref()
+        && mesh.upgrade().is_some_and(|m| std::sync::Arc::ptr_eq(&m, scan))
+    {
+        return model.clone();
+    }
+    let model = std::sync::Arc::new(solidcraft_scan::deviation::Model::new(scan.clone()));
+    if let Ok(mut kept) = KEPT.lock() {
+        *kept = Some((std::sync::Arc::downgrade(scan), model.clone()));
+    }
+    model
+}
+
 #[path = "scan_align_passes.rs"]
 pub mod align;
 

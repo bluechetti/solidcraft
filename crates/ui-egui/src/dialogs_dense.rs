@@ -427,6 +427,23 @@ fn fillet_scan_row(app: &SolveApp, host: &mut impl ToolBody, extra: &mut serde_j
     }
 }
 
+/// With a scan in the design, the feature's new faces against the scan beside them, live as its
+/// values change ([`crate::preview::scan_fit`]): the share within the scan's tolerance and the
+/// root mean square. A reverse-engineering user reads it while dragging a depth, not only after
+/// OK (RE-UX research 2026-12-10).
+fn scan_fit_row(app: &SolveApp, host: &mut impl ToolBody) {
+    let Some(f) = app.preview.scan_fit else { return };
+    let line = solidcraft_ui_text::format(
+        "ui.preview_scan_fit",
+        &[
+            ("within", &format!("{:.0}", 100.0 * f.within)),
+            ("tolerance", &crate::prefs::show_mm(app, f.tolerance, 1)),
+            ("rms", &crate::prefs::show_mm(app, f.rms, 1)),
+        ],
+    );
+    render(host, [Field::value("preview_scan_fit", "ui.preview_scan_fit_row", &line)]);
+}
+
 /// An explicit choice updates exactly its command parameter. Defaults are omitted.
 fn fillet_choice(
     host: &mut impl ToolBody,
@@ -1296,6 +1313,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
                     *start = length_default(&app.session, "5");
                 }
             }
+            scan_fit_row(app, host);
         }
         Kind::Fillet { radius, chamfer, chain, ctype, distance2, angle, flip, setback } => {
             if *chamfer {
@@ -1384,6 +1402,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
             if !*chamfer && matches!(rtype, 2 | 4) {
                 enter |= variable_fillet_rows(host, &app.session, &mut d.extra, rtype, radius, &mut d.mode_drafts.fillet_stations);
             }
+            scan_fit_row(app, host);
         }
         Kind::PatternRect { .. } => {
             enter |= pattern_direction_group(app, d, host, 0);
@@ -1954,6 +1973,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             }
             crate::op_auto::component_op_row(host, "rv_op", operation, &mut d.op_auto);
             enter |= crate::dialogs_new_component::name_row(d, host);
+            scan_fit_row(app, host);
         }
         Kind::Shell { thickness } => {
             // The direction below says which side the wall grows to; the label stays short enough
