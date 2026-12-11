@@ -178,8 +178,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 5
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.8443
-recorded = "2026-12-11: the axis held to the skin and the flat rings together, turned 0.053° square to the lips"
+now = 0.8479
+recorded = "2026-12-11: the spokes' roots flared into the barrel's flange (each cut past where the spoke is a loop of its own, its ends carried into the wall)"
 
 # The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
 # as a record of what slabs give. No target.
@@ -229,8 +229,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.8443
-recorded = "2026-12-11: the axis held to the skin and the flat rings together, turned 0.053° square to the lips"
+now = 0.8479
+recorded = "2026-12-11: the spokes' roots flared into the barrel's flange (each cut past where the spoke is a loop of its own, its ends carried into the wall)"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]

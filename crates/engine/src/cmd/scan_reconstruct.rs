@@ -2247,21 +2247,46 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             (form != SpokesForm::Turned && !web_holds, spliced.is_ok(), lofting, reach, axis.as_ref())
         {
             let turned = s.doc.clone();
-            s.doc = start;
+            s.doc = start.clone();
             s.refresh();
             let wheel = WheelRead { axis, round, seen: &seen, between_round: &between_round, between: &between, near, far };
-            let made = lofted_spokes(s, &found.scan, &solid, &operation, &wheel, form);
-            let within_lofted = made.as_ref().ok().and_then(|_| super::step_fit::sample(s, &found.scan, &solid)).map(|fit| fit.within);
+            // The spokes with their roots flared into the barrel's flange, and carried straight
+            // into its wall as before: each built and measured, the one the scan lies closer to
+            // kept (the flare's sections may be more than a loft takes).
+            let flared = lofted_spokes(s, &found.scan, &solid, &operation, &wheel, form, true);
+            let within_flared = flared.as_ref().ok().and_then(|_| super::step_fit::sample(s, &found.scan, &solid)).map(|fit| fit.within);
+            let flare_refused = flared.as_ref().err().map(ToString::to_string);
+            let flared_doc = s.doc.clone();
+            s.doc = start;
+            s.refresh();
+            let plain = lofted_spokes(s, &found.scan, &solid, &operation, &wheel, form, false);
+            let within_plain = plain.as_ref().ok().and_then(|_| super::step_fit::sample(s, &found.scan, &solid)).map(|fit| fit.within);
+            let flare_kept =
+                matches!((within_flared, within_plain), (Some(f), Some(p)) if f > p) || (within_flared.is_some() && within_plain.is_none());
+            let (made, within_lofted) = if flare_kept {
+                s.doc = flared_doc;
+                s.refresh();
+                (flared, within_flared)
+            } else {
+                (plain, within_plain)
+            };
             let kept = matches!((within_turned, within_lofted), (Some(t), Some(l)) if l > t + WITHIN_STEP);
             let form_name = if form == SpokesForm::Patterned { "patterned" } else { "each" };
             let percent = |w: Option<f64>| w.map_or_else(|| "an unmeasured share".to_owned(), |w| format!("{:.1} %", 100.0 * w));
             let (sections, refused) = match made {
                 Ok(lofted) if kept => {
                     lofted_said = format!(
-                        "; its spokes are lofted along their run through the scan's own sections ({}), joined to the hub and the barrel turned apart: {} of the scan within tolerance, {} with the web turned and its windows cut",
+                        "; its spokes are lofted along their run through the scan's own sections ({}), joined to the hub and the barrel turned apart: {} of the scan within tolerance, {} with the web turned and its windows cut; their roots {}",
                         if form == SpokesForm::Patterned { "one spoke, patterned round the axis" } else { "each spoke from its own" },
                         percent(within_lofted),
-                        percent(within_turned)
+                        percent(within_turned),
+                        if flare_kept {
+                            format!("flared into the barrel's flange ({} with them carried straight into its wall)", percent(within_plain))
+                        } else if let Some(why) = &flare_refused {
+                            format!("carried straight into the barrel's wall (flared into its flange they were not built: {why})")
+                        } else {
+                            format!("carried straight into the barrel's wall ({} with them flared into its flange)", percent(within_flared))
+                        }
                     );
                     (sketch, feature, drawn) = (lofted.sketch, lofted.feature, lofted.drawn);
                     count = Some(seen.len());
@@ -2643,7 +2668,15 @@ const SPOKE_FIT_SHARE: f64 = 0.25;
 /// refuses (`wheel_cases_tests`). Every loft's and the barrel's gain in volume is measured: a
 /// loft whose skin folds leaves a body the kernel's check passes with nothing added. Why not,
 /// with the design as it was left for the caller to put back.
-fn lofted_spokes(s: &mut Session, scan: &str, solid: &str, operation: &Value, wheel: &WheelRead, form: SpokesForm) -> Result<LoftedSpokes> {
+fn lofted_spokes(
+    s: &mut Session,
+    scan: &str,
+    solid: &str,
+    operation: &Value,
+    wheel: &WheelRead,
+    form: SpokesForm,
+    flare: bool,
+) -> Result<LoftedSpokes> {
     let cmd = "scan.revolve_it";
     let axis = wheel.axis;
     let tolerance = super::tolerance::of(s, scan);
@@ -2653,7 +2686,7 @@ fn lofted_spokes(s: &mut Session, scan: &str, solid: &str, operation: &Value, wh
         let scan = Scan::new(p, t);
         let turns: Vec<f64> = wheel.between_round.iter().map(|b| b - wheel.round).collect();
         let splice = solidcraft_scan::wheel::splice(&scan, &solidcraft_scan::spoke::through(axis, wheel.round), &turns, fit)?;
-        solidcraft_scan::spoke::spokes(&scan, axis, &angles, wheel.near, wheel.far, &|height| splice.wall(height), tolerance)
+        solidcraft_scan::spoke::spokes(&scan, axis, &angles, wheel.near, wheel.far, &|height| splice.wall(height), tolerance, flare)
     })
     .unwrap_or(Err("the body is not a scan"))
     .map_err(|why| bad(cmd, why))?;

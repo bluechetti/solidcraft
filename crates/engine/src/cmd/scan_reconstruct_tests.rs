@@ -3635,7 +3635,7 @@ fn the_rims_spoke_as_read_lofts_into_a_body_the_kernel_takes() {
         .collect();
     let splice = solidcraft_scan::wheel::splice(&whole, &solidcraft_scan::spoke::through(&axis, round), &turns, 0.1).expect("the rim splices");
     let started = std::time::Instant::now();
-    let spoke = solidcraft_scan::spoke::spoke(&whole, &axis, round, near, far, &|h| splice.wall(h), 0.2).expect("the spoke reads");
+    let spoke = solidcraft_scan::spoke::spoke(&whole, &axis, round, near, far, &|h| splice.wall(h), 0.2, false).expect("the spoke reads");
     println!("read in {:.1} s: {} sections", started.elapsed().as_secs_f64(), spoke.sections.len());
     for (k, section) in spoke.sections.iter().enumerate() {
         let (a, b, c, d) = section.ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY), |(a, b, c, d), p| {

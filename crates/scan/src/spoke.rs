@@ -8,9 +8,10 @@
 //!
 //! [`spoke`] reads those loops, from the first that lies inside the hub (no farther from the
 //! axis than the windows' near edge: the loft's end is buried in the turned hub) out to the last
-//! the cut gives the spoke as a loop of its own. Past that the cut runs on into the barrel, and
-//! the last loop is carried straight on, narrowing inside the barrel's wall, so that end is
-//! buried too. The root's own flare into the barrel's flange is not followed.
+//! the cut gives the spoke as a loop of its own. Past that the cut runs on into the barrel: with
+//! `flare`, each cut there is the spoke and its flare into the barrel's flange, its ends carried
+//! into the wall ([`flared_root`]); else, and past the flare, the last loop is carried straight
+//! on, narrowing inside the barrel's wall, so that end is buried too.
 
 use cad_geom::det::DetMath as _;
 use solidcore_record::{Plane, Vec2, Vec3};
@@ -73,6 +74,8 @@ const TIP_MARGIN_LEAST: f64 = 1.0;
 const TIP_NARROWS: f64 = 0.8;
 /// The most sections the tip is given.
 const TIP_MOST: usize = 80;
+/// The root's flare is cut at this share of the stations' step: it widens fast.
+const FLARE_STEP: f64 = 0.5;
 
 /// A loop's box: (least x, most x, least y, most y).
 fn bounds(ring: &[Vec2]) -> (f64, f64, f64, f64) {
@@ -119,6 +122,56 @@ fn between_lines(ring: &[Vec2], most: f64) -> Vec<Vec2> {
     ring
 }
 
+/// A cut through a spoke where it flares into the barrel's flange is the spoke and the barrel's
+/// wall in one loop (`ring`). Of it, the stretches nearer the axis than the wall's inner skin
+/// (`inside`) are the spoke's top and bottom with their flares out to the wall: exactly two, the
+/// loop's stretches along the wall itself left out. They are joined through the wall along the
+/// band's side `bury(y)` (`None` where the wall is not), walked in steps of `step`, so the loop's
+/// ends lie in the wall. `None` when the loop has not two such stretches, one each way across, or
+/// the wall does not stand behind their ends. A loop all inside is given back as it is.
+fn flared_root(ring: &[Vec2], inside: &dyn Fn(Vec2) -> bool, bury: &dyn Fn(f64) -> Option<f64>, step: f64) -> Option<Vec<Vec2>> {
+    let n = ring.len();
+    // A loop all inside is the spoke still on its own.
+    let Some(first_out) = (0..n).find(|&k| !inside(ring[k])) else { return Some(ring.to_vec()) };
+    // The stretches inside, walked from a point outside.
+    let mut runs: Vec<Vec<Vec2>> = Vec::new();
+    let mut current: Vec<Vec2> = Vec::new();
+    for k in 0..=n {
+        let p = ring[(first_out + k) % n];
+        if inside(p) && k < n {
+            current.push(p);
+        } else if !current.is_empty() {
+            runs.push(std::mem::take(&mut current));
+        }
+    }
+    // Specks of noise along the wall are no stretch of the spoke.
+    let length = |run: &[Vec2]| run.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
+    let longest = runs.iter().map(|r| length(r)).fold(0.0, f64::max);
+    runs.retain(|r| length(r) >= 0.1 * longest);
+    let [top, bottom] = <[Vec<Vec2>; 2]>::try_from(runs).ok()?;
+    // Each runs from one side to the other, the second back the way the first came.
+    let (a0, a1, b0, b1) = (*top.first()?, *top.last()?, *bottom.first()?, *bottom.last()?);
+    if !(a0.x.signum() != a1.x.signum() && a1.x.signum() == b0.x.signum() && b1.x.signum() == a0.x.signum()) {
+        return None;
+    }
+    // Along the band's side through the wall, from `from` to `to` (both on that side).
+    let through = |from: Vec2, to: Vec2| -> Option<Vec<Vec2>> {
+        let side = from.x.signum();
+        let steps = ((to.y - from.y).abs() / step).ceil().clamp(1.0, 10_000.0) as usize;
+        (0..=steps)
+            .map(|t| {
+                let y = from.y + (to.y - from.y) * t as f64 / steps as f64;
+                bury(y).map(|half| Vec2::new(side * half, y))
+            })
+            .collect()
+    };
+    let mut out = top.clone();
+    out.extend(through(a1, b0)?);
+    out.extend(bottom);
+    out.extend(through(b1, a0)?);
+    Some(out)
+}
+
 /// A closed loop with its corners rounded: walked in steps of `step`, each point the mean of the
 /// loop within `reach` of it along the loop. A stretch that bends gently stays where it is; a
 /// corner (where a loop was clipped, inside the hub or the barrel's wall) is one no smooth spline
@@ -161,8 +214,9 @@ pub fn spoke(
     far: f64,
     wall: &dyn Fn(f64) -> Option<(f64, f64)>,
     tolerance: f64,
+    flare: bool,
 ) -> Result<Spoke, &'static str> {
-    spoke_welded(scan, &crate::welded(scan.positions), axis, angle, near, far, wall, tolerance)
+    spoke_welded(scan, &crate::welded(scan.positions), axis, angle, near, far, wall, tolerance, flare)
 }
 
 /// [`spoke`] for each of `angles`, the scan welded once.
@@ -174,9 +228,10 @@ pub fn spokes(
     far: f64,
     wall: &dyn Fn(f64) -> Option<(f64, f64)>,
     tolerance: f64,
+    flare: bool,
 ) -> Result<Vec<Spoke>, &'static str> {
     let weld = crate::welded(scan.positions);
-    angles.iter().map(|&angle| spoke_welded(scan, &weld, axis, angle, near, far, wall, tolerance)).collect()
+    angles.iter().map(|&angle| spoke_welded(scan, &weld, axis, angle, near, far, wall, tolerance, flare)).collect()
 }
 
 /// The half plane through `axis` and the spoke at `angle`, as [`crate::wheel::splice`] takes it:
@@ -196,6 +251,7 @@ fn spoke_welded(
     far: f64,
     wall: &dyn Fn(f64) -> Option<(f64, f64)>,
     tolerance: f64,
+    flare: bool,
 ) -> Result<Spoke, &'static str> {
     if !(near > 0.0 && far > near && tolerance > 0.0) {
         return Err("the windows beside the spoke have no size");
@@ -299,10 +355,10 @@ fn spoke_welded(
     // too fast between sections for a loft the kernel takes, and a root turned across the
     // spoke's width lies on the loft's own faces, which the kernel cannot join: a car rim,
     // 2026-12-07.)
-    let (reach, low, high, start) = {
+    let (low, high, start) = {
         let end = &sections[sections.len() - 1];
-        let (a, b, c, d) = bounds(&end.ring);
-        ((-a).max(b), c, d, end.station)
+        let (_, _, c, d) = bounds(&end.ring);
+        (c, d, end.station)
     };
     let walls: Option<Vec<(f64, f64)>> = (0..=TIP_HEIGHTS).map(|k| wall(low + (high - low) * k as f64 / TIP_HEIGHTS as f64)).collect();
     let walls = walls.ok_or("the barrel does not stand behind all of the spoke's end")?;
@@ -317,10 +373,42 @@ fn spoke_welded(
     }
     // Where the tip ends: past the wall's inner skin at every height where the wall allows it.
     let finish = skin_far.min(held - 0.5 * margin).max(start + step);
+    // The root's flare into the barrel's flange: the cut goes on past where the spoke is a loop
+    // of its own, each loop the spoke and its flare out to the wall's inner skin, its ends carried
+    // into the wall ([`flared_root`]), so the loft widens as the casting does (a car rim, 0.4
+    // points within 0.2 mm, 2026-12-11). Where a cut gives no such loop, the last one is carried
+    // on as below.
+    if flare {
+        // Nearer the axis than the wall's inner skin by the tolerance: the spoke's; held this far
+        // into the wall: where its ends are buried.
+        let half = |r: f64, station: f64| (r > station).then(|| (r * r - station * station).sqrt());
+        let mut station = start;
+        while station < finish {
+            let next = (station + FLARE_STEP * step).min(finish);
+            let inside = |p: Vec2| wall(p.y).and_then(|(inner, _)| half(inner - tolerance, next)).is_some_and(|h| p.x.abs() < h);
+            let bury = |y: f64| wall(y).and_then(|(inner, outer)| half((inner + margin).min(outer - margin), next));
+            let Some(ring) = own(&cut(next))
+                .and_then(|r| flared_root(&r, &inside, &bury, WALK_SHARE * tolerance))
+                .filter(|r| r.len() >= 3 && signed_area(r).abs() > 0.0)
+            else {
+                break;
+            };
+            sections.push(Section { station: next, ring: rounded(&ring, WALK_SHARE * tolerance, CORNER * tolerance) });
+            station = next;
+        }
+    }
+    let (reach, start) = {
+        let end = &sections[sections.len() - 1];
+        let (a, b, _, _) = bounds(&end.ring);
+        ((-a).max(b), end.station)
+    };
     let tip = from_the_top(sections[sections.len() - 1].ring.clone());
     let half_at = |station: f64| reach.min((held * held - station * station).max(0.0).sqrt());
     let mut station = start;
     for _ in 0..TIP_MOST {
+        if station >= finish {
+            break;
+        }
         // A step on, or sooner where the wall's curve narrows the loop fast.
         let narrow = TIP_NARROWS * half_at(station);
         let mut next = station + step;
@@ -380,4 +468,61 @@ fn spoke_welded(
         kept.contains(&(index - 1))
     });
     Ok(Spoke { out, across, sections })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A loop through the corners, walked in steps of half a millimetre (a scan's cut is dense).
+    fn walked(corners: &[(f64, f64)]) -> Vec<Vec2> {
+        let mut out = Vec::new();
+        for k in 0..corners.len() {
+            let (a, b) = (Vec2::new(corners[k].0, corners[k].1), Vec2::new(corners[(k + 1) % corners.len()].0, corners[(k + 1) % corners.len()].1));
+            let steps = (a.dist(b) / 0.5).ceil().max(1.0) as usize;
+            for t in 0..steps {
+                out.push(a + (b - a) * (t as f64 / steps as f64));
+            }
+        }
+        out
+    }
+
+    /// A cut past where a spoke meets the barrel: the spoke (x within ±40, y 0 to 10) and the
+    /// wall's two sides (x 40 to 45 either way, y -20 to 30) in one loop. With the wall's inner
+    /// skin at |x| 40 (a point is the spoke's within 39), the spoke's top and bottom are the two
+    /// stretches inside; joined through the wall at |x| 41, the loop is the spoke out to the wall,
+    /// 82 by 10, none of the wall's sides with it. A loop all inside is given back as it is; one
+    /// with a third stretch inside, or one the wall does not stand behind, is no root.
+    #[test]
+    fn a_spokes_root_is_its_cut_inside_the_barrels_wall() {
+        let cut = walked(&[
+            (-45.0, -20.0),
+            (-40.0, -20.0),
+            (-40.0, 0.0),
+            (40.0, 0.0),
+            (40.0, -20.0),
+            (45.0, -20.0),
+            (45.0, 30.0),
+            (40.0, 30.0),
+            (40.0, 10.0),
+            (-40.0, 10.0),
+            (-40.0, 30.0),
+            (-45.0, 30.0),
+        ]);
+        let inside = |p: Vec2| p.x.abs() < 39.0;
+        let bury = |_: f64| Some(41.0);
+        let root = flared_root(&cut, &inside, &bury, 0.1).expect("a root");
+        let (x0, x1, y0, y1) = bounds(&root);
+        assert!((x0 + 41.0).abs() < 1e-9 && (x1 - 41.0).abs() < 1e-9, "out to the wall: {x0} {x1}");
+        assert!(y0.abs() < 1e-9 && (y1 - 10.0).abs() < 1e-9, "the spoke's own height: {y0} {y1}");
+        assert!((signed_area(&root).abs() - 820.0).abs() < 1.0, "the spoke out to the wall: {}", signed_area(&root));
+
+        let alone = walked(&[(-30.0, 0.0), (30.0, 0.0), (30.0, 10.0), (-30.0, 10.0)]);
+        assert_eq!(flared_root(&alone, &inside, &bury, 0.1), Some(alone.clone()));
+        // A third stretch inside: a rib across the middle of the cavity.
+        let mut ribbed = cut.clone();
+        ribbed.extend(walked(&[(-45.0, 25.0), (0.0, 25.0), (0.0, 26.0)]));
+        assert_eq!(flared_root(&ribbed, &inside, &bury, 0.1), None);
+        assert_eq!(flared_root(&cut, &inside, &|_| None, 0.1), None, "no wall to bury the ends in");
+    }
 }
