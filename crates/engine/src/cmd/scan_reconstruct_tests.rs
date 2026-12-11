@@ -1597,8 +1597,23 @@ fn clicks_on_a_noisy_plates_faces_fit_each_whole_face() {
     // The noise blurs a band about 1.4 mm wide along each of the side's long edges.
     assert!(side["area"].as_f64().unwrap() > 0.6 * 60.0 * 8.0, "the side: {side}");
     assert!(side["plane"]["normal"][1].as_f64().is_some_and(|y| y.abs() > 0.9999), "square to Y: {side}");
+    // A plane kept from the top before the 3-2-1 goes with the scan: on the new XY, not left
+    // where the top was (as a plane did when the scan was moved by Align Scan, a component's move).
+    run(&mut s, "scan.fit_plane", json!({"body": scan, "point": [30, 20, 8]}));
     let squared = run(&mut s, "scan.align_datum", json!({"body": scan, "planes": [{"point": [30, 20, 8]}, {"point": [30, 0, 4]}, {"point": [0, 20, 4]}]}));
     assert!(squared["planes"].as_array().unwrap().iter().all(|p| p["fitted"] == true), "{squared}");
+    let state = s.model.state();
+    let kept = state
+        .construct
+        .iter()
+        .rev()
+        .find_map(|c| match &c.geom {
+            solidcraft_doc::construct::ConstructGeom::Plane(p) => Some(*p),
+            _ => None,
+        })
+        .expect("the kept plane");
+    let normal = kept.x.cross(kept.y);
+    assert!(kept.origin.z.abs() < 0.3 && normal.z.abs() > 0.999, "the kept plane on the new XY: {kept:?}");
 }
 
 /// One hole of a plate under 0.3 mm of noise, picked as the shape Find All found it as, kept by a
