@@ -1572,6 +1572,35 @@ fn section_to_sketch_on_a_noisy_plate_fits_at_the_scans_tolerance() {
     assert_eq!((cut["circles"].as_u64(), cut["arcs"].as_u64()), (Some(2), Some(0)), "{cut}");
 }
 
+/// Fit Plane and the 3-2-1 of Align to Datum Planes by click on a plate 60 × 40 × 8 under 0.3 mm
+/// of noise:
+/// each click takes the whole face it is on, at about the noise. The start round the click was
+/// 0.75 mm across, which the noise tilted 10° to 30°; half the clicks on a hand-held scan's
+/// faces were refused and the rest took a few triangles, and the 3-2-1 was refused outright (RE-UX
+/// research 2026-12-10).
+#[test]
+fn clicks_on_a_noisy_plates_faces_fit_each_whole_face() {
+    let mut part = Session::default();
+    let made = run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 8}));
+    let body = made["created_bodies"][0].as_str().unwrap().to_owned();
+    for x in [15, 45] {
+        run(&mut part, "solid.cylinder", json!({"base": [x, 20, -1], "radius": 4, "height": 10, "operation": "cut", "targets": [body]}));
+    }
+    let (mut s, scan) = scanned_with_noise(&part, &body, 0.3, "click-noisy");
+    let top_area = 60.0 * 40.0 - 2.0 * std::f64::consts::PI * 16.0;
+    for at in [[30.0, 20.0, 8.0], [5.0, 5.0, 8.0], [55.0, 35.0, 8.0]] {
+        let top = run(&mut s, "scan.fit_plane", json!({"body": scan, "point": at, "keep": false}));
+        let area = top["area"].as_f64().unwrap();
+        assert!(area > 0.85 * top_area && area < 1.1 * top_area, "the whole top from {at:?}: {top}");
+    }
+    let side = run(&mut s, "scan.fit_plane", json!({"body": scan, "point": [30, 0, 4], "keep": false}));
+    // The noise blurs a band about 1.4 mm wide along each of the side's long edges.
+    assert!(side["area"].as_f64().unwrap() > 0.6 * 60.0 * 8.0, "the side: {side}");
+    assert!(side["plane"]["normal"][1].as_f64().is_some_and(|y| y.abs() > 0.9999), "square to Y: {side}");
+    let squared = run(&mut s, "scan.align_datum", json!({"body": scan, "planes": [{"point": [30, 20, 8]}, {"point": [30, 0, 4]}, {"point": [0, 20, 4]}]}));
+    assert!(squared["planes"].as_array().unwrap().iter().all(|p| p["fitted"] == true), "{squared}");
+}
+
 /// A block 60 × 40 × 10 with a turned boss on top, R 8 for 10 and coned in to R 5 over 3 more:
 /// read whole, the boss is a disc extruded and its cone is lost (no prism has a cone for a wall).
 /// The block built from the whole reading, then the boss selected and read alone (Reconstruct

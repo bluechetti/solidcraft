@@ -193,6 +193,12 @@ const SOLVE_LIMIT: usize = 30_000;
 
 /// A neighbour's direction may lean this far from the shape's there and still be on it.
 const MAX_LEAN: f64 = 20.0 * PI / 180.0;
+/// ... on a noisy scan, its direction smoothed ([`RINGS`]).
+const NOISY_LEAN: f64 = 45.0 * PI / 180.0;
+/// On a noisy scan, how many triangles nearest the click a fit's start may begin from ...
+const NOISY_SEEDS: usize = 8;
+/// ... and how many of them make its start when none of those finds a smooth part.
+const NOISY_START: usize = 60;
 
 /// How far (mm) a point may be from the shape and still be on it, for a scan `extent` across.
 pub fn tolerance(extent: f64) -> f64 {
@@ -257,19 +263,60 @@ fn fit_in(scan: &Scan, seed: usize, kind: Kind, tolerance: Option<f64>, open: Op
     let tolerance = tolerance.filter(|t| t.is_finite() && *t > 0.0).unwrap_or_else(|| self::tolerance(extent).max(NOISE_MULTIPLE * noise));
     let clean = !(edge > 0.0 && noise > SMOOTH_ABOVE * edge);
     let facings = Facings::new(*scan, &neighbours, if clean { 0 } else { RINGS });
+    // On a noisy scan the start is wide enough for the noise not to tilt it: a plane fitted to a
+    // patch 0.75 mm across under 0.3 mm of noise (a hand-held scan of a 75 mm plate) leaned 10° to
+    // 30°, and grew from there no further than a few triangles, or was refused (half the clicks on
+    // the plate's faces; RE-UX research 2026-12-10). The face's own crease still bounds it below.
+    if !clean {
+        while reach < START_NOISE_SPAN * noise && reach < 0.1 * extent {
+            reach *= 2.0;
+            start = near(reach);
+        }
+    }
     // The start keeps to the one smooth face round the pick, not across a crease onto the faces
     // round it: a hole's wall shorter than the reach would otherwise start with its rim and the
     // face beyond, a patch no shape of the kind fits. A face too small for a start keeps the
     // patch as it was, unless the scan is clean and the shape a plane: a few triangles lie on it
     // exactly, and a coarse CAD mesh has no more round the pick (its long triangles' middles lie
     // far off), where the patch would reach over the rims onto the faces beyond.
-    let smooth = smooth_part(scan, &neighbours, seed, &start);
+    let mut smooth = smooth_part(&facings, seed, &start);
+    // On a noisy scan the clicked triangle can be one the noise turned away from its face, and
+    // its smooth part is itself alone: the smooth part from the triangles nearest the click is
+    // taken then, the largest.
+    if !clean && smooth.len() < START_LEAST {
+        let mut nearest: Vec<(f64, usize)> =
+            start.iter().filter_map(|&t| scan.corners(t).map(|[a, b, c]| (((a + b + c) / 3.0).dist(pick), t))).collect();
+        nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, t) in nearest.iter().skip(1).take(NOISY_SEEDS) {
+            let part = smooth_part(&facings, t, &start);
+            if part.len() > smooth.len() {
+                smooth = part;
+            }
+        }
+        // Still too few on a narrow face (an 8 mm end of a noisy plate: its smooth part held five
+        // triangles, and the whole start, top and bottom with it, fitted a plane across them): the
+        // triangles nearest the click, a patch on the face and wide enough not to lean.
+        if smooth.len() < START_LEAST {
+            smooth = nearest.iter().take(NOISY_START).map(|&(_, t)| t).collect();
+        }
+    }
     let start = if smooth.len() >= START_LEAST || (clean && kind == Kind::Plane && !smooth.is_empty()) { smooth } else { start };
+    // Grown from the triangle the start began from: on a noisy scan, maybe one beside the click.
+    let root = if clean { seed } else { start.first().copied().unwrap_or(seed) };
     // The shape read with the directions growth reads: a noisy scan's own normals mislead an axis.
     let solve = |region: &[usize], kind: Kind| solve_facing(scan, region, kind, SOLVE_LIMIT, &facings);
     let shape = solve(&start, kind).ok_or(FitError::NoFit)?;
-    let rules =
-        |region: &[usize], shape: &Shape, tolerance: f64| Growth { tolerance, lean: MAX_LEAN, bend: Some(bend_slack(&facings, region, shape)) };
+    // On a noisy scan a triangle's direction, even smoothed, swings with the noise past the lean
+    // and the bend allowed on a clean one, and the region stopped a few triangles from the click:
+    // there the distance to the shape (three times the noise) holds it to the face, with a wider
+    // lean against folding onto a face that turns away, and no bend test.
+    let rules = |region: &[usize], shape: &Shape, tolerance: f64| {
+        if clean {
+            Growth { tolerance, lean: MAX_LEAN, bend: Some(bend_slack(&facings, region, shape)) }
+        } else {
+            Growth { tolerance, lean: NOISY_LEAN, bend: None }
+        }
+    };
     // Grow against the shape, fitting again while the region grows by a tenth, then once more
     // against the final shape; the turn allowed is read again from each fit.
     let grown = |start: Vec<usize>, shape: Shape, tolerance: f64| -> Result<(Vec<usize>, Shape), FitError> {
@@ -279,7 +326,7 @@ fn fit_in(scan: &Scan, seed: usize, kind: Kind, tolerance: Option<f64>, open: Op
             if flat_cylinder(scan, &region, &shape, 0.1 * extent) {
                 return Err(FitError::NoFit);
             }
-            let wider = grow_by(&facings, &[seed], &shape, &rules(&region, &shape, tolerance), open);
+            let wider = grow_by(&facings, &[root], &shape, &rules(&region, &shape, tolerance), open);
             let more = wider.len() * 10 >= region.len() * 11;
             region = wider;
             shape = solve(&region, kind).unwrap_or(shape);
@@ -287,7 +334,7 @@ fn fit_in(scan: &Scan, seed: usize, kind: Kind, tolerance: Option<f64>, open: Op
                 break;
             }
         }
-        let region = grow_by(&facings, &[seed], &shape, &rules(&region, &shape, tolerance), open);
+        let region = grow_by(&facings, &[root], &shape, &rules(&region, &shape, tolerance), open);
         let shape = solve(&region, kind).unwrap_or(shape);
         if region.len() < 3 || flat_cylinder(scan, &region, &shape, 0.0) {
             return Err(FitError::NoFit);
@@ -747,14 +794,20 @@ fn curve_radius(shape: &Shape, at: Vec3) -> Option<f64> {
 /// Neighbours of a fit's start whose directions differ by more than this meet at a crease.
 const START_CREASE: f64 = 30.0 * PI / 180.0;
 
+/// On a noisy scan, a click fit's start reaches at least this many times the noise round the pick.
+const START_NOISE_SPAN: f64 = 20.0;
+
 /// A start keeps to its smooth face only when that holds at least this many triangles.
 const START_LEAST: usize = 12;
 
 /// The triangles of `patch` reached from `seed` without crossing a crease: across edges whose two
-/// triangles face within [`START_CREASE`] of each other. Each triangle's own direction is read, not
-/// one smoothed over the triangles round it, which turns a sharp edge a little at a time.
-fn smooth_part(scan: &Scan, neighbours: &EdgeNeighbours, seed: usize, patch: &[usize]) -> Vec<usize> {
-    let facing = |t: usize| scan.corners(t).and_then(|[a, b, c]| (b - a).cross(c - a).normalized());
+/// triangles face within [`START_CREASE`] of each other. On a clean scan each triangle's own
+/// direction is read, not one smoothed over the triangles round it, which turns a sharp edge a
+/// little at a time; on a noisy one (`facings` smoothed) its own direction turns with the noise
+/// past any crease test, and the smoothed one is read.
+fn smooth_part(facings: &Facings, seed: usize, patch: &[usize]) -> Vec<usize> {
+    let (scan, neighbours) = (&facings.scan, facings.neighbours);
+    let facing = |t: usize| facings.of(t);
     let mut inside = vec![false; scan.triangle_count()];
     for &t in patch {
         if let Some(slot) = inside.get_mut(t) {
@@ -767,10 +820,14 @@ fn smooth_part(scan: &Scan, neighbours: &EdgeNeighbours, seed: usize, patch: &[u
         *slot = false;
         found.push(seed);
     }
+    // Smoothed, a 90° edge turns a few degrees from each triangle to the next, under any crease
+    // test between neighbours: each is held to the seed's direction instead (an 8 mm end face of
+    // a noisy plate took the top and bottom with it, and no plane fitted).
+    let from_seed = if facings.rings > 0 { facing(seed) } else { None };
     let mut head = 0;
     while let Some(&t) = found.get(head) {
         head += 1;
-        let Some(a) = facing(t) else { continue };
+        let Some(a) = from_seed.or_else(|| facing(t)) else { continue };
         for n in neighbours.of(scan, t) {
             if inside.get(n).copied().unwrap_or(false) && facing(n).is_some_and(|b| a.dot(b) >= cos) {
                 inside[n] = false;
@@ -851,8 +908,12 @@ impl<'a> Facings<'a> {
                     if !seen.contains(&n) {
                         seen.push(n);
                         next.push(n);
+                        // Turned to the sum so far, not to the triangle's own direction: on a
+                        // noisy scan that one can lie nearly across the face, and the turns it
+                        // gave came out at random and cancelled (an 8 mm face of a noisy block
+                        // read 70° to 85° off its plane).
                         if let Some(c) = self.cross(n) {
-                            sum += if c.dot(own) < 0.0 { -c } else { c };
+                            sum += if c.dot(sum) < 0.0 { -c } else { c };
                         }
                     }
                 }
