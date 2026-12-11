@@ -1286,6 +1286,247 @@ pub fn axis_on_skin(scan: &Scan, axis: &Axis, tolerance: f64) -> Axis {
     }
 }
 
+/// `axis` held to the part's outer skin and its flat rings ([`flat_rings`]: a wheel's lips, flange
+/// and hub faces) together. The skin is a gentle cone along the axis and fixes its
+/// direction only to about 0.05°; a ring 235 mm out fixes it ten times more sharply. A car rim as
+/// scanned, its axis from the skin alone, read every flat ring tilted one way, the front lip 0.09°
+/// (0.36-0.42 mm round the turn), while about an axis turned 0.05° toward the rings' the hub's
+/// rings were true and both lips within 0.2 mm (2026-12-10).
+///
+/// The skin and the flat rings ([`flat_only`]) are fitted together ([`joint_step`]): where the
+/// part's skin and its faces do not quite share one axis (two lips not quite parallel, a skin a
+/// little out of round), each pulls by its area and the lever it has on the axis, as a turned
+/// part's datum axis is fitted to all its datum faces at once. Kept only where both together lie
+/// nearer it, within [`AXIS_MOVE`] and [`AXIS_LEAN`] of where it started; else the same axis back.
+pub fn axis_on_rings(scan: &Scan, axis: &Axis, tolerance: f64) -> Axis {
+    let Some(direction) = axis.direction.normalized() else { return *axis };
+    let start = Axis { point: axis.point, direction };
+    let rings = flat_only(scan, &start, &flat_rings(scan, &start, tolerance), tolerance);
+    if rings.is_empty() {
+        return *axis;
+    }
+    let skin = outer_skin(scan, &start, tolerance);
+    // Only a part turned all round: its outer skin round about the axis within the tolerance (a
+    // car rim's within 0.3 of it). A bracket's boss reads as turned too, but its skin is 1.7
+    // tolerances off round, and turned 0.14° square to the plate round it, its model lost two
+    // points within 0.2 mm (2026-12-11).
+    if !off_round(scan, &start, &skin).is_some_and(|off| off <= SKIN_ROUND * tolerance) {
+        return *axis;
+    }
+    let mut now = start;
+    let mut first = None;
+    let mut radius = 0.0;
+    for _ in 0..3 {
+        let Some((step, lean, rms, r)) = joint_step(scan, &now, &skin, &rings) else { return *axis };
+        first.get_or_insert(rms);
+        radius = r;
+        let Some(leaned) = (now.direction + lean).normalized() else { return *axis };
+        now = Axis { point: now.point + step, direction: leaned };
+    }
+    let after = joint_step(scan, &now, &skin, &rings).map(|s| s.2);
+    let v = now.point - start.point;
+    let off = (v - direction * v.dot(direction)).len();
+    let leaned = now.direction.cross(direction).len();
+    match (first, after) {
+        (Some(before), Some(after)) if after <= before && off <= AXIS_MOVE * radius && leaned <= AXIS_LEAN => now,
+        _ => *axis,
+    }
+}
+
+/// The outer skin has to be round about the axis within this many tolerances (rms) for the flat
+/// rings to be fitted with it ([`axis_on_rings`]).
+const SKIN_ROUND: f64 = 1.0;
+/// A ring is flat when its facing triangles lie within this many tolerances (rms) of a plane:
+/// a lip's face, not the rounds and slopes beside it.
+const RING_FLAT: f64 = 1.0;
+
+/// The rings of `rings` that go round `axis` ([`AXIS_SECTORS`] of 12 sectors) and are flat
+/// ([`RING_FLAT`]).
+fn flat_only(scan: &Scan, axis: &Axis, rings: &[Vec<usize>], tolerance: f64) -> Vec<Vec<usize>> {
+    let (across, other) = crate::in_plane(axis.direction);
+    let mut out = Vec::new();
+    for ring in rings {
+        let seen: Vec<[f64; 4]> = ring
+            .iter()
+            .filter_map(|&t| scan.corners(t))
+            .filter_map(|[a, b, c]| {
+                let area = 0.5 * (b - a).cross(c - a).len();
+                let v = (a + b + c) / 3.0 - axis.point;
+                (area > 0.0).then(|| [v.dot(across), v.dot(other), v.dot(axis.direction), area])
+            })
+            .collect();
+        let mut sectors = [false; 12];
+        for s in &seen {
+            let turn = s[1].det_atan2(s[0]) + std::f64::consts::PI;
+            if let Some(sector) = sectors.get_mut(((turn / std::f64::consts::TAU * 12.0) as usize).min(11)) {
+                *sector = true;
+            }
+        }
+        let w: f64 = seen.iter().map(|s| s[3]).sum();
+        if sectors.iter().filter(|s| **s).count() < AXIS_SECTORS || !(w > 0.0) {
+            continue;
+        }
+        // Its own plane, h = h0 + bx x + by y, least squares by area: what is left is how flat it is.
+        let mean = |i: usize| seen.iter().map(|s| s[i] * s[3]).sum::<f64>() / w;
+        let (mx, my, mh) = (mean(0), mean(1), mean(2));
+        let (mut sxx, mut sxy, mut syy, mut sxh, mut syh, mut shh) = (0.0f64, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for s in &seen {
+            let (x, y, h, a) = (s[0] - mx, s[1] - my, s[2] - mh, s[3]);
+            sxx += a * x * x;
+            sxy += a * x * y;
+            syy += a * y * y;
+            sxh += a * x * h;
+            syh += a * y * h;
+            shh += a * h * h;
+        }
+        let det = sxx * syy - sxy * sxy;
+        if !(det > 0.0) {
+            continue;
+        }
+        let (bx, by) = ((syy * sxh - sxy * syh) / det, (sxx * syh - sxy * sxh) / det);
+        let left = (shh - bx * sxh - by * syh).max(0.0) / w;
+        if left.sqrt() <= RING_FLAT * tolerance {
+            out.push(ring.clone());
+        }
+    }
+    out
+}
+
+/// One pass of [`axis_on_rings`]: the axis's point moved square to it and its direction leaned so
+/// that the outer skin `skin` is round about it slice by slice and the flat `rings` ([`flat_only`])
+/// lie square to it, least squares by area over
+/// both at once; and the rms of both about `axis` as it is, and the skin's mean radius. A skin
+/// triangle at height h and place u round the axis is off its slice's circle by u · (c + h a) for
+/// a move c and a lean a; a ring's triangle at (x, y) lies off its ring's height by -a · (x, y).
+fn joint_step(scan: &Scan, axis: &Axis, skin: &[usize], rings: &[Vec<usize>]) -> Option<(Vec3, Vec3, f64, f64)> {
+    let (across, other) = crate::in_plane(axis.direction);
+    let mut matrix = vec![vec![0.0f64; 4]; 4];
+    let mut right = vec![0.0f64; 4];
+    let (mut square, mut weight, mut radius_sum, mut skin_weight) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    // Adds one group's rows (each `[row, target, weight]`), its means taken out (its own radius
+    // or height).
+    let mut add = |rows: &[([f64; 4], f64, f64)]| {
+        let w: f64 = rows.iter().map(|r| r.2).sum();
+        if !(w > 0.0) {
+            return;
+        }
+        let mut mean_row = [0.0f64; 4];
+        let mut mean_target = 0.0;
+        for (row, target, wr) in rows {
+            for i in 0..4 {
+                mean_row[i] += row[i] * wr / w;
+            }
+            mean_target += target * wr / w;
+        }
+        for (row, target, wr) in rows {
+            let a: [f64; 4] = std::array::from_fn(|i| row[i] - mean_row[i]);
+            let t = target - mean_target;
+            for i in 0..4 {
+                right[i] += wr * a[i] * t;
+                for j in 0..4 {
+                    matrix[i][j] += wr * a[i] * a[j];
+                }
+            }
+            square += wr * t * t;
+        }
+        weight += w;
+    };
+    // The skin by slices along the axis.
+    let seen: Vec<([f64; 4], f64, f64, f64)> = skin
+        .iter()
+        .filter_map(|&t| scan.corners(t))
+        .filter_map(|[a, b, c]| {
+            let area = 0.5 * (b - a).cross(c - a).len();
+            let v = (a + b + c) / 3.0 - axis.point;
+            let (x, y, h) = (v.dot(across), v.dot(other), v.dot(axis.direction));
+            let r = x.det_hypot(y);
+            (area > 0.0 && r > 0.0).then(|| {
+                let (ux, uy) = (x / r, y / r);
+                ([ux, uy, h * ux, h * uy], r, area, h)
+            })
+        })
+        .collect();
+    let (low, high) = seen.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s.3), hi.max(s.3)));
+    if high > low {
+        let mut slices: Vec<Vec<([f64; 4], f64, f64)>> = vec![Vec::new(); SKIN_BINS];
+        for s in &seen {
+            let k = (((s.3 - low) / (high - low) * SKIN_BINS as f64) as usize).min(SKIN_BINS - 1);
+            if let Some(slice) = slices.get_mut(k) {
+                slice.push((s.0, s.1, s.2));
+            }
+            radius_sum += s.1 * s.2;
+            skin_weight += s.2;
+        }
+        for slice in &slices {
+            add(slice);
+        }
+    }
+    // The rings, each at its own height, read about this axis.
+    for ring in rings {
+        let rows: Vec<([f64; 4], f64, f64)> = ring
+            .iter()
+            .filter_map(|&t| scan.corners(t))
+            .filter_map(|[a, b, c]| {
+                let area = 0.5 * (b - a).cross(c - a).len();
+                let v = (a + b + c) / 3.0 - axis.point;
+                (area > 0.0).then(|| ([0.0, 0.0, -v.dot(across), -v.dot(other)], v.dot(axis.direction), area))
+            })
+            .collect();
+        add(&rows);
+    }
+    if !(weight > 0.0 && skin_weight > 0.0) {
+        return None;
+    }
+    let x = crate::solve_dense(matrix, right.clone())?;
+    let (&cx, &cy, &ax, &ay) = (x.first()?, x.get(1)?, x.get(2)?, x.get(3)?);
+    if ![cx, cy, ax, ay].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some((across * cx + other * cy, across * ax + other * ay, (square / weight).sqrt(), radius_sum / skin_weight))
+}
+
+/// A triangle of a flat ring faces along the axis within this (a cosine, about 11°).
+const RING_FACING: f64 = 0.98;
+/// Heights of facing triangles farther apart than this many tolerances (and at least 1 mm) are
+/// two rings; a ring is cut by radius into bands this wide (mm).
+const RING_GAP_TOLERANCES: f64 = 5.0;
+const RING_BAND: f64 = 10.0;
+
+/// The scan's flat rings square to `axis`, as its triangles show them (Find All reads a car rim's
+/// lips as no planes): the triangles facing along it ([`RING_FACING`]), in groups by height (a
+/// gap of [`RING_GAP_TOLERANCES`] apart) and by radius ([`RING_BAND`]); each group one ring at its
+/// own height. Whether a ring goes round the axis and is flat is [`flat_only`]'s to say.
+fn flat_rings(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<Vec<usize>> {
+    let (across, other) = crate::in_plane(axis.direction);
+    let mut seen: Vec<(f64, f64, usize)> = (0..scan.triangle_count())
+        .filter_map(|t| {
+            let [a, b, c] = scan.corners(t)?;
+            let n = (b - a).cross(c - a).normalized()?;
+            if n.dot(axis.direction).abs() < RING_FACING {
+                return None;
+            }
+            let v = (a + b + c) / 3.0 - axis.point;
+            Some((v.dot(axis.direction), v.dot(across).det_hypot(v.dot(other)), t))
+        })
+        .collect();
+    seen.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let gap = (RING_GAP_TOLERANCES * tolerance).max(1.0);
+    let mut rings = Vec::new();
+    let mut from = 0;
+    for k in 1..=seen.len() {
+        if k < seen.len() && seen[k].0 - seen[k - 1].0 <= gap {
+            continue;
+        }
+        let mut by_band: std::collections::BTreeMap<i64, Vec<usize>> = std::collections::BTreeMap::new();
+        for s in seen.get(from..k).unwrap_or_default() {
+            by_band.entry((s.1 / RING_BAND).floor() as i64).or_default().push(s.2);
+        }
+        rings.extend(by_band.into_values());
+        from = k;
+    }
+    rings
+}
+
 /// One pass of [`axis_on_scan`]: how far to move the axis's point (square to it) and what to add
 /// to its direction, and the triangles' mean radius. `None` when too few bands go round the axis.
 fn axis_step(middles: &[(Vec3, f64)], axis: &Axis) -> Option<(Vec3, Vec3, f64)> {
@@ -2834,6 +3075,9 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
         // stood 0.71 mm and 0.44° off the one its barrel's circles give, 63 % of the barrel's
         // skin within 0.2 mm of round about it where 98 % is about the skin's own (2026-12-07).
         r.axis = axis_on_skin(scan, &r.axis, outcome.tolerance);
+        // And turned square to its flat rings, which fix its direction far more sharply than the
+        // skin can ([`axis_on_rings`]).
+        r.axis = axis_on_rings(scan, &r.axis, outcome.tolerance);
     }
     // A wheel whose barrel and hub hold most of the shapes reads as turned all through, and its
     // spokes (freeform, no faces Find All reads) were never looked for: Revolve It filled its
@@ -3115,6 +3359,65 @@ pub const LOFT_SECTIONS: usize = 5;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drum (a cylinder r 200, 100 long) with a flat ring each end (r 150 to 240), about an axis
+    /// leaned from Z. Started 0.06° out (the drum's own skin reads that the same as the truth to a
+    /// few hundredths of a millimetre), the axis is turned square to the rings within 0.002°, its
+    /// point still on the drum. Started on the truth, it stays there. With no rings it is left.
+    #[test]
+    fn a_turned_axis_is_turned_square_to_its_flat_rings() {
+        let truth = Axis { point: Vec3::new(3.0, -2.0, 5.0), direction: Vec3::new(0.02, -0.01, 1.0).normalized().unwrap() };
+        let (across, other) = crate::in_plane(truth.direction);
+        let round = 360u32;
+        let at = |h: f64, r: f64, i: u32| {
+            let a = std::f64::consts::TAU * f64::from(i) / f64::from(round);
+            truth.point + truth.direction * h + (across * a.det_cos() + other * a.det_sin()) * r
+        };
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        // A band of `rows` rows between two circles, given by height and radius at each end.
+        let mut band = |from: (f64, f64), to: (f64, f64), rows: u32| -> Vec<usize> {
+            let base = positions.len() as u32;
+            for j in 0..=rows {
+                let t = f64::from(j) / f64::from(rows);
+                for i in 0..round {
+                    positions.push(at(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t, i));
+                }
+            }
+            let first = triangles.len();
+            for j in 0..rows {
+                for i in 0..round {
+                    let (a, b) = (base + j * round + i, base + j * round + (i + 1) % round);
+                    triangles.push([a, b, b + round]);
+                    triangles.push([a, b + round, a + round]);
+                }
+            }
+            (first..triangles.len()).collect()
+        };
+        band((0.0, 200.0), (100.0, 200.0), 40);
+        let low = band((0.0, 240.0), (0.0, 150.0), 18);
+        let high = band((100.0, 150.0), (100.0, 240.0), 18);
+        let drum: Vec<usize> = (0..low[0]).collect();
+        let scan = Scan::new(&positions, &triangles);
+        let rings = [low, high];
+        let found = flat_rings(&scan, &Axis { point: truth.point, direction: truth.direction }, 0.2);
+        assert_eq!(found.iter().map(Vec::len).sum::<usize>(), rings.iter().map(Vec::len).sum::<usize>(), "the rings' triangles, not the drum's");
+        let degrees = |a: Vec3, b: Vec3| a.cross(b).len().det_asin().to_degrees();
+        let off_at = |axis: &Axis, h: f64| {
+            let v = truth.point + truth.direction * h - axis.point;
+            (v - axis.direction * v.dot(axis.direction)).len()
+        };
+        let middle = truth.point + truth.direction * 50.0;
+        let start = Axis { point: middle, direction: (truth.direction + (across * 0.6 + other * 0.8) * 0.06f64.to_radians()).normalized().unwrap() };
+        assert!(degrees(start.direction, truth.direction) > 0.059, "out to start with");
+        let turned = axis_on_rings(&scan, &start, 0.2);
+        assert!(degrees(turned.direction, truth.direction) < 0.002, "square to the rings: {}°", degrees(turned.direction, truth.direction));
+        assert!(off_at(&turned, 0.0) < 0.02 && off_at(&turned, 100.0) < 0.02, "on the drum: {} and {}", off_at(&turned, 0.0), off_at(&turned, 100.0));
+        let kept = axis_on_rings(&scan, &Axis { point: middle, direction: truth.direction }, 0.2);
+        assert!(degrees(kept.direction, truth.direction) < 1e-6 && off_at(&kept, 50.0) < 1e-6);
+        let drum_triangles: Vec<[u32; 3]> = drum.iter().filter_map(|&t| triangles.get(t).copied()).collect();
+        let bare = Scan::new(&positions, &drum_triangles);
+        assert_eq!(axis_on_rings(&bare, &start, 0.2), start, "no rings: left as it was");
+    }
 
     /// A barrel like a wheel's (a shallow cone, a cylinder, a cone back out; noise of a few
     /// hundredths) about an axis leaned from Z: from an axis 0.8 mm off and 0.1° out, as fitted
@@ -3475,8 +3778,10 @@ mod tests {
         let found = repeats(&row);
         assert_eq!(found.len(), 1);
         assert!(matches!(found[0].layout, Layout::Linear { step } if (step.len() - 15.0).abs() < 1e-9));
-        let ring: Vec<Face> =
-            (0..6).map(|k| f64::from(k) * TAU / 6.0).map(|a| cylinder(Vec3::new(40.0 * a.det_cos(), 40.0 * a.det_sin(), 7.0), Vec3::Z, 4.0)).collect();
+        let ring: Vec<Face> = (0..6)
+            .map(|k| f64::from(k) * TAU / 6.0)
+            .map(|a| cylinder(Vec3::new(40.0 * a.det_cos(), 40.0 * a.det_sin(), 7.0), Vec3::Z, 4.0))
+            .collect();
         let found = repeats(&ring);
         assert!(matches!(found[0].layout, Layout::Circular { angle, .. } if (angle - TAU / 6.0).abs() < 1e-9), "{found:?}");
         let grid: Vec<Face> =

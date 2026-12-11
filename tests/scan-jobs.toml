@@ -178,8 +178,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 5
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.8224
-recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
+now = 0.8443
+recorded = "2026-12-11: the axis held to the skin and the flat rings together, turned 0.053° square to the lips"
 
 # The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
 # as a record of what slabs give. No target.
@@ -202,8 +202,8 @@ steps = """
 what = "the scan within 0.2 mm of the rim stacked"
 step = 4
 value = "/fit/after/within"
-now = 0.6
-recorded = "2026-12-08: rounds fitted tangent to their sides; a drafted loop the kernel will not taper leant by a Draft feature"
+now = 0.5828
+recorded = "2026-12-11: stacked along the axis held to the skin and the flat rings (0.053° from the skin's alone): the slabs fall at other heights (32, were 33), rms 0.490 mm (0.507), 58.3 % within (60.0)"
 
 # The same wheel by Revolve It: its turned body from the scan's own section through a spoke, the
 # windows between the spokes cut and patterned. The spokes are sculpted, not turned: about 15
@@ -229,8 +229,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.8224
-recorded = "2026-12-09: slices by the scan's triangles; a wall's lean read over a distance, not a count of slices"
+now = 0.8443
+recorded = "2026-12-11: the axis held to the skin and the flat rings together, turned 0.053° square to the lips"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
