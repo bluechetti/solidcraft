@@ -455,6 +455,43 @@ pub fn regular_within(surfaces: &[RecordSurface], budget: usize) -> Result<Vec<b
     })
 }
 
+/// [`regular_within`], and each surface's offsets by `+r` and `-r` (its own `r` of `radii`,
+/// along its unit normal) regular too: so no radius of curvature of it is `r`. A surface whose
+/// curvature varies continuously and that is flatter than `r` somewhere then has no radius
+/// under `r` anywhere: it does not curl tighter than `r`. `false` where any of the three is not
+/// certified within `budget`. A radius that is not finite or not positive asks only
+/// [`regular_within`]'s question.
+///
+/// # Errors
+/// Those of [`regular`]; [`Error::Argument`] when `radii` is not as long as `surfaces`.
+pub fn regular_to_radius_within(
+    surfaces: &[RecordSurface],
+    radii: &[f64],
+    budget: usize,
+) -> Result<Vec<bool>> {
+    if surfaces.len() > REGULAR_MAX_SURFACES || radii.len() != surfaces.len() {
+        return Err(Error::Argument);
+    }
+    let nets = surfaces
+        .iter()
+        .map(spline_net)
+        .collect::<Result<Vec<_>>>()?;
+    run("surface_regular_to_radius", |k| {
+        let mut out = Vec::with_capacity(nets.len());
+        for (net, &r) in nets.iter().zip(radii) {
+            let mut ok = certify_regular_within(k, net, 0.0, None, budget)? == Regularity::Regular;
+            if ok && r.is_finite() && r > 0.0 {
+                for d in [r, -r] {
+                    ok = ok
+                        && certify_regular_within(k, net, d, None, budget)? == Regularity::Regular;
+                }
+            }
+            out.push(ok);
+        }
+        Ok(out)
+    })
+}
+
 #[cfg(test)]
 // The tests check against a sphere's radius; ops itself computes none.
 #[allow(clippy::disallowed_methods)]
@@ -872,5 +909,43 @@ mod tests {
             points,
         };
         assert!(matches!(regular(&[short]), Err(Error::Argument)));
+    }
+
+    /// The trough z = x² / 2 over x, y in [-5, 5] (exact as a bicubic: z's control values 12.5,
+    /// -12.5 / 3, -12.5 / 3, 12.5 along x) bends tightest at x = 0, radius 1, and flattens to
+    /// radius 26^1.5 at x = ±5. No radius is 0.5, so it is regular to 0.5; radius 2 is met
+    /// near x = ±1.3, so it is not regular to 2. No radius asks only whether it is regular.
+    #[test]
+    fn a_spline_is_regular_to_a_radius_it_never_bends_as_tightly_as() {
+        let z = [12.5, -12.5 / 3.0, -12.5 / 3.0, 12.5];
+        let trough = RecordSurface::Spline {
+            u_knots: vec![0., 0., 0., 0., 1., 1., 1., 1.],
+            v_knots: vec![0., 0., 0., 0., 1., 1., 1., 1.],
+            points: z
+                .iter()
+                .zip(0..4_i32)
+                .map(|(&zi, i)| {
+                    (0..4_i32)
+                        .map(|j| {
+                            [
+                                -5.0 + 10.0 * f64::from(i) / 3.0,
+                                -5.0 + 10.0 * f64::from(j) / 3.0,
+                                zi,
+                            ]
+                        })
+                        .collect()
+                })
+                .collect(),
+        };
+        let three = [trough.clone(), trough.clone(), trough.clone()];
+        assert_eq!(
+            regular_to_radius_within(&three, &[0.5, 2.0, f64::NAN], MAX_REGULARITY_PATCHES)
+                .unwrap(),
+            [true, false, true]
+        );
+        assert!(matches!(
+            regular_to_radius_within(&[trough], &[], MAX_REGULARITY_PATCHES),
+            Err(Error::Argument)
+        ));
     }
 }

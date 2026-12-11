@@ -72,6 +72,17 @@ fn main() {
         }
         return;
     }
+    if args.get(2).map(String::as_str) == Some("whole") {
+        // All the patches sewn as one body: whether it passes, with the check's words.
+        return eprintln!("{} patches: {}", group.len(), fails(&group).unwrap_or_else(|| "pass".to_owned()));
+    }
+    if args.get(2).map(String::as_str) == Some("alone") {
+        // Each patch sewn alone: its index and whether it passes, one a line, on stdout.
+        for (i, net) in group.iter().enumerate() {
+            println!("{i} {}", if fails(std::slice::from_ref(net)).is_some() { "FAIL" } else { "pass" });
+        }
+        return;
+    }
     if args.get(2).map(String::as_str) == Some("each") {
         // Each patch alone and beside a copy of itself far off (a larger body, a looser record).
         for (i, net) in group.iter().enumerate() {

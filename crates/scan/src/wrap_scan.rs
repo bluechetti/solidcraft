@@ -825,6 +825,10 @@ const STIFFER_TRIES: usize = 8;
 /// Conjugate gradient steps at most, and the residual (against the right-hand side) it stops at.
 const CG_STEPS: usize = 400;
 const CG_TOLERANCE: f64 = 1e-10;
+/// A scan point whose foot is held at a patch's side is no data for that patch when its offset
+/// from there leans more than this from the surface's normal (a cosine: 60°): its foot lies past
+/// the side.
+const ALONG_SIDE: f64 = 0.5;
 /// A scan point farther than this many tolerances from the patches is no data for them (a speck,
 /// or the scan's far side across a gap).
 const REFIT_REACH: f64 = 10.0;
@@ -932,6 +936,18 @@ fn feet(scan: &Scan, nets: &[[Vec3; 16]], sampled: &[usize], reach: f64) -> Vec<
             u = (u + du).clamp(0.0, 1.0);
             v = (v + dv).clamp(0.0, 1.0);
         }
+        // A point whose foot was held at the patch's side, its offset mostly along the surface,
+        // has its foot past that side, on the patch beside it: here it would pull the side's
+        // points along the surface (the hook a side curls into), so it is no data for this round.
+        if u == 0.0 || u == 1.0 || v == 0.0 || v == 1.0 {
+            let (s, su, sv) = eval_d(net, u, v);
+            let r = p - s;
+            let n = su.cross(sv);
+            let (rl, nl) = (r.len(), n.len());
+            if rl > 0.0 && nl > 0.0 && r.dot(n).abs() < ALONG_SIDE * rl * nl {
+                return None;
+            }
+        }
         Some((patch, u, v, p))
     });
     found.into_iter().flatten().collect()
@@ -948,8 +964,9 @@ fn solve_network(
     count: usize,
     start: &[Vec3],
     from: &[Vec3],
-    bend: &[(Vec<(usize, f64)>, f64)],
+    bend: &[(Vec<(usize, f64)>, f64, usize)],
     stiff: &[f64],
+    aspect: &[[f64; 3]],
 ) -> Option<Vec<Vec3>> {
     let n = ids.len();
     let mut blocks = vec![[[0.0f64; 16]; 16]; n];
@@ -970,9 +987,10 @@ fn solve_network(
         return None;
     }
     let hold = REFIT_HOLD * mean;
-    for (block, s) in blocks.iter_mut().zip(stiff) {
+    for ((block, s), shape) in blocks.iter_mut().zip(stiff).zip(aspect) {
         let lambda = REFIT_BEND * mean * s;
-        for (row, w) in bend {
+        for (row, w, kind) in bend {
+            let w = w * shape.get(*kind).copied().unwrap_or(1.0);
             for &(a, wa) in row {
                 for &(b, wb) in row {
                     block[a][b] += lambda * w * wa * wb;
@@ -1063,18 +1081,20 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
     let start = x.clone();
     let mut current: Vec<[Vec3; 16]> = nets.to_vec();
     // The bending's rows on a 4 × 4 net: second differences along u and v, and the twist twice.
-    let mut bend: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+    // Each row tagged by what it bends: 0 along u, 1 along v, 2 the twist.
+    let mut bend: Vec<(Vec<(usize, f64)>, f64, usize)> = Vec::new();
     for j in 0..4 {
         for i in 1..3 {
-            bend.push((vec![(j * 4 + i - 1, 1.0), (j * 4 + i, -2.0), (j * 4 + i + 1, 1.0)], 1.0));
-            bend.push((vec![((i - 1) * 4 + j, 1.0), (i * 4 + j, -2.0), ((i + 1) * 4 + j, 1.0)], 1.0));
+            bend.push((vec![(j * 4 + i - 1, 1.0), (j * 4 + i, -2.0), (j * 4 + i + 1, 1.0)], 1.0, 0));
+            bend.push((vec![((i - 1) * 4 + j, 1.0), (i * 4 + j, -2.0), ((i + 1) * 4 + j, 1.0)], 1.0, 1));
         }
     }
     for j in 0..3 {
         for i in 0..3 {
-            bend.push((vec![(j * 4 + i, 1.0), (j * 4 + i + 1, -1.0), ((j + 1) * 4 + i, -1.0), ((j + 1) * 4 + i + 1, 1.0)], 2.0));
+            bend.push((vec![(j * 4 + i, 1.0), (j * 4 + i + 1, -1.0), ((j + 1) * 4 + i, -1.0), ((j + 1) * 4 + i + 1, 1.0)], 2.0, 2));
         }
     }
+    let aspect: Vec<[f64; 3]> = nets.iter().map(bend_shape).collect();
     let mut stiff = vec![1.0f64; nets.len()];
     let mut data = Vec::new();
     for round in 0..REFIT_ROUNDS + STIFFER_TRIES {
@@ -1096,7 +1116,7 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
         if data.is_empty() {
             return None;
         }
-        x = solve_network(&data, &ids, count, &start, &x, &bend, &stiff)?;
+        x = solve_network(&data, &ids, count, &start, &x, &bend, &stiff, &aspect)?;
         current = ids.iter().map(|id| std::array::from_fn(|k| x[id[k]])).collect();
     }
     // A net that still folds: first its own inner points laid as the Coons net of its sides; then
@@ -1150,7 +1170,41 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
         }
         current = ids.iter().map(|id| std::array::from_fn(|k| x[id[k]])).collect();
     }
+    // A net laid as before the fit that is still not sound (a layout's inner row doubling back on
+    // a patch 0.06 mm across, a water pump's wrap, 2026-12-10) has its own four inner points laid
+    // as the Coons net of its sides: no neighbour shares them.
+    for (k, ok) in sound_nets(&current).into_iter().enumerate() {
+        let (false, Some(id), Some(net)) = (ok, ids.get(k), current.get(k)) else { continue };
+        let row = |a: usize| [net[a], net[a + 1], net[a + 2], net[a + 3]];
+        let col = |a: usize| [net[a], net[a + 4], net[a + 8], net[a + 12]];
+        let coons_net = coons(&row(0), &row(12), &col(0), &col(3));
+        for slot in [5, 6, 9, 10] {
+            x[id[slot]] = coons_net[slot];
+        }
+    }
+    current = ids.iter().map(|id| std::array::from_fn(|k| x[id[k]])).collect();
     regular_nets(&current).iter().all(|ok| *ok).then_some(current)
+}
+
+/// The most a net's bending along one direction is weighed against a square net's ([`bend_shape`]).
+const SHAPE_MOST: f64 = 100.0;
+
+/// How a net's bending along u, along v and its twist are weighed against a square net's: the thin
+/// plate's energy in lengths, not in control points. Its rows along u, `lu` long, and columns along
+/// v, `lv` long, bend at `S_uu / lu²` over an area `lu · lv`, so a second difference along u is
+/// weighed `lv / lu³` and along v `lu / lv³`, the twist `1 / (lu · lv)`; each times `lu · lv`, a
+/// square net's own scale, so a square net is weighed as before at any size: `(lv / lu)²`,
+/// `(lu / lv)²`, 1. A long thin net (11.5 by 1.2 mm on a rim's wrap) then bends along its short
+/// sides about 90 times as stiffly as a square one, where a uniform weight let a short side hook
+/// almost for nothing. Held within [`SHAPE_MOST`] either way.
+fn bend_shape(net: &[Vec3; 16]) -> [f64; 3] {
+    let lu = 0.5 * ((net[3] - net[0]).len() + (net[15] - net[12]).len());
+    let lv = 0.5 * ((net[12] - net[0]).len() + (net[15] - net[3]).len());
+    if !(lu > 0.0 && lv > 0.0) {
+        return [1.0; 3];
+    }
+    let r = (lv / lu).clamp(1.0 / SHAPE_MOST.sqrt(), SHAPE_MOST.sqrt());
+    [r * r, 1.0 / (r * r), 1.0]
 }
 
 /// Rounds of laying a net that still folds, and then those beside it that fold for it, as before the fit.
@@ -1230,10 +1284,38 @@ fn checks_out(net: &[Vec3; 16]) -> bool {
     })
 }
 
-/// Whether each net is one the fit keeps as it is: regular ([`regular_nets`]) and taken by the
-/// kernel's check ([`checks_out`]).
+/// A patch curls when it bends tighter than this share of its shortest side (corner to corner)
+/// anywhere. A fitted bicubic has no reason to bend a thousand times tighter than its own size;
+/// one the network fit hooks does: a rim wrap's patch whose 1.18 mm side turned back on itself
+/// at radius 0.0001 mm (0.00009 of the side) failed the kernel's check, which measures an edge
+/// against its surface and lands on the hook's other leaf. Of the other 79 patches round it the
+/// tightest bent at 0.0085 of its side; the bound sits between them, ten times from each.
+const CURL: f64 = 1e-3;
+
+/// Whether each net (u fastest) is regular and does not curl ([`CURL`]): its offsets by
+/// [`CURL`] times its shortest side regular too, as the kernel certifies it within
+/// [`REGULAR_BUDGET`] (`solidcraft_kernel::services::surface::regular_to_radius_within`), in
+/// batches across the threads. Where the kernel cannot say, a net counts as sound, as in
+/// [`regular_nets`].
+fn uncurled_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
+    const BATCH: usize = 256;
+    let batches = nets.len().div_ceil(BATCH);
+    let answers: Vec<Vec<bool>> = par::map(batches, |b| {
+        let part = nets.get(b * BATCH..((b + 1) * BATCH).min(nets.len())).unwrap_or_default();
+        let surfaces: Vec<solidcore_record::brep::Surface> = part.iter().map(bicubic_record).collect();
+        let radii: Vec<f64> = part
+            .iter()
+            .map(|n| CURL * [(0, 3), (3, 15), (15, 12), (12, 0)].iter().map(|&(a, b)| (n[b] - n[a]).len()).fold(f64::INFINITY, f64::min))
+            .collect();
+        solidcraft_kernel::services::surface::regular_to_radius_within(&surfaces, &radii, REGULAR_BUDGET).unwrap_or_else(|_| vec![true; part.len()])
+    });
+    answers.into_iter().flatten().collect()
+}
+
+/// Whether each net is one the fit keeps as it is: regular and not curled ([`uncurled_nets`]),
+/// and taken by the kernel's check ([`checks_out`]).
 fn sound_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
-    regular_nets(nets).into_iter().zip(nets).map(|(regular, net)| regular && checks_out(net)).collect()
+    uncurled_nets(nets).into_iter().zip(nets).map(|(sound, net)| sound && checks_out(net)).collect()
 }
 
 /// A bicubic net (u fastest) as the record's surface: one Bézier patch on [0, 1]².
@@ -2802,6 +2884,95 @@ mod tests {
         assert_eq!(regular_nets(&[flat, doubled, dart]), [true, true, false]);
     }
 
+    /// A square net bends as before; a net 10 long along u and 1 along v bends along v 100 times
+    /// as stiffly and along u a hundredth as stiffly, its twist as before; a net 100 by 1 is held at
+    /// the same 100; a net with a side of no length is weighed as a square one.
+    #[test]
+    fn a_long_thin_net_bends_stiffly_along_its_short_sides() {
+        let grid = |lu: f64, lv: f64| -> [Vec3; 16] { std::array::from_fn(|k| Vec3::new(lu * (k % 4) as f64 / 3.0, lv * (k / 4) as f64 / 3.0, 0.0)) };
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= 1e-9 * y.abs().max(1.0));
+        assert!(near(bend_shape(&grid(4.0, 4.0)), [1.0, 1.0, 1.0]));
+        assert!(near(bend_shape(&grid(10.0, 1.0)), [0.01, 100.0, 1.0]));
+        assert!(near(bend_shape(&grid(100.0, 1.0)), [0.01, 100.0, 1.0]));
+        assert!(near(bend_shape(&grid(0.0, 1.0)), [1.0, 1.0, 1.0]));
+    }
+
+    /// The time of the nets' checks on a wrap's nets (`SOLIDCRAFT_WRAP_NETS=…`, one net a line, 16
+    /// points u fastest): regular alone, and regular and not curled. Run by hand.
+    #[test]
+    #[ignore = "reads a wrap's nets from SOLIDCRAFT_WRAP_NETS; run by hand"]
+    fn net_check_times() {
+        let Ok(path) = std::env::var("SOLIDCRAFT_WRAP_NETS") else { return };
+        let nets: Vec<[Vec3; 16]> = std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let v: Vec<f64> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                (v.len() == 48).then(|| std::array::from_fn(|k| Vec3::new(v[3 * k], v[3 * k + 1], v[3 * k + 2])))
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let regular = regular_nets(&nets);
+        let regular_s = t.elapsed().as_secs_f64();
+        let t = std::time::Instant::now();
+        let uncurled = uncurled_nets(&nets);
+        let uncurled_s = t.elapsed().as_secs_f64();
+        eprintln!(
+            "{} nets: regular {:.2} s ({} not), regular and not curled {:.2} s ({} not)",
+            nets.len(),
+            regular_s,
+            regular.iter().filter(|ok| !**ok).count(),
+            uncurled_s,
+            uncurled.iter().filter(|ok| !**ok).count()
+        );
+    }
+
+    /// Two patches of a rim's wrap (`runs/ring-rim-80.txt`, nets 66 and 8, 2026-12-08). Both are
+    /// regular. Net 66's 1.18 mm side turns back on itself at radius 0.0001 mm (0.00009 of the
+    /// side), and the kernel's check of the wrap failed at that side; net 8 bends no tighter than
+    /// 0.027 mm on a 3.17 mm side (0.0085). So 66 curls and is mended; 8 is kept as it is.
+    #[test]
+    fn a_patch_whose_side_turns_back_on_itself_is_mended() {
+        let curled = [
+            Vec3::new(-273.043749423633, -137.30011312796825, 445.8334963734824),
+            Vec3::new(-274.3400941156741, -134.92432943606732, 448.06857367468723),
+            Vec3::new(-275.9213319703748, -132.4064076359568, 450.463332458137),
+            Vec3::new(-278.08169845246954, -129.98841389622365, 453.08394409045286),
+            Vec3::new(-273.00091932158693, -134.78131225640402, 446.88265836358374),
+            Vec3::new(-274.3972168271942, -133.25274061079224, 448.83010020725214),
+            Vec3::new(-275.9991846151959, -131.667835995497, 450.8359751855793),
+            Vec3::new(-277.99459975399276, -130.1813275926717, 452.96066399538245),
+            Vec3::new(-273.1653679831146, -131.94921721592092, 447.97797795457416),
+            Vec3::new(-274.53861820798454, -131.19825373729145, 449.6200696074999),
+            Vec3::new(-276.0383158349837, -130.47676242750455, 451.2193460474982),
+            Vec3::new(-277.74577953617944, -129.85213548228015, 452.83039730158225),
+            Vec3::new(-273.33987821971493, -129.28055747468946, 449.0658782454419),
+            Vec3::new(-274.62901000338064, -129.1421931386855, 450.39409005629216),
+            Vec3::new(-275.9653663089103, -129.11910611005038, 451.5782383066289),
+            Vec3::new(-277.3238074120378, -129.1913515980702, 452.6671223536612),
+        ];
+        let kept = [
+            Vec3::new(-238.56162864421046, -126.95604781024018, 422.57880019894003),
+            Vec3::new(-239.95516084882357, -126.78890089326843, 424.7692579671825),
+            Vec3::new(-244.02103172291666, -124.42139784280101, 423.92691237351085),
+            Vec3::new(-244.76475707190187, -128.73410185020182, 431.68935342493984),
+            Vec3::new(-239.68346264454024, -126.16015973761996, 423.91189518112463),
+            Vec3::new(-240.9472955858728, -127.22373139936896, 426.4470362139759),
+            Vec3::new(-243.35888831554195, -126.190325468969, 426.92352353471165),
+            Vec3::new(-245.0577914639582, -126.44915793585825, 428.94585226928206),
+            Vec3::new(-241.2909758512375, -124.88635157175227, 425.54390299791663),
+            Vec3::new(-242.47207006231525, -125.40446184245572, 427.0354271268751),
+            Vec3::new(-243.78128136663884, -125.21797020382726, 427.84281323534367),
+            Vec3::new(-245.18773239245908, -125.22053177369035, 428.48976875437984),
+            Vec3::new(-242.35774052761417, -124.04652994204463, 427.57063832246763),
+            Vec3::new(-243.53495992976008, -124.26305430242174, 427.84234103004246),
+            Vec3::new(-244.2914351859548, -124.39444279090455, 428.421619929197),
+            Vec3::new(-245.17653181068235, -124.74739824593502, 428.8485693451201),
+        ];
+        assert_eq!(regular_nets(&[curled, kept]), [true, true]);
+        assert_eq!(sound_nets(&[curled, kept]), [false, true]);
+    }
+
     /// Two triangles a (0, 0), b (10, 0), c (-6, -12) and b, a, d (0, 1), sharing a b, make a
     /// concave quad a d b c: its corner at a is the sum of their angles there, 116.6° + 90° =
     /// 206.6° (the angle between its sides there reads 153.4°), so they are not paired. With c
@@ -2930,7 +3101,10 @@ mod tests {
             let r = q.len();
             let th = (q.z / r).clamp(-1.0, 1.0).det_acos();
             let ph = q.y.det_atan2(q.x);
-            let k = 1.0 + 0.06 * (21.0 * th).det_sin() * (27.0 * ph).det_cos() + 0.04 * (33.0 * ph).det_sin() * th.det_sin() + 0.03 * (39.0 * th).det_cos();
+            let k = 1.0
+                + 0.06 * (21.0 * th).det_sin() * (27.0 * ph).det_cos()
+                + 0.04 * (33.0 * ph).det_sin() * th.det_sin()
+                + 0.03 * (39.0 * th).det_cos();
             let i = (q.x * 1000.0).to_bits() ^ (q.y * 977.0).to_bits() ^ (q.z * 1013.0).to_bits();
             let noise = ((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.05;
             *q = *q * k + *q / r * noise;
@@ -2955,7 +3129,8 @@ mod tests {
             let r = q.len();
             let th = (q.z / r).clamp(-1.0, 1.0).det_acos();
             let ph = q.y.det_atan2(q.x);
-            let k = 1.0 + 0.06 * (7.0 * th).det_sin() * (9.0 * ph).det_cos() + 0.04 * (11.0 * ph).det_sin() * th.det_sin() + 0.03 * (13.0 * th).det_cos();
+            let k =
+                1.0 + 0.06 * (7.0 * th).det_sin() * (9.0 * ph).det_cos() + 0.04 * (11.0 * ph).det_sin() * th.det_sin() + 0.03 * (13.0 * th).det_cos();
             let i = (q.x * 1000.0).to_bits() ^ (q.y * 977.0).to_bits() ^ (q.z * 1013.0).to_bits();
             let noise = ((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.07;
             *q = *q * k + *q / r * noise;
