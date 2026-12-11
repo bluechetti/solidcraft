@@ -212,6 +212,7 @@ pub(super) fn solve(points: &[Vec3], directions: &[Vec3], kind: Kind) -> Option<
         directions: directions.to_vec(),
         normals,
         size: (hi - lo).len(),
+        smoothed: false,
     };
     solved(&samples, kind)
 }

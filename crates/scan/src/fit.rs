@@ -175,12 +175,17 @@ pub enum FitError {
     NotOnTheScan,
     /// The region round the pick is not that shape (a cylinder on a flat face, too few points).
     NoFit,
+    /// The region given (selected, kept, or listed) is not that shape.
+    RegionNotThatShape,
 }
 
 impl std::fmt::Display for FitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             FitError::NotOnTheScan => "pick a point on the scan",
+            FitError::RegionNotThatShape => {
+                "the region given is not that shape: select or keep only the face to fit (one hole's wall for a cylinder, one flat face for a plane)"
+            }
             FitError::NoFit => {
                 "the scan there is not that shape: pick the middle of a flat face for a plane, of a round wall for a cylinder, of a slanted round wall for a cone, of a round along a circular edge for a torus"
             }
@@ -375,9 +380,20 @@ pub fn fit_region(scan: &Scan, region: &[usize], kind: Kind) -> Result<Fitted, F
     if region.len() < 3 {
         return Err(FitError::NotOnTheScan);
     }
-    let shape = solve_with(scan, &region, kind, SOLVE_LIMIT).ok_or(FitError::NoFit)?;
+    // On a noisy scan the axis is read with the triangles' directions smoothed, as a click fit
+    // reads it: their own directions mislead it, and a hole Find All read as a cylinder (r 3.99,
+    // rms 0.28) was refused when kept and fitted as a region (RE-UX research 2026-12-10).
+    let neighbours = edge_neighbours(scan);
+    let clean = noise_round(scan, &neighbours, &region).is_none_or(|(noise, edge)| !(edge > 0.0 && noise > SMOOTH_ABOVE * edge));
+    let shape = if clean {
+        solve_with(scan, &region, kind, SOLVE_LIMIT)
+    } else {
+        let facings = Facings::new(*scan, &neighbours, RINGS);
+        solve_facing(scan, &region, kind, SOLVE_LIMIT, &facings).or_else(|| solve_with(scan, &region, kind, SOLVE_LIMIT))
+    }
+    .ok_or(FitError::RegionNotThatShape)?;
     if flat_cylinder(scan, &region, &shape, 0.0) {
-        return Err(FitError::NoFit);
+        return Err(FitError::RegionNotThatShape);
     }
     summarize(scan, region, shape)
 }
@@ -1074,6 +1090,8 @@ struct Samples {
     normals: [[f64; 3]; 3],
     /// The region's size, the diagonal of its box.
     size: f64,
+    /// Whether the directions are smoothed over the triangles round each (a noisy scan's).
+    smoothed: bool,
 }
 
 fn samples(scan: &Scan, region: &[usize], limit: usize) -> Option<Samples> {
@@ -1117,6 +1135,7 @@ fn samples_facing(scan: &Scan, region: &[usize], limit: usize, facings: Option<&
         points: points.into_iter().map(|(p, w, _)| (p - origin, w / weight)).collect(),
         normals,
         size: (hi - lo).len(),
+        smoothed: facings.is_some_and(|f| f.rings > 0),
     })
 }
 
@@ -1194,7 +1213,8 @@ fn cylinder(s: &Samples) -> Option<Shape> {
         let Some((centre, radius)) = kasa(s.points.iter().map(|&(p, w)| ([p.dot(u), p.dot(v)], w))) else { continue };
         let (c, cost) = settle(s, CylinderState::new(u * centre[0] + v * centre[1], axis, radius), cylinder_row, cylinder_step);
         let leaning = s.points.iter().zip(&s.directions).map(|(&(_, w), n)| w * n.dot(c.axis).abs()).sum::<f64>() / weight;
-        if !(cost.is_finite() && c.radius.is_finite() && c.radius > 0.0 && leaning <= SQUARE_NORMALS) {
+        let square = if s.smoothed { SQUARE_NORMALS_SMOOTHED } else { SQUARE_NORMALS };
+        if !(cost.is_finite() && c.radius.is_finite() && c.radius > 0.0 && leaning <= square) {
             continue;
         }
         if best.as_ref().is_none_or(|b| cost < b.1) {
@@ -1210,6 +1230,10 @@ fn cylinder(s: &Samples) -> Option<Shape> {
 /// A cylinder's normals lie square to its axis: on average within this (the sine of 15°), noise
 /// and all.
 const SQUARE_NORMALS: f64 = 0.26;
+/// ... and on a noisy scan, its directions smoothed (the sine of 25°): a Ø 8 hole under 0.3 mm of
+/// noise leaned 18.5° on average, smoothed, about its true axis, and was refused (RE-UX research
+/// 2026-12-10).
+const SQUARE_NORMALS_SMOOTHED: f64 = 0.42;
 
 /// The sphere of least squares: the algebraic sphere through the points (`|p|² + d·p + e = 0`,
 /// linear), then its centre and radius settled together by damped Gauss–Newton steps on the

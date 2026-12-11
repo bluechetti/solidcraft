@@ -1601,6 +1601,30 @@ fn clicks_on_a_noisy_plates_faces_fit_each_whole_face() {
     assert!(squared["planes"].as_array().unwrap().iter().all(|p| p["fitted"] == true), "{squared}");
 }
 
+/// One hole of a plate under 0.3 mm of noise, picked as the shape Find All found it as, kept by a
+/// name and fitted as a cylinder: its axis and radius, as Find All read them. A noisy hole's own
+/// triangle directions mislead an axis; fitted as a region with them it was refused ("pick the
+/// middle of a flat face", wrong for a region) though Find All had read it r 3.99 (RE-UX
+/// research 2026-12-10).
+#[test]
+fn a_noisy_hole_kept_from_find_all_fits_as_a_cylinder() {
+    let mut part = Session::default();
+    let made = run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 8}));
+    let body = made["created_bodies"][0].as_str().unwrap().to_owned();
+    for x in [15, 45] {
+        run(&mut part, "solid.cylinder", json!({"base": [x, 20, -1], "radius": 4, "height": 10, "operation": "cut", "targets": [body]}));
+    }
+    let (mut s, scan) = scanned_with_noise(&part, &body, 0.3, "hole-region");
+    run(&mut s, "scan.find_all", json!({"body": scan}));
+    run(&mut s, "scan.select", json!({"body": scan, "shape": {"point": [11, 20, 4]}}));
+    run(&mut s, "scan.keep_selection", json!({"name": "Hole A"}));
+    let hole = run(&mut s, "scan.fit_cylinder", json!({"body": scan, "saved": "Hole A", "keep": false}));
+    let r = hole["cylinder"]["radius"].as_f64().unwrap();
+    assert!((r - 4.0).abs() < 0.15, "r 4: {hole}");
+    let z = hole["cylinder"]["axis"][2].as_f64().unwrap();
+    assert!(z.abs() > 0.999, "the hole's axis is Z: {hole}");
+}
+
 /// A block 60 × 40 × 10 with a turned boss on top, R 8 for 10 and coned in to R 5 over 3 more:
 /// read whole, the boss is a disc extruded and its cone is lost (no prism has a cone for a wall).
 /// The block built from the whole reading, then the boss selected and read alone (Reconstruct
