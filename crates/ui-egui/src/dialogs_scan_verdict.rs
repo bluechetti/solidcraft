@@ -1,4 +1,4 @@
-//! Scan Verdict (`scan.verdict`): whether the model of the scan is done, as a card on the Scan
+//! Model vs Scan Check (`scan.verdict`): whether the model of the scan is done, as a card on the Scan
 //! tab. The button reads the verdict (beside the window: it measures the scan and the model each
 //! against the other) and the dialog shows it: done or not, the shares against the target, what is
 //! open, the worst places (Show turns the view to one), and the next steps, each a button that
@@ -172,7 +172,7 @@ mod tests {
     }
 
     /// An agent's `scan.to_cad` opens no dialog; Scan to CAD's OK in its dialog builds the model
-    /// and opens Scan Verdict on the verdict it read.
+    /// and opens Model vs Scan Check on the verdict it read.
     #[test]
     fn scan_to_cad_ends_on_the_verdict_card() {
         let mut h = crate::scenario::Harness::new();

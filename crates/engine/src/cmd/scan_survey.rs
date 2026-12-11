@@ -33,7 +33,7 @@ const NOISE_WORTH: f64 = 0.1;
 const PRISMATIC: f64 = 0.6;
 const ORGANIC: f64 = 0.3;
 
-pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("scan.survey", "Survey Scan", crate::checked!("scan.survey", survey))
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("scan.survey", "Scan Health", crate::checked!("scan.survey", survey))
     .at("SCAN", "INSERT")
     .icon("inspect")
     .contract(&CONTRACT)
@@ -326,7 +326,7 @@ fn next_steps(plan: &Plan) -> Vec<ScanSurveyStep> {
             json!({"body": body, "tolerance": suggested}),
         );
     }
-    // Stood on its base or laid by Quick Align, a scan's end lies on the origin's plane to within
+    // Stood on its base or laid by Align to Own Axes, a scan's end lies on the origin's plane to within
     // rounding (1e-13 one way or the other): that is on it, or the advice to align it came back
     // after it had been aligned.
     let margin = 1e-6 * size.max(1.0);
@@ -504,7 +504,7 @@ mod tests {
     }
 
     /// A box whose low end lies a rounding off the origin's plane (1e-9 mm above it, as a scan
-    /// stood on its base or laid by Quick Align comes out) is on it: the survey does not ask to
+    /// stood on its base or laid by Align to Own Axes comes out) is on it: the survey does not ask to
     /// place it again. A millimetre off, it does.
     #[test]
     fn a_scan_a_rounding_off_the_origin_is_not_placed_again() {

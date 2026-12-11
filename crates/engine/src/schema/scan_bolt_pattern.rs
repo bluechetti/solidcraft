@@ -21,7 +21,7 @@ pub struct ScanBoltPatternParams {
     pub point: Option<Point3>,
     /// The way the holes run: `X`, `Y`, `Z`, or [x, y, z]. Default, with no `point` either: each
     /// of X, Y and Z is tried and the one with the most holes on a circle taken, so the scan must
-    /// stand square to them (Quick Align, Stand on Base).
+    /// stand square to them (Align to Own Axes, Stand on Base).
     #[serde(default)]
     pub direction: Option<Value>,
     /// How close each hole's cut must lie to a circle, a length. Default: the scan's tolerance.

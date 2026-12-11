@@ -1469,6 +1469,7 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("scan.square_to_symmetry", "Square Up"),
     ("scan.stand_on_base", "Stand on Base"),
     ("scan.symmetry", "Symmetry"),
+    ("scan.verdict", "Model Check"),
     ("sheet.export_bend_table", "Bend Table"),
     ("sheet.export_dxf", "Export DXF"),
     ("sheet.flat_pattern", "Flat Pattern"),

@@ -1,7 +1,7 @@
-//! Loft It, Pipe It and Coil It: the parts Reconstruct reads that are no prism and no turned
-//! part. Loft It sketches each section the scan's slices give as a closed fit-point spline and
-//! lofts them; Pipe It sketches the path through a bent bar's axes (lines and arcs, held
-//! tangent where they run on into each other) and sweeps the bar's circle along it; Coil It
+//! Loft from Scan, Pipe from Scan and Coil from Scan: the parts Reconstruct reads that are no prism and no turned
+//! part. Loft from Scan sketches each section the scan's slices give as a closed fit-point spline and
+//! lofts them; Pipe from Scan sketches the path through a bent bar's axes (lines and arcs, held
+//! tangent where they run on into each other) and sweeps the bar's circle along it; Coil from Scan
 //! sketches the wire's section where it starts and winds it with Coil.
 
 use cad_geom::det::DetMath as _;
@@ -143,11 +143,11 @@ pub(super) fn loft_of(l: &solidcraft_scan::loft::Loft) -> ScanLoft {
     ScanLoft { direction: at(l.direction), capped: l.capped, sections: l.sections.len(), length, stations }
 }
 
-/// Stack It: the part read as slabs along its axis off the scan's own sections
+/// Stacked Extrudes from Scan: the part read as slabs along its axis off the scan's own sections
 /// ([`solidcraft_scan::stack`]), each slab's middle slice fitted as Section to Sketch fits a cut
 /// (lines and arcs, holes and all), sketched at the slab's low end and extruded to its high end,
 /// the first into the body asked (or a new one), the rest joined to it. For a part whose shapes
-/// make no prism and no turned profile Revolve It can build (a cast flange, a wheel's hub): read
+/// make no prism and no turned profile Revolve from Scan can build (a cast flange, a wheel's hub): read
 /// as turned, it was given up to a freeform wrap (2026-11-29).
 pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.stack_it";
@@ -319,7 +319,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
             if outlines.is_empty() {
                 continue;
             }
-            let id = open_sketch(s, &stack.plane_at(low), &format!("Stack Slab {label}"))?;
+            let id = open_sketch(s, &stack.plane_at(low), &format!("Slab Section {label}"))?;
             let mut added = super::super::section::Added::default();
             if let Err(e) = super::super::super::sketch_store::update(s, id, |_, _, sk| super::super::section::draw(sk, &outlines, &mut added)) {
                 let _ = run(s, "sketch.cancel", json!({}));
@@ -335,7 +335,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
                 continue;
             }
             let extrude =
-                json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stack It {label}"), "profiles": material});
+                json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stacked Extrudes from Scan {label}"), "profiles": material});
             feature = run(s, "solid.extrude", merged(extrude, operation)).map_err(|e| {
                 super::super::refusal::refused(cmd, &format!("the kernel could not extrude slab {label} of the stack"), &e.to_string())
             })?;
@@ -368,11 +368,11 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     pieces.extend(made_now.into_iter().map(|b| (b, None)));
     let dropped = specks(s, (&solid, first_slab), &pieces);
     if !dropped.is_empty() {
-        feature = run(s, "solid.remove", json!({"bodies": dropped.clone(), "name": "Stack It Specks"}))?;
+        feature = run(s, "solid.remove", json!({"bodies": dropped.clone(), "name": "Remove Specks from Scan"}))?;
     }
     let joined: Vec<String> = pieces.into_iter().map(|(b, _)| b).filter(|b| !dropped.contains(b)).collect();
     if !joined.is_empty() {
-        feature = run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": joined, "name": "Stack It Join"}))
+        feature = run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": joined, "name": "Join from Scan"}))
             .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not join the slabs into one body", &e.to_string()))?;
     }
     let apart: Vec<String> =
@@ -421,7 +421,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     lips.dedup();
     if turned && !lips.is_empty() {
         note.push_str(&format!(
-            ". Slab(s) {lips:?}, at the part's end, turn over like a lip, which slabs hold only in steps: Revolve It (scan.revolve_it) turns a lip from the scan's own section"
+            ". Slab(s) {lips:?}, at the part's end, turn over like a lip, which slabs hold only in steps: Revolve from Scan (scan.revolve_it) turns a lip from the scan's own section"
         ));
         fallbacks.push("lip_in_steps");
     }
@@ -449,7 +449,7 @@ const TRACKS_HOLD: f64 = 0.85;
 /// the slabs are built instead.
 const TRACKS_WITHIN: f64 = 0.75;
 
-/// What Stack It builds for a slab may stand this many tolerances past the box of the scan's own
+/// What Stacked Extrudes from Scan builds for a slab may stand this many tolerances past the box of the scan's own
 /// slice at either end of the slab; past that a tapered slab is not tapered, and a straight one is
 /// built a step for each slice.
 const WITHIN_SLICES: f64 = 2.0;
@@ -611,7 +611,7 @@ fn lean_slab(
     let (mut made_outline, mut straightened, mut skipped) = (false, false, Vec::new());
     let mut bodies: Vec<String> = Vec::new();
     for (j, (inside, taper, outlines)) in groups.into_iter().enumerate() {
-        let id = open_sketch(s, &stack.plane_at(slab.low), &format!("Stack Slab {} Part {}", k + 1, j + 1))?;
+        let id = open_sketch(s, &stack.plane_at(slab.low), &format!("Slab Section {} Part {}", k + 1, j + 1))?;
         let mut added = super::super::section::Added::default();
         if let Err(e) = super::super::super::sketch_store::update(s, id, |_, _, sk| super::super::section::draw(sk, &outlines, &mut added)) {
             let _ = run(s, "sketch.cancel", json!({}));
@@ -630,7 +630,7 @@ fn lean_slab(
         };
         let extrude = |taper: i64| {
             json!({"sketch": id, "distance": height, "direction": "positive", "taper": format!("{} deg", taper as f64 / 100.0),
-                "corner": "preserve_curvature", "name": format!("Stack It {} Part {}", k + 1, j + 1)})
+                "corner": "preserve_curvature", "name": format!("Stacked Extrudes from Scan {} Part {}", k + 1, j + 1)})
         };
         // Loops the kernel will not taper (a wheel's spokes, 2026-11-29: "refused the joined
         // surface") are built straight, as a slab that does not lean is.
@@ -693,7 +693,7 @@ fn lean_slab(
 /// The feature command `command` run with `params`, and when the kernel refuses it, the feature
 /// it added taken out of the timeline again. A feature the kernel refuses stays in the design, failed, with the
 /// error returned (a command run on its own is undone whole); a step that goes on another way
-/// after a refusal must take it out: Stack It left 12 failed extrudes in a wheel's timeline, the
+/// after a refusal must take it out: Stacked Extrudes from Scan left 12 failed extrudes in a wheel's timeline, the
 /// tapered tries of slabs it then built straight, and the design would not save (2026-11-30).
 pub(super) fn feature_or_take_back(s: &mut Session, command: &str, params: Value) -> Result<Value> {
     let before: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
@@ -812,7 +812,7 @@ fn specks(s: &Session, solid: (&str, usize), pieces: &[(String, Option<usize>)])
     all.iter().zip(held).filter(|(_, held)| !held).map(|(p, _)| p.name.to_owned()).collect()
 }
 
-/// Loft It: each section sketched as a closed spline through its points, lofted in order.
+/// Loft from Scan: each section sketched as a closed spline through its points, lofted in order.
 pub(super) fn loft_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.loft_it";
     let view = view(s, p, cmd, false)?;
@@ -841,13 +841,13 @@ pub(super) fn loft_it(s: &mut Session, p: &Value) -> Result<Value> {
         run(s, "sketch.finish", json!({}))?;
         sketches.push(json!({"sketch": id}));
     }
-    let feature = run(s, "solid.loft", merged(json!({"sections": sketches, "name": "Loft It"}), operation))
+    let feature = run(s, "solid.loft", merged(json!({"sections": sketches, "name": "Loft from Scan"}), operation))
         .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not loft the sections the scan gives", &e.to_string()))?;
     let length = loft_of(&loft).length;
     built(&view, None, feature, solid, how, Some(length), 0, 0)
 }
 
-/// Pipe It: the path sketched (lines and arcs in the path's plane) and the bar swept along it.
+/// Pipe from Scan: the path sketched (lines and arcs in the path's plane) and the bar swept along it.
 pub(super) fn pipe_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.pipe_it";
     let view = view(s, p, cmd, false)?;
@@ -879,7 +879,7 @@ pub(super) fn pipe_it(s: &mut Session, p: &Value) -> Result<Value> {
     let feature = run(
         s,
         "solid.pipe",
-        merged(json!({"path_sketch": sketch, "path": path, "diameter": format!("{} mm", 2.0 * pipe.radius), "name": "Pipe It"}), operation),
+        merged(json!({"path_sketch": sketch, "path": path, "diameter": format!("{} mm", 2.0 * pipe.radius), "name": "Pipe from Scan"}), operation),
     )
     .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not sweep the bar along the path the scan gives", &e.to_string()))?;
     built(&view, Some(sketch), feature, solid, how, Some(pipe_of(&pipe).length), lines, pipe.pieces.len() - lines)
@@ -909,7 +909,7 @@ fn tube_points(tube: &solidcraft_scan::tubes::Tube) -> Vec<Vec3> {
     kept
 }
 
-/// Tubes It: each tube's path as a tube is bent (straight between its corners, an arc of its bend
+/// Tubes from Scan: each tube's path as a tube is bent (straight between its corners, an arc of its bend
 /// radius round each; a 3D spline through points along its axis where the corners crowd), in a sketch of its own,
 /// and the tube's circle swept along it, the first into the body asked (or a new one), the rest
 /// joined to it. A tube the kernel cannot sweep is left out and named in the note.
@@ -999,7 +999,7 @@ pub(super) fn tube_of(t: &solidcraft_scan::tubes::Tube) -> ScanTube {
     }
 }
 
-/// Coil It: the wire's section sketched where it starts, on the plane through the axis, and
+/// Coil from Scan: the wire's section sketched where it starts, on the plane through the axis, and
 /// wound with Coil at the pitch and turns read.
 pub(super) fn coil_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.coil_it";
@@ -1014,7 +1014,7 @@ pub(super) fn coil_it(s: &mut Session, p: &Value) -> Result<Value> {
         "solid.coil",
         merged(
             json!({"sketch": sketch, "base": at(coil.base), "axis": at(coil.axis), "pitch": format!("{} mm", coil.pitch), "revolutions": coil.turns,
-                "clockwise": coil.clockwise, "name": "Coil It"}),
+                "clockwise": coil.clockwise, "name": "Coil from Scan"}),
             operation,
         ),
     )
@@ -1026,9 +1026,9 @@ pub(super) fn coil_it(s: &mut Session, p: &Value) -> Result<Value> {
 /// along a 1.5 mm pitch). A scan with 0.01 mm of noise in 0.2 mm triangles reads 0.02 rad off the
 /// thread it was made from, so a nearer turn follows the noise.
 const PHASE_HELD: f64 = 0.05;
-/// Rays a pitch along the axis that Thread It reads its blank's teeth with.
+/// Rays a pitch along the axis that Thread from Scan reads its blank's teeth with.
 const PHASE_RAYS_A_PITCH: f64 = 24.0;
-/// Rays round the axis at each step along it that Thread It reads its blank's teeth with.
+/// Rays round the axis at each step along it that Thread from Scan reads its blank's teeth with.
 const PHASE_RAY_ANGLES: usize = 24;
 
 /// ISO 261's diameters of metric screw threads (first, second and third choice), mm.
@@ -1074,7 +1074,7 @@ pub(super) fn thread_of(t: &solidcraft_scan::coil::Thread) -> ScanThread {
     }
 }
 
-/// Thread It: the thread read cut as a modelled ISO metric thread on the body's cylinder about its
+/// Thread from Scan: the thread read cut as a modelled ISO metric thread on the body's cylinder about its
 /// axis, from the free end its teeth start at, as long as they run.
 pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.thread_it";
@@ -1141,7 +1141,7 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
         return built(&view, None, feature, solid, "thread", Some(length), 0, 0);
     }
     // A shank's thread is cut in a blank of its own, a cylinder of the body's over the stretch,
-    // turned about the axis until its teeth lie where the scan's do, and joined: Thread It sets no
+    // turned about the axis until its teeth lie where the scan's do, and joined: Thread from Scan sets no
     // angle its groove starts at, and cut out of phase it put teeth where the scan has grooves
     // (an exported M10 rebuilt to its volume with half the scan 1 mm off). The body's own
     // material over the stretch (a turned reading revolves the teeth into rings) is cut away
@@ -1157,12 +1157,12 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
         run(
             s,
             "solid.cylinder",
-            json!({"radius": radius + margin, "height": to - from, "base": at(on_axis(from)), "axis": at(axis), "operation": "cut", "targets": [solid], "name": "Thread It Clear"}),
+            json!({"radius": radius + margin, "height": to - from, "base": at(on_axis(from)), "axis": at(axis), "operation": "cut", "targets": [solid], "name": "Thread from Scan Clear"}),
         )
         .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not clear the stretch the thread is cut on", &e.to_string()))?;
     }
     let taken: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
-    let blank = (1..).map(|k| format!("Thread It Blank {k}")).find(|n| !taken.contains(n)).unwrap_or_else(|| "Thread It Blank".into());
+    let blank = (1..).map(|k| format!("Thread from Scan Blank {k}")).find(|n| !taken.contains(n)).unwrap_or_else(|| "Thread from Scan Blank".into());
     // Begun at the body's own end face nearest the teeth's inner end (a plane square to the axis
     // facing the stretch: the shank's end, or the face the clearing left), exactly, so the two
     // meet face to face: a CAD mesh's prism read ends a few tenths before the teeth, which left the
@@ -1192,7 +1192,7 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
     let base_at = end_face.unwrap_or(inner);
     let (base, height) = if start == hi { (base_at, hi - base_at) } else { (lo, base_at - lo) };
     // Its teeth where the scan's are: the blank threaded, then turned about the axis by the
-    // difference of the two phases (Thread It sets no angle its groove starts at: neither the
+    // difference of the two phases (Thread from Scan sets no angle its groove starts at: neither the
     // points it is given nor a turned blank cylinder move it), each read at the pitch cut (the
     // scan's own reads a little off it: 1.4933 for an M10 x 1.5, which over ten turns moves the
     // phase by a third of a radian, the more the further its points lie from the middle) over one
@@ -1251,7 +1251,7 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
     run(
         s,
         "solid.cylinder",
-        json!({"radius": radius, "height": height, "base": at(on_axis(base)), "axis": at(axis), "body_name": blank, "name": "Thread It Blank"}),
+        json!({"radius": radius, "height": height, "base": at(on_axis(base)), "axis": at(axis), "body_name": blank, "name": "Thread from Scan Blank"}),
     )
     .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not lay the blank the thread is cut in", &e.to_string()))?;
     let feature = thread_on(s, on_axis(0.5 * (lo + hi)) + across, on_axis(start) + across)?;
@@ -1262,7 +1262,7 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
         run(s, "solid.move", json!({"bodies": [blank], "axis": at(axis), "angle": angle.to_degrees(), "origin": at(origin)}))?;
         Ok(())
     };
-    let join = |s: &mut Session| run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread It Join"}));
+    let join = |s: &mut Session| run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread from Scan Join"}));
     let unturned = s.checkpoint();
     let mut turned = false;
     if let (Some(cut), Some(want)) = (phase_of(s), scan_phase) {

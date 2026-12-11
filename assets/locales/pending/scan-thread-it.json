@@ -1,8 +1,8 @@
 {
   "en": {
-    "cmd.scan_thread_it": "Thread It",
+    "cmd.scan_thread_it": "Thread from Scan",
     "help.scan.thread_it": "Cuts the screw thread Reconstruct reads as a modeled ISO metric thread on the part's shank or bore, at the size, pitch, length and hand the scan shows.",
-    "ui.scan_reconstruct_thread": "Thread It: {size}"
+    "ui.scan_reconstruct_thread": "Thread from Scan: {size}"
   },
   "de": {
     "cmd.scan_thread_it": "Gewinde schneiden",

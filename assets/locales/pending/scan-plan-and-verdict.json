@@ -2,12 +2,12 @@
   "de": {
     "cmd.scan_plan": "Scan-Plan",
     "cmd.scan_plan_region": "Planbereich",
-    "cmd.scan_verdict": "Scan-Urteil"
+    "cmd.scan_verdict": "Modell-Scan-Prüfung"
   },
   "en": {
     "cmd.scan_plan": "Scan Plan",
     "cmd.scan_plan_region": "Plan Region",
-    "cmd.scan_verdict": "Scan Verdict"
+    "cmd.scan_verdict": "Model vs Scan Check"
   },
   "ar": {
     "cmd.scan_plan": "خطة المسح",

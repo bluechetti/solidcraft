@@ -140,7 +140,7 @@ fn noise_known(s: &Session, scan: &str) -> Option<Option<f64>> {
     cache.iter().find(|(of, _)| of.upgrade().is_some_and(|of| std::sync::Arc::ptr_eq(&of, &mesh))).map(|(_, n)| *n)
 }
 
-/// The noise of the scan `scan` in mm (Survey Scan's reading of it), `None` for a body that is not
+/// The noise of the scan `scan` in mm (Scan Health's reading of it), `None` for a body that is not
 /// a scan or too small to read. Reads the whole scan the first time it is asked of a mesh: on a
 /// large one, call it beside the window.
 pub fn noise(s: &Session, scan: &str) -> Option<f64> {

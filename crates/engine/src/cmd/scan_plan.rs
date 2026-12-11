@@ -47,7 +47,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&KNOWN_SIZE)
         .output(output_schema_for::<ScanKnownSizeResult>)
         .params("scan? (or body?): mesh body; between?: [[x,y,z], [x,y,z]] two points on the scan, one on each of two parallel faces; diameter?: [x,y,z] a point on a round face; value: mm, the size measured on the part (callipers); apply?: bool (default false): the scan's size there (planes or a cylinder fitted at the points, nothing kept) against the size measured, how far off the scan is, and with `apply` the scan scaled about its middle to agree, refused when it is more than 5 % off (a wrong pick, or the wrong unit: mesh.units); one undo step when applied check?: {between?|diameter?, value}, a second size measured on the part, read the same way: the scan scaled by the first size must measure it (within check_within?, a share, default 0.02, at most 0.1), and with it `apply` scales by any factor from 0.001 to 1000 (a scan with no true scale, a phone's), refused when the two disagree; without it only within 5 % → check?{kind, measured, value, predicted, off, agrees}, scan, kind, measured, value, factor, off, applied, note"),
-    CommandSpec::new("scan.verdict", "Scan Verdict", crate::checked!("scan.verdict", verdict))
+    CommandSpec::new("scan.verdict", "Model vs Scan Check", crate::checked!("scan.verdict", verdict))
         .icon("curvature_map")
         .contract(&VERDICT)
         .output(output_schema_for::<ScanVerdictResult>)
@@ -393,7 +393,7 @@ fn plan_region(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The share of a scan, and of its model, that must be within the tolerance of the other: the
-/// plan's target, else the default plan's. Scan Deviation's `passes` and Scan Verdict both ask it.
+/// plan's target, else the default plan's. Scan Deviation's `passes` and Model vs Scan Check both ask it.
 pub fn target_of(s: &Session, scan: &str) -> f64 {
     s.doc.scan_plans.get(scan).map_or_else(|| ScanPlan::default().target(), ScanPlan::target)
 }

@@ -12799,7 +12799,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
     // Flat Template's straight panel: the view framed on the item being looked at.
     crate::dialogs_scan_template::tick(app);
-    // Survey Scan: a next step's button opens that tool.
+    // Scan Health: a next step's button opens that tool.
     crate::dialogs_scan_survey::tick(app);
     crate::dialogs::discard_tick(app);
     crate::dialogs_scan_verdict::tick(app);

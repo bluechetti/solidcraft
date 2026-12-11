@@ -10,9 +10,9 @@
     "ui.scan_reconstruct_shell": "Aushöhlen: Wände {thickness} stark"
   },
   "en": {
-    "cmd.scan_shell_it": "Shell It",
-    "help.scan.shell_it": "Hollows Reconstruct's body to the thickness of the scan's walls; faces with nothing behind them are left open. Run it after Extrude It, before Fillet It.",
-    "ui.scan_reconstruct_shell": "Shell It: walls {thickness} thick"
+    "cmd.scan_shell_it": "Shell from Scan",
+    "help.scan.shell_it": "Hollows Reconstruct's body to the thickness of the scan's walls; faces with nothing behind them are left open. Run it after Extrude from Scan, before Fillet All from Scan.",
+    "ui.scan_reconstruct_shell": "Shell from Scan: walls {thickness} thick"
   },
   "he": {
     "cmd.scan_shell_it": "חלול את הגוף",

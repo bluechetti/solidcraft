@@ -31,6 +31,17 @@ the full scan. A few things help:
   seconds to minutes on the biggest scans; use **Select** and **Reconstruct Selection** to work
   on part of one.
 
+## The quick route
+
+**RECONSTRUCT → Scan to CAD** (`scan.to_cad`) does the whole route in one go and gives you a
+draft to edit: it tidies the scan, squares it to the world when nothing has placed it yet, finds
+its shapes, builds the part as ordinary features (Extrude, Revolve, Hole, Fillet) and ends with
+the **Model vs Scan Check**: how much of the scan the model holds, and the places it does not.
+The status bar says which stage it is on. What it builds is yours to edit like any other model;
+the steps below are how you fix the places the check names, or build a part by hand from the
+start. Where it builds nothing it wraps the scan in a freeform surface instead; ask for that
+**Closest copy (wrap)** in its dialog when you want a copy rather than features.
+
 ## Step by step
 
 **1. Bring the scan in.** **INSERT → Insert Mesh** reads STL, OBJ, PLY, 3MF and glTF; **Point
@@ -41,16 +52,26 @@ so in a note.
 **Fill Holes** closes gaps, **Floating** removes stray pieces, **Denoise** smooths measurement
 noise, and **Reduce Mesh** and **Remesh** change the triangle count.
 
-**3. Put it where the part goes.** **Stand on Base** lays a picked face flat on the grid (click
-again to cycle through the likely bases), **Center** and **Quick Align** are one click, and
-**Symmetry** finds a plane the part mirrors in and lets you drag it and **Square Up** to it.
-**Mirror Fill** completes a part that was scanned from one side only.
+**3. Put it where the part goes.** **3-2-1 Align** squares the part to the world from three flat
+faces you click: the base face becomes the XY plane with the part above it, the second sets X,
+the third sets Y, and their corner is the origin. Planes you fitted before move with the scan.
+**Align** offers the other ways (onto another scan, onto the CAD model, by matching points, or
+**Align to Own Axes** in one click). **Stand on Base**, **Center** and **Symmetry** (find the
+plane the part mirrors in and **Square Up** to it) are in the drop-down. **Mirror Fill**
+completes a part that was scanned from one side only.
 
 **4. Fit shapes.** **Fit Plane**, **Fit Cylinder**, **Fit Sphere**, **Fit Cone** and **Fit
 Torus** fit a shape to the triangles you click, with the error shown. **Find All** finds them
 all, and **Rebuild** (`scan.reconstruct`) proposes the solid features they make together:
-**Extrude It**, **Revolve It**, **Cut It**, **Pattern It** and **Fillet It**. Each proposal is
-checked against the scan before it is kept.
+**Extrude from Scan**, **Revolve from Scan**, **Cut Hole from Scan**, **Pattern from Scan** and **Fillet All from Scan**. Each proposal is
+checked against the scan before it is kept. Find All's shapes can be picked with **Select** and
+kept by a name; a kept region can be fitted again, and an **Extrude** can run up to it.
+
+The ordinary features work on the scan too. **Extrude** can run to a fitted plane or to a kept
+region on either side; a plane fitted to a face meant to be parallel is taken as parallel (the
+reply says so). **Fillet**'s *From Scan → Measure Radius* reads the round the scan shows along the
+picked edges. While Extrude, Revolve or Fillet is open, *Scan at New Faces* says how much of the
+scan beside the new faces lies within the tolerance, as you change the values.
 
 **5. Draw on it.** **Section to Sketch** (`scan.section_sketch`) cuts the scan with a plane and
 sketches the cut as lines and arcs fitted to it. **Curve on Scan** (`scan.curve_on_scan`) lays a
@@ -114,9 +135,9 @@ way on the new fit, so a re-scan does not cost your edits. A surface reshaped so
 those inside a curve on the scan. **Keep Selection** and **Delete Selection** cut the scan down, and **Reconstruct
 Selection** and **Curve from Selection** work on the selected part only.
 
-## Survey Scan
+## Scan Health
 
-**Survey Scan** (SCAN › INSERT menu) takes a first look at a scan without changing it: its size
+**Scan Health** (SCAN › INSERT menu) takes a first look at a scan without changing it: its size
 along its own directions, its noise, holes, floating pieces and edges to repair, and, once Find
 All has read it, how much of it is simple shapes. Below that it lists the next steps in the order
 the work goes, each with its reason and a button that opens that tool. Open it again after
@@ -125,7 +146,7 @@ cleaning and after Find All: the route it suggests follows what they found.
 ## With an agent
 
 An agent working through SolidCraft's [MCP server](mcp.md) reads the bundled skill
-`solidcraft-scan-to-cad` and starts on a scan with **Survey Scan** (`scan.survey`). Survey Scan
+`solidcraft-scan-to-cad` and starts on a scan with **Scan Health** (`scan.survey`). Scan Health
 changes nothing. It reports the scan's size along its own directions, its noise, its holes,
 floating pieces and open edges, whether it is a wall or a panel, and, once Find All has run, how
 much of it is planes, cylinders and other shapes. Its `next` field lists the commands to run next

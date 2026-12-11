@@ -1,4 +1,4 @@
-//! Anchoring: a prism Extrude It builds stands where its thickness parameters say, not at a world
+//! Anchoring: a prism Extrude from Scan builds stands where its thickness parameters say, not at a world
 //! number. Its sketch plane is put at an expression: the lower face it stands on (the datum: a
 //! number, or the top or bottom of a prism built before it that the scan has it meet, as that
 //! prism's own expression) plus half its thickness parameter (the extrude is symmetric about the
@@ -122,7 +122,7 @@ pub(super) fn anchor_prism(s: &mut Session, sketch: u64, solid: &str, depth: f64
     true
 }
 
-/// Anchors the cut Cut It made (`extrude` its feature, its `sketch` just outside the hole's mouth,
+/// Anchors the cut Cut Hole from Scan made (`extrude` its feature, its `sketch` just outside the hole's mouth,
 /// cut `positive` into the hole): the mouth's plane is the face it opens on, as that prism's
 /// expression, plus the gap the scan left; and where the cut's far end meets another face (a hole
 /// through the plate) its depth is the distance to that face, so a thicker plate is still cut

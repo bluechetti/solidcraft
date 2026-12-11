@@ -1,4 +1,4 @@
-//! Coil It's reading: a coil spring (a wire wound round an axis as it climbs) is read off the
+//! Coil from Scan's reading: a coil spring (a wire wound round an axis as it climbs) is read off the
 //! pieces Find All fits to it: short stretches of a helix fit tori alike (the wire's radius, the
 //! coil's), each leaning by the helix's angle, centred on one axis. The axis is their mean; the
 //! pitch is the climb per turn that lines every point of the wire up on one helix (searched over

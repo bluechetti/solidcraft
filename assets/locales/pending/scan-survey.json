@@ -1,7 +1,7 @@
 {
   "ar": {
     "SURVEY SCAN": "فحص المسح",
-    "cmd.scan_survey": "فحص المسح",
+    "cmd.scan_survey": "حالة المسح",
     "help.scan.survey": "يفحص مسحًا جديدًا دون تغييره: الحجم والضجيج والثقوب والقطع المنفصلة والأشكال. ثم يسرد الخطوات التالية، لكلٍّ زر يفتحها.",
     "ui.scan_survey_changed": "تغيّر المسح منذ قراءته.",
     "ui.scan_survey_floating": "قطع عائمة",
@@ -22,7 +22,7 @@
   },
   "de": {
     "SURVEY SCAN": "SCAN BEGUTACHTEN",
-    "cmd.scan_survey": "Scan begutachten",
+    "cmd.scan_survey": "Scan-Zustand",
     "help.scan.survey": "Prüft einen neuen Scan, ohne ihn zu ändern: Größe, Rauschen, Löcher, lose Teile und Formen. Dann listet es die nächsten Schritte auf, jeden mit einer Schaltfläche zum Öffnen.",
     "ui.scan_survey_changed": "Der Scan hat sich seit dem Lesen geändert.",
     "ui.scan_survey_floating": "Lose Teile",
@@ -43,7 +43,7 @@
   },
   "en": {
     "SURVEY SCAN": "SURVEY SCAN",
-    "cmd.scan_survey": "Survey Scan",
+    "cmd.scan_survey": "Scan Health",
     "help.scan.survey": "Looks over a new scan without changing it: size, noise, holes, loose pieces and shapes. Then lists the next steps, each with a button to open it.",
     "ui.scan_survey_changed": "The scan has changed since it was read.",
     "ui.scan_survey_floating": "Floating pieces",
@@ -64,7 +64,7 @@
   },
   "he": {
     "SURVEY SCAN": "סקירת סריקה",
-    "cmd.scan_survey": "סקירת סריקה",
+    "cmd.scan_survey": "מצב הסריקה",
     "help.scan.survey": "סוקר סריקה חדשה בלי לשנות אותה: גודל, רעש, חורים, חלקים מנותקים וצורות. אחר כך מפרט את השלבים הבאים, לכל אחד כפתור לפתיחה.",
     "ui.scan_survey_changed": "הסריקה השתנתה מאז שנקראה.",
     "ui.scan_survey_floating": "חלקים צפים",
@@ -85,7 +85,7 @@
   },
   "ja": {
     "SURVEY SCAN": "スキャンを調査",
-    "cmd.scan_survey": "スキャンを調査",
+    "cmd.scan_survey": "スキャンの状態",
     "help.scan.survey": "新しいスキャンを変更せずに確認します。サイズ、ノイズ、穴、離れた断片、形状。続いて次の手順を一覧にし、それぞれに開くボタンを付けます。",
     "ui.scan_survey_changed": "読み取り後にスキャンが変更されました。",
     "ui.scan_survey_floating": "浮いた断片",
@@ -106,7 +106,7 @@
   },
   "ko": {
     "SURVEY SCAN": "스캔 살펴보기",
-    "cmd.scan_survey": "스캔 살펴보기",
+    "cmd.scan_survey": "스캔 상태",
     "help.scan.survey": "새 스캔을 바꾸지 않고 살펴봅니다. 크기, 노이즈, 구멍, 떨어진 조각, 형상. 그다음 다음 단계를 나열하며, 각각 여는 버튼이 있습니다.",
     "ui.scan_survey_changed": "읽은 뒤 스캔이 바뀌었습니다.",
     "ui.scan_survey_floating": "떠 있는 조각",
@@ -127,7 +127,7 @@
   },
   "vi": {
     "SURVEY SCAN": "KHẢO SÁT BẢN QUÉT",
-    "cmd.scan_survey": "Khảo sát bản quét",
+    "cmd.scan_survey": "Tình trạng bản quét",
     "help.scan.survey": "Xem xét bản quét mới mà không thay đổi nó: kích thước, nhiễu, lỗ, mảnh rời và hình dạng. Rồi liệt kê các bước tiếp theo, mỗi bước có nút để mở.",
     "ui.scan_survey_changed": "Bản quét đã thay đổi kể từ khi đọc.",
     "ui.scan_survey_floating": "Mảnh rời",
@@ -148,7 +148,7 @@
   },
   "zh": {
     "SURVEY SCAN": "勘查扫描",
-    "cmd.scan_survey": "勘查扫描",
+    "cmd.scan_survey": "扫描状况",
     "help.scan.survey": "在不修改的情况下检查新扫描：尺寸、噪声、孔洞、游离碎片和形状。然后列出后续步骤，每步都有打开按钮。",
     "ui.scan_survey_changed": "读取后扫描已更改。",
     "ui.scan_survey_floating": "浮动碎片",

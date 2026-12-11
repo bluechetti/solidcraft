@@ -1,4 +1,4 @@
-//! Cut Back It: where the body Reconstruct built stands over a flat face of the scan (a slab the
+//! Cut Back from Scan: where the body Reconstruct built stands over a flat face of the scan (a slab the
 //! scan does not have, a step in the part the body fills), the body is cut back to that face.
 //! The piece of the scan selected (what `scan.select {unexplained}` selects of a piece that lies
 //! inside the body) gives the face: the plane most of it lies on, as far over the scan as the
@@ -114,7 +114,7 @@ pub(super) fn cut_back_it(s: &mut Session, p: &Value) -> Result<Value> {
         let _ = run(s, "timeline.delete", json!({"feature": sketch}));
         return Err(bad(cmd, "the face's outline makes no profile to cut"));
     }
-    let cut = json!({"sketch": sketch, "distance": depth, "direction": "positive", "operation": "cut", "targets": [solid], "name": "Cut Back It", "profiles": material});
+    let cut = json!({"sketch": sketch, "distance": depth, "direction": "positive", "operation": "cut", "targets": [solid], "name": "Cut Back from Scan", "profiles": material});
     let feature = run(s, "solid.extrude", cut)
         .map_err(|e| super::super::refusal::refused(cmd, "the kernel could not cut the body back to the scan's face", &e.to_string()))?;
     let steps = if face.share < 0.95 {

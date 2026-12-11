@@ -158,7 +158,7 @@ pub fn noise(scan: &Scan) -> Option<f64> {
 }
 
 /// The scan's size along its own directions, longest first: the box round a sample of its points
-/// laid along them as Quick Align lays it; the design's box when it has no such directions.
+/// laid along them as Align to Own Axes lays it; the design's box when it has no such directions.
 fn own_size(scan: &Scan, low: Vec3, high: Vec3) -> [f64; 3] {
     let boxed = |lo: Vec3, hi: Vec3| {
         let d = hi - lo;

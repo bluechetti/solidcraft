@@ -253,7 +253,7 @@ pub(crate) fn crossing_faces(positions: &[Vec3], tris: &[[u32; 3]], live: &[usiz
 
 /// The grid is listed a slab of cells at a time (along x), each slab with about this many faces:
 /// every face in every cell its box covers, all at once, was 130 bytes a face (3 GB for a scan of
-/// 23 million faces, 12 GB for 92 million: the most memory Survey Scan took).
+/// 23 million faces, 12 GB for 92 million: the most memory Scan Health took).
 const SLAB_FACES: usize = 4_000_000;
 
 /// [`crossing_faces`], the grid listed in slabs of about `per_slab` faces. Each cell lies in one

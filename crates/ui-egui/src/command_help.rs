@@ -197,6 +197,7 @@ pub const DOCUMENTED: &[&str] = &[
     "pulley.insert",
     "scan.align",
     "scan.align_all",
+    "scan.align_datum",
     "scan.align_pairs",
     "scan.align_scans",
     "scan.align_to_model",

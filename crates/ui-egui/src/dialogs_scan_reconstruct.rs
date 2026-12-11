@@ -1,8 +1,8 @@
 //! Reconstruct (`scan.reconstruct`): what Find All's shapes make, and the steps that build it as
 //! ordinary features. The button reads the scan first (Find All runs when it has not, and the scan
-//! is coloured by its regions); the dialog then lists each step Reconstruct proposes (Revolve It
-//! for a turned part, Extrude It for each prism, Cut It for each round hole and Pattern It for a
-//! row or ring of them, Fillet It for the rounds no profile holds), all ticked, and OK builds the
+//! is coloured by its regions); the dialog then lists each step Reconstruct proposes (Revolve from Scan
+//! for a turned part, Extrude from Scan for each prism, Cut Hole from Scan for each round hole and Pattern from Scan for a
+//! row or ring of them, Fillet All from Scan for the rounds no profile holds), all ticked, and OK builds the
 //! ticked ones in order, each its own undo step. Reconstruct Selection
 //! (`scan.reconstruct_selection`) is the same on the part of the scan selected, read as a part of
 //! its own: a part too busy to read whole is built a feature at a time.
@@ -99,7 +99,7 @@ fn label(app: &SolveApp, reading: &Reading, step: &Proposal) -> String {
             let kind = match form {
                 Some(f) if f.counterbore.is_some() => "ui.scan_reconstruct_hole_counterbore",
                 Some(f) if f.countersink.is_some() => "ui.scan_reconstruct_hole_countersink",
-                // Drilled plain at the size: a scan cannot see a thread (Hole It's `thread` taps it).
+                // Drilled plain at the size: a scan cannot see a thread (Hole from Scan's `thread` taps it).
                 Some(f) if f.thread.is_some() => "ui.scan_reconstruct_hole_tap_size",
                 _ => "ui.scan_reconstruct_hole_drilled",
             };
@@ -201,7 +201,7 @@ pub fn commands(app: &SolveApp, k: &Reconstruct) -> Result<Vec<(String, Value)>,
     Ok(chosen)
 }
 
-/// For each of the commands OK runs, the earlier one it builds on: Pattern It repeats the cut,
+/// For each of the commands OK runs, the earlier one it builds on: Pattern from Scan repeats the cut,
 /// hole or extrusion of the same hole or prism, and is left out with it.
 pub fn needs(commands: &[(String, Value)]) -> Vec<Option<usize>> {
     let same = |a: &Value, b: &Value, key: &str| a.get(key).is_some_and(|k| !k.is_null() && b.get(key) == Some(k));
@@ -328,7 +328,7 @@ mod tests {
         assert!(places[0] != places[1] && places[1] != places[2] && places[0] != places[2], "{places:?}");
         h.step(&json!({"click": {"handle": handles[1]}})).unwrap();
         h.frames(2);
-        assert_eq!(ticked(&h), (vec![true, false], false), "Fillet It unticked, the rest as they were");
+        assert_eq!(ticked(&h), (vec![true, false], false), "Fillet All from Scan unticked, the rest as they were");
         h.step(&json!({"click": {"handle": handles[2]}})).unwrap();
         h.frames(2);
         assert_eq!(ticked(&h), (vec![true, false], true));
@@ -337,8 +337,8 @@ mod tests {
         assert_eq!(ticked(&h), (vec![false, false], true));
     }
 
-    /// One refused step does not stop the rest: the block with rounded top edges lists Extrude It
-    /// and Fillet It; with Fillet It refused, OK still builds the block, closes, and the status
+    /// One refused step does not stop the rest: the block with rounded top edges lists Extrude from Scan
+    /// and Fillet All from Scan; with Fillet All from Scan refused, OK still builds the block, closes, and the status
     /// line names the step left out and why. With every step refused, the dialog stays and says so.
     #[test]
     fn ok_builds_the_steps_it_can_and_names_the_one_refused() {
@@ -369,10 +369,10 @@ mod tests {
         assert!(built.is_some_and(|v| (v - 96000.0).abs() < 100.0), "the sharp block: {built:?}");
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step for the one step built");
         let said = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
-        assert!(said.contains("1 of 2") && said.contains("Fillet It") && said.contains("the kernel refused it"), "{said}");
+        assert!(said.contains("1 of 2") && said.contains("Fillet All from Scan") && said.contains("the kernel refused it"), "{said}");
     }
 
-    /// Pattern It builds on the cut, hole or extrusion of its own hole or prism, and on nothing
+    /// Pattern from Scan builds on the cut, hole or extrusion of its own hole or prism, and on nothing
     /// else: left out with that step when OK leaves it out.
     #[test]
     fn a_pattern_builds_on_its_own_cut_or_extrusion() {
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(needs(&commands), [None, Some(0), None, None, None, Some(4), Some(3), None]);
     }
 
-    /// A rounded slab as a scan: Reconstruct's button reads it and lists one Extrude It, ticked;
+    /// A rounded slab as a scan: Reconstruct's button reads it and lists one Extrude from Scan, ticked;
     /// OK builds the slab.
     #[test]
     fn reconstruct_lists_the_prism_and_ok_extrudes_it() {

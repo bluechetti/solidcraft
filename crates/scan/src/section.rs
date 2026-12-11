@@ -132,7 +132,7 @@ pub fn section(scan: &Scan, plane: &Plane) -> Vec<Run> {
 /// The cut of `plane` through the scan as its triangles have it, with the scan's points already
 /// welded (`weld`, as [`crate::welded`] gives them), for many planes through one scan: a run
 /// ends wherever the scan's triangles stop or fold, a hole of one triangle included. For the
-/// tools that follow the scan's own topology (Stack It's slices, a line on the surface, which
+/// tools that follow the scan's own topology (Stacked Extrudes from Scan's slices, a line on the surface, which
 /// drapes across a hole); [`section`] joins the breaks.
 pub(crate) fn section_welded(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<Run> {
     by_length(cut(scan, weld, plane).into_iter().map(|(r, _)| r).collect())

@@ -13,11 +13,11 @@ The clips on this page use openly licensed scans: the YCB mug (CC BY 4.0, Calli 
 Stanford Bunny (Stanford Computer Graphics Laboratory) and T-LESS object 5 (CC BY 4.0, Hodan et
 al.). Each clip loops; hover it for its controls.
 
-## Survey Scan: start here
+## Scan Health: start here
 
-<video src="../media/scan-clean/survey.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Survey Scan on a mug scan: its size, noise, 363 holes, 4 floating pieces and 872 edges to repair, then the list of next steps"></video>
+<video src="../media/scan-clean/survey.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Scan Health on a mug scan: its size, noise, 363 holes, 4 floating pieces and 872 edges to repair, then the list of next steps"></video>
 
-**Survey Scan** (Insert panel) looks the scan over without changing it: its size along its own
+**Scan Health** (Insert panel) looks the scan over without changing it: its size along its own
 directions, its noise, how many holes, floating pieces and edges to repair it has. Below that it
 lists the next steps in the order the work goes, each with its reason and a button that opens
 the tool. Run it again after cleaning: the route follows what is left.
@@ -31,7 +31,7 @@ the tool. Run it again after cleaning: the route follows what is left.
 step on the timeline, and one with nothing to do is left out, so a step you don't want can be
 deleted on its own.
 
-- **Do** start a new scan here, then look at what is left with Survey Scan.
+- **Do** start a new scan here, then look at what is left with Scan Health.
 - **Don't** use it on a scan of a wall or a panel whose holes are real: Fill Holes would close
   them. Untick Fill Holes, or use Fill Holes on its own and untick the real ones.
 
@@ -47,7 +47,7 @@ Tick **Reduce Mesh** to end with fewer triangles: *Reduce to* is the share kept.
 (a file that wrote one point twice with its last digits different leaves a crack between them,
 drawn as a dark slit), and takes off duplicates, edges shared by three or more triangles, slivers
 too thin to use, and triangles passing through others (*Fix faces through each other*). Use it
-when Survey Scan counts edges to repair, or when a fit, Fill Holes or Remesh refuses the scan.
+when Scan Health counts edges to repair, or when a fit, Fill Holes or Remesh refuses the scan.
 
 ## Remove Floating Pieces
 

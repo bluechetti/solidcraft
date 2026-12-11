@@ -1,7 +1,7 @@
 //! A part read as a stack of slabs along one direction, from the scan's own sections: sliced
 //! square to the direction from end to end, the slices whose outlines are alike grouped into a
 //! slab, each slab to be built as its middle slice's outline extruded over its height. The way a
-//! part is read when the shapes Find All fits make no prism and no turned profile Revolve It can
+//! part is read when the shapes Find All fits make no prism and no turned profile Revolve from Scan can
 //! build: a cast flange whose walls are not planes, a wheel's hub, a part with a bore through a
 //! square plate (2026-11-29: sections read each of these exactly, holes and all, where the shapes
 //! read nothing).

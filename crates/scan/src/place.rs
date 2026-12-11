@@ -285,7 +285,7 @@ fn turned_to_least_box(sample: &[Vec3], centre: Vec3, frame: [Vec3; 3], k: usize
 /// As [`turned_to_least_box`]; `exactly` goes on twice more, each a hundredth of the step before
 /// (to 2e-6 of a degree), for a frame that starts anywhere about the axis: a fiftieth of a degree
 /// across an 80 mm part is 0.007 mm on its box, where a start from the part's own spread, as
-/// Quick Align by the box has, is already on a cuboid's faces.
+/// Align to Own Axes by the box has, is already on a cuboid's faces.
 fn turned_to_least_box_to(sample: &[Vec3], centre: Vec3, mut frame: [Vec3; 3], k: usize, exactly: bool) -> Option<[Vec3; 3]> {
     let (a, b) = ((k + 1) % 3, (k + 2) % 3);
     let points: Vec<(f64, f64)> = sample.iter().map(|p| *p - centre).map(|d| (d.dot(frame[a]), d.dot(frame[b]))).collect();
@@ -355,12 +355,12 @@ pub fn square_to_face(scan: &Scan, normal: Vec3) -> Option<Rigid> {
     laid(scan, if x.x < 0.0 { -x } else { x }, z)
 }
 
-/// The least share of a scan's area its largest flat face must be for Quick Align to lay the scan
+/// The least share of a scan's area its largest flat face must be for Align to Own Axes to lay the scan
 /// on it unasked (what `base::flat_faces` asks of a face too): a smaller one is a detail of the
 /// part, not the face it is made from.
 const DATUM_FACE_SHARE: f64 = 0.03;
 
-/// Quick Align as it runs unasked: square to the scan's largest flat face ([`square_to_face`]),
+/// Align to Own Axes as it runs unasked: square to the scan's largest flat face ([`square_to_face`]),
 /// wherever that lies, when the scan has one of [`DATUM_FACE_SHARE`] of its area or more; else
 /// by its spread and box ([`quick_align`]). A part is drawn from the face it is machined or
 /// mounted on, and its box follows whatever stands on that face (a boss, a rib, an impeller).
@@ -488,7 +488,7 @@ mod tests {
         assert!(off(&squared) < 0.1, "the plate {}° off", off(&squared));
         let lowest = moved.iter().map(|p| squared.apply(*p).z).fold(f64::INFINITY, f64::min);
         assert!(lowest.abs() < 1e-6, "resting on the grid: {lowest}");
-        // Unasked, Quick Align takes that face too; a part with no flat face is laid as its box
+        // Unasked, Align to Own Axes takes that face too; a part with no flat face is laid as its box
         // lays it, not on a facet.
         let unasked = quick_align_to_face(&scan).unwrap();
         assert!(off(&unasked) < 0.1, "unasked, the plate {}° off", off(&unasked));

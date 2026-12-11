@@ -1,4 +1,4 @@
-//! Stack It's features: the part built from its tracks ([`solidcraft_scan::tracks`]), one
+//! Stacked Extrudes from Scan's features: the part built from its tracks ([`solidcraft_scan::tracks`]), one
 //! feature for each loop of the scan's slices for as long as it lasts. An outline is sketched
 //! once, where its walls run straight, and extruded both ways from there to its two ends,
 //! tapered by its draft; a hole or a pocket is the same, cut; a loop that is a circle whose
@@ -430,17 +430,17 @@ pub(super) fn build(
             return Ok(None);
         }
         let tools = std::mem::take(pieces);
-        run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": tools, "name": "Stack It Join"})).map(Some)
+        run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": tools, "name": "Join from Scan"})).map(Some)
     };
     for (k, track) in tracks.tracks.iter().enumerate() {
         let through = track.low <= tracks.tracks.iter().map(|t| t.low).fold(f64::INFINITY, f64::min) + stack.step
             || track.high >= tracks.tracks.iter().map(|t| t.high).fold(f64::NEG_INFINITY, f64::max) - stack.step;
         let name = match (&track.form, track.hole()) {
-            (Form::Turned { .. }, false) => format!("Stack Turned {}", k + 1),
-            (Form::Turned { .. }, true) => format!("Stack Bore {}", k + 1),
-            (_, false) => format!("Stack Outline {}", k + 1),
-            (_, true) if through => format!("Stack Hole {}", k + 1),
-            (_, true) => format!("Stack Pocket {}", k + 1),
+            (Form::Turned { .. }, false) => format!("Revolve from Scan {}", k + 1),
+            (Form::Turned { .. }, true) => format!("Bore from Scan {}", k + 1),
+            (_, false) => format!("Extrude from Scan {}", k + 1),
+            (_, true) if through => format!("Through Hole from Scan {}", k + 1),
+            (_, true) => format!("Pocket from Scan {}", k + 1),
         };
         // The outlines stand as bodies of their own until the first cut, then are one body.
         let apart = track.depth == 0 && made > 0;
@@ -553,7 +553,7 @@ pub(super) fn build(
                 feature_or_take_back(
                     s,
                     "solid.fillet",
-                    json!({"edges": edges, "radius": radius, "body": solid, "name": format!("Stack Round {}.{n}", k + 1)}),
+                    json!({"edges": edges, "radius": radius, "body": solid, "name": format!("Fillet from Scan {}.{n}", k + 1)}),
                 )
             };
             if fillet(s, &points, 0).is_ok() {
@@ -627,11 +627,11 @@ const HUB_SLICES: f64 = 60.0;
 
 /// The holes in a wheel's hub, cut into `solid`: the hole loops of the scan's slices square to
 /// `axis` ([`solidcraft_scan::tracks`]) that lie inside `near` of it and off it (the bore is the
-/// turned profile's own), each cut as Stack It cuts a hole. Holes alike at one distance from the
+/// turned profile's own), each cut as Stacked Extrudes from Scan cuts a hole. Holes alike at one distance from the
 /// axis and evenly round it are one cut and a pattern of it round the axis: a wheel's stud holes
 /// are one hole and how many, not six holes. What to say of them in the note comes back, empty
 /// when none was cut. Each group is kept only where the scan lies no
-/// farther from the body with it. Revolve It's wheel cut none: a tenth of a car rim's scan is
+/// farther from the body with it. Revolve from Scan's wheel cut none: a tenth of a car rim's scan is
 /// its hub, 45 % of that over 1 mm from a hub with no hole in it (2026-12-07).
 pub(super) fn hub_holes(
     s: &mut Session,

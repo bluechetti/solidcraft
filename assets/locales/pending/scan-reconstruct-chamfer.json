@@ -10,9 +10,9 @@
     "ui.scan_reconstruct_chamfer": "Kanten fasen: {edges} gefaste Kanten"
   },
   "en": {
-    "cmd.scan_chamfer_it": "Chamfer It",
+    "cmd.scan_chamfer_it": "Chamfer All from Scan",
     "help.scan.chamfer_it": "Chamfers the edges of Reconstruct's body where the scan shows flat bevels, each at the distance read from the scan. Edges the kernel refuses are set aside.",
-    "ui.scan_reconstruct_chamfer": "Chamfer It: {edges} chamfered edges"
+    "ui.scan_reconstruct_chamfer": "Chamfer All from Scan: {edges} chamfered edges"
   },
   "he": {
     "cmd.scan_chamfer_it": "חיתוך קצוות בשיפוע",

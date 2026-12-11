@@ -2,7 +2,7 @@
 //! sits on its axis with it. A wider bore at its mouth is a counterbore, a cone at its mouth a
 //! countersink, a cone at its inner end the drill's point (a blind hole), a flat face there a
 //! flat bottom; a bore the size of a tap drill is a tapped hole. Such a hole is built as one Hole
-//! feature (Hole It) instead of being extruded into a prism's profile, whose slabs a counterbore's
+//! feature (Hole from Scan) instead of being extruded into a prism's profile, whose slabs a counterbore's
 //! step or a blind hole's end would cut it into.
 //!
 //! Sizes are read as designed: a diameter or a depth that lies within a share of the scan's
@@ -73,8 +73,8 @@ pub struct Formed {
 }
 
 impl Formed {
-    /// Whether anything makes it more than a round hole Cut It would cut as well (a flat bottom
-    /// alone does not: Cut It cuts one).
+    /// Whether anything makes it more than a round hole Cut Hole from Scan would cut as well (a flat bottom
+    /// alone does not: Cut Hole from Scan cuts one).
     pub fn is_formed(&self) -> bool {
         self.counterbore.is_some() || self.countersink.is_some() || self.tip.is_some_and(|t| t < std::f64::consts::PI) || self.thread.is_some()
     }
@@ -101,7 +101,7 @@ fn coaxial(point: Vec3, direction: Vec3, on: Vec3, axis: Vec3, reach: f64) -> bo
     direction.dot(axis).abs() >= SAME_DIRECTION && (v - axis * v.dot(axis)).len() <= reach
 }
 
-/// The holes among `faces` made as a Hole feature makes them. `is_hole` tells a round hole Cut It
+/// The holes among `faces` made as a Hole feature makes them. `is_hole` tells a round hole Cut Hole from Scan
 /// would drill; `span` how far a face runs along a direction (least, most); `middle` is the
 /// scan's; `tolerance` the scan's (what sizes are snapped within). The faces taken by an earlier
 /// hole (or listed in `taken`) are not read again. Only holes [`Formed::is_formed`] are returned.
@@ -335,7 +335,7 @@ mod tests {
             cone(Vec3::new(35.0, -15.0, 1.6), 58.9f64.to_radians()),
             // A 5.0 bore through: tapped M6.
             cylinder(Vec3::new(35.0, 15.0, 6.0), 2.496),
-            // A 7 bore through: a plain hole, left to Cut It.
+            // A 7 bore through: a plain hole, left to Cut Hole from Scan.
             cylinder(Vec3::new(-10.0, 0.0, 6.0), 3.5),
         ];
         let spans = [(0.0, 9.55), (9.55, 12.0), (4.0, 12.0), (1.6, 4.0), (0.0, 12.0), (0.0, 12.0)];

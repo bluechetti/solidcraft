@@ -736,7 +736,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(e);
     }
     // Sizes within a quarter of the cut's tolerance of a round size are read as designed, as
-    // Hole It reads a hole's.
+    // Hole from Scan reads a hole's.
     let finished = finish(s, solidcraft_scan::hole_form::SNAP_SHARE * tolerance)?;
     let reply = ScanSectionResult {
         body: scan,

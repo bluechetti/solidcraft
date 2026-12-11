@@ -1,4 +1,4 @@
-//! Survey Scan (`scan.survey`): a first look at a scan and what to do next. The button reads the
+//! Scan Health (`scan.survey`): a first look at a scan and what to do next. The button reads the
 //! scan (beside the window on a big one) and the dialog shows what it found: the scan's size along
 //! its own directions, its noise, holes, floating pieces and edges to repair, and, once Find All
 //! has read it, how much of it is planes, cylinders and other shapes. Below that are the next
@@ -246,7 +246,7 @@ mod tests {
     /// The reasons say tools by their names, not their ids; text with no id stays as it is.
     #[test]
     fn reasons_name_tools_as_people_see_them() {
-        assert_eq!(named("run scan.survey again after it"), "run Survey Scan again after it");
+        assert_eq!(named("run scan.survey again after it"), "run Scan Health again after it");
         assert_eq!(named("thin it with scan.reduce."), "thin it with Reduce Mesh.");
         assert_eq!(named("no ids here"), "no ids here");
         assert_eq!(named("scan.nonsense stays"), "scan.nonsense stays");

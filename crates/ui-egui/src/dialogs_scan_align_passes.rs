@@ -134,7 +134,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
 }
 
 /// Align (`scan.align_scans`): the ways of aligning a scan, each a button with what it is for; a button
-/// opens that tool. Close only, as Survey Scan's next steps are.
+/// opens that tool. Close only, as Scan Health's next steps are.
 #[derive(Clone, Debug, Default)]
 pub struct AlignChoose {
     /// The tool a button chose, opened on the next frame.

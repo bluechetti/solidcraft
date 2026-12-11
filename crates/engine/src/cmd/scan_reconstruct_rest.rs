@@ -164,13 +164,13 @@ fn nothing_kept(rounds: &[ScanRestRound], stop: &str) -> String {
 /// A step's name as the Reconstruct dialog lists it.
 fn step_name(command: &str) -> &str {
     match command {
-        "scan.extrude_it" => "Extrude It",
-        "scan.cut_it" => "Cut It",
-        "scan.cut_back_it" => "Cut Back It",
-        "scan.hole_it" => "Hole It",
-        "scan.revolve_it" => "Revolve It",
-        "scan.pattern_it" => "Pattern It",
-        "scan.fillet_it" => "Fillet It",
+        "scan.extrude_it" => "Extrude from Scan",
+        "scan.cut_it" => "Cut Hole from Scan",
+        "scan.cut_back_it" => "Cut Back from Scan",
+        "scan.hole_it" => "Hole from Scan",
+        "scan.revolve_it" => "Revolve from Scan",
+        "scan.pattern_it" => "Pattern from Scan",
+        "scan.fillet_it" => "Fillet All from Scan",
         other => other,
     }
 }
@@ -390,7 +390,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     // Squared to the world first when nothing has placed it yet (no Move of it): a part built where
     // a scan happened to lie came out tilted, its sizes read as world positions (a plate's sketch
     // dimensioned 70.5 mm from the origin; RE-UX research 2026-12-10), where a reverse-engineering
-    // user expects the part on its own axes. Quick Align lays it on its largest flat face, longest
+    // user expects the part on its own axes. Align to Own Axes lays it on its largest flat face, longest
     // along X, over the origin, as its own step; a scan placed by hand or by a 3-2-1 is left.
     let square = match p.get("square").filter(|v| !v.is_null()) {
         Some(v) => v.as_bool().ok_or_else(|| bad(cmd, "`square` is true or false"))?,
@@ -543,7 +543,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
-    // Stack It refused (or taken back) leaves no body: the freeform wrap, as before it was
+    // Stacked Extrudes from Scan refused (or taken back) leaves no body: the freeform wrap, as before it was
     // proposed, so there is still a model to judge.
     if s.model.state().body(&solid).is_none() && steps.iter().any(|st| st.command == "scan.stack_it" && !st.kept) {
         let done = run(s, "scan.wrap_scan", json!({"body": scan}));

@@ -460,11 +460,11 @@ pub fn start_hook(app: &mut SolveApp, id: &str) -> bool {
     {
         return false;
     }
-    // Survey Scan reads the scan before its dialog shows what it found.
+    // Scan Health reads the scan before its dialog shows what it found.
     if id == "scan.survey" && !crate::dialogs_scan_survey::read_first(app) {
         return false;
     }
-    // Scan Verdict reads the verdict (unless one was read on the design as it is) before its card shows.
+    // Model vs Scan Check reads the verdict (unless one was read on the design as it is) before its card shows.
     if id == "scan.verdict" && !crate::dialogs_scan_verdict::read_first(app) {
         return false;
     }

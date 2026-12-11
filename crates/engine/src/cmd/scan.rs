@@ -149,7 +149,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&PLACE_CONTRACT)
         .output(output_schema_for::<ScanPlaceResult>)
         .params("body?: mesh body (default: the selected mesh body, else the design's only one): sideways until the middle of its box is over the origin, its height kept → body, moved, feature (the Move)"),
-    CommandSpec::new("scan.quick_align", "Quick Align", crate::checked!("scan.quick_align", quick_align))
+    CommandSpec::new("scan.quick_align", "Align to Own Axes", crate::checked!("scan.quick_align", quick_align))
         .at("SCAN", "ALIGN")
         .icon("axis")
         .contract(&QUICK_ALIGN_CONTRACT)
@@ -1223,7 +1223,7 @@ pub const MOST_PINS: usize = 50;
 /// The share of the scan under a fitted surface that must lie within the tolerance for a Scan-tab
 /// tool's own result (Free Form, Fit Patches, Edit Surface, Flat Template) to read as faithful. A
 /// model of the scan is held to the plan's target instead ([`plan::target_of`]), by Scan
-/// Deviation and Scan Verdict alike.
+/// Deviation and Model vs Scan Check alike.
 pub const SURFACE_FIT_SHARE: f64 = 0.95;
 /// The most of a scan, or of a model's surface, that may be far off (three tolerances) from the other
 /// for a fit to pass: a stray speck is let be, a hole or a boss is not.

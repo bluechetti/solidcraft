@@ -245,7 +245,7 @@ pub struct Hole {
     /// For the first of a row or a ring of holes alike: how many there are and how laid out.
     pub repeat: Option<(usize, Layout)>,
     /// A hole as a Hole feature makes it (a counterbore, a countersink, a drill point, a tap
-    /// drill), for Hole It; none for a plain round hole, which Cut It cuts.
+    /// drill), for Hole from Scan; none for a plain round hole, which Cut Hole from Scan cuts.
     pub form: Option<crate::hole_form::Formed>,
 }
 
@@ -267,7 +267,7 @@ pub struct EdgeRound {
 
 /// A flat chamfer along an edge of the part that no profile Reconstruct sketches holds: the face
 /// it is, how far it cuts back along each of the two faces it joins, and a point on the sharp edge
-/// of the model it cuts, for Chamfer It to find that edge by.
+/// of the model it cuts, for Chamfer All from Scan to find that edge by.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EdgeChamfer {
     pub face: usize,
@@ -488,7 +488,7 @@ fn unit(v: Vec3) -> Vec3 {
 /// worth offering: as a part is modelled, the main body first. `span` gives how far a face runs
 /// along a direction, least and most; `size` is the part's. The faces `ignored` (a hole's floor,
 /// which the hole's cut makes) are neither walls nor ends; the faces `unscored` (the rounds along
-/// edges, which Fillet It makes where no profile holds them) are walls but explain nothing, so a
+/// edges, which Fillet All from Scan makes where no profile holds them) are walls but explain nothing, so a
 /// block with rounded top edges is extruded upright and filleted, not extruded on its side
 /// because its side profile holds two of the rounds.
 ///
@@ -2495,17 +2495,17 @@ pub struct Reading {
     pub in_shapes: f64,
     pub prisms: Vec<Prism>,
     /// How many more prisms the shapes seemed to make whose slice halfway along runs round no
-    /// walls of theirs, so Extrude It could not build them: left out of `prisms`.
+    /// walls of theirs, so Extrude from Scan could not build them: left out of `prisms`.
     pub unread_prisms: usize,
     pub revolve: Option<Revolve>,
     /// With no turned part: the axis round shapes still share ([`round_axis`]), when they cover at
     /// least [`PARTLY_TURNED`] of the shapes (a wheel, a hub with spokes or bosses).
     pub partly_turned: Option<Revolve>,
     /// A turned part's faces repeated evenly round its axis (a wheel's spokes), left out of its
-    /// profile: Revolve It turns the part with the openings between them filled.
+    /// profile: Revolve from Scan turns the part with the openings between them filled.
     pub spokes: Option<Spokes>,
     /// Why the turned part's profile cannot be read (a face about the axis missing, or one too
-    /// many), when there is a turned part and Revolve It could not build it.
+    /// many), when there is a turned part and Revolve from Scan could not build it.
     pub turned_unread: Option<String>,
     pub repeats: Vec<Repeat>,
     /// The repeats of round holes or bosses a solid can be built with as a pattern.
@@ -2513,12 +2513,12 @@ pub struct Reading {
     pub holes: Vec<Hole>,
     /// The faces that are rounds along an edge (a fillet), not features of their own.
     pub rounds: BTreeSet<usize>,
-    /// The rounds along an edge no profile holds, for Fillet It: cylinders (a torus where two
+    /// The rounds along an edge no profile holds, for Fillet All from Scan: cylinders (a torus where two
     /// rounds meet is made by filleting their edges).
     pub fillets: Vec<EdgeRound>,
-    /// The flat chamfers along an edge no profile holds, for Chamfer It.
+    /// The flat chamfers along an edge no profile holds, for Chamfer All from Scan.
     pub chamfers: Vec<EdgeChamfer>,
-    /// Walls of one thickness, open at an end: the prisms are read off the outside, and Shell It
+    /// Walls of one thickness, open at an end: the prisms are read off the outside, and Shell from Scan
     /// hollows the body they make.
     pub shell: Option<Shell>,
     /// The part's size, the diagonal of its box.
@@ -2527,17 +2527,17 @@ pub struct Reading {
     /// of about the same area) evenly along a line or round a circle: each repeat's `members` are
     /// indices into `prisms`, the first the one to extrude, the rest made by patterning it.
     pub prism_repeats: Vec<Repeat>,
-    /// A coil spring the tori make, for Coil It.
+    /// A coil spring the tori make, for Coil from Scan.
     pub coil: Option<crate::coil::Coil>,
     /// A screw thread on a shank or in a bore (its flanks, tori and freeform pieces, swept by one
-    /// helical motion), for Thread It.
+    /// helical motion), for Thread from Scan.
     pub thread: Option<crate::coil::Thread>,
-    /// A bar bent along a flat path (cylinders and the tori of its bends), for Pipe It.
+    /// A bar bent along a flat path (cylinders and the tori of its bends), for Pipe from Scan.
     pub pipe: Option<crate::pipe::Pipe>,
     /// With no pipe, coil or turned part read: round tubes bent through space (a manifold's
-    /// runners), longest first, for Tubes It.
+    /// runners), longest first, for Tubes from Scan.
     pub tubes: Vec<crate::tubes::Tube>,
-    /// With no prism, turned part, pipe or coil read: the part as sections lofted, for Loft It.
+    /// With no prism, turned part, pipe or coil read: the part as sections lofted, for Loft from Scan.
     pub loft: Option<crate::loft::Loft>,
 }
 
@@ -2568,7 +2568,7 @@ pub fn is_round_hole(scan: &Scan, segment: &Segment, outward: f64) -> bool {
     facing * outward < 0.0
 }
 
-/// Whether the cylinder of `segment` is a hole Cut It should drill: material round it
+/// Whether the cylinder of `segment` is a hole Cut Hole from Scan should drill: material round it
 /// ([`is_round_hole`]) at least half way round its axis. A narrower hollow strip is the round in an
 /// inside corner or the side of a groove, which a cut through the part would ruin it with.
 pub fn is_hole_to_cut(scan: &Scan, segment: &Segment, outward: f64) -> bool {
@@ -3051,7 +3051,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
         && let Some(found) = {
             // A thread's flanks repeat along its helix, not round the axis: four turns of an M10's
             // flanks, read as alike faces evenly round it, made a threaded rod a wheel of five
-            // spokes, and Revolve It turned its teeth into rings.
+            // spokes, and Revolve from Scan turned its teeth into rings.
             let mut not_spokes = round.members.clone();
             not_spokes.extend(thread.iter().flat_map(|t| t.faces.iter().copied()));
             spokes_about(&faces, &round.axis, &not_spokes).filter(|sp| round.share + sp.share >= MOSTLY_TURNED)
@@ -3080,7 +3080,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
         r.axis = axis_on_rings(scan, &r.axis, outcome.tolerance);
     }
     // A wheel whose barrel and hub hold most of the shapes reads as turned all through, and its
-    // spokes (freeform, no faces Find All reads) were never looked for: Revolve It filled its
+    // spokes (freeform, no faces Find All reads) were never looked for: Revolve from Scan filled its
     // windows (a car wheel, 2026-11-30: 11 % of it within 0.2 mm). Seen along the axis, the
     // windows show where the spokes are, halfway between them.
     if spokes.is_none()
@@ -3091,7 +3091,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     }
     let partly_turned = if revolve.is_none() { round_axis(&faces, size).filter(|r| r.share >= PARTLY_TURNED) } else { None };
     // Holes as a Hole feature makes them (a counterbore, a countersink, a blind hole's point, a
-    // tap drill): Hole It drills each whole, so none of their faces is a prism's wall or end, whose
+    // tap drill): Hole from Scan drills each whole, so none of their faces is a prism's wall or end, whose
     // levels would cut the prism into slabs at a counterbore's step or a blind hole's end.
     let formed = crate::hole_form::read(&faces, &hole, &span_of, crate::surface_centre(scan).unwrap_or(Vec3::ZERO), outcome.tolerance, size, &pieces);
     let in_formed: BTreeSet<usize> = formed.iter().flat_map(|f| f.faces.iter().copied()).collect();
@@ -3115,8 +3115,8 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     } else {
         None
     };
-    // Only a prism Extrude It can build: not the steps of a turned part read twice over (walls all
-    // about the turning axis, or about it with holes through them, which Cut It makes: extruded
+    // Only a prism Extrude from Scan can build: not the steps of a turned part read twice over (walls all
+    // about the turning axis, or about it with holes through them, which Cut Hole from Scan makes: extruded
     // too, such a slab lies on the turned body's own faces, which the kernel's boolean refuses or
     // leaves broken for the cuts after it, T-LESS part 4); not a hole (sides all holes, cut and
     // not extruded); and one whose slice halfway along runs round its walls (walls that bound
@@ -3170,7 +3170,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
             }
         }
     }
-    // Drafts read where they make a prism Extrude It can build that explains more than the square
+    // Drafts read where they make a prism Extrude from Scan can build that explains more than the square
     // walls do: on a noisy scan, square walls can lean alike by chance into a drafted section whose
     // slice no profile goes round, which would hide the square prism there. Where the drafted
     // reading explains within [`LEAST_NEW`] of as much, the one in fewer prisms: a drafted cover's
@@ -3245,7 +3245,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     let shapes_area: f64 = faces.iter().map(|f| f.area).sum();
     let tubes_area: f64 = tubes.iter().flat_map(|t| t.faces.iter()).filter_map(|&k| faces.get(k)).map(|f| f.area).sum();
     let tubes = if tubes_area >= TUBES_SHARE * shapes_area { tubes } else { Vec::new() };
-    // A pipe's or a tube's straight runs read as prisms too: Pipe It and Tubes It build them.
+    // A pipe's or a tube's straight runs read as prisms too: Pipe from Scan and Tubes from Scan build them.
     let mut prisms = prisms;
     if let Some(pipe) = &pipe {
         prisms.retain(|p| !p.walls.iter().all(|w| pipe.faces.contains(w)));
@@ -3254,7 +3254,7 @@ fn read_signed(scan: &Scan, outcome: &Outcome, sign: f64) -> Reading {
     prisms.retain(|p| !p.walls.iter().all(|w| in_tubes.contains(w)));
     // On a turned part, a prism whose walls are mostly the turned faces reads the turned body again
     // from the side (T-LESS 13: across between its two flats, 9 mm, its walls half the revolve's
-    // faces), which Revolve It has built: the flats' own prism stays.
+    // faces), which Revolve from Scan has built: the flats' own prism stays.
     if let Some(r) = &revolve {
         let members: BTreeSet<usize> = r.members.iter().copied().collect();
         prisms.retain(|p| {
@@ -3883,7 +3883,7 @@ mod tests {
 
     /// A box's floor, and one side of it read as a sliver of a wide round (as Find All reads a
     /// fillet on a noisy scan): the shapes alone make an open prism, but its slice halfway runs on
-    /// the round for one short arc and on nothing else of it, so Extrude It could not build it.
+    /// the round for one short arc and on nothing else of it, so Extrude from Scan could not build it.
     /// Reconstruct leaves it out and counts it.
     #[test]
     fn walls_that_go_round_nothing_are_no_prism() {

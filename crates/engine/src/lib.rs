@@ -6527,12 +6527,12 @@ impl Session {
         {
             self.scan_shapes = Some(shapes);
         }
-        // The survey a copy read (Survey Scan computed beside the window), of the scan as it is.
+        // The survey a copy read (Scan Health computed beside the window), of the scan as it is.
         if let Some(survey) = survey.filter(|k| k.current(self)) {
             self.scan_survey = Some(survey);
         }
-        // The verdict a copy read (Scan Verdict, or Scan to CAD reading it last, beside the
-        // window), of the design as it is: for the Scan Verdict dialog and the agent chat's card.
+        // The verdict a copy read (Model vs Scan Check, or Scan to CAD reading it last, beside the
+        // window), of the design as it is: for the Model vs Scan Check dialog and the agent chat's card.
         if let Some(verdict) = verdict.filter(|k| k.current(self)) {
             self.scan_verdict = Some(verdict);
         }

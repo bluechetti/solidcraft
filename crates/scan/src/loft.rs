@@ -1,4 +1,4 @@
-//! Loft It's reading: a part whose section changes smoothly from one end to the other (a blade, a
+//! Loft from Scan's reading: a part whose section changes smoothly from one end to the other (a blade, a
 //! handle, a horn) is read as sections lofted. The direction it runs is the one two planes at its
 //! ends face apart along, when Find All found such end faces; else the direction it is longest
 //! along. The scan is sliced square to it at even steps from end to end; each slice must be one

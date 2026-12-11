@@ -6,7 +6,8 @@
     "ui.scan_datum_hint": "انقر وجهاً مستوياً لكل منها. يصبح الوجه الأساسي المستوى XY والقطعة فوقه، ويحدد الثاني اتجاه X، والثالث اتجاه Y. تصبح زاويتها نقطة الأصل.",
     "ui.scan_datum_one_scan": "اختر الأوجه الثلاثة على المسح نفسه.",
     "ui.scan_datum_second": "الوجه الثاني (X)",
-    "ui.scan_datum_third": "الوجه الثالث (Y)"
+    "ui.scan_datum_third": "الوجه الثالث (Y)",
+    "ui.ribbon_scan_verdict": "فحص النموذج"
   },
   "de": {
     "help.scan.align_datum": "Richtet den Scan an drei angeklickten ebenen Flächen auf die Welt aus: Die erste wird die XY-Ebene mit dem Teil darüber, die zweite legt X fest, die dritte Y, ihre Ecke wird der Ursprung. Zuerst bei einem Teil mit ebenen Flächen verwenden.",
@@ -15,16 +16,18 @@
     "ui.scan_datum_hint": "Für jede eine ebene Fläche anklicken. Die Basisfläche wird die XY-Ebene mit dem Teil darüber, die zweite legt X fest, die dritte Y. Ihre Ecke wird der Ursprung.",
     "ui.scan_datum_one_scan": "Alle drei Flächen auf demselben Scan wählen.",
     "ui.scan_datum_second": "Zweite Fläche (X)",
-    "ui.scan_datum_third": "Dritte Fläche (Y)"
+    "ui.scan_datum_third": "Dritte Fläche (Y)",
+    "ui.ribbon_scan_verdict": "Modellprüfung"
   },
   "en": {
-    "help.scan.align_datum": "Squares the scan to the world from three flat faces clicked on it: the first becomes the XY plane with the part above it, the second sets X, the third Y, and their corner is the origin. Use it first on a part with flat faces.",
+    "help.scan.align_datum": "Squares the scan to the world from three flat faces you click: base, second and third. Use it first on a part with flat faces.",
     "ui.ribbon_scan_align_datum": "3-2-1 Align",
     "ui.scan_datum_first": "Base Face (XY)",
     "ui.scan_datum_hint": "Click a flat face for each. The base face becomes the XY plane with the part above it, the second sets X along it, the third sets Y. Their corner becomes the origin.",
     "ui.scan_datum_one_scan": "Pick all three faces on the same scan.",
     "ui.scan_datum_second": "Second Face (X)",
-    "ui.scan_datum_third": "Third Face (Y)"
+    "ui.scan_datum_third": "Third Face (Y)",
+    "ui.ribbon_scan_verdict": "Model Check"
   },
   "he": {
     "help.scan.align_datum": "מיישר את הסריקה לעולם משלושה משטחים שטוחים שנלחצו עליה: הראשון הופך למישור XY והחלק מעליו, השני קובע את X, השלישי את Y, והפינה שלהם היא הראשית. השתמשו בו ראשון בחלק עם משטחים שטוחים.",
@@ -33,7 +36,8 @@
     "ui.scan_datum_hint": "לחצו על משטח שטוח לכל אחד. משטח הבסיס הופך למישור XY והחלק מעליו, השני קובע את X, השלישי את Y. הפינה שלהם הופכת לראשית.",
     "ui.scan_datum_one_scan": "בחרו את שלושת המשטחים על אותה סריקה.",
     "ui.scan_datum_second": "משטח שני (X)",
-    "ui.scan_datum_third": "משטח שלישי (Y)"
+    "ui.scan_datum_third": "משטח שלישי (Y)",
+    "ui.ribbon_scan_verdict": "בדיקת מודל"
   },
   "ja": {
     "help.scan.align_datum": "スキャン上でクリックした3つの平面からスキャンをワールドに合わせます。1つ目が部品を上に載せたXY平面、2つ目がX、3つ目がYを決め、その角が原点になります。平面を持つ部品で最初に使います。",
@@ -42,7 +46,8 @@
     "ui.scan_datum_hint": "それぞれ平らな面をクリックします。基準面は部品を上に載せたXY平面になり、2つ目がXの向き、3つ目がYの向きを決めます。その角が原点になります。",
     "ui.scan_datum_one_scan": "3つの面をすべて同じスキャン上で選んでください。",
     "ui.scan_datum_second": "2つ目の面 (X)",
-    "ui.scan_datum_third": "3つ目の面 (Y)"
+    "ui.scan_datum_third": "3つ目の面 (Y)",
+    "ui.ribbon_scan_verdict": "モデル確認"
   },
   "ko": {
     "help.scan.align_datum": "스캔에서 클릭한 평평한 면 세 개로 스캔을 월드에 맞춥니다. 첫 번째 면은 부품이 위에 놓인 XY 평면이 되고, 두 번째는 X, 세 번째는 Y를 정하며, 그 모서리가 원점이 됩니다. 평평한 면이 있는 부품에서 먼저 사용하세요.",
@@ -51,7 +56,8 @@
     "ui.scan_datum_hint": "각각 평평한 면을 클릭하세요. 기준 면은 부품이 위에 놓인 XY 평면이 되고, 두 번째 면은 X 방향을, 세 번째 면은 Y 방향을 정합니다. 그 모서리가 원점이 됩니다.",
     "ui.scan_datum_one_scan": "세 면을 모두 같은 스캔에서 고르세요.",
     "ui.scan_datum_second": "두 번째 면 (X)",
-    "ui.scan_datum_third": "세 번째 면 (Y)"
+    "ui.scan_datum_third": "세 번째 면 (Y)",
+    "ui.ribbon_scan_verdict": "모델 확인"
   },
   "vi": {
     "help.scan.align_datum": "Căn bản quét theo hệ toạ độ chung từ ba mặt phẳng nhấp trên nó: mặt đầu tiên thành mặt phẳng XY với chi tiết ở trên, mặt thứ hai đặt X, mặt thứ ba đặt Y, góc của chúng là gốc toạ độ. Dùng đầu tiên cho chi tiết có mặt phẳng.",
@@ -60,7 +66,8 @@
     "ui.scan_datum_hint": "Nhấp một mặt phẳng cho mỗi mục. Mặt cơ sở thành mặt phẳng XY với chi tiết ở trên, mặt thứ hai đặt hướng X, mặt thứ ba đặt hướng Y. Góc của chúng thành gốc toạ độ.",
     "ui.scan_datum_one_scan": "Chọn cả ba mặt trên cùng một bản quét.",
     "ui.scan_datum_second": "Mặt thứ hai (X)",
-    "ui.scan_datum_third": "Mặt thứ ba (Y)"
+    "ui.scan_datum_third": "Mặt thứ ba (Y)",
+    "ui.ribbon_scan_verdict": "Kiểm tra mô hình"
   },
   "zh": {
     "help.scan.align_datum": "用在扫描上点选的三个平面把扫描摆正到世界坐标：第一个成为零件位于其上方的 XY 平面，第二个确定 X，第三个确定 Y，它们的交角为原点。对有平面的零件请先用它。",
@@ -69,6 +76,7 @@
     "ui.scan_datum_hint": "为每一项点选一个平面。基准面成为零件位于其上方的 XY 平面，第二个确定 X 方向，第三个确定 Y 方向。它们的交角成为原点。",
     "ui.scan_datum_one_scan": "请在同一个扫描上选取这三个面。",
     "ui.scan_datum_second": "第二个面 (X)",
-    "ui.scan_datum_third": "第三个面 (Y)"
+    "ui.scan_datum_third": "第三个面 (Y)",
+    "ui.ribbon_scan_verdict": "模型检查"
   }
 }

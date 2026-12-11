@@ -15,7 +15,7 @@ A scan is a mesh body. Read it with `scan.survey {}`, clean and place it, choose
 
 ## Work in this order
 - **Ask once, when a person is there and the request does not say:** what the part is (`scan.plan {"process": …}`), whether it is a fitting replacement or a copy as scanned, and any callipered sizes (`scan.known_size`). A script or "just build it": none.
-0. **First, the automatic route:** `scan.to_cad {}` cleans, reads and builds in one call and ends with a `verdict`. `met`: check it, done. Else work the open places in `verdict.places` and `next`, not from scratch., and accepts `{"tolerance": 0.2}`. Keep its body until your own measures better (`scan.deviation` on both).
+0. **First, the automatic route:** `scan.to_cad {}` squares an unplaced scan, builds features and ends with a `verdict`. `met`: check it, done. Else work `verdict.places` and `next`. It wraps only when nothing was built, or with `want: exact`. Keep its body until yours measures better (`scan.deviation` on both).
 1. **Read:** `scan.survey {}`. `next` is advice, not a script: read each `why`. Survey again after cleaning and `scan.find_all {}`.
 2. **Units:** `units_hint` set: `mesh.units {"units":"m"}`.
 3. **Clean, before fitting anything:** `scan.repair {}`, `scan.remove_floating {}`, `scan.denoise {}` (only if noise is a real share of the tolerance), `scan.fill_holes {}` (never on a wall or panel: its holes are real).

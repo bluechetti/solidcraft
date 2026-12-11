@@ -43,7 +43,7 @@ pub struct ScanQuickAlignParams {
     pub square_to: Option<ScanSquareTo>,
 }
 
-/// What Quick Align lays a scan square to.
+/// What Align to Own Axes lays a scan square to.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ScanSquareTo {
@@ -51,7 +51,7 @@ pub enum ScanSquareTo {
     Point(Point3),
 }
 
-/// Quick Align's ways to square a scan.
+/// Align to Own Axes's ways to square a scan.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanSquareKind {

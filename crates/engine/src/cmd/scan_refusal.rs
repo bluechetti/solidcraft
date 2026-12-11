@@ -70,7 +70,7 @@ pub(super) fn reconstruct_refusal(cmd: &str, e: EngineError) -> EngineError {
     bad(cmd, format!("the kernel refused the feature this step builds: {}; {RECONSTRUCT_FIX}", kernel_words(&text)))
 }
 
-/// A refusal of `what` by a command that knows its own fix (Shell It: not the surface-fit advice
+/// A refusal of `what` by a command that knows its own fix (Shell from Scan: not the surface-fit advice
 /// [`refused`] gives when the kernel's text names no known kind): the kinds named, if any, then
 /// `fix`. `kernel` is read here and never shown.
 pub(super) fn refused_trying(cmd: &str, what: &str, kernel: &str, fix: &str) -> EngineError {
@@ -170,7 +170,7 @@ mod tests {
         assert!(unknown.contains("try a smaller region"), "{unknown}");
     }
 
-    /// A command with its own fix (Shell It) never gets the surface-fit advice, whatever the
+    /// A command with its own fix (Shell from Scan) never gets the surface-fit advice, whatever the
     /// kernel's text names; a kind it does name is still said.
     #[test]
     fn a_refusal_with_its_own_fix_gives_that_fix() {

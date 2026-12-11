@@ -2094,7 +2094,7 @@ const SMALL_FACE_SHARE: f64 = 0.03;
 const MOST_DROPPED: usize = 3;
 
 /// [`turned_profile`] of `revolve` from the shapes `found` and the part's size, so that
-/// Reconstruct can ask it before it proposes Revolve It.
+/// Reconstruct can ask it before it proposes Revolve from Scan.
 pub(crate) fn turned_profile_of(
     scan: &Scan,
     outcome: &Outcome,

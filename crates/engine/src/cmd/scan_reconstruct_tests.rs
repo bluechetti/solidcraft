@@ -117,7 +117,7 @@ fn volume(s: &Session, body: &str) -> f64 {
 /// a top 100 × 60 × 10. Reconstruct reads the posts as one
 /// prism whose profile is two squares; extruded new, that made a body for each square, and the
 /// steps after it joined only the first (a scanned cylinder head's gasket flange, in two lobes,
-/// left a second body nothing joined). Extrude It joins the pieces into the one body it builds,
+/// left a second body nothing joined). Extrude from Scan joins the pieces into the one body it builds,
 /// whatever prism it starts from: one Reconstructed body, both posts in it.
 #[test]
 fn a_prism_in_two_pieces_is_built_as_one_body() {
@@ -148,7 +148,7 @@ fn a_prism_in_two_pieces_is_built_as_one_body() {
     assert!(split > 0, "the posts are read as a prism of two pieces: {read}");
 }
 
-/// The same two posts under a slab: Extrude It of the posts' prism alone, before the slab that joins
+/// The same two posts under a slab: Extrude from Scan of the posts' prism alone, before the slab that joins
 /// them, makes a body of two pieces (kept in one body on purpose, measured together), and its reply
 /// says so in `note`, so a user or an agent knows the body is not one solid yet. Built with the
 /// slab it is one piece and says nothing.
@@ -240,7 +240,7 @@ fn a_crankshafts_journals_rounded_into_their_webs_are_found_as_cylinders() {
 /// The scan benchmark's bracket (tests/scan-cases/bracket): an L of a base 60 × 40 × 10 and an
 /// upright 10 × 40 × 30, a hole Ø 8 through each, scanned with noise 0.02. Reconstruct reads the
 /// L as one prism and each plate, holes and all, as a prism of its own; the L holds both plates,
-/// so Extrude It joining a plate adds nothing and builds nothing (it used to join it a hair off
+/// so Extrude from Scan joining a plate adds nothing and builds nothing (it used to join it a hair off
 /// the L's faces, the slivers' stray faces left a hole cut through the upright with a face loop
 /// the kernel's check fails, and Reconstruct Rest's next cut was refused: 504 mm³ left on). Then
 /// Reconstruct Rest cuts both holes, and the body is the part's own volume, within 0.1 %: each
@@ -342,7 +342,7 @@ fn reconstruct_rest_says_why_it_keeps_nothing_where_the_body_lacks_material() {
 /// floor and walls only, the walls stopping half a millimetre short of the top, where the block
 /// explains the scan. As the plug it reads three ways alike (along its depth, and across it each way
 /// with the floor and two walls a U); across, no slice's loop closes and it read no prism. Along its
-/// depth the walls go round, its far end open, and Extrude It cuts it on through the top: the
+/// depth the walls go round, its far end open, and Extrude from Scan cuts it on through the top: the
 /// part's 45,440 mm³ within 0.2 %, and a probe down the pocket's middle meets its floor, no skin
 /// over it.
 #[test]
@@ -374,7 +374,7 @@ fn a_pocket_read_without_its_rim_is_cut_through_the_face_it_opens_on() {
 /// helix). Find All reads each turn of the flanks as a torus and the roots as a cylinder,
 /// and Reconstruct read only the rod; the flanks are swept by one helical motion about the rod's
 /// axis, their teeth as deep as a thread's for that pitch, so it reads the thread: M10x1.5, right
-/// hand, its teeth along about 20 mm. Its proposals build the rod and Thread It cuts the thread
+/// hand, its teeth along about 20 mm. Its proposals build the rod and Thread from Scan cuts the thread
 /// on it, modelled and turned until its teeth lie where the scan's do: the part's volume within
 /// 1 %, and 95 % of the scan within its tolerance of the model (cut wherever the groove happened
 /// to start, half the scan lay a millimetre off with the volume right).
@@ -411,7 +411,7 @@ fn a_threaded_rod_is_read_and_threaded_back() {
 
 /// The same rod's own CAD mesh, its facets as the kernel draws them: Find All reads each turn of the
 /// flanks as a sphere, and the tolerance its long facets give (0.43 mm) is past a third of the
-/// pitch. Scan to CAD turns the rod and Thread It cuts the thread in phase on a blank of its own
+/// pitch. Scan to CAD turns the rod and Thread from Scan cuts the thread in phase on a blank of its own
 /// over the stretch the turned reading left as rings: the part's volume within 1 % and 95 % of the
 /// mesh within its tolerance.
 #[test]
@@ -512,8 +512,8 @@ fn a_drafted_cover_with_a_square_cavity_is_rebuilt() {
 /// four bolt holes Ø 6 on a 44 circle, scanned with noise 0.1 and built as the benchmark builds
 /// it (Survey's tidying, Reconstruct's steps, Reconstruct Rest). A bolt hole is 8 deep: read
 /// through that noise its axis came out 0.1° to 0.6° off square (the benchmark's bar is 0.3°),
-/// and Pattern It turned the copies about a ring axis read from the holes' places, itself off.
-/// Cut It now takes the normal of the face a hole enters, and Pattern It the axis of the bore it
+/// and Pattern from Scan turned the copies about a ring axis read from the holes' places, itself off.
+/// Cut Hole from Scan now takes the normal of the face a hole enters, and Pattern from Scan the axis of the bore it
 /// copies, when each is within the scan's tolerance over the hole's depth or the ring's radius,
 /// so every Ø 6 bore is square to the disc, well within the 0.3° bar.
 #[test]
@@ -594,7 +594,7 @@ fn a_wheels_stud_holes_too_small_for_find_all_are_read_along_its_axis() {
 
 /// A wheel with spokes: a barrel R 100 × 60 with a 6 mm wall, a hub R 25 × 24 with a bore R 10, and
 /// a web 8 thick between them with five windows 30 × 24 cut through it, so five spokes are left.
-/// The spokes are seen only as the windows between them along the axis, and Revolve It takes the
+/// The spokes are seen only as the windows between them along the axis, and Revolve from Scan takes the
 /// profile from the scan's own section through a spoke (hub, spoke and barrel in one outline),
 /// turns it and cuts the five windows: the wheel's own volume. On a cast wheel the hub and spokes
 /// are freeform, in no face Find All reads, and the faces' profile was the barrel alone (a car
@@ -668,7 +668,7 @@ fn a_wheels_bolt_pattern_is_read_off_its_scan() {
 }
 
 /// A block 40 × 30 × 10 with its four upright edges rounded R 5: Find All finds its two ends,
-/// four sides and four rounds; Reconstruct reads one prism, and Extrude It builds it back as a
+/// four sides and four rounds; Reconstruct reads one prism, and Extrude from Scan builds it back as a
 /// sketch of lines and arcs extruded, the part's own volume.
 #[test]
 fn a_rounded_block_is_extruded_back_from_its_scan() {
@@ -1022,7 +1022,7 @@ fn a_held_size_is_placed_off_the_scan_and_checked_on_the_model() {
 }
 
 /// A block 40 × 30 × 10 with two holes Ø 8 through it: the prism's profile holds the holes as
-/// circles inside its outline, and Extrude It extrudes the outline with the holes open, not the
+/// circles inside its outline, and Extrude from Scan extrudes the outline with the holes open, not the
 /// discs inside them as well.
 #[test]
 fn holes_through_a_prism_stay_open_when_it_is_extruded() {
@@ -1044,7 +1044,7 @@ fn holes_through_a_prism_stay_open_when_it_is_extruded() {
 
 /// A shaft stepped from R 20 (25 long) to R 12 (15 long) with three blind holes Ø 6 × 12 drilled
 /// along the radius into the wider part: Reconstruct reads it as turned with a ring of holes;
-/// Revolve It builds the shaft, Cut It the first hole and Pattern It the other two. (A plain
+/// Revolve from Scan builds the shaft, Cut Hole from Scan the first hole and Pattern from Scan the other two. (A plain
 /// cylinder, with one round face, reads as a disc extruded.)
 #[test]
 fn a_drilled_shaft_is_revolved_cut_and_patterned_back_from_its_scan() {
@@ -1122,7 +1122,7 @@ fn find_all_computed_on_a_copy_comes_back_with_it() {
 
 /// Reconstruct proposes only steps that can run in order: a hole is cut once a step before it
 /// builds the body or the body is built already, and a turned part whose profile cannot be read
-/// is not revolved. (On T-LESS's scans it proposed Cut It first, refused for want of a body.)
+/// is not revolved. (On T-LESS's scans it proposed Cut Hole from Scan first, refused for want of a body.)
 #[test]
 fn reconstruct_proposes_no_cut_with_nothing_to_cut() {
     use solidcraft_scan::fit::Shape;
@@ -1162,7 +1162,7 @@ fn reconstruct_proposes_no_cut_with_nothing_to_cut() {
 }
 
 /// A plain shaft R 20 × 40 with the same ring of holes at mid-height: one round face is a disc
-/// extruded, so Extrude It builds it, its holes' floors not ending it; then Cut It and Pattern It.
+/// extruded, so Extrude from Scan builds it, its holes' floors not ending it; then Cut Hole from Scan and Pattern from Scan.
 #[test]
 fn a_drilled_disc_is_extruded_cut_and_patterned_back_from_its_scan() {
     let mut part = Session::default();
@@ -1203,7 +1203,7 @@ fn a_drilled_disc_is_extruded_cut_and_patterned_back_from_its_scan() {
     assert_eq!(again["fit"]["changed"], false, "{again}");
     assert!(again["fit"]["note"].as_str().is_some_and(|n| n.contains("built nothing")), "{again}");
     // No round to fillet is nothing to do, not a failure: the body is as it was, and a batch of
-    // steps with Fillet It among them goes on.
+    // steps with Fillet All from Scan among them goes on.
     let before = volume(&s, &solid);
     let none = run(&mut s, "scan.fillet_it", json!({}));
     assert_eq!((none["changed"].as_bool(), none["fillets"].as_array().map(Vec::len)), (Some(false), Some(0)), "{none}");
@@ -1323,7 +1323,7 @@ fn a_hexagon_with_a_recessed_web_is_a_prism_along_its_axis() {
 }
 
 /// A block 80 × 60 × 20 whose four top edges are rounded R 2: the rounds run across the prism
-/// Reconstruct reads, so no profile holds them, and it proposes Fillet It after Extrude It. Fillet
+/// Reconstruct reads, so no profile holds them, and it proposes Fillet All from Scan after Extrude from Scan. Fillet
 /// It measures each round off the scan at the built block's edge and fillets the four at R 2, one
 /// Fillet, the part's own volume back.
 #[test]
@@ -1361,7 +1361,7 @@ fn rounds_across_a_prism_are_filleted_back_from_its_scan() {
 
 /// A block 80 × 60 × 20 whose four top edges are chamfered 2 mm: the chamfers run across the
 /// prism Reconstruct reads (they are no wall of it, and no profile holds them), so it proposes
-/// Chamfer It after Extrude It, which cuts the four at 2 mm, one Chamfer, the part's own volume
+/// Chamfer All from Scan after Extrude from Scan, which cuts the four at 2 mm, one Chamfer, the part's own volume
 /// back. Read before the chamfers were told apart, they made two side prisms of the block.
 #[test]
 fn chamfers_across_a_prism_are_chamfered_back_from_its_scan() {
@@ -1513,7 +1513,7 @@ fn a_hole_read_off_what_the_body_leaves_is_cut_through_not_left_with_a_skin() {
     assert!(matches!(built.classify_point(Vec3::new(40.0, 20.0, 4.0)), Ok(solidcraft_kernel::PointClass::Inside)), "the plate is there");
     // Cut Through All, as a designer means a through hole: it stays through when the plate is
     // made thicker, not a fixed depth that leaves it blind (RE-UX research 2026-12-10).
-    let cut = s.doc.features.iter().find(|f| f.name.starts_with("Cut It")).expect("Cut It's feature");
+    let cut = s.doc.features.iter().find(|f| f.name.starts_with("Cut Hole from Scan")).expect("Cut Hole from Scan's feature");
     assert!(matches!(&cut.kind, solidcraft_doc::FeatureKind::Extrude { extent, .. } if extent.through_all), "{:?}", cut.kind);
 }
 
@@ -1521,7 +1521,7 @@ fn a_hole_read_off_what_the_body_leaves_is_cut_through_not_left_with_a_skin() {
 /// triangles: noise that tilts each triangle some twenty degrees. Read as it is, its faces break
 /// into dozens of small planes, cones and tori that still hold over half of it; Find All reads it
 /// again on a smoothed copy and fits the shapes found there to the scan itself: its six faces and
-/// two holes, all of it, and Extrude It builds the plate with its holes back.
+/// two holes, all of it, and Extrude from Scan builds the plate with its holes back.
 #[test]
 fn a_plate_under_noise_that_tilts_its_triangles_reads_as_its_faces_and_holes() {
     let mut part = Session::default();
@@ -1695,7 +1695,7 @@ fn a_noisy_hole_kept_from_find_all_fits_as_a_cylinder() {
 /// A block 60 × 40 × 10 with a turned boss on top, R 8 for 10 and coned in to R 5 over 3 more:
 /// read whole, the boss is a disc extruded and its cone is lost (no prism has a cone for a wall).
 /// The block built from the whole reading, then the boss selected and read alone (Reconstruct
-/// Selection) is a turned part, and Revolve It on that reading joins it, cone and all: the part's
+/// Selection) is a turned part, and Revolve from Scan on that reading joins it, cone and all: the part's
 /// own volume.
 #[test]
 fn a_turned_boss_selected_on_a_block_is_revolved_onto_it() {
@@ -1795,7 +1795,7 @@ fn a_blind_holes_bottom_is_at_its_flat_face_not_the_noisiest_corner_of_its_wall(
 /// A moulded housing: an 80 × 60 × 30 box, its sides drafted 2° in toward the top, its upright
 /// corners R 6, shelled 2 mm open at the bottom, its outer top rim R 3. Reconstruct reads one
 /// drafted prism off the outside (the inside set aside as the shell's), walls 2 mm thick open at
-/// the bottom and the rim's rounds; Extrude It, Shell It and Fillet It build it back.
+/// the bottom and the rim's rounds; Extrude from Scan, Shell from Scan and Fillet All from Scan build it back.
 #[test]
 fn a_drafted_shelled_housing_is_extruded_shelled_and_filleted_back_from_its_scan() {
     let mut part = Session::default();
@@ -1832,22 +1832,22 @@ fn a_drafted_shelled_housing_is_extruded_shelled_and_filleted_back_from_its_scan
         }
     }
     // Its draft and depth read as designed: 2° and 30, not the hundredths the scan measures.
-    let extrude = s.doc.features.iter().find(|f| f.name.starts_with("Extrude It")).map(|f| serde_json::to_string(f).unwrap()).unwrap();
+    let extrude = s.doc.features.iter().find(|f| f.name.starts_with("Extrude from Scan")).map(|f| serde_json::to_string(f).unwrap()).unwrap();
     assert!(extrude.contains("\"-2 deg\"") && extrude.contains("30"), "{extrude}");
     // So does the wall: 2 mm, not the 2.00002 the scan's two skins measure.
-    let shell = s.doc.features.iter().find(|f| f.name == "Shell It").map(|f| serde_json::to_string(f).unwrap()).unwrap();
+    let shell = s.doc.features.iter().find(|f| f.name == "Shell from Scan").map(|f| serde_json::to_string(f).unwrap()).unwrap();
     assert!(shell.contains("\"2 mm\""), "{shell}");
     // The corners, drafted and then rounded with one radius: extruded sharp and filleted R 6, not
     // sketched as arcs that would taper with the walls.
     let names: Vec<&str> = s.doc.features.iter().map(|f| f.name.as_str()).collect();
-    assert!(names.iter().any(|n| n.starts_with("Extrude It 1 Rounds")), "the corners are filleted: {names:?}");
+    assert!(names.iter().any(|n| n.starts_with("Extrude from Scan 1 Rounds")), "the corners are filleted: {names:?}");
     let v = volume(&s, &format!("{scan} Reconstructed"));
     assert!((v - expected).abs() < 0.01 * expected, "{v} against the housing's {expected}");
 }
 
 /// The moulded housing above turned 5° about X before it is scanned: its drafted prism runs along
 /// the turned Z, (0, -sin 5°, cos 5°), off the grid's axes. Reconstruct reads it along that
-/// direction (within 0.5°, the draft's own sameness) and Extrude It, Shell It and Fillet It build it
+/// direction (within 0.5°, the draft's own sameness) and Extrude from Scan, Shell from Scan and Fillet All from Scan build it
 /// back within the upright housing's 1 %. The kernel shells a tapered body off the axes as it does
 /// on them (a drafted box shelled upright, 0.001° and 5° off: one volume to 1e-11), so the
 /// prism is not first stood on the grid.
@@ -2062,7 +2062,7 @@ fn a_prism_that_repeats_round_its_middle_is_one_gap_cut_and_patterned() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["feature"] == "Extrude It 1 Pattern" && p["input"] == "Quantity")
+        .find(|p| p["feature"] == "Extrude from Scan 1 Pattern" && p["input"] == "Quantity")
         .unwrap_or_else(|| panic!("the pattern's count is a parameter: {listed}"));
     assert_eq!(count["value"].as_f64(), Some(8.0), "{listed}");
     // Asked not to: the whole outline in one sketch.
@@ -2075,7 +2075,7 @@ fn a_prism_that_repeats_round_its_middle_is_one_gap_cut_and_patterned() {
 
 /// A spun cover scanned from outside only: of a tube R 30 × 20 with a bore R 12 and its top edge
 /// chamfered 5, the scanner saw the outer wall, the chamfer and the top, not the bore or the
-/// underside. Revolve It closes what it saw straight across into a solid and says it is one side
+/// underside. Revolve from Scan closes what it saw straight across into a solid and says it is one side
 /// of a skin; given the skin's `wall`, it revolves what was seen as a surface and thickens it
 /// inward: the outside stays where the scan has it, and the body is a shell, far lighter.
 #[test]
@@ -2139,7 +2139,7 @@ fn a_cups_half_profile_about_its_axis_revolves_back_into_the_cup() {
 /// A plate 100 × 60 × 12 drilled as a designer drills one: two counterbores (Ø 6.6, Ø 11 × 6.5),
 /// a countersink (Ø 5.5, Ø 10.4 at 90°), a tapped M6 and a blind Ø 8 × 8 with its drill point.
 /// Reconstruct reads the plate as one prism (no counterbore step or blind hole's end cuts it into
-/// slabs) and each hole as a Hole feature makes it; Extrude It and Hole It build the plate back.
+/// slabs) and each hole as a Hole feature makes it; Extrude from Scan and Hole from Scan build the plate back.
 #[test]
 fn a_plate_with_counterbores_countersinks_and_blind_holes_is_drilled_back_with_hole_it() {
     let mut part = Session::default();
@@ -2196,7 +2196,7 @@ fn build_all(s: &mut Session) -> Vec<String> {
 }
 
 /// A Ø 16 bar up 50, round a quarter bend R 30 and along 60: Find All finds its two straight runs
-/// and the bend; Reconstruct reads one bar along a flat path, and Pipe It sweeps it back (not two
+/// and the bend; Reconstruct reads one bar along a flat path, and Pipe from Scan sweeps it back (not two
 /// prisms extruded along the runs).
 #[test]
 fn a_bent_bar_is_swept_back_along_its_path_with_pipe_it() {
@@ -2219,8 +2219,8 @@ fn a_bent_bar_is_swept_back_along_its_path_with_pipe_it() {
 }
 
 /// A Ø 16 tube bent in two planes (along X, a quarter bend R 30 up, a quarter bend R 40 across,
-/// along Y), as a manifold's runner is: no flat path, so no Pipe It; Reconstruct reads one tube
-/// bent through space, and Tubes It sweeps it back along a 3D spline through its axis.
+/// along Y), as a manifold's runner is: no flat path, so no Pipe from Scan; Reconstruct reads one tube
+/// bent through space, and Tubes from Scan sweeps it back along a 3D spline through its axis.
 #[test]
 fn a_tube_bent_in_two_planes_is_swept_back_with_tubes_it() {
     let mut part = Session::default();
@@ -2252,7 +2252,7 @@ fn a_tube_bent_in_two_planes_is_swept_back_with_tubes_it() {
 }
 
 /// A spring: a Ø 4 wire wound Ø 30, 5 turns at 8 a turn. Find All fits short stretches of it as
-/// tori; Reconstruct reads the coil off them, and Coil It winds it back.
+/// tori; Reconstruct reads the coil off them, and Coil from Scan winds it back.
 #[test]
 fn a_spring_is_wound_back_with_coil_it() {
     let mut part = Session::default();
@@ -2271,7 +2271,7 @@ fn a_spring_is_wound_back_with_coil_it() {
 
 /// A blade lofted through three sections, each narrower and turned further than the one below:
 /// no prism, turned part, pipe or coil, so Reconstruct reads sections lofted between its flat
-/// ends, and Loft It lofts them back.
+/// ends, and Loft from Scan lofts them back.
 #[test]
 fn a_twisted_blade_is_lofted_back_with_loft_it() {
     let mut part = Session::default();
@@ -2430,7 +2430,7 @@ fn a_profile_a_hair_off_the_body_is_put_on_it() {
     assert_eq!(thin[0].corners, read);
 }
 
-/// Hole It starts its hole where the hole's axis enters the body built so far: a mouth read a
+/// Hole from Scan starts its hole where the hole's axis enters the body built so far: a mouth read a
 /// little above the body's face, or a little inside it, is moved onto the face.
 #[test]
 fn hole_it_starts_where_the_axis_enters_the_body() {
@@ -2467,7 +2467,7 @@ fn a_profile_running_well_past_the_scan_is_refused() {
 }
 
 /// A plate 80 × 50 × 8 with a round boss (diameter 10, 6 high) standing on it, scanned and rebuilt
-/// by Extrude It for each prism: the plate's thickness is changed, and the plate keeps its lower
+/// by Extrude from Scan for each prism: the plate's thickness is changed, and the plate keeps its lower
 /// face where it was (z = 0) while the boss stands on the plate's new top, not at the old number.
 /// (Before, each prism was sketched at a world number: the plate grew both ways and the boss
 /// stayed put.)
@@ -2517,7 +2517,7 @@ fn a_boss_stands_on_the_plate_when_the_plate_is_made_thicker() {
 }
 
 /// A bracket (a plate 80 × 50 × 8, a round boss on it, a pocket and a through and a blind hole) rebuilt
-/// from its scan: Cut It's sketch is on a plane that is an expression of the prisms it opens on
+/// from its scan: Cut Hole from Scan's sketch is on a plane that is an expression of the prisms it opens on
 /// (not the number it was cut by), so the blind hole's mouth rises with the plate when the plate's
 /// thickness is raised, and the part as scanned is the same part.
 #[test]
@@ -2538,7 +2538,7 @@ fn a_cut_opens_on_the_face_it_opened_on_when_the_plate_is_made_thicker() {
     // What the prisms leave of the scan unexplained is built piece by piece: the holes.
     run(&mut s, "scan.reconstruct_rest", json!({}));
     let anchored_cut = |s: &Session| {
-        s.doc.features.iter().find(|f| f.name.starts_with("Cut It")).and_then(|f| match &f.kind {
+        s.doc.features.iter().find(|f| f.name.starts_with("Cut Hole from Scan")).and_then(|f| match &f.kind {
             solidcraft_doc::FeatureKind::Extrude { sketch, .. } => match s.doc.feature(sketch.0).map(|k| &k.kind) {
                 Some(solidcraft_doc::FeatureKind::Sketch { plane: solidcraft_doc::PlaneRef::Placed { origin, .. }, .. }) => {
                     Some(origin.iter().map(|e| s.doc.eval(e, solidcraft_doc::expr::Kind::Length).unwrap()).collect::<Vec<f64>>())
@@ -2549,12 +2549,12 @@ fn a_cut_opens_on_the_face_it_opened_on_when_the_plate_is_made_thicker() {
         })
     };
     let at = anchored_cut(&s).expect("the cut's sketch is on an expressed plane");
-    // Its one Cut It is the blind hole, cut to its depth, not Through All.
+    // Its one Cut Hole from Scan is the blind hole, cut to its depth, not Through All.
     assert!(
         s.doc
             .features
             .iter()
-            .filter(|f| f.name.starts_with("Cut It"))
+            .filter(|f| f.name.starts_with("Cut Hole from Scan"))
             .all(|f| matches!(&f.kind, solidcraft_doc::FeatureKind::Extrude { extent, .. } if !extent.through_all)),
         "the blind hole keeps its depth"
     );
@@ -2810,7 +2810,7 @@ fn scan_to_cad_reports_no_losses_on_a_clean_rebuild_and_a_coarse_tolerance_on_a_
     assert!(off > 0.01, "the holes are lost at that tolerance ({off}), which the note names");
 }
 
-/// Stack It decides which of a slice's profiles are material from the cut itself (a point inside
+/// Stacked Extrudes from Scan decides which of a slice's profiles are material from the cut itself (a point inside
 /// each lies inside an odd number of the cut's loops), not from which outline is another's hole.
 /// Two circles that cross make a lens and two crescents, none any other's hole: read by holes,
 /// all three were material, and a wheel's lip a slice grazed was extruded whole into a lid
@@ -2875,7 +2875,7 @@ fn stack_it_builds_a_tube_drafted_both_ways_tapered_not_in_steps() {
 
 /// A D-shaped pad (a disc of r 30 cut flat at x 15) whose walls lean 4° about its middle height,
 /// scanned and stacked. Its round wall meets its flat one at a corner, which the kernel would not
-/// extrude tapered both ways from one sketch, and Stack It built such a loop square without a
+/// extrude tapered both ways from one sketch, and Stacked Extrudes from Scan built such a loop square without a
 /// word (a cast flange, 2026-12-08: ten drafted loops of nineteen), then as two tapered extrudes
 /// from the one sketch. The kernel tapers it now (2026-12-09): one tapered extrude, the walls
 /// the part's at every height, where square ones stand up to 0.7 mm off.
@@ -2941,7 +2941,7 @@ fn fit_features_sets_a_depth_read_wrong_back_to_the_parts() {
 
 /// A feature the kernel refuses is taken out of the timeline again when a scan step goes on
 /// another way: a round of 100 mm on a 10 mm box's edge is refused, and the 1 mm round tried after
-/// it is the only feature added. Refused, a feature stays in the design, failed: Stack It left 12
+/// it is the only feature added. Refused, a feature stays in the design, failed: Stacked Extrudes from Scan left 12
 /// of its slabs' tapered extrudes so in a wheel's timeline, built straight after, and the design
 /// would not save (2026-11-30).
 #[test]
@@ -2959,7 +2959,7 @@ fn a_feature_the_kernel_refuses_is_taken_out_and_leaves_no_failed_feature() {
 }
 
 /// A bracket with no round shape (an L, 60 × 40 × 30), turned 25° and 17° off the grid: no axis,
-/// so Stack It was refused. Stacked along whichever way its walls stand, it is one slab, its
+/// so Stacked Extrudes from Scan was refused. Stacked along whichever way its walls stand, it is one slab, its
 /// volume the part's within 1 %: its cut (a CAD mesh's, a point or two along each side) keeps its
 /// corners, where an arc through three points rounded one into a half circle, 7 % too much.
 #[test]
@@ -3004,8 +3004,8 @@ fn stack_it_builds_a_feature_for_each_loop_and_fillets_a_rounded_edge() {
     let v = volume(&s, &built);
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
     let names: Vec<&str> = s.doc.features.iter().map(|f| f.name.as_str()).collect();
-    assert!(names.iter().any(|n| n.starts_with("Stack Round")), "the block's round is a fillet: {names:?}");
-    assert_eq!(names.iter().filter(|n| n.starts_with("Stack Pocket")).count(), 2, "the pocket's sketch and its cut: {names:?}");
+    assert!(names.iter().any(|n| n.starts_with("Fillet from Scan")), "the block's round is a fillet: {names:?}");
+    assert_eq!(names.iter().filter(|n| n.starts_with("Pocket from Scan")).count(), 2, "the pocket's sketch and its cut: {names:?}");
     assert!(s.doc.features.iter().all(|f| s.model.result(f.id).is_none_or(|r| r.error.is_none())), "no failed feature left");
     // The pocket's floor is where the part's is, and the block's top.
     let floor = super::entry_on_body(&s, &built, Vec3::new(16.0, 14.0, 6.0), Vec3::new(0.0, 0.0, -1.0), 5.0).expect("the pocket's floor");
@@ -3262,7 +3262,7 @@ fn about(axis: &solidcraft_scan::reconstruct::Axis, x: Vec3, y: Vec3, p: Vec3) -
     (h, radial.len(), radial.dot(y).det_atan2(radial.dot(x)).to_degrees().rem_euclid(360.0))
 }
 
-/// Stack It on the rim (job `rim-whole`), then its join and speck steps taken out again so each
+/// Stacked Extrudes from Scan on the rim (job `rim-whole`), then its join and speck steps taken out again so each
 /// slab's bodies stand alone: each body's heights along the axis and how far it stands past the
 /// scan, measured against the scan's largest radius in the same half millimetre of height and 10°
 /// of turn (the scan audit's lip, 2026-12-02: which slab is past the scan, all round or one side).
@@ -3343,7 +3343,7 @@ fn the_rims_stack_slab_by_slab_against_the_scan() {
     // The join and the specks taken out again: the slabs' bodies as they were built.
     let last: Vec<(u64, String)> = s.doc.features.iter().map(|f| (f.id, f.name.clone())).collect();
     for (id, name) in last.iter().rev() {
-        if name.starts_with("Stack It Join") || name.starts_with("Stack It Specks") {
+        if name.starts_with("Join from Scan") || name.starts_with("Remove Specks from Scan") {
             run(&mut s, "timeline.delete", json!({"feature": id}));
         }
     }
@@ -3354,7 +3354,7 @@ fn the_rims_stack_slab_by_slab_against_the_scan() {
     }
 }
 
-/// Revolve It on the rim (job `rim-revolve`): the scan's distance from the body by region (hub,
+/// Revolve from Scan on the rim (job `rim-revolve`): the scan's distance from the body by region (hub,
 /// spokes, barrel; faces and walls; the barrel by height), the table of 2026-12-01's zone script
 /// taken again on this build, with the reply's own note, windows and fit.
 #[test]
@@ -3608,8 +3608,8 @@ fn the_rims_spoke_cut_square_to_its_run() {
 /// between the hub and the barrel (where a spoke is one closed loop), each loop walked from the
 /// top of the spoke's middle the same way round, smoothed over a point's spacing and fitted as a
 /// periodic spline, lofted into its own body. Every spoke's scan points between the end sections
-/// are turned onto that one spoke and measured against it, and against Revolve It's body for the
-/// same points: what lofted spokes would buy before any of it is built into Revolve It.
+/// are turned onto that one spoke and measured against it, and against Revolve from Scan's body for the
+/// same points: what lofted spokes would buy before any of it is built into Revolve from Scan.
 #[test]
 #[ignore = "a measurement on the corpus rim: needs SOLIDCRAFT_SCANS, about 5 minutes"]
 fn the_rims_spoke_lofted_along_its_run() {
@@ -3811,12 +3811,12 @@ fn the_rims_spoke_lofted_along_its_run() {
     run(&mut s, "scan.revolve_it", json!({}));
     let state = s.model.state();
     said(
-        "Revolve It's body, the same points",
+        "Revolve from Scan's body, the same points",
         &state.body(&format!("{scan} Reconstructed")).unwrap().body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.05)).unwrap(),
     );
 }
 
-/// One spoke of the rim as Revolve It reads it ([`solidcraft_scan::spoke`]), lofted alone in a
+/// One spoke of the rim as Revolve from Scan reads it ([`solidcraft_scan::spoke`]), lofted alone in a
 /// few ways, each graded as the kernel's check grades a body: which sections, smoothed how and
 /// fitted how closely, give a loft the kernel will join.
 #[test]
@@ -3987,7 +3987,7 @@ fn spoked_wheel() -> Session {
     part
 }
 
-/// Revolve It on a wheel says what it built: the spoke whose section is the profile, by its
+/// Revolve from Scan on a wheel says what it built: the spoke whose section is the profile, by its
 /// angle; that the windows were cut and kept, with the share of the scan within tolerance before
 /// and after them; and no fallback. With `wall` the section is not tried and the profile is the
 /// faces' alone: the note says the hub and spokes are missing, `fallbacks` names it and `wheel`
@@ -4095,7 +4095,7 @@ fn reconstruct_rest_cuts_a_slab_the_scan_does_not_have_back_to_its_face() {
     let rest = run(&mut s, "scan.reconstruct_rest", json!({}));
     assert!(rest["kept"].as_u64().unwrap_or(0) >= 1 && rest["changed"] == true, "the slab is cut back: {rest}");
     let cut_back = |round: &Value| round["kept"].as_array().is_some_and(|kept| kept.iter().any(|c| c == "scan.cut_back_it"));
-    assert!(rest["rounds"].as_array().is_some_and(|rounds| rounds.iter().any(cut_back)), "by Cut Back It: {rest}");
+    assert!(rest["rounds"].as_array().is_some_and(|rounds| rounds.iter().any(cut_back)), "by Cut Back from Scan: {rest}");
     assert!(rest.get("note").is_none(), "something was kept, so no note that nothing was: {rest}");
     let v = volume(&s, &built);
     assert!((v - 48_000.0).abs() < 2e-3 * 48_000.0, "{v} mm³ against the part's 48,000: {rest}");
@@ -4175,7 +4175,7 @@ fn a_slab_under_five_tolerances_is_seen_by_the_rest_rounds_and_cut_back() {
     assert_eq!(pieces["pieces"].as_array().map(Vec::len), Some(0), "{pieces}");
 }
 
-/// What Stack It holds a slab's outline against the scan's slices by is the outline's exact box:
+/// What Stacked Extrudes from Scan holds a slab's outline against the scan's slices by is the outline's exact box:
 /// a circle's, and for a chain each piece's ends and each far side of an arc's circle the arc
 /// passes (a slot's round ends reach 2 mm past the ends of its sides; the same arc turned the
 /// other way round reaches the other side).
@@ -4210,7 +4210,7 @@ fn an_outlines_box_takes_in_the_far_side_of_each_arc_it_passes() {
 /// A wheel whose spokes are not alike: four of the five carry a casting pad across the web (each
 /// its own height and distance out), one none. A section through a padded spoke turns the pad
 /// into a ring all the way round, which the scan does not have. The first spoke whose section
-/// closed was taken whatever it held; here that is a padded one. Revolve It now turns every
+/// closed was taken whatever it held; here that is a padded one. Revolve from Scan now turns every
 /// spoke's section, measures each against the scan and keeps the one the scan lies closest to:
 /// each spoke tried is in the reply with the share of the scan it held, the one kept is the one
 /// that held most (not the first), and the body kept is that spoke's. (The pads also move the

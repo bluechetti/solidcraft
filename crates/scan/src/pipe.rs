@@ -1,4 +1,4 @@
-//! Pipe It's reading: a round bar or tube bent along a path (a handrail, a bent pipe, a wire
+//! Pipe from Scan's reading: a round bar or tube bent along a path (a handrail, a bent pipe, a wire
 //! form) is read off the shapes Find All found on it: straight runs are cylinders, bends are tori
 //! whose tube is as thick as the cylinders, each run on from the one before where they meet. The
 //! path through their axes, lines and arcs in one plane, is what Pipe sweeps a circle along.
@@ -326,7 +326,7 @@ mod tests {
         for w in pipe.pieces.windows(2) {
             assert!(w[0].ends().1.dist(w[1].ends().0) < 1e-9, "{pipe:?}");
         }
-        // A straight bar alone is no pipe: Extrude It builds it.
+        // A straight bar alone is no pipe: Extrude from Scan builds it.
         assert!(read(&faces[..1], &|_| false, &spans, &angles, 0.1).is_none());
     }
 }

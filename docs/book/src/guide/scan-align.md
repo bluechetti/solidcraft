@@ -28,15 +28,15 @@ Or click the face to stand on:
 
 <video src="../media/scan-align/stand-on-face.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Stand on Base: a click on the block's front face marks the flat face grown from it, and OK tips the block onto that face"></video>
 
-## Align: Quick Align and the other ways
+## Align: Align to Own Axes and the other ways
 
-<video src="../media/scan-align/quick-align.mp4" autoplay loop muted playsinline controls width="100%" aria-label="The Align dialog lists the ways to lay a scan; Quick Align turns the tilted part square to X, Y and Z about the origin"></video>
+<video src="../media/scan-align/quick-align.mp4" autoplay loop muted playsinline controls width="100%" aria-label="The Align dialog lists the ways to lay a scan; Align to Own Axes turns the tilted part square to X, Y and Z about the origin"></video>
 
-<video src="../media/scan-align/quick-align-canteen.mp4" autoplay loop muted playsinline controls width="100%" aria-label="A scan of a flat canteen lying at an angle: Quick Align lays it square, longest along X, its flat side down on the grid; seen from the front"></video>
+<video src="../media/scan-align/quick-align-canteen.mp4" autoplay loop muted playsinline controls width="100%" aria-label="A scan of a flat canteen lying at an angle: Align to Own Axes lays it square, longest along X, its flat side down on the grid; seen from the front"></video>
 
 **Align** opens a short list of the ways to lay a scan, each with what it is for:
 
-- **Quick Align**: its largest flat face down on the grid, longest along X, centred over the
+- **Align to Own Axes**: its largest flat face down on the grid, longest along X, centred over the
   origin. A scan with no flat face is laid square to its own box, thinnest along Z. One click
   for a part that arrived at an angle. For the faces a part is mounted or measured from, use
   **Align to Datum Planes** instead: three faces, the primary first.

@@ -1,7 +1,7 @@
 //! The scan verdict card (`scan.verdict`'s reply): done or not, the two shares against the
 //! target, what is open, and each worst place with Show (turn the view to it) and, where the card
 //! offers it, Fix this. The agent chat ends a message that read a verdict with it; the Scan tab's
-//! Scan Verdict dialog shows it, and opens on it after Scan to CAD.
+//! Model vs Scan Check dialog shows it, and opens on it after Scan to CAD.
 
 use egui::RichText;
 use serde_json::Value;

@@ -1,8 +1,8 @@
 {
   "en": {
-    "cmd.scan_fillet_it": "Fillet It",
+    "cmd.scan_fillet_it": "Fillet All from Scan",
     "help.scan.fillet_it": "Fillets the edges of Reconstruct's body where the scan shows rounds, each at the radius measured off the scan. Edges the scan shows sharp are set aside.",
-    "ui.scan_reconstruct_fillet": "Fillet It: {edges} rounded edges"
+    "ui.scan_reconstruct_fillet": "Fillet All from Scan: {edges} rounded edges"
   },
   "de": {
     "cmd.scan_fillet_it": "Kanten verrunden",

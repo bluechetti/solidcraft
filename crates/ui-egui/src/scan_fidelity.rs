@@ -46,7 +46,7 @@ pub(crate) fn stats(values: &[f32], tolerance: f64) -> Option<Stats> {
 /// "passes (95 % needed)" or "fails (needs 95 % within)": the verdict every readout and key gives.
 /// `needs` is the share asked: a tool's own result is held to
 /// [`solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE`], a model on the Scan Deviation map to the
-/// plan's target (the map's `needs`, the share Scan Verdict asks).
+/// plan's target (the map's `needs`, the share Model vs Scan Check asks).
 pub(crate) fn verdict(within: f64, needs: f64) -> String {
     let share = format!("{:.0} %", 100.0 * needs);
     let id = if within >= needs { "ui.scan_deviation_pass" } else { "ui.scan_deviation_fail" };
@@ -160,7 +160,7 @@ pub(crate) fn effective(app: &SolveApp, scan: Option<&str>, local: f64) -> f64 {
 
 /// The Tolerance row of a tool: the scan's tolerance, or the tool's own `local` when it was changed
 /// here (0 until then). A changed one is this tool's; OK keeps it for the scan (every tool, Scan
-/// Deviation and Scan Verdict read it) only with Keep for this scan ticked, which the row offers
+/// Deviation and Model vs Scan Check read it) only with Keep for this scan ticked, which the row offers
 /// once the value differs from the kept one. It was kept unasked, even untouched when the row
 /// started from the noise (scan audit, rank 28).
 ///

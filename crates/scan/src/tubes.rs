@@ -1,7 +1,7 @@
-//! Tubes It's reading: a part made of round tubes bent through space (an intake or exhaust
+//! Tubes from Scan's reading: a part made of round tubes bent through space (an intake or exhaust
 //! manifold's runners, a frame of bent tube). Find All reads such a tube as a run of tori (its
 //! bends, each about its own axis) and cylinders (its straight stretches), all of one tube
-//! radius, each running on from the one before where they meet. Unlike Pipe It's one flat path,
+//! radius, each running on from the one before where they meet. Unlike Pipe from Scan's one flat path,
 //! the part may hold several tubes, each bending in any direction: each is read as the path
 //! through its pieces' axes, points along it a Pipe sweeps a circle along (through a 3D spline).
 
