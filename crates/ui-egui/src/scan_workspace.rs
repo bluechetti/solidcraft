@@ -168,7 +168,7 @@ mod tests {
             "scan.select",
             "scan.remove_floating",
             "scan.fill_holes",
-            "scan.stand_on_base",
+            "scan.align_datum",
             "scan.align_scans",
             "scan.to_cad",
             "scan.reconstruct",

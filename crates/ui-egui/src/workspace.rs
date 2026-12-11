@@ -1181,8 +1181,12 @@ pub const SECTIONS: &[Section] = &[
         panel: "ALIGN",
         promoted: 2,
         ids: &[
-            "scan.stand_on_base",
+            // The part's own frame from three faces clicked on it (3-2-1): squaring a scan to the
+            // world as a reverse-engineering user does it. Stand on Base (a 3D-print idea: only
+            // levelled) is in the drop-down (RE-UX research 2026-12-10).
+            "scan.align_datum",
             "scan.align_scans",
+            "scan.stand_on_base",
             // The ways Align offers, each also a command of its own.
             "scan.quick_align",
             "scan.register",
@@ -1448,6 +1452,7 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("plastic.manage_rules", "Plastic Rules"),
     ("pointcloud.insert", "Point Clouds"),
     ("render.scene", "Scene"),
+    ("scan.align_datum", "3-2-1 Align"),
     ("scan.align_to_model", "Align to CAD"),
     ("scan.center", "Center"),
     ("scan.complete_by_mirroring", "Mirror Fill"),

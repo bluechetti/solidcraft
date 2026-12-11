@@ -217,6 +217,7 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::ScanSliceSurface(_)
         | Kind::ScanSplit(_)
         | Kind::ScanAlignPairs(_)
+        | Kind::ScanAlignDatum(_)
         | Kind::ScanFillet(_)
         | Kind::SurfaceCheck(_)
         | Kind::ScanFlatten(_)

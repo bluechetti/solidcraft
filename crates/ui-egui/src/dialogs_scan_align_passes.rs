@@ -167,6 +167,77 @@ pub(crate) fn tick(app: &mut SolveApp) {
     }
 }
 
+/// Align to Datum Planes (`scan.align_datum`): the 3-2-1 a reverse-engineering user squares a
+/// scan to the world with, from three faces clicked on it. The base face becomes the XY plane
+/// with the part above it, the second sets X along it, the third Y; their corner is the origin.
+/// It had no dialog and was on no ribbon, only Align Scan's datum route, which moves a cloud in a
+/// component and needs its planes made first (RE-UX research 2026-12-10).
+#[derive(Clone, Debug, Default)]
+pub struct AlignDatum;
+
+/// The three faces' inputs, in the order the planes are taken.
+const DATUM_FACES: [&str; 3] = ["Base Face (XY)", "Second Face (X)", "Third Face (Y)"];
+
+pub fn start_datum(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
+    (id == "scan.align_datum").then(|| (Kind::ScanAlignDatum(AlignDatum), DATUM_FACES.iter().map(|l| SelInput::new(l, FACES, false)).collect()))
+}
+
+/// The point clicked on each face, in order, and the one body they are all on (if one).
+fn datum_picks(inputs: &[SelInput]) -> (Vec<Option<Vec3>>, Option<String>) {
+    let mut bodies: Vec<String> = Vec::new();
+    let points = (0..DATUM_FACES.len())
+        .map(|k| {
+            items(inputs, k).iter().find_map(|x| match x {
+                Sel::Face { body, point, .. } => {
+                    if !bodies.contains(body) {
+                        bodies.push(body.clone());
+                    }
+                    Some(*point)
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    let one = if bodies.len() == 1 { bodies.pop() } else { None };
+    (points, one)
+}
+
+/// The dialog's rows (after the three inputs): what each face does, until all three are picked.
+pub fn datum_rows(_app: &SolveApp, ui: &mut egui::Ui, _k: &mut AlignDatum, inputs: &[SelInput]) -> bool {
+    let (points, body) = datum_picks(inputs);
+    if points.iter().all(Option::is_some) && body.is_none() {
+        ui_kit::text(ui, tr("ui.scan_datum_one_scan"), ui_kit::Text::Report("scan_datum_one_scan", true));
+    } else {
+        ui_kit::text(ui, tr("ui.scan_datum_hint"), ui_kit::Text::Hint("scan_datum_hint"));
+    }
+    false
+}
+
+/// What OK runs.
+pub fn datum_commands(inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
+    let (points, body) = datum_picks(inputs);
+    let body = body.ok_or_else(|| tr("ui.scan_datum_hint").to_owned())?;
+    let planes = points
+        .iter()
+        .map(|q| q.map(|q| json!({"point": [q.x, q.y, q.z]})).ok_or_else(|| tr("ui.scan_datum_hint").to_owned()))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(vec![("scan.align_datum".into(), json!({"body": body, "planes": planes}))])
+}
+
+/// Each picked face numbered over the picture.
+pub(crate) fn draw_datum(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewport::Proj) {
+    let Some(d) = app.dialog.as_ref() else { return };
+    let Kind::ScanAlignDatum(_) = &d.kind else { return };
+    let t = solidcraft_theme::Tokens::get();
+    let font = egui::FontId::proportional(t.font_label);
+    for (i, q) in datum_picks(&d.inputs).0.iter().enumerate() {
+        if let Some(a) = q.and_then(|q| proj.to_screen(q)) {
+            painter.circle_filled(a, 4.0, t.accent);
+            painter.text(a + egui::vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, (i + 1).to_string(), font.clone(), t.accent);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -191,6 +262,40 @@ mod tests {
                 out.push_str(&format!("vertex {x} {y} {z}\n"));
             }
             out.push_str("endloop\nendfacet\n");
+        }
+        out.push_str("endsolid b\n");
+        out
+    }
+
+    /// A box `size` from `min`, each face a grid of `n` × `n` squares, wound outward.
+    fn fine_box_stl(min: [f64; 3], size: [f64; 3], n: usize) -> String {
+        let mut out = String::from("solid b\n");
+        let mut quad = |q: [[f64; 3]; 4]| {
+            for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                out.push_str("facet normal 0 0 0\nouter loop\n");
+                for [x, y, z] in t {
+                    out.push_str(&format!("vertex {x} {y} {z}\n"));
+                }
+                out.push_str("endloop\nendfacet\n");
+            }
+        };
+        // Each face: the axis it is square to, which end, and its two in-face axes in an order
+        // that winds it outward.
+        for (axis, high) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            let (u, v) = if high { (u, v) } else { (v, u) };
+            let at = |i: usize, j: usize| {
+                let mut p = min;
+                p[axis] += if high { size[axis] } else { 0.0 };
+                p[u] += size[u] * i as f64 / n as f64;
+                p[v] += size[v] * j as f64 / n as f64;
+                p
+            };
+            for i in 0..n {
+                for j in 0..n {
+                    quad([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+                }
+            }
         }
         out.push_str("endsolid b\n");
         out
@@ -227,6 +332,38 @@ mod tests {
         let (p, _) = state.body(&there).and_then(|b| b.body.triangle_mesh()).unwrap();
         let lo = p.iter().fold(Vec3::new(f64::MAX, f64::MAX, f64::MAX), |a, q| Vec3::new(a.x.min(q.x), a.y.min(q.y), a.z.min(q.z)));
         assert!(lo.x.abs() < 1e-6 && lo.y.abs() < 1e-6 && lo.z.abs() < 1e-6, "laid on the other: {lo:?}");
+    }
+
+    /// Align to Datum Planes from the Scan tab: three faces of a box scan lying off the origin
+    /// clicked (top, front, left side), and OK squares it with that corner on the origin, the box
+    /// above XY. A reverse-engineering user's 3-2-1; it had no dialog (RE-UX research 2026-12-10).
+    #[test]
+    fn three_faces_picked_square_the_scan_on_their_corner() {
+        let mut h = crate::scenario::Harness::new();
+        // Each face a grid of 8 × 8 squares, as a scan's faces are many triangles.
+        let path = h.dir.join("box.stl");
+        std::fs::write(&path, fine_box_stl([70.0, 5.0, 10.0], [40.0, 30.0, 20.0], 8)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        let scan = h.app.session.model.state().bodies.first().map(|b| b.name.clone()).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.app.start("scan.align_datum");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanAlignDatum(_))));
+        let faces = [Vec3::new(90.0, 20.0, 30.0), Vec3::new(90.0, 5.0, 20.0), Vec3::new(70.0, 20.0, 20.0)];
+        if let Some(d) = h.app.dialog.as_mut() {
+            for (input, point) in d.inputs.iter_mut().zip(faces) {
+                input.items.push(Sel::Face { body: scan.clone(), index: 0, point });
+            }
+        }
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        let state = h.app.session.model.state();
+        let (p, _) = state.body(&scan).and_then(|b| b.body.triangle_mesh()).unwrap();
+        let lo = p.iter().fold(Vec3::new(f64::MAX, f64::MAX, f64::MAX), |a, q| Vec3::new(a.x.min(q.x), a.y.min(q.y), a.z.min(q.z)));
+        let hi = p.iter().fold(Vec3::new(f64::MIN, f64::MIN, f64::MIN), |a, q| Vec3::new(a.x.max(q.x), a.y.max(q.y), a.z.max(q.z)));
+        assert!(lo.x.abs().max(lo.y.abs()).max(lo.z.abs()) < 1e-6, "the corner on the origin: {lo:?}");
+        assert!((hi.z - 20.0).abs() < 1e-6, "the box above XY, 20 high: {hi:?}");
     }
 
     /// Align opens its chooser; a button there opens that tool in its place.

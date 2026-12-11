@@ -260,6 +260,7 @@ pub(crate) fn computed_whole(id: &str) -> bool {
             | "scan.align_all"
             | "scan.combine"
             | "scan.align_to_model"
+            | "scan.align_datum"
             // Wrap reduces the whole scan, round after round (minutes on millions of triangles);
             // Furring Strips reads the wall's scan for every batten. Both held the window.
             | "scan.wrap_scan"
