@@ -622,6 +622,12 @@ Order (the user's "go ahead", 2026-12-08):
      **Test:** `cargo test -p solidcraft-scan --lib a_boss_with_ribs`. Next of report 2: flats by
      place, an extruded outline fitted to all its wall, then `scan.fit_features`; the ribs
      (step 6) before the levelling.
+   - **2026-12-11, "flats by place" looked at, not built.** Every track's ends printed on the
+     bracket (`SC_DEBUG_FLATS`, a run only): the flats are at -11.79, -9.63, -8.38, -7.42, -5.12,
+     -1.86, 0.27 and 6.91, and no end moves more than 0.23 mm to one; each lands on its own
+     feature's flat. The research's "a cap takes another feature's level, up to 0.6 mm" was an
+     inference and does not happen here, so Outline 3's plate face up to 0.8 mm off is not that
+     (the tilt the levelling reads is likelier). Next: `scan.fit_features`, then the ribs.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
