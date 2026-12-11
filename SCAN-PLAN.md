@@ -610,8 +610,18 @@ Order (the user's "go ahead", 2026-12-08):
      0.1 % to 3.4 %). The turned track about the direction as first read, the rest levelled: the
      boss built nothing (0.8327 / 0.8757). So the levelling waits for a turned feature's own axis
      (report 1, B5: the axis in the solve); `levelled` is kept for it, used nowhere yet.
-     Next of report 2: flats by place, an extruded outline fitted to all its wall, then
-     `scan.fit_features`.
+   - **2026-12-11, a turned track's axis through its own wall.** `turned_fit::own_centre`: the
+     wall-facing scan within ten tolerances of the profile, one circle (Kåsa's, then again
+     without what lies past the tolerance), in the plane square to the stack. The boss's axis
+     had gone through its slices' loops' middles, pulled off by the eight ribs round its foot;
+     about it the wall went round nowhere, and `round_radii` found it at few heights.
+     `bracket-editable` **0.9224 / 0.8870**, 227 faces (0.9048 / 0.8677, 218). With the stack
+     levelled as well: 0.9290 / 0.8630, Outline 4's plate face (under the ribs) far off: the
+     levelling still waits, now for the ribs. `cargo xtask scan-jobs`: 25 met, 1 short, 1 better,
+     0 worse. Files: `crates/scan/src/turned_fit.rs`; `crates/engine/src/cmd/scan_reconstruct_tracks.rs`.
+     **Test:** `cargo test -p solidcraft-scan --lib a_boss_with_ribs`. Next of report 2: flats by
+     place, an extruded outline fitted to all its wall, then `scan.fit_features`; the ribs
+     (step 6) before the levelling.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

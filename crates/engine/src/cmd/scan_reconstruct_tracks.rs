@@ -222,6 +222,15 @@ fn turned(
     // The radii read again on the scan that goes round the turn: a slice that takes in ribs or
     // pockets round a boss gives a short radius (a cast bracket's boss, 1.2 mm at its foot). As
     // the slices gave them where that profile builds nothing.
+    // The axis through the middle of the track's own wall, where it reads one: a slice's loop
+    // that takes in ribs round a boss is pulled off the boss's middle, and the turn about it
+    // reads the wall as going round nowhere.
+    let guess = stack.origin + stack.x * centre.x + stack.y * centre.y;
+    let own = super::super::with_shown(s, scan, |pos, tri| {
+        solidcraft_scan::turned_fit::own_centre(&view.scan(pos, tri), guess, stack.direction, profile, ROUND_REACH * tolerance, tolerance)
+    })
+    .flatten();
+    let centre = own.map_or(centre, |p| Vec2::new((p - stack.origin).dot(stack.x), (p - stack.origin).dot(stack.y)));
     let axis_at = stack.origin + stack.x * centre.x + stack.y * centre.y;
     let round = super::super::with_shown(s, scan, |pos, tri| {
         solidcraft_scan::turned_fit::round_radii(&view.scan(pos, tri), axis_at, stack.direction, profile, ROUND_REACH * tolerance, 0.5 * tolerance, 2.0 * tolerance)

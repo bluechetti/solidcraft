@@ -151,6 +151,61 @@ pub fn round_radii(scan: &Scan, origin: Vec3, axis: Vec3, profile: &[(f64, f64)]
         .collect()
 }
 
+/// Where a turned track's axis crosses the plane through `point` square to the unit `axis`,
+/// fitted to its own wall: the scan's triangles facing out from (or in to) `axis` through
+/// `point` (by [`WALL_FACING`]), between the profile's ends, within `reach` of its radius at
+/// their height, fitted as one circle in that plane (Kåsa's, weighted by area), then again
+/// without the points farther than `tolerance` from it. `None` with too few points, or a
+/// centre more than `reach` from `point`. A slice's loop that takes in ribs standing round a
+/// boss is pulled off the boss's own middle, and every loop's middle with it (a cast bracket's
+/// boss, 2026-12-10); the wall that goes round is the boss's.
+pub fn own_centre(scan: &Scan, point: Vec3, axis: Vec3, profile: &[(f64, f64)], reach: f64, tolerance: f64) -> Option<Vec3> {
+    let d = axis.normalized()?;
+    let (&(low, _), &(high, _)) = (profile.first()?, profile.last()?);
+    let u = d.any_perp().normalized()?;
+    let v = d.cross(u);
+    let radius_at = |h: f64| -> Option<f64> {
+        let k = profile.partition_point(|(at, _)| *at < h);
+        let near = [k.checked_sub(1), Some(k)].into_iter().flatten().filter_map(|i| profile.get(i));
+        near.min_by(|a, b| (a.0 - h).abs().total_cmp(&(b.0 - h).abs())).map(|(_, r)| *r)
+    };
+    let mut wall: Vec<([f64; 2], f64)> = Vec::new();
+    for t in 0..scan.triangle_count() {
+        let Some([a, b, c]) = scan.corners(t) else { continue };
+        let cross = (b - a).cross(c - a);
+        let twice = cross.len();
+        if !(twice > 0.0 && twice.is_finite()) {
+            continue;
+        }
+        let m = (a + b + c) / 3.0 - point;
+        let h = m.dot(d);
+        if !(h >= low.min(high) && h <= low.max(high)) {
+            continue;
+        }
+        let radial = m - d * h;
+        let Some(out) = radial.normalized() else { continue };
+        if (cross.dot(out) / twice).abs() < WALL_FACING {
+            continue;
+        }
+        let Some(r) = radius_at(h) else { continue };
+        if (radial.len() - r).abs() > reach {
+            continue;
+        }
+        wall.push(([m.dot(u), m.dot(v)], 0.5 * twice));
+    }
+    if wall.len() < RADII_LEAST {
+        return None;
+    }
+    let (mut centre, mut radius) = crate::fit::kasa(wall.iter().copied())?;
+    for _ in 0..2 {
+        let near = wall.iter().copied().filter(|([x, y], _)| (((x - centre[0]) * (x - centre[0]) + (y - centre[1]) * (y - centre[1])).sqrt() - radius).abs() <= tolerance);
+        let Some((c, r)) = crate::fit::kasa(near) else { break };
+        (centre, radius) = (c, r);
+    }
+    let moved = u * centre[0] + v * centre[1];
+    (moved.len() <= reach).then(|| point + moved)
+}
+
 /// [`round_radii`] reads a wall from points facing out from (or in to) the axis by at least this
 /// (a cosine: within about 45° of square to it).
 const WALL_FACING: f64 = 0.7;
@@ -426,5 +481,48 @@ mod tests {
         // Out of reach of what goes round, a slice's radius stands.
         let far = round_radii(&scan, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), &[(5.0, 20.0)], 2.0, 0.1, 0.5);
         assert_eq!(far, vec![(5.0, 20.0)]);
+    }
+
+    /// A boss r 26 about an axis 0.4 mm off the one guessed, with eight ribs at its foot: its own
+    /// wall puts the axis back to a hundredth.
+    #[test]
+    fn a_boss_with_ribs_finds_its_own_middle() {
+        let off = Vec3::new(0.3, -0.25, 0.0);
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        let (round, along) = (144u32, 40u32);
+        for j in 0..=along {
+            for i in 0..round {
+                let a = std::f64::consts::TAU * f64::from(i) / f64::from(round);
+                positions.push(off + Vec3::new(26.0 * a.det_cos(), 26.0 * a.det_sin(), 0.25 * f64::from(j)));
+            }
+        }
+        for j in 0..along {
+            for i in 0..round {
+                let (a, b) = (j * round + i, j * round + (i + 1) % round);
+                triangles.push([a, b, a + round]);
+                triangles.push([b, b + round, a + round]);
+            }
+        }
+        for k in 0..8u32 {
+            let a = std::f64::consts::TAU * f64::from(k) / 8.0 + 0.2;
+            let base = positions.len() as u32;
+            for j in 0..=12u32 {
+                for i in 0..=16u32 {
+                    let (r, z) = (26.0 + 0.5 * f64::from(i), 0.25 * f64::from(j));
+                    positions.push(off + Vec3::new(r * a.det_cos(), r * a.det_sin(), z));
+                }
+            }
+            for j in 0..12u32 {
+                for i in 0..16u32 {
+                    let at = base + j * 17 + i;
+                    triangles.push([at, at + 1, at + 17]);
+                    triangles.push([at + 1, at + 18, at + 17]);
+                }
+            }
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let profile = [(0.5, 25.4), (5.0, 26.0), (9.5, 26.0)];
+        let got = own_centre(&scan, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), &profile, 2.0, 0.2).unwrap();
+        assert!((got - off).len() < 0.01, "{got:?}");
     }
 }
