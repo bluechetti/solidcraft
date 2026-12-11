@@ -272,7 +272,7 @@ pub(super) fn fillet_option_applies(extra: &serde_json::Map<String, Value>, key:
     let constant = extra.get("type").and_then(Value::as_str).is_none_or(|t| t == "constant");
     let exact = extra.get("fit").and_then(Value::as_str).is_none_or(|fit| fit == "exact");
     match key {
-        "_fillet_size_drafts" => false,
+        "_fillet_size_drafts" | "_fillet_scan_note" => false,
         "radius2" | "mid" | "smooth" => extra.get("type").and_then(Value::as_str) == Some("variable"),
         "radii" | "knots" => extra.get("type").and_then(Value::as_str) == Some("spline"),
         "swap_ends" => matches!(extra.get("type").and_then(Value::as_str), Some("variable" | "spline")),
@@ -377,6 +377,53 @@ fn fillet_fit_rows(app: &SolveApp, host: &mut impl ToolBody, extra: &mut serde_j
             crate::prefs::show_mm(app, lo, 1)
         };
         render(host, [Field::value("applied_radius", "Applied Radius", &shown)]);
+    }
+}
+
+/// With a scan in the design and edges picked, a Constant fillet's radius can be measured off the
+/// round the scan shows along them (Fillet from Scan's measuring, rounded as it rounds): the
+/// radius field takes it, as a reverse-engineering user estimates a fillet from the mesh inside
+/// the fillet itself (RE-UX research 2026-12-10). What was measured, or why not, shows under it.
+fn fillet_scan_row(app: &SolveApp, host: &mut impl ToolBody, extra: &mut serde_json::Map<String, Value>, inputs: &[SelInput], radius: &mut String) {
+    let state = app.session.model.state();
+    if !state.bodies.iter().any(|b| b.body.is_mesh()) {
+        return;
+    }
+    let mut body = None;
+    let mut edges = Vec::new();
+    for x in inputs.first().map(|i| i.items.as_slice()).unwrap_or(&[]) {
+        if let Sel::Edge { body: b, point, .. } = x {
+            body.get_or_insert_with(|| b.clone());
+            edges.push(json!([point.x, point.y, point.z]));
+        }
+    }
+    drop(state);
+    let mut clicked = false;
+    render(
+        host,
+        [Field::labeled_action("fillet_from_scan", "ui.fillet_scan_row", "ui.fillet_scan_measure", !edges.is_empty(), &mut clicked)
+            .with_help(tr!("ui.fillet_scan_tip"))
+            .target("dialog:fillet_from_scan")],
+    );
+    if clicked {
+        use solidcraft_engine::cmd::scan::fillet as measuring;
+        let p = json!({"edges": edges, "body": body, "reach": measuring::REACH, "step": measuring::STEP});
+        match measuring::measured(&app.session, &p, "scan.fillet") {
+            Ok((_, _, _, m)) => {
+                *radius = format!("{} mm", m.radius);
+                let note = solidcraft_ui_text::format(
+                    "ui.fillet_scan_found",
+                    &[("radius", &format!("{:.3}", m.radius)), ("fitted", &format!("{:.3}", m.fitted)), ("rms", &format!("{:.3}", m.rms))],
+                );
+                extra.insert("_fillet_scan_note".into(), json!(note));
+            }
+            Err(e) => {
+                extra.insert("_fillet_scan_note".into(), json!(crate::dialogs::shown_error(&e.to_string())));
+            }
+        }
+    }
+    if let Some(note) = extra.get("_fillet_scan_note").and_then(Value::as_str).map(str::to_owned) {
+        render(host, [Field::value("fillet_scan_note", "", &note)]);
     }
 }
 
@@ -1299,6 +1346,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
             let mut editing = host.value_has_focus().then_some(0usize);
             if !*chamfer && rtype == 0 {
                 fillet_fit_rows(app, host, &mut d.extra);
+                fillet_scan_row(app, host, &mut d.extra, &d.inputs, radius);
                 enter |= fillet_corner_rows(host, &app.session, &mut d.extra, &d.inputs, radius, setback);
                 fillet_turn_row(host, &mut d.extra);
             }

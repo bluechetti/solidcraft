@@ -1,0 +1,50 @@
+{
+  "ar": {
+    "ui.fillet_scan_found": "المسح: نصف قطر {radius} مم (المُلاءَم {fitted}، الجذر التربيعي للمتوسط {rms} مم)",
+    "ui.fillet_scan_measure": "قياس نصف القطر",
+    "ui.fillet_scan_row": "من المسح",
+    "ui.fillet_scan_tip": "يقيس التدوير الذي يظهره المسح على طول الحواف المختارة ويضعه في نصف القطر."
+  },
+  "de": {
+    "ui.fillet_scan_found": "Scan: R {radius} mm (angepasst {fitted}, RMS {rms} mm)",
+    "ui.fillet_scan_measure": "Radius messen",
+    "ui.fillet_scan_row": "Aus Scan",
+    "ui.fillet_scan_tip": "Misst die Rundung, die der Scan entlang der gewählten Kanten zeigt, und setzt sie als Radius ein."
+  },
+  "en": {
+    "ui.fillet_scan_found": "Scan: R {radius} mm (fitted {fitted}, rms {rms} mm)",
+    "ui.fillet_scan_measure": "Measure Radius",
+    "ui.fillet_scan_row": "From Scan",
+    "ui.fillet_scan_tip": "Measures the round the scan shows along the picked edges and puts it in Radius."
+  },
+  "he": {
+    "ui.fillet_scan_found": "סריקה: R {radius} מ\"מ (מותאם {fitted}, RMS {rms} מ\"מ)",
+    "ui.fillet_scan_measure": "מדידת רדיוס",
+    "ui.fillet_scan_row": "מהסריקה",
+    "ui.fillet_scan_tip": "מודד את העיגול שהסריקה מראה לאורך הקצוות שנבחרו ומכניס אותו לרדיוס."
+  },
+  "ja": {
+    "ui.fillet_scan_found": "スキャン: R {radius} mm (フィット {fitted}、RMS {rms} mm)",
+    "ui.fillet_scan_measure": "半径を測る",
+    "ui.fillet_scan_row": "スキャンから",
+    "ui.fillet_scan_tip": "選んだエッジに沿ってスキャンが示す丸みを測り、半径に入れます。"
+  },
+  "ko": {
+    "ui.fillet_scan_found": "스캔: R {radius} mm (맞춤 {fitted}, RMS {rms} mm)",
+    "ui.fillet_scan_measure": "반지름 측정",
+    "ui.fillet_scan_row": "스캔에서",
+    "ui.fillet_scan_tip": "고른 모서리를 따라 스캔이 보여 주는 라운드를 측정해 반지름에 넣습니다."
+  },
+  "vi": {
+    "ui.fillet_scan_found": "Bản quét: R {radius} mm (khớp {fitted}, RMS {rms} mm)",
+    "ui.fillet_scan_measure": "Đo bán kính",
+    "ui.fillet_scan_row": "Từ bản quét",
+    "ui.fillet_scan_tip": "Đo độ bo mà bản quét cho thấy dọc các cạnh đã chọn và điền vào Bán kính."
+  },
+  "zh": {
+    "ui.fillet_scan_found": "扫描：R {radius} mm（拟合 {fitted}，RMS {rms} mm）",
+    "ui.fillet_scan_measure": "测量半径",
+    "ui.fillet_scan_row": "取自扫描",
+    "ui.fillet_scan_tip": "测量扫描沿所选边显示的圆角，并填入半径。"
+  }
+}

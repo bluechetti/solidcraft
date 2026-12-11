@@ -152,6 +152,30 @@ mod tests {
         path
     }
 
+    /// Fillet itself measures the radius off the scan: with a scan in the design and the sharp
+    /// model's edge picked, Measure Radius puts the 3 mm round the scan shows in Radius (RE-UX
+    /// research 2026-12-10: a fillet's radius estimated from the mesh inside the fillet).
+    #[test]
+    fn fillet_measures_its_radius_off_the_scan() {
+        let mut h = crate::scenario::Harness::new();
+        let path = rounded_stl(&mut h);
+        h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"})).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.app.start("solid.fillet");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[0].items.push(Sel::Edge { body: "Part".into(), index: 0, point: cad_values::Vec3::new(30.0, 0.0, 20.0) });
+        }
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "dialog:fillet_from_scan"}})).unwrap();
+        h.frames(2);
+        let radius = match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::Fillet { radius, .. }) => radius.clone(),
+            other => panic!("the Fillet dialog: {other:?}"),
+        };
+        assert_eq!(radius, "3 mm");
+    }
+
     /// The edge picked is measured at its 3 mm round before anything changes; OK fillets it.
     #[test]
     fn the_edge_picked_is_measured_and_ok_fillets_it() {
