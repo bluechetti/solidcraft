@@ -421,7 +421,7 @@ fn a_cad_mesh_of_a_threaded_rod_is_threaded_back() {
     run(&mut part, "solid.thread", json!({"face": [5, 0, 15], "designation": "M10x1.5", "modeled": true, "length": 20, "from": [5, 0, 30]}));
     let truth = volume(&part, "Rod");
     let (mut s, scan) = scanned(&part, "Rod", 0, "threaded-rod-cad");
-    let done = run(&mut s, "scan.to_cad", json!({}));
+    let done = run(&mut s, "scan.to_cad", json!({"square": false}));
     let commands: Vec<&str> =
         done["steps"].as_array().unwrap().iter().filter(|x| x["kept"] == true).map(|x| x["command"].as_str().unwrap()).collect();
     assert!(commands.contains(&"scan.thread_it"), "{done}");
@@ -463,7 +463,7 @@ fn a_box_of_walls_of_several_thicknesses_is_hollowed_by_its_cavity() {
     run(&mut part, "solid.box", json!({"corner": [2, 4, -1], "length": 56, "width": 32, "height": 23, "operation": "cut", "targets": ["Part"]}));
     let truth = 60.0 * 40.0 * 25.0 - 56.0 * 32.0 * 22.0;
     let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "box-of-walls");
-    let done = run(&mut s, "scan.to_cad", json!({}));
+    let done = run(&mut s, "scan.to_cad", json!({"square": false}));
     let built = format!("{scan} Reconstructed");
     let v = volume(&s, &built);
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
@@ -490,7 +490,7 @@ fn a_drafted_cover_is_rebuilt_with_its_cavity(cavity: f64, tag: &str) {
     run(&mut part, "solid.extrude", json!({"distance": 22, "taper": cavity, "operation": "cut", "targets": ["Part"]}));
     let truth = volume(&part, "Part");
     let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, tag);
-    let done = run(&mut s, "scan.to_cad", json!({}));
+    let done = run(&mut s, "scan.to_cad", json!({"square": false}));
     let built = format!("{scan} Reconstructed");
     let v = volume(&s, &built);
     assert!((v - truth).abs() < 0.01 * truth, "{v} mm³ against the part's {truth}: {done}");
@@ -748,7 +748,7 @@ fn scan_to_cad_builds_the_part_in_one_command_and_says_whether_it_is_done() {
     let expected = (1200.0 - (4.0 - std::f64::consts::PI) * 25.0) * 10.0;
     let (mut s, scan) = scanned(&part, &body, 3, "block");
 
-    let done = run(&mut s, "scan.to_cad", json!({}));
+    let done = run(&mut s, "scan.to_cad", json!({"square": false}));
     let solid = format!("{scan} Reconstructed");
     assert_eq!(done["solid"], json!(solid), "{done}");
     assert!(done["kept"].as_u64().is_some_and(|k| k >= 1), "{done}");
@@ -2541,6 +2541,11 @@ fn known_part_to_cad(name: &str, params: Value) -> (Session, String, f64, Value)
     run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
     let scan = s.model.state().bodies.iter().find(|b| b.body.is_mesh()).map(|b| b.name.clone()).unwrap();
     let scan_volume = volume(&s, &scan);
+    // Where the part is, as the known design has it: not squared to the world first.
+    let mut params = params;
+    if params.get("square").is_none() {
+        params["square"] = json!(false);
+    }
     let reply = run(&mut s, "scan.to_cad", params);
     (s, format!("{scan} Reconstructed"), scan_volume, reply)
 }
@@ -3032,6 +3037,45 @@ fn scan_to_cad_keeps_the_model_it_built_and_wraps_only_when_asked() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc.features.len(), features, "one undo step");
     assert!(s.execute("scan.to_cad", &json!({"second_try": "yes"})).is_err_and(|e| e.to_string().contains("`second_try`")));
+}
+
+/// Scan to CAD on a plate scanned lying tilted (turned 20° about X and 30° about Z, off the
+/// origin): the scan is squared to the world first, as its own step, so the part is built on its
+/// own axes, 60 × 40 × 8 along X, Y and Z, its sizes the plate's. It was built where the scan lay,
+/// its sketch dimensioned from the world's origin (RE-UX research 2026-12-10). `square: false`
+/// builds it where the scan lies, and a scan placed already (a Move of it) is left as it is.
+#[test]
+fn scan_to_cad_squares_a_tilted_scan_to_the_world_first() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 8, "body_name": "Part"}));
+    run(&mut part, "solid.cylinder", json!({"base": [20, 20, -1], "radius": 4, "height": 10, "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.move", json!({"bodies": ["Part"], "translate": [15, -10, 25], "axis": [1, 0, 0], "angle": "20 deg"}));
+    run(&mut part, "solid.move", json!({"bodies": ["Part"], "translate": [0, 0, 0], "axis": [0, 0, 1], "angle": "30 deg"}));
+    let (mut s, scan) = scanned(&part, "Part", 1, "to-cad-square");
+    let size = |s: &Session, body: &str| {
+        let b = s.model.state().body(body).and_then(|b| b.body.exact_bounds().ok()).expect("bounds");
+        let d = b.max - b.min;
+        let mut v = [d.x, d.y, d.z];
+        v.sort_by(f64::total_cmp);
+        (d, v)
+    };
+    let built = format!("{scan} Reconstructed");
+    let done = run(&mut s, "scan.to_cad", json!({"clean": false}));
+    assert!(done["steps"].as_array().unwrap().iter().any(|st| st["command"] == "scan.quick_align" && st["kept"] == true), "{done}");
+    let (d, _) = size(&s, &built);
+    assert!((d.x - 60.0).abs() < 0.5 && (d.y - 40.0).abs() < 0.5 && (d.z - 8.0).abs() < 0.5, "on its own axes: {d:?} {done}");
+    run(&mut s, "edit.undo", json!({}));
+
+    let tilted = run(&mut s, "scan.to_cad", json!({"clean": false, "square": false}));
+    assert!(tilted["steps"].as_array().unwrap().iter().all(|st| st["command"] != "scan.quick_align"), "{tilted}");
+    let (_, sorted) = size(&s, &built);
+    assert!(sorted[0] > 9.0, "built where the scan lies, tilted: {sorted:?}");
+    run(&mut s, "edit.undo", json!({}));
+
+    // Placed by hand first: left as it is.
+    run(&mut s, "solid.move", json!({"bodies": [scan], "translate": [1, 0, 0]}));
+    let placed = run(&mut s, "scan.to_cad", json!({"clean": false}));
+    assert!(placed["steps"].as_array().unwrap().iter().all(|st| st["command"] != "scan.quick_align"), "{placed}");
 }
 
 /// A freeform part (a pebble: an ellipsoid 60 × 40 × 30 with shallow waves over it, no plane,

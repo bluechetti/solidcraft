@@ -382,6 +382,20 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             steps.push(record(command, done.is_ok(), done.err().map(|e| e.to_string())));
         }
     }
+    // Squared to the world first when nothing has placed it yet (no Move of it): a part built where
+    // a scan happened to lie came out tilted, its sizes read as world positions (a plate's sketch
+    // dimensioned 70.5 mm from the origin; RE-UX research 2026-12-10), where a reverse-engineering
+    // user expects the part on its own axes. Quick Align lays it on its largest flat face, longest
+    // along X, over the origin, as its own step; a scan placed by hand or by a 3-2-1 is left.
+    let square = match p.get("square").filter(|v| !v.is_null()) {
+        Some(v) => v.as_bool().ok_or_else(|| bad(cmd, "`square` is true or false"))?,
+        None => true,
+    };
+    let placed = s.doc.features.iter().any(|f| matches!(&f.kind, solidcraft_doc::FeatureKind::Move { bodies, .. } if bodies.iter().any(|b| *b == scan)));
+    if square && !placed {
+        let done = run(s, "scan.quick_align", json!({"body": scan}));
+        steps.push(record("scan.quick_align", done.is_ok(), done.err().map(|e| e.to_string())));
+    }
     if let Some(t) = tolerance {
         run(s, "scan.tolerance", json!({"body": scan, "tolerance": t}))?;
         steps.push(record("scan.tolerance", true, None));

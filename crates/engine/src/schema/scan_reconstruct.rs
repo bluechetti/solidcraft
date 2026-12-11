@@ -689,6 +689,10 @@ pub struct ScanToCadParams {
     /// the plan's (`scan.plan {want}`), else best.
     #[serde(default)]
     pub want: Option<String>,
+    /// Square the scan to the world first (Quick Align) when nothing has placed it yet (no Move of
+    /// it). Default: true; false builds the part where the scan lies.
+    #[serde(default)]
+    pub square: Option<bool>,
 }
 
 /// One step Scan to CAD ran: the command, whether it is in the design, and for a build step its
