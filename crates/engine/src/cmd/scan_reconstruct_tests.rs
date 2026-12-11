@@ -1511,6 +1511,10 @@ fn a_hole_read_off_what_the_body_leaves_is_cut_through_not_left_with_a_skin() {
         assert!(matches!(built.classify_point(at), Ok(solidcraft_kernel::PointClass::Outside)), "the hole is open at z = {z}: {rest}");
     }
     assert!(matches!(built.classify_point(Vec3::new(40.0, 20.0, 4.0)), Ok(solidcraft_kernel::PointClass::Inside)), "the plate is there");
+    // Cut Through All, as a designer means a through hole: it stays through when the plate is
+    // made thicker, not a fixed depth that leaves it blind (RE-UX research 2026-12-10).
+    let cut = s.doc.features.iter().find(|f| f.name.starts_with("Cut It")).expect("Cut It's feature");
+    assert!(matches!(&cut.kind, solidcraft_doc::FeatureKind::Extrude { extent, .. } if extent.through_all), "{:?}", cut.kind);
 }
 
 /// A plate 60 × 40 × 8 with two holes Ø 8, scanned with 0.1 mm of noise on half-millimetre
@@ -1544,6 +1548,28 @@ fn a_plate_under_noise_that_tilts_its_triangles_reads_as_its_faces_and_holes() {
     assert_eq!((built["lines"].as_u64(), built["arcs"].as_u64()), (Some(4), Some(4)), "{built} {read}");
     let v = volume(&s, &format!("{scan} Reconstructed"));
     assert!((v - expected).abs() < 0.005 * expected, "{v} against {expected}");
+}
+
+/// The same plate under 0.3 mm of noise, as a hand-held scanner gives, cut by Section to Sketch
+/// with no tolerance given: the cut is fitted at the scan's own tolerance (read off its noise,
+/// as Scan Section reads it), so the sketch is the plate's four sides and two holes. Fitted at
+/// the cut's noise alone it traced the noise: 185 lines and 104 arcs on a plate scanned like
+/// this, and 785 parameters in the design (RE-UX research 2026-12-10).
+#[test]
+fn section_to_sketch_on_a_noisy_plate_fits_at_the_scans_tolerance() {
+    let mut part = Session::default();
+    let made = run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 8}));
+    let body = made["created_bodies"][0].as_str().unwrap().to_owned();
+    for x in [15, 45] {
+        run(&mut part, "solid.cylinder", json!({"base": [x, 20, -1], "radius": 4, "height": 10, "operation": "cut", "targets": [body]}));
+    }
+    let (mut s, scan) = scanned_with_noise(&part, &body, 0.3, "section-noisy");
+    let own = super::super::tolerance::of(&s, &scan);
+    let cut = run(&mut s, "scan.section_sketch", json!({"body": scan, "plane": "XY", "offset": 4}));
+    assert!(cut["tolerance"].as_f64().is_some_and(|t| t >= own), "at least the scan's {own}: {cut}");
+    // The four sides (a side may come out as two runs where the noise bends it) and the two holes.
+    assert!(cut["lines"].as_u64().is_some_and(|n| (4..=8).contains(&n)), "{cut}");
+    assert_eq!((cut["circles"].as_u64(), cut["arcs"].as_u64()), (Some(2), Some(0)), "{cut}");
 }
 
 /// A block 60 × 40 × 10 with a turned boss on top, R 8 for 10 and coned in to R 5 over 3 more:
@@ -2403,6 +2429,15 @@ fn a_cut_opens_on_the_face_it_opened_on_when_the_plate_is_made_thicker() {
         })
     };
     let at = anchored_cut(&s).expect("the cut's sketch is on an expressed plane");
+    // Its one Cut It is the blind hole, cut to its depth, not Through All.
+    assert!(
+        s.doc
+            .features
+            .iter()
+            .filter(|f| f.name.starts_with("Cut It"))
+            .all(|f| matches!(&f.kind, solidcraft_doc::FeatureKind::Extrude { extent, .. } if !extent.through_all)),
+        "the blind hole keeps its depth"
+    );
     let before = volume(&s, &built);
     // The plate's thickness: the parameter of the first prism, the one the others stand on.
     let thick = s
@@ -2875,15 +2910,17 @@ fn section_to_sketch_draws_the_main_loop_and_its_holes_or_the_loops_picked() {
     assert!(s.execute("scan.section_sketch", &json!({"body": scan, "plane": "XY", "offset": 4, "loops": "some"})).is_err());
 }
 
-/// Scan to CAD's second try, on a part its route builds badly: a block 60 × 40 × 10 with a ball
-/// R 22 through it, a smaller ball on a corner and a ring on its top. The route reads the block
-/// and extrudes it, which holds under half of the scan. The scan is then wrapped too, and the
-/// wrap, holding nearly all of it both ways, is shown in the route's place: `second_try` says
-/// which and why, the route's model is hidden with its features kept to edit (they were taken out;
-/// scan audit, rank 21), the verdict is the wrap's, and the loss says the body is freeform. One undo takes it all back. With `second_try` false the route's own model
-/// stands, as it did before there was a second try.
+/// Scan to CAD on a part its route builds badly: a block 60 × 40 × 10 with a ball R 22 through
+/// it, a smaller ball on a corner and a ring on its top. The route reads the block and extrudes
+/// it, which holds under half of the scan. That model of features is the result all the same,
+/// shown, with nothing wrapped: someone running Scan to CAD came for CAD, and a wrap shown in its
+/// place hid the draft behind a body with no features (block_s03, RE-UX research 2026-12-10).
+/// `next` points to the closest copy. Asked for it (`want: exact`), the scan is wrapped too and
+/// the wrap, holding nearly all of it both ways, shown in the route's place: `second_try` says
+/// which and why, the route's model hidden with its features kept to edit, the verdict the
+/// wrap's, and the loss says the body is freeform. One undo takes it all back.
 #[test]
-fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
+fn scan_to_cad_keeps_the_model_it_built_and_wraps_only_when_asked() {
     let mut part = Session::default();
     run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 10, "body_name": "Part"}));
     run(&mut part, "solid.sphere", json!({"radius": 22, "center": [30, 20, -4], "operation": "join", "targets": ["Part"]}));
@@ -2893,18 +2930,22 @@ fn scan_to_cad_wraps_a_part_its_route_builds_badly_unless_told_not_to() {
     let route_body = format!("{scan} Reconstructed");
     let features = s.doc.features.len();
 
-    let plain = run(&mut s, "scan.to_cad", json!({"clean": false, "second_try": false}));
+    let plain = run(&mut s, "scan.to_cad", json!({"clean": false}));
     assert!(plain.get("second_try").is_none() && plain["solid"] == json!(route_body), "{plain}");
-    assert!(plain["steps"].as_array().unwrap().iter().all(|st| st["command"] != "scan.wrap_scan"), "{plain}");
+    assert!(plain["steps"].as_array().unwrap().iter().all(|st| st["command"] != "scan.wrap_scan"), "nothing wrapped: {plain}");
+    assert!(s.body_visible(&route_body), "the route's model shown");
     let route_share = plain["verdict"]["scan_within"].as_f64().unwrap();
     assert!(route_share < 0.6, "the block alone holds under half of the scan: {plain}");
+    assert!(plain["next"].as_str().unwrap().contains("\"want\": \"exact\""), "the closest copy is pointed to: {plain}");
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc.features.len(), features);
+    let told = run(&mut s, "scan.to_cad", json!({"clean": false, "second_try": false}));
+    assert!(told.get("second_try").is_none() && told["solid"] == json!(route_body), "{told}");
+    run(&mut s, "edit.undo", json!({}));
 
-    let done = run(&mut s, "scan.to_cad", json!({"clean": false}));
+    let done = run(&mut s, "scan.to_cad", json!({"clean": false, "want": "exact"}));
     let second = &done["second_try"];
     assert_eq!(second["kept"], "wrap", "{done}");
-    assert!((second["route"].as_f64().unwrap() - route_share).abs() < 1e-9, "the route's share is what it was alone: {done}");
     let wrap_share = second["wrap"].as_f64().unwrap();
     assert!(wrap_share > 0.9, "{done}");
     let wrap_body = second["wrap_body"].as_str().unwrap().to_owned();

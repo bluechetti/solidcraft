@@ -677,17 +677,15 @@ pub struct ScanToCadParams {
     /// Rounds of Reconstruct the Rest after the proposed steps, 0 to 20 (0: none). Default: 6.
     #[serde(default)]
     pub rest: Option<u64>,
-    /// Whether a part the route builds badly (the scan and the model not each within the
-    /// tolerance of the other over the plan's target share, a place a feature wide off, or
-    /// nothing built) is also wrapped (Wrap Scan), and the wrap
-    /// kept in the route's place when it holds clearly more of the scan. Default: true. False
-    /// keeps the route's own model, whatever it holds: features to edit, not a freeform body.
+    /// Whether a part the route builds nothing of is wrapped instead (Wrap Scan). A model the
+    /// route built is always the result, shown, whatever it holds; `next` points to the closest
+    /// copy (`want: exact`) where it falls short. Default: true. False never wraps.
     #[serde(default)]
     pub second_try: Option<bool>,
     /// The kind of model wanted: editable (the route's features, whatever they hold of the scan:
     /// as `second_try: false`) | exact (the closest copy: the scan is wrapped as well, and the
     /// wrap kept unless the features hold as much; the other stays hidden beside it) | best (the
-    /// features where they hold the scan as the plan asks, else as `second_try` says). Default:
+    /// features where the route builds any, else the wrap, as `second_try` says). Default:
     /// the plan's (`scan.plan {want}`), else best.
     #[serde(default)]
     pub want: Option<String>,

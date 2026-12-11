@@ -702,3 +702,26 @@ fn extrude_to_next_ends_each_region_on_its_own_cone() {
     let want = (3500.0 + 608.0 / 3.0 + 8116.0 / 3.0) * PI;
     assert!((volume_of(&s, "Steps") - want).abs() < 1e-6 * want, "{} {want}", volume_of(&s, "Steps"));
 }
+
+/// A whole sketch extruded with curves in it that close no profile says so: the open curves are
+/// left out of the extrude, and it named none of them. A section of a scan with a wall missing
+/// built only its hole, the outline's open runs dropped unseen (RE-UX research 2026-12-10). A
+/// sketch whose curves all close says nothing.
+#[test]
+fn extruding_a_sketch_with_open_curves_warns_that_they_are_left_out() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"Cut"}));
+    run(&mut s, "sketch.circle.center", json!({"center":[20,20],"radius":4}));
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[60,0],[60,40],[30,40]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let reply = s.execute("solid.extrude", &json!({"sketch":"Cut","distance":"8 mm","operation":"new"})).unwrap();
+    let warning = reply["warning"].as_str().unwrap_or_default();
+    assert!(warning.contains("2 open ends") && warning.contains("left out"), "{reply}");
+
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"Square"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[10,10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let reply = s.execute("solid.extrude", &json!({"sketch":"Square","distance":"8 mm","operation":"new"})).unwrap();
+    assert!(reply["warning"].as_str().is_none_or(|w| !w.contains("open end")), "{reply}");
+}

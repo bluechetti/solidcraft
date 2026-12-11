@@ -91,7 +91,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("auto_constrain")
         .contract(&TO_CAD_CONTRACT)
         .output(output_schema_for::<ScanToCadResult>)
-        .params("body? (or scan?): mesh body (default: the selected or only one); clean?: bool (default true: the clean steps scan.survey names first: repair, remove floating, its tolerance, and denoise or fill holes when it names them); tolerance?: mm (set before Find All, instead of Survey's); rest?: 0 to 20 rounds of scan.reconstruct_rest after the proposed steps (default 6; 0: none); second_try?: bool (default true: where the route's model does not hold the scan as the plan asks (the scan and the model each within the tolerance of the other over the target share, no place a feature wide off), or nothing was built, the scan is wrapped too, scan.wrap_scan, and the wrap kept in the route's place when it holds clearly more, `second_try` in the reply saying which and why; false keeps the route's own model, features to edit, whatever it holds); want?: editable|exact|best (the kind of model: editable as second_try false; exact wraps the scan whatever the route holds and keeps the wrap unless the features hold more, the other hidden beside it; best as second_try true; default: the plan's, scan.plan {want}, else best): the automatic route in one command, as the scripted benchmark runs it: scan.find_all, scan.reconstruct, each step it proposes run into `<scan> Reconstructed` (a step whose fit verdict is worse, or that is refused, taken back), the rest rounds, then scan.verdict; one undo step. A scan in the wrong unit, or a wall or panel, builds nothing and says what to run in `next`. Run it first, then work on the verdict's places Every loss is listed whatever the verdict says (a step refused or taken back, a piece nothing built, a place the model is off by a feature's width, a tolerance too coarse to see small features). What it builds is edited by name: the base prism's depth is the parameter `thickness` (a plate) or `length`, each hole's size `hole1_diameter` (`hole1_cb_diameter`, `hole1_cb_depth`, `hole1_csk_diameter`) and so on, `_2` after a name that is taken; change one with parameters.change. → body, solid?, steps [{command, kept, verdict?, explained?, why?}], kept, rest?, verdict?, second_try? {kept: wrap|route, route, wrap?, route_body?, wrap_body?, why}, next, losses?[{code, severity (lost, degraded, note), subject, message, area?, at?}]"),
+        .params("body? (or scan?): mesh body (default: the selected or only one); clean?: bool (default true: the clean steps scan.survey names first: repair, remove floating, its tolerance, and denoise or fill holes when it names them); tolerance?: mm (set before Find All, instead of Survey's); rest?: 0 to 20 rounds of scan.reconstruct_rest after the proposed steps (default 6; 0: none); second_try?: bool (default true: where the route built nothing, the scan is wrapped instead, scan.wrap_scan, `second_try` in the reply saying so; a model the route built is always the result, shown, and where it does not hold the scan as the plan asks `next` points to the closest copy; false never wraps); want?: editable|exact|best (the kind of model: editable as second_try false; exact wraps the scan whatever the route holds and keeps the wrap unless the features hold more, the other hidden beside it; best as second_try true; default: the plan's, scan.plan {want}, else best): the automatic route in one command, as the scripted benchmark runs it: scan.find_all, scan.reconstruct, each step it proposes run into `<scan> Reconstructed` (a step whose fit verdict is worse, or that is refused, taken back), the rest rounds, then scan.verdict; one undo step. A scan in the wrong unit, or a wall or panel, builds nothing and says what to run in `next`. Run it first, then work on the verdict's places Every loss is listed whatever the verdict says (a step refused or taken back, a piece nothing built, a place the model is off by a feature's width, a tolerance too coarse to see small features). What it builds is edited by name: the base prism's depth is the parameter `thickness` (a plate) or `length`, each hole's size `hole1_diameter` (`hole1_cb_diameter`, `hole1_cb_depth`, `hole1_csk_diameter`) and so on, `_2` after a name that is taken; change one with parameters.change. → body, solid?, steps [{command, kept, verdict?, explained?, why?}], kept, rest?, verdict?, second_try? {kept: wrap|route, route, wrap?, route_body?, wrap_body?, why}, next, losses?[{code, severity (lost, degraded, note), subject, message, area?, at?}]"),
     CommandSpec::new("scan.extrude_it", "Extrude It", crate::checked!("scan.extrude_it", fitted_extrude_it))
         .icon("extrude")
         .contract(&EXTRUDE_IT_CONTRACT)
@@ -3346,11 +3346,36 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
         .body(&solid)
         .is_some_and(|b| matches!(b.body.classify_point(bottom + inward * skin), Ok(solidcraft_kernel::PointClass::Outside)));
     let depth = (bottom - mouth).dot(inward) + margin + if through { skin + margin } else { 0.0 };
-    let feature = run(
-        s,
-        "solid.extrude",
-        json!({"sketch": sketch, "distance": depth, "operation": "cut", "targets": [solid], "name": free_cut_name(s, index)}),
-    )?;
+    // A hole that goes through, with none of the body past where it comes out, is cut Through
+    // All: the designer's "through", so it stays through when the part is made thicker. Cut to its
+    // depth on a tilted plate it came out blind at 16 mm thick (a fixed 12.56 mm; RE-UX research
+    // 2026-12-10). Where more of the body lies further along (a second wall) it keeps its depth,
+    // so the cut does not run on into material the scan shows whole.
+    let through_all = through && {
+        // Along the part's size, in at most 48 steps; a point outside the body's box is outside
+        // it, unclassified (each classify on a degenerate body can take a good part of a second).
+        let reach = reading.size.max(skin);
+        let step = (reading.size / 48.0).max(skin).max(1e-3);
+        let state = s.model.state();
+        state.body(&solid).is_some_and(|b| {
+            let Ok(bounds) = b.body.exact_bounds() else { return false };
+            let bounds = bounds.inflated(skin);
+            let mut along = skin;
+            let mut clear = true;
+            while clear && along <= reach {
+                let at = bottom + inward * along;
+                clear = !bounds.contains(at) || matches!(b.body.classify_point(at), Ok(solidcraft_kernel::PointClass::Outside));
+                along += step;
+            }
+            clear
+        })
+    };
+    let params = if through_all {
+        json!({"sketch": sketch, "distance": depth, "through_all": true, "operation": "cut", "targets": [solid], "name": free_cut_name(s, index)})
+    } else {
+        json!({"sketch": sketch, "distance": depth, "operation": "cut", "targets": [solid], "name": free_cut_name(s, index)})
+    };
+    let feature = run(s, "solid.extrude", params)?;
     // Opening on the face it opens on, and through to the face it comes out of: see `anchor`.
     anchor::anchor_cut(s, sketch, &solid, 2.0 * margin + view.outcome().tolerance, view.outcome().tolerance);
     reply(ScanBuildResult {

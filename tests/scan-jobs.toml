@@ -343,9 +343,10 @@ slack = 0.03
 now = 0.0745
 recorded = "2026-12-07: 2026-12-06: Stack It guards from the scan tolerance, slab ends found between slices"
 
-# A cast bracket with a bore, a square flange, four bolt holes and ribs, by the automatic route.
-# Its features hold 88 % of the scan, so the second try wraps it and the wrap is kept: close to
-# the scan, but a freeform body. The job after this one holds the editable model.
+# A cast bracket with a bore, a square flange, four bolt holes and ribs, by the automatic route,
+# asked for the closest copy: its features hold 88 % of the scan, so the wrap is kept, close to
+# the scan but a freeform body. (Asked for nothing, Scan to CAD keeps the features since
+# 2026-12-10.) The job after this one holds the editable model.
 [[job]]
 name = "bracket-copy"
 scan = "industrial-part"
@@ -354,7 +355,7 @@ seconds_max = 1800
 steps = """
 [
  {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
- {"command": "scan.to_cad", "params": {"tolerance": 0.2}}
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2, "want": "exact"}}
 ]
 """
 

@@ -76,11 +76,14 @@ pub fn noise_tolerance(runs: &[solidcraft_scan::section::Run]) -> f64 {
 }
 
 /// The tolerance a cut of `scan` is fitted at when the call gives none: the scan's own tolerance
-/// when one is set for it (`scan.tolerance`, the accuracy the user asked for), never finer than
-/// the cut's noise ([`noise_tolerance`]), else that. A fused scan is smooth to the touch but wavy
-/// at its accuracy: fitted at its noise, a straight side came out as a dozen arcs.
+/// (`scan.tolerance`: the one kept for it, else the one read off its noise, as Scan Section and
+/// every other Scan tool use it), never finer than the cut's noise ([`noise_tolerance`]). A fused
+/// scan is smooth to the touch but wavy at its accuracy: fitted at its noise, a straight side
+/// came out as a dozen arcs. Unset, it was the cut's noise alone: on a plate with 0.3 mm of
+/// noise, 185 lines and 104 arcs where Scan Section, at the scan's 0.88, read 4 lines and 2
+/// circles (RE-UX research 2026-12-10).
 fn cut_tolerance(s: &Session, scan: &str, noise: f64) -> f64 {
-    if super::tolerance::is_set(s, scan) { super::tolerance::of(s, scan).max(noise) } else { noise }
+    super::tolerance::of(s, scan).max(noise)
 }
 
 /// The tolerance `p` asks for (`tolerance`), `None` when it leaves it to the cut.

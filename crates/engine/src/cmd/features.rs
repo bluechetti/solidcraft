@@ -1801,6 +1801,14 @@ fn extrude_from(s: &mut Session, p: &Value, grouped: Option<FaceProfile>) -> Res
     } else if let Some(parts) = cut_scope(s, &p, operation, sketch, face_body, cmd)? {
         p.to_mut()["participants"] = json!(parts);
     }
+    // A whole sketch extruded with curves in it that close no profile: those curves are left out,
+    // and it said nothing. A section of a scan with a wall missing built only its hole, the
+    // outline's two open runs dropped unseen (RE-UX research 2026-12-10).
+    let open_ends = if face_profile.is_none() && thin.is_none() && p.get("profiles").is_none_or(Value::is_null) {
+        s.model.state().sketch(sketch).map_or(0, |ss| solidcraft_sketch::loose_ends(&ss.sketch).open.len())
+    } else {
+        0
+    };
     let kind = FeatureKind::Extrude {
         sketch: SketchId(sketch),
         profiles: match face_profile {
@@ -1813,7 +1821,17 @@ fn extrude_from(s: &mut Session, p: &Value, grouped: Option<FaceProfile>) -> Res
         targets: targets.into_iter().map(BodyName).collect(),
         thin,
     };
-    add_feature(s, &p, kind)
+    let mut reply = add_feature(s, &p, kind)?;
+    if open_ends > 0 {
+        append_reply_warning(
+            &mut reply,
+            &format!(
+                "the sketch has {open_ends} open end{}: the curves there close no profile and were left out; close them (sketch.loose_ends.tie, or draw the missing piece) to extrude them",
+                if open_ends == 1 { "" } else { "s" }
+            ),
+        );
+    }
+    Ok(reply)
 }
 
 /// The bodies an extrude To Object from `sketch` runs to ([`solidcraft_doc::to_object_body`]),

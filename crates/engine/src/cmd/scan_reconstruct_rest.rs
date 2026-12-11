@@ -284,8 +284,8 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
     out
 }
 
-/// The wrap takes the route's place when it holds this much more of the scan (a share, 0 to 1):
-/// under it the two are as good, and the route's model is the one with features to edit.
+/// One route's model takes another's place (the stacked over the turned) only when it holds this
+/// much more of the scan (a share, 0 to 1): under it the two are as good.
 const SECOND_TRY_MARGIN: f64 = 0.02;
 
 /// A verdict's fit ([`solidcraft_scan::verdict::Fit`]): how the model it judged holds the scan.
@@ -543,14 +543,16 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             format!("the route built no features; its model is the wrap `{wrap}`. A wrap is a freeform body: its faces are not features to edit"),
         ));
     }
-    // The second try. The route builds one kind of model, chosen by what the whole part reads as;
-    // on a part that is more than one kind (a cast wheel: a turned barrel, freeform spokes) that
-    // model can hold a small share of the scan, and was kept all the same. Where it holds less
-    // than the plan's target of the scan, or nothing was built, the scan is wrapped as well, and
-    // the wrap kept in its place when it holds clearly more. Short is the verdict's own fit: the
-    // least of the scan on the model and the model on the scan under the target, or a place a
-    // feature wide off. (The model's share leaves out what lies past the scan's open rim, so a
-    // model right where the scan has surface, on a scan with surface missing, is not short.)
+    // The second try. Someone running Scan to CAD came for CAD: where the route built a model of
+    // features, that model is the result, shown, whatever share of the scan it holds; the verdict
+    // and `next` say how far off it is, and point to the closest copy (`want: exact`). A
+    // freeform wrap put in its place hid a draft to edit behind a body with no features
+    // (block_s03: a solid holding 97 % replaced by a 503-face wrap; RE-UX research 2026-12-10).
+    // The scan is wrapped only where nothing was built, or when the closest copy is asked for.
+    // Short is the verdict's own fit: the least of the scan on the model and the model on the
+    // scan under the target, or a place a feature wide off. (The model's share leaves out what
+    // lies past the scan's open rim, so a model right where the scan has surface, on a scan with
+    // surface missing, is not short.)
     let route_fit = verdict.as_ref().and_then(fit_of);
     let route_share = route_fit.map_or(0.0, |f| f.holds());
     let short = !built || route_fit.is_none_or(|f| !f.met());
@@ -558,7 +560,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let mut model = built.then(|| solid.clone()).or_else(|| route_wrap.clone());
     let mut second_try = None;
     // Asked for the closest copy, the wrap is tried whatever the route's model holds.
-    if second && (short || exact) && !wrapped_already {
+    if second && (!built || exact) && !wrapped_already {
         let mark = s.checkpoint();
         let wrap = run(s, "scan.wrap_scan", json!({"body": scan}));
         steps.push(record("scan.wrap_scan", wrap.is_ok(), wrap.as_ref().err().map(|e| e.to_string())));
@@ -654,6 +656,10 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         )
     } else if verdict.as_ref().and_then(|v| v.get("verdict")).and_then(Value::as_str) == Some("met") {
         format!("`{solid}` meets the plan's target")
+    } else if short && second_try.is_none() && !wrapped_already {
+        format!(
+            "`{solid}` is built but not done: the verdict's issues, places and next say what is open; work on those places. For a freeform copy closer to the scan (no features to edit), scan.to_cad {{\"want\": \"exact\"}} or scan.wrap_scan {{}}"
+        )
     } else {
         format!("`{solid}` is built but not done: the verdict's issues, places and next say what is open; work on those places")
     };
