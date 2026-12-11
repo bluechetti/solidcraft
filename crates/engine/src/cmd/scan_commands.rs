@@ -10,6 +10,7 @@ pub(super) fn extend(v: &mut Vec<&'static CommandSpec>) {
     v.extend(scan::align::COMMANDS.iter());
     v.extend(scan::bolt_pattern::COMMANDS.iter());
     v.extend(scan::fillet::COMMANDS.iter());
+    v.extend(scan::fit_features::COMMANDS.iter());
     v.extend(scan::flatten::COMMANDS.iter());
     v.extend(scan::furring::COMMANDS.iter());
     v.extend(scan::patches::COMMANDS.iter());

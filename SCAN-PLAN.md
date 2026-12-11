@@ -628,6 +628,19 @@ Order (the user's "go ahead", 2026-12-08):
      feature's flat. The research's "a cap takes another feature's level, up to 0.6 mm" was an
      inference and does not happen here, so Outline 3's plate face up to 0.8 mm off is not that
      (the tilt the levelling reads is likelier). Next: `scan.fit_features`, then the ribs.
+   - **2026-12-11, `scan.fit_features` (Fit Features to Scan, report 2 level 2, decision 1: a
+     command of its own).** The features holding the most of the model off the scan (the
+     verdict's `form.model.features`, twelve at most) have each value (depth, draft, radius, and
+     Stack It's rounds of the same loop) stepped a tolerance or half a degree at a time each way,
+     again while it helps; a step is kept only where neither side of `step_fit::sample` loses
+     and the two gain together. Values only, one undo step, a time limit (120 s). On the
+     bracket after Stack It: 5 min **0.9245 / 0.8906** (Outline 4's draft halves 1.87° to 2.87°
+     and -1.87° to -3.37°); all 38 values (84 tries, 819 s, about 10 s a try: each rebuilds the
+     ~40 features after it) 0.9255 / 0.8916, also Pocket 14's draft -3.69° to -5.69° and a round
+     1.89 to 1.69. Past 5 minutes it adds 0.1 point a side, so speed is not chased yet. Not in the
+     Scan to CAD route yet. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
+     `schema/scan_fit_features.rs`. **Test:**
+     `cargo test -p solidcraft-engine --lib fit_features_sets_a_depth_read_wrong_back`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

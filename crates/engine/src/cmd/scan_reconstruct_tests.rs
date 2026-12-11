@@ -2750,6 +2750,35 @@ fn stack_it_builds_a_drafted_loop_whose_arc_meets_a_line_at_a_corner() {
     assert!((lean.abs() - 16.0 * 4f64.to_radians().det_tan()).abs() < 0.01, "the part's own wall leans 4°: {lean}");
 }
 
+/// Fit Features to Scan sets a value a builder read wrong back to the part's: a pad 60 × 40 ×
+/// 10 scanned, modelled 9.6 tall, comes back 10.0 tall (its depth stepped a tolerance at a time),
+/// the scan and the model agreeing better both ways, and no feature added. A pad modelled right
+/// is left as it is.
+#[test]
+fn fit_features_sets_a_depth_read_wrong_back_to_the_parts() {
+    let pad = |s: &mut Session, height: f64| {
+        run(s, "sketch.create", json!({"plane": "XY"}));
+        run(s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 40]}));
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.extrude", json!({"distance": height, "body_name": "Pad", "name": "Pad"}));
+    };
+    let mut part = Session::default();
+    pad(&mut part, 10.0);
+    let (mut s, scan) = scanned(&part, "Pad", 1, "fit-features");
+    run(&mut s, "scan.tolerance", json!({"body": scan, "tolerance": 0.1}));
+    pad(&mut s, 9.6);
+    let features = s.doc.features.len();
+    let done = run(&mut s, "scan.fit_features", json!({"scan": scan, "body": "Pad"}));
+    let changed = done["changed"].as_array().unwrap_or_else(|| panic!("{done}"));
+    assert!(changed.iter().any(|c| c["feature"] == "Pad" && (c["to"].as_f64().unwrap() - 10.0).abs() < 1e-6), "{done}");
+    assert!(done["after"]["scan"].as_f64().unwrap() > done["before"]["scan"].as_f64().unwrap(), "{done}");
+    assert!(done["after"]["model"].as_f64().unwrap() > done["before"]["model"].as_f64().unwrap(), "{done}");
+    assert_eq!(s.doc.features.len(), features, "values only: {done}");
+    // Right already: nothing to change.
+    let again = run(&mut s, "scan.fit_features", json!({"scan": scan, "body": "Pad"}));
+    assert!(again["changed"].as_array().is_some_and(Vec::is_empty), "{again}");
+}
+
 /// A feature the kernel refuses is taken out of the timeline again when a scan step goes on
 /// another way: a round of 100 mm on a 10 mm box's edge is refused, and the 1 mm round tried after
 /// it is the only feature added. Refused, a feature stays in the design, failed: Stack It left 12

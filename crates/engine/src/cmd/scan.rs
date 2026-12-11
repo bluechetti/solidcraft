@@ -2601,6 +2601,9 @@ pub mod fillet;
 #[path = "scan_fit_face.rs"]
 mod fit_face;
 
+#[path = "scan_fit_features.rs"]
+pub mod fit_features;
+
 #[path = "scan_flatten.rs"]
 pub mod flatten;
 

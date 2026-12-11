@@ -1,0 +1,6 @@
+{
+  "en": {
+    "cmd.scan_fit_features": "Fit Features to Scan",
+    "help.scan.fit_features": "Sets the depths, drafts and radii of a model built from a scan again, one at a time, keeping each change only where the scan and the model agree better both ways."
+  }
+}
