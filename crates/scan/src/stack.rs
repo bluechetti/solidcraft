@@ -527,6 +527,42 @@ const DIRECTION_SAMPLE: usize = 100_000;
 /// holds (a prism is one slab along its walls, many across them), through `origin`; the errors
 /// of each direction tried when none reads. Slabs of more slices count for more than slabs of
 /// one: a direction whose slices are mostly transitions is a poor stack.
+/// `direction` levelled to the scan's flats square to it: the area-weighted mean of the normals
+/// of the triangles facing within [`LEVEL_FACING`] of it (either way, each turned to face the
+/// way it does), where they hold [`LEVEL_LEAST`] of the scan's area or more. `None` when there
+/// are too few, or the mean lies farther than [`LEVEL_MOST`] from `direction`. A direction found
+/// among the scan's own (`directions`) is the average of a cone of normals; a cast bracket's lay
+/// 0.13° off its plate, 0.2 mm over its 90 mm (2026-12-10), so every cap came out tilted.
+pub fn levelled(scan: &Scan, direction: Vec3) -> Option<Vec3> {
+    let d = direction.normalized()?;
+    let (mut sum, mut flat, mut all) = (Vec3::ZERO, 0.0, 0.0);
+    for t in 0..scan.triangle_count() {
+        let Some([a, b, c]) = scan.corners(t) else { continue };
+        let cross = (b - a).cross(c - a);
+        let twice = cross.len();
+        if !(twice > 0.0 && twice.is_finite()) {
+            continue;
+        }
+        all += 0.5 * twice;
+        let facing = cross.dot(d) / twice;
+        if facing.abs() >= LEVEL_FACING {
+            sum += cross * (0.5 * facing.signum());
+            flat += 0.5 * twice;
+        }
+    }
+    if !(all > 0.0 && flat >= LEVEL_LEAST * all) {
+        return None;
+    }
+    sum.normalized().filter(|n| n.dot(d) >= LEVEL_MOST.det_cos())
+}
+
+/// [`levelled`] reads the flats facing within this of the direction (a cosine: about 2.5°).
+const LEVEL_FACING: f64 = 0.999;
+/// ... where they are this share of the scan's area or more ...
+const LEVEL_LEAST: f64 = 0.05;
+/// ... and levels the direction by no more than this (radians, 1°).
+const LEVEL_MOST: f64 = std::f64::consts::PI / 180.0;
+
 pub fn best(scan: &Scan, origin: Vec3, directions: &[Vec3], measures: &Measures) -> Result<Stack, String> {
     let mut chosen: Option<(f64, Stack)> = None;
     let mut why = Vec::new();
@@ -738,5 +774,40 @@ mod tests {
         assert!(read(&scan, Vec3::ZERO, Vec3::Z, &Measures::one(0.1)).is_err());
         assert!(read(&scan, Vec3::ZERO, Vec3::ZERO, &Measures::one(0.1)).is_err());
         assert!(read(&scan, Vec3::ZERO, Vec3::Z, &Measures::one(f64::NAN)).is_err());
+    }
+
+    /// A plate's top and bottom tilted 0.2° from the direction asked: the direction levelled to
+    /// them is the plate's normal to a millionth; one 3° off is left alone.
+    #[test]
+    fn a_direction_is_levelled_to_the_flats_square_to_it() {
+        let tilt = 0.2f64.to_radians();
+        let normal = Vec3::new(tilt.det_sin(), 0.0, tilt.det_cos());
+        let (u, v) = (Vec3::new(tilt.det_cos(), 0.0, -tilt.det_sin()), Vec3::new(0.0, 1.0, 0.0));
+        let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+        for h in [0.0, 8.0] {
+            let base = positions.len() as u32;
+            for j in 0..=10 {
+                for i in 0..=10 {
+                    positions.push(u * (9.0 * f64::from(i)) + v * (6.0 * f64::from(j)) + normal * h);
+                }
+            }
+            for j in 0..10u32 {
+                for i in 0..10u32 {
+                    let a = base + j * 11 + i;
+                    if h > 0.0 {
+                        triangles.push([a, a + 1, a + 12]);
+                        triangles.push([a, a + 12, a + 11]);
+                    } else {
+                        triangles.push([a, a + 12, a + 1]);
+                        triangles.push([a, a + 11, a + 12]);
+                    }
+                }
+            }
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let got = levelled(&scan, Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        assert!((got - normal).len() < 1e-6, "{got:?}");
+        let far = 3f64.to_radians();
+        assert!(levelled(&scan, Vec3::new(far.det_sin(), 0.0, far.det_cos())).is_none());
     }
 }

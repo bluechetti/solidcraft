@@ -601,9 +601,17 @@ Order (the user's "go ahead", 2026-12-08):
      353); the boss's far-off model share 1.4 % to 0.1 %. Thin loops alone gave 0.8990 / 0.8576.
      `cargo xtask scan-jobs`: 25 met, 2 short, 0 worse. Files: `crates/scan/src/turned_fit.rs`,
      `tracks.rs`; `crates/engine/src/cmd/scan_reconstruct_tracks.rs`. **Test:**
-     `cargo test -p solidcraft-scan --lib -- a_boss_with_ribs a_layer_thinner`. Next of report
-     2: level the stack to the flats, flats by place, an extruded outline fitted to all its wall,
-     then `scan.fit_features`.
+     `cargo test -p solidcraft-scan --lib -- a_boss_with_ribs a_layer_thinner`.
+   - **2026-12-10, the stack levelled to the flats: measured, not kept.** `stack::levelled` (the
+     area-weighted normal of the flats within 2.5° of the direction, kept within 1°; test
+     `a_direction_is_levelled_to_the_flats_square_to_it`) turns the bracket's direction by about
+     0.1°. Everything levelled: **0.9115 / 0.8212** (0.9048 / 0.8677): the caps gain 0.7 points of
+     the scan, but the boss, revolved about the stack's direction, stands off its scan (far off
+     0.1 % to 3.4 %). The turned track about the direction as first read, the rest levelled: the
+     boss built nothing (0.8327 / 0.8757). So the levelling waits for a turned feature's own axis
+     (report 1, B5: the axis in the solve); `levelled` is kept for it, used nowhere yet.
+     Next of report 2: flats by place, an extruded outline fitted to all its wall, then
+     `scan.fit_features`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
