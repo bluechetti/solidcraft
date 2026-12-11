@@ -14,6 +14,7 @@ use super::CommandSpec;
 use crate::params::{bad, num, str_};
 use crate::schema::scan_fit_features::{ScanFitChange, ScanFitFeaturesParams, ScanFitFeaturesResult, ScanFitShares};
 use crate::schema::{TypedContract, output_schema_for};
+use crate::doc::FeatureKind;
 use crate::{EngineError, Result, Session};
 
 const CONTRACT: TypedContract<ScanFitFeaturesParams> = TypedContract::new();
@@ -49,6 +50,11 @@ fn shares(s: &Session, scan: &str, body: &str) -> Option<ScanFitShares> {
     Some(ScanFitShares { scan: sample.within, model: sample.model_on? })
 }
 
+/// How many of the timeline's features fail as the design stands.
+fn failing(s: &Session) -> usize {
+    s.model.results.iter().filter(|r| r.error.is_some()).count()
+}
+
 fn better(after: ScanFitShares, before: ScanFitShares) -> bool {
     after.scan >= before.scan - NOISE && after.model >= before.model - NOISE && after.scan + after.model >= before.scan + before.model + 2.0 * NOISE
 }
@@ -59,6 +65,123 @@ struct Trial {
     name: String,
     value: f64,
     angle: bool,
+    /// The feature's place in the timeline, and whether it is a round or chamfer.
+    at: usize,
+    blend: bool,
+}
+
+fn expression(v: f64, angle: bool) -> String {
+    if angle { format!("{v} deg") } else { format!("{v} mm") }
+}
+
+/// The search over values: each stepped each way while it helps, a step kept only where both
+/// sides agree better.
+struct Search<'a> {
+    scan: &'a str,
+    body: &'a str,
+    tolerance: f64,
+    started: std::time::Instant,
+    seconds: f64,
+    tried: usize,
+    /// Features failing before any change: a change that makes more fail is never kept.
+    failing: usize,
+    changed: Vec<ScanFitChange>,
+    /// Which changed values are angles, by parameter.
+    angles: BTreeMap<String, bool>,
+}
+
+impl Search<'_> {
+    /// `trials` searched from `now` (the shares as the design stands); the shares it leaves.
+    fn values(&mut self, s: &mut Session, trials: &[&Trial], mut now: ScanFitShares) -> ScanFitShares {
+        for t in trials {
+            let mut out_of_time = false;
+            let step = if t.angle { ANGLE_STEP } else { LENGTH_STEP * self.tolerance };
+            // Where an earlier pass left it.
+            let at = self.changed.iter().find(|c| c.parameter == t.name).map_or(t.value, |c| c.to);
+            let (mut kept, mut set) = (at, at);
+            for way in [1.0, -1.0] {
+                for _ in 0..MOST_STEPS {
+                    if self.started.elapsed().as_secs_f64() > self.seconds {
+                        out_of_time = true;
+                        break;
+                    }
+                    let next = kept + way * step;
+                    // A length the feature holds positive (a depth, a radius) stays positive.
+                    if !t.angle && at > 0.0 && next <= 0.0 {
+                        break;
+                    }
+                    self.tried += 1;
+                    // Straight from where the design stands: a step back to the kept value and on
+                    // the other way would build it twice.
+                    let measured = run(s, "parameters.change", json!({"name": t.name, "expression": expression(next, t.angle)}))
+                        .ok()
+                        .filter(|_| failing(s) <= self.failing)
+                        .and_then(|_| shares(s, self.scan, self.body));
+                    set = next;
+                    match measured {
+                        Some(after) if better(after, now) => {
+                            (kept, now) = (next, after);
+                            // Said as soon as it is kept: the time can run out at the next try.
+                            match self.changed.iter_mut().find(|c| c.parameter == t.name) {
+                                Some(c) => c.to = kept,
+                                None => {
+                                    self.changed.push(ScanFitChange { feature: t.feature.clone(), parameter: t.name.clone(), from: t.value, to: kept });
+                                    self.angles.insert(t.name.clone(), t.angle);
+                                }
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                // Moved this way, or out of time: the other way is not tried.
+                if kept != at || out_of_time {
+                    break;
+                }
+            }
+            if set != kept {
+                let _ = run(s, "parameters.change", json!({"name": t.name, "expression": expression(kept, t.angle)}));
+            }
+            if out_of_time {
+                break;
+            }
+        }
+        now
+    }
+
+    /// The values changed put back one at a time, the last first, until no more features fail
+    /// than before and both sides agree better than `before`: the shares then, or `None` once
+    /// all are put back. Each try builds the whole design again.
+    fn mend(&mut self, s: &mut Session, before: ScanFitShares) -> Option<ScanFitShares> {
+        while let Some(c) = self.changed.pop() {
+            let angle = self.angles.get(&c.parameter).copied().unwrap_or(false);
+            if run(s, "parameters.change", json!({"name": c.parameter, "expression": expression(c.from, angle)})).is_err() {
+                continue;
+            }
+            if self.changed.is_empty() {
+                return None;
+            }
+            if failing(s) <= self.failing
+                && let Some(after) = shares(s, self.scan, self.body).filter(|after| better(*after, before))
+            {
+                return Some(after);
+            }
+        }
+        None
+    }
+
+    /// Every value changed put back as it was, in one change, and forgotten.
+    fn put_back(&mut self, s: &mut Session) -> Result<()> {
+        if self.changed.is_empty() {
+            return Ok(());
+        }
+        let changes: serde_json::Map<String, Value> = self
+            .changed
+            .iter()
+            .map(|c| (c.parameter.clone(), Value::String(expression(c.from, self.angles.get(&c.parameter).copied().unwrap_or(false)))))
+            .collect();
+        self.changed.clear();
+        run(s, "parameters.change", json!({"changes": changes})).map(|_| ())
+    }
 }
 
 fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
@@ -129,53 +252,81 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         // Every feature of that name (a builder's sketch is named as its feature is), and Stack
         // It's rounds of the same loop ("Stack Round 4.2" rounds an edge of "Stack Outline 4").
         let rounds = name.rsplit(' ').next().filter(|k| k.parse::<u32>().is_ok()).map(|k| format!("Stack Round {k}."));
-        for f in s.doc.features.iter().filter(|f| f.name == *name || rounds.as_ref().is_some_and(|r| f.name.starts_with(r.as_str()))) {
+        for (at, f) in s.doc.features.iter().enumerate().filter(|(_, f)| f.name == *name || rounds.as_ref().is_some_and(|r| f.name.starts_with(r.as_str()))) {
+            let blend = matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. });
             for param in &f.param_names {
                 if let Some(&(value, angle)) = values.get(param) {
-                    trials.push(Trial { feature: f.name.clone(), name: param.clone(), value, angle });
+                    trials.push(Trial { feature: f.name.clone(), name: param.clone(), value, angle, at, blend });
                 }
             }
         }
     }
-    let expression = |v: f64, angle: bool| if angle { format!("{v} deg") } else { format!("{v} mm") };
-    let (mut now, mut changed, mut tried) = (before, Vec::new(), 0usize);
-    'values: for t in &trials {
-        let step = if t.angle { ANGLE_STEP } else { LENGTH_STEP * tolerance };
-        let mut kept = t.value;
-        for way in [1.0, -1.0] {
-            for _ in 0..MOST_STEPS {
-                if started.elapsed().as_secs_f64() > seconds {
-                    break 'values;
-                }
-                let next = kept + way * step;
-                // A length the feature holds positive (a depth, a radius) stays positive.
-                if !t.angle && t.value > 0.0 && next <= 0.0 {
-                    break;
-                }
-                tried += 1;
-                let moved = run(s, "parameters.change", json!({"name": t.name, "expression": expression(next, t.angle)}));
-                let measured = moved.ok().and_then(|_| shares(s, &scan, &body));
-                match measured {
-                    Some(after) if better(after, now) => {
-                        (kept, now) = (next, after);
-                        // Said as soon as it is kept: the time can run out at the next try.
-                        match changed.iter_mut().find(|c: &&mut ScanFitChange| c.parameter == t.name) {
-                            Some(c) => c.to = kept,
-                            None => changed.push(ScanFitChange { feature: t.feature.clone(), parameter: t.name.clone(), from: t.value, to: kept }),
-                        }
+    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
+    // The values before the rounds first, with the timeline rolled back to just before the first
+    // round after them: a value there rebuilt the bracket's 35 rounds on every try (9 s of 11).
+    // Then all of it built again and judged as a whole: kept only where both sides agree better
+    // than before, with the rounds, else every value put back.
+    let (shapes, blends): (Vec<&Trial>, Vec<&Trial>) = trials.iter().partition(|t| !t.blend);
+    let last = shapes.iter().map(|t| t.at).max();
+    let first_round = last.and_then(|last| {
+        s.doc.features.iter().enumerate().skip(last + 1).find(|(_, f)| matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. })).map(|(k, _)| k)
+    });
+    let mut now = before;
+    let mut first_pass = String::new();
+    let mut rolled_any = false;
+    if !shapes.is_empty() {
+        // (A marker moved by a nested command is evaluated by the next edit only: refreshed here.)
+        let rolled = first_round.is_some_and(|k| run(s, "timeline.roll_to", json!({"position": k})).is_ok());
+        if rolled {
+            s.refresh();
+            rolled_any = true;
+        }
+        let searched = shares(s, &scan, &body).map(|at_start| search.values(s, &shapes, at_start));
+        if rolled {
+            run(s, "timeline.roll_to", json!({}))?;
+            s.refresh();
+        }
+        if let Some(rolled_to) = searched {
+            let found = search.changed.len();
+            let broke = failing(s) > search.failing;
+            match shares(s, &scan, &body) {
+                // Better with the rounds, but a round now fails: the values put back the last
+                // first, until none does.
+                Some(after) if rolled && broke && better(after, now) => match search.mend(s, now) {
+                    Some(mended) => {
+                        first_pass = format!("; before the rounds {found} value(s) moved, {} kept: a round the rest left failing", search.changed.len());
+                        now = mended;
                     }
-                    _ => {
-                        run(s, "parameters.change", json!({"name": t.name, "expression": expression(kept, t.angle)}))?;
-                        break;
+                    None => {
+                        search.put_back(s)?;
+                        first_pass = format!("; before the rounds {found} value(s) moved, put back: each left a round failing");
                     }
+                },
+                Some(after) if rolled && (broke || !better(after, now)) => {
+                    search.put_back(s)?;
+                    first_pass = format!(
+                        "; before the rounds {found} value(s) moved (the scan {:.1} %, the model {:.1} % without the rounds), put back: with the rounds the scan {:.1} %, the model {:.1} %{}",
+                        100.0 * rolled_to.scan,
+                        100.0 * rolled_to.model,
+                        100.0 * after.scan,
+                        100.0 * after.model,
+                        if broke { ", a round failing" } else { "" }
+                    );
                 }
-            }
-            // Moved this way: the other way is not tried.
-            if kept != t.value {
-                break;
+                Some(after) => now = after,
+                None => search.put_back(s)?,
             }
         }
     }
+    // Then, as time allows, the same values again with every feature built: without its rounds a
+    // part's edges stand sharp where the scan is round, and a value judged so stops short.
+    if rolled_any {
+        now = search.values(s, &shapes, now);
+    }
+    if !blends.is_empty() {
+        now = search.values(s, &blends, now);
+    }
+    let (changed, tried) = (search.changed, search.tried);
     let note = format!(
         "{} of {} values tried changed ({} tries in {:.0} s): the scan within the tolerance {:.1} % to {:.1} %, the model {:.1} % to {:.1} %",
         changed.len(),
@@ -186,7 +337,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         100.0 * now.scan,
         100.0 * before.model,
         100.0 * now.model
-    );
-    serde_json::to_value(ScanFitFeaturesResult { scan, body, before, after: now, changed, tried, seconds: started.elapsed().as_secs_f64(), note })
+    ) + first_pass.as_str();
+    serde_json::to_value(ScanFitFeaturesResult { scan: scan.clone(), body: body.clone(), before, after: now, changed, tried, seconds: started.elapsed().as_secs_f64(), note })
         .map_err(|e| EngineError::Other(e.to_string()))
 }

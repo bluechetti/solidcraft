@@ -2956,6 +2956,31 @@ fn fit_features_sets_a_depth_read_wrong_back_to_the_parts() {
     assert!(again["changed"].as_array().is_some_and(Vec::is_empty), "{again}");
 }
 
+/// With a round after it, the pad's depth is searched with the timeline rolled back to before the
+/// round (the round is not built again at every try), then the whole built again and judged: the
+/// depth comes back 10.0, the round still builds, and the design ends with every feature active.
+#[test]
+fn fit_features_searches_before_the_rounds_and_judges_the_whole() {
+    let pad = |s: &mut Session, height: f64| {
+        run(s, "sketch.create", json!({"plane": "XY"}));
+        run(s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 40]}));
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.extrude", json!({"distance": height, "body_name": "Pad", "name": "Pad"}));
+        run(s, "solid.fillet", json!({"edges": [[30, 0, height], [30, 40, height]], "radius": 2, "name": "Pad Round"}));
+    };
+    let mut part = Session::default();
+    pad(&mut part, 10.0);
+    let (mut s, scan) = scanned(&part, "Pad", 1, "fit-features-rounds");
+    run(&mut s, "scan.tolerance", json!({"body": scan, "tolerance": 0.1}));
+    pad(&mut s, 9.6);
+    let done = run(&mut s, "scan.fit_features", json!({"scan": scan, "body": "Pad"}));
+    let changed = done["changed"].as_array().unwrap_or_else(|| panic!("{done}"));
+    assert!(changed.iter().any(|c| c["feature"] == "Pad" && (c["to"].as_f64().unwrap() - 10.0).abs() < 1e-6), "{done}");
+    assert!(done["after"]["model"].as_f64().unwrap() > done["before"]["model"].as_f64().unwrap(), "{done}");
+    assert!(s.doc.marker.is_none(), "rolled to the end again: {done}");
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{done}");
+}
+
 /// A feature the kernel refuses is taken out of the timeline again when a scan step goes on
 /// another way: a round of 100 mm on a 10 mm box's edge is refused, and the 1 mm round tried after
 /// it is the only feature added. Refused, a feature stays in the design, failed: Stacked Extrudes from Scan left 12

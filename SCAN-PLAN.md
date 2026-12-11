@@ -639,7 +639,18 @@ Order (the user's "go ahead", 2026-12-08):
      ~40 features after it) 0.9255 / 0.8916, also Pocket 14's draft -3.69° to -5.69° and a round
      1.89 to 1.69. Past 5 minutes it adds 0.1 point a side. At its 120 s on a busy Pro (about 19 s
      a try) it made 7 tries: 0.9234 / 0.8891; a try's speed is the lasting fix. Not in the Scan to
-     CAD route yet. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
+     CAD route yet.
+     **Faster (2026-12-11, evening).** A try was 10 to 15 s, of which measuring 0.15 s: the rest
+     the rebuild, 9.2 s of 11.4 the bracket's 35 rounds (`diagnostics.profile`). The values of
+     the features before the rounds are now searched with the timeline rolled back to the first
+     round after them (the marker refreshed, `Session::refresh`, as a nested roll is not
+     evaluated), then all built again: kept where both sides agree better than before; where a
+     round then fails, the values put back the last first until none does; else all put back.
+     Then, as time allows, the same values with every feature built (without its rounds a
+     part's edges stand sharp where the scan is round, and a value stops short), then the
+     rounds' radii. A step that makes a feature fail is never kept. Bracket at 120 s: 65 tries,
+     **0.9253 / 0.8918** (7 tries, 0.9234 / 0.8891 before); 300 s 0.9259 / 0.8923. **Test:**
+     `cargo test -p solidcraft-engine --lib fit_features`. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
      `schema/scan_fit_features.rs`. **Test:**
      `cargo test -p solidcraft-engine --lib fit_features_sets_a_depth_read_wrong_back`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
