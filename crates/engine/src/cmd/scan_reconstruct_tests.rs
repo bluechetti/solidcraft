@@ -1668,6 +1668,23 @@ fn changing_the_scan_says_find_alls_shapes_are_gone() {
     assert!(smoothed["warning"].as_str().is_some_and(|w| w.contains("Find All found on it are gone")), "{smoothed}");
 }
 
+/// An Extrude that names no operation, of a profile sketched inside a scan, makes a new body: the
+/// scan is a reference, not material to cut. It opened on Cut, the scan's closed mesh read as
+/// the solid the profile starts in (RE-UX screenshots 2026-12-11).
+#[test]
+fn an_extrude_inside_a_scan_makes_a_new_body() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 8, "body_name": "Part"}));
+    let (mut s, scan) = scanned(&part, "Part", 1, "extrude-in-scan");
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 0, "name": "Base"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [55, 35]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let made = run(&mut s, "solid.extrude", json!({"sketch": "Base", "distance": 8}));
+    let created = made["created_bodies"].as_array().map(Vec::len).unwrap_or(0);
+    assert_eq!(created, 1, "a new body: {made}");
+    assert!(s.model.state().body(&scan).is_some_and(|b| b.body.is_mesh()), "the scan as it was");
+}
+
 /// One hole of a plate under 0.3 mm of noise, picked as the shape Find All found it as, kept by a
 /// name and fitted as a cylinder: its axis and radius, as Find All read them. A noisy hole's own
 /// triangle directions mislead an axis; fitted as a region with them it was refused ("pick the

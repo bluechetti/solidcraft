@@ -710,6 +710,12 @@ fn auto_operation_in(s: &Session, p: &Value, st: &solidcraft_doc::ModelState, fr
     } else {
         active_scope(s, st)
     };
+    // A scan (a mesh body) is a reference, not material: a profile sketched on a scan's section
+    // extrudes as a new body, not a cut into the scan (RE-UX screenshots 2026-12-11: Extrude of a
+    // plate's outline drawn inside its scan opened on Cut).
+    if parts.is_empty() {
+        bodies.retain(|b| !b.body.is_mesh());
+    }
     // The hidden body the sketch is on is never probed: a Join or Cut that names no body leaves it alone.
     if parts.is_empty() && hidden_face.is_some() {
         bodies.retain(|b| shown_solid(s, b));

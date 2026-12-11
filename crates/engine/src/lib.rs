@@ -5338,7 +5338,7 @@ impl Session {
                     && !self.scan_shapes.as_ref().is_some_and(|k| k.current(self))
                     && let Some(o) = v.as_object_mut()
                 {
-                    let note = "the scan changed, so the shapes Find All found on it are gone: run scan.find_all again (keep a shape you need by name first, scan.keep_selection: a kept selection follows the scan)";
+                    let note = "the scan changed, so the shapes Find All found on it are gone: run Find All again. To keep a shape through a change, select it and use Keep Selection first: a kept selection follows the scan";
                     let warning = match o.get("warning").and_then(Value::as_str).filter(|w| !w.is_empty()) {
                         Some(w) => format!("{w}; {note}"),
                         None => note.to_owned(),

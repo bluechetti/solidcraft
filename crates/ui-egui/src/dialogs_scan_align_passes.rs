@@ -216,10 +216,11 @@ pub fn datum_rows(_app: &SolveApp, ui: &mut egui::Ui, _k: &mut AlignDatum, input
 /// What OK runs.
 pub fn datum_commands(inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let (points, body) = datum_picks(inputs);
-    let body = body.ok_or_else(|| tr("ui.scan_datum_hint").to_owned())?;
+    // A face not picked yet, or the three on more than one scan: what to do, not the hint again.
+    let body = body.ok_or_else(|| tr("ui.scan_datum_one_scan").to_owned())?;
     let planes = points
         .iter()
-        .map(|q| q.map(|q| json!({"point": [q.x, q.y, q.z]})).ok_or_else(|| tr("ui.scan_datum_hint").to_owned()))
+        .map(|q| q.map(|q| json!({"point": [q.x, q.y, q.z]})).ok_or_else(|| tr("ui.scan_datum_one_scan").to_owned()))
         .collect::<Result<Vec<_>, String>>()?;
     Ok(vec![("scan.align_datum".into(), json!({"body": body, "planes": planes}))])
 }

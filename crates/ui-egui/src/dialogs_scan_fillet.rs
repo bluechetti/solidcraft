@@ -160,6 +160,10 @@ mod tests {
         let mut h = crate::scenario::Harness::new();
         let path = rounded_stl(&mut h);
         h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"})).unwrap();
+        // A second scan elsewhere: the one round the edge picked is measured, not refused as one of two.
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        let other = h.app.session.model.state().bodies.iter().filter(|b| b.body.is_mesh()).map(|b| b.name.clone()).last().unwrap();
+        h.app.run("solid.move", json!({"bodies": [other], "translate": [200, 0, 0]})).unwrap();
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
         h.app.run("select.clear", json!({})).unwrap();
         h.app.start("solid.fillet");

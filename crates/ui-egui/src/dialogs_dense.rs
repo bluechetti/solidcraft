@@ -397,6 +397,17 @@ fn fillet_scan_row(app: &SolveApp, host: &mut impl ToolBody, extra: &mut serde_j
             edges.push(json!([point.x, point.y, point.z]));
         }
     }
+    // The scan round the first edge picked (the design can hold more than one).
+    let at = inputs.first().and_then(|i| i.items.iter().find_map(|x| if let Sel::Edge { point, .. } = x { Some(*point) } else { None }));
+    let scan = at.and_then(|at| {
+        state
+            .bodies
+            .iter()
+            .filter(|b| b.body.is_mesh())
+            .filter_map(|b| b.body.exact_bounds().ok().map(|bx| (bx.inflated(1.0).contains(at), bx.center().dist(at), b.name.clone())))
+            .min_by(|a, b| b.0.cmp(&a.0).then(a.1.total_cmp(&b.1)))
+            .map(|(_, _, name)| name)
+    });
     drop(state);
     let mut clicked = false;
     render(
@@ -407,7 +418,7 @@ fn fillet_scan_row(app: &SolveApp, host: &mut impl ToolBody, extra: &mut serde_j
     );
     if clicked {
         use solidcraft_engine::cmd::scan::fillet as measuring;
-        let p = json!({"edges": edges, "body": body, "reach": measuring::REACH, "step": measuring::STEP});
+        let p = json!({"edges": edges, "body": body, "scan": scan, "reach": measuring::REACH, "step": measuring::STEP});
         match measuring::measured(&app.session, &p, "scan.fillet") {
             Ok((_, _, _, m)) => {
                 *radius = format!("{} mm", m.radius);
