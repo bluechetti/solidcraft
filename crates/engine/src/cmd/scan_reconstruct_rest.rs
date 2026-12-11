@@ -341,6 +341,11 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let exact = want == Some(Want::Exact);
     let second = second.unwrap_or(true) && want != Some(Want::Editable);
     let mut steps: Vec<ScanToCadStep> = Vec::new();
+    // What it is doing, for the status bar (Find All and Wrap Scan report their own): a run on a
+    // big scan takes minutes, and showed nothing (the industrial part, 367 s; RE-UX research
+    // 2026-12-10).
+    let stage = |name: &'static str| solidcraft_scan::progress::stage(name, 0, 1);
+    stage("Scan to CAD: looking the scan over");
     let survey = run(s, "scan.survey", json!({"body": scan}))?;
     // Two scans the route must not build on: one in the wrong unit (a part a thousand times too
     // small reads as noise), and a wall or panel (Flat Template's, not Reconstruct's).
@@ -393,6 +398,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let placed = s.doc.features.iter().any(|f| matches!(&f.kind, solidcraft_doc::FeatureKind::Move { bodies, .. } if bodies.iter().any(|b| *b == scan)));
     if square && !placed {
+        stage("Scan to CAD: squaring the scan to the world");
         let done = run(s, "scan.quick_align", json!({"body": scan}));
         steps.push(record("scan.quick_align", done.is_ok(), done.err().map(|e| e.to_string())));
     }
@@ -405,6 +411,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         find["tolerance"] = json!(t);
     }
     run(s, "scan.find_all", find)?;
+    stage("Scan to CAD: reading what the shapes make");
     let read = run(s, "scan.reconstruct", json!({"body": scan}));
     let (proposals, note) = match read {
         Ok(read) => (
@@ -424,7 +431,9 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         let within = r.pointer("/fit/after/within").and_then(Value::as_f64)?;
         Some(r.pointer("/fit/after/model_on").and_then(Value::as_f64).map_or(within, |on| within.min(on)))
     };
-    for step in proposals {
+    let planned = proposals.len();
+    for (k, step) in proposals.into_iter().enumerate() {
+        solidcraft_scan::progress::stage("Scan to CAD: building the features", k, planned);
         let Some(command) = step.get("command").and_then(Value::as_str).map(str::to_owned) else { continue };
         let mark = s.checkpoint();
         let subject = subject_of(&command, step.get("params").unwrap_or(&Value::Null));
@@ -545,8 +554,12 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     // is the wrap alone, and was answered "nothing was built", with no model named and no
     // verdict, beside the wrap it had just kept (a water pump's housing, 2026-12-08).
     let route_wrap = route_wrap.filter(|w| !built && s.model.state().body(w).is_some());
+    if built && rest > 0 {
+        stage("Scan to CAD: building what is left");
+    }
     let mut rest = (built && rest > 0)
         .then(|| run(s, "scan.reconstruct_rest", json!({"body": scan, "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()})));
+    stage("Scan to CAD: checking the model against the scan");
     let mut verdict = built.then(|| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok()).flatten();
     if let Some(wrap) = &route_wrap {
         verdict = run(s, "scan.verdict", json!({"body": scan, "model": wrap})).ok();
