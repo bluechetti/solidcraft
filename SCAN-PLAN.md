@@ -659,6 +659,29 @@ Order (the user's "go ahead", 2026-12-08):
      `cargo xtask scan-jobs`: 23 met, 4 short, 0 worse. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
      `schema/scan_fit_features.rs`. **Test:**
      `cargo test -p solidcraft-engine --lib fit_features_sets_a_depth_read_wrong_back`.
+     **Its time (2026-12-12).** No try begun that would end past its time, and none once a try
+     has taken a quarter of it: the rim's fit step 45 s (one try of 33 s), not 167 s (two of
+     80 s). Stopping after 12 tries that keep nothing saved the rim nothing and cost the bracket
+     0.2 point, and was taken out.
+   - **The boss's ribs (2026-12-12).** Round the boss of a Stack It part, `turned_fit::ribs`
+     reads where only a few places round the ring just outside its wall have surface above its
+     foot: each a rib where both its sides are read, with its width, its top falling outwards,
+     the floor its sides go down to and the crown across its top (a circle fitted across). The
+     bracket's seven: 2.7 to 2.9 wide, full-round crowns, sides down to the pockets' floor at
+     about -5. Each is lofted through up to four sections across it, from inside the boss's
+     wall to where its top comes down to the boss's foot, joined, and kept only where both
+     sides agree better. Its width and crown are named values (`rib_5_1_width`, `_crown`) the
+     sections share, for a person to edit; Fit Features to Scan follows a section's dimension to
+     the value it names. Tried first: Rib features with flat tops (0.1 point less of the model
+     each, 37 to 195 s each) and rounding their crowns (refused by the kernel on every rib: "the
+     blend would break through a wall into the hollow behind it"). `bracket-editable` **0.9326 /
+     0.8988**, 302 faces; `cargo xtask scan-jobs` before the named values: 25 met, 4 short, 0
+     worse. Fit Features to Scan now searches what is built after the rounds (the ribs) in its
+     pass with every feature built, not in the pass rolled back before them. The ribs' values
+     are not tried on the bracket: the verdict names its eight features holding the most of the
+     model off the scan, and no rib is among them. Files: `crates/scan/src/turned_fit.rs`,
+     `crates/engine/src/cmd/scan_reconstruct_tracks.rs`, `scan_fit_features.rs`. **Test:**
+     `cargo test -p solidcraft-scan --lib ribs_round_a_boss`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

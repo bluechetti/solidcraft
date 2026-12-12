@@ -245,9 +245,32 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     // Each one's values: its own parameters that hold a length or an angle.
     let listed = run(s, "parameters.list", json!({}))?;
     let mut values: BTreeMap<String, (f64, bool)> = BTreeMap::new();
+    // A design's own named values (a rib's width), and which feature value names one alone.
+    let mut named: BTreeMap<String, (f64, bool)> = BTreeMap::new();
+    let mut names_one: BTreeMap<String, String> = BTreeMap::new();
     for prm in listed.get("parameters").and_then(Value::as_array).into_iter().flatten() {
         let (Some(name), Some(value)) = (prm.get("name").and_then(Value::as_str), prm.get("value").and_then(Value::as_f64)) else { continue };
-        if prm.get("source").and_then(Value::as_str) != Some("feature") || !value.is_finite() {
+        let source = prm.get("source").and_then(Value::as_str);
+        if source == Some("feature")
+            && let Some(expression) = prm.get("expression").and_then(Value::as_str)
+            && !expression.is_empty()
+            && expression.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && expression.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            names_one.insert(name.to_owned(), expression.to_owned());
+        }
+        if source == Some("user") && value.is_finite() {
+            match prm.get("unit").and_then(Value::as_str).unwrap_or_default() {
+                "deg" => {
+                    named.insert(name.to_owned(), (value, true));
+                }
+                "mm" | "" => {
+                    named.insert(name.to_owned(), (value, false));
+                }
+                _ => {}
+            }
+        }
+        if source != Some("feature") || !value.is_finite() {
             continue;
         }
         let unit = prm.get("unit").and_then(Value::as_str).unwrap_or_default();
@@ -271,9 +294,23 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. })
                 && loop_number.as_ref().is_some_and(|k| f.name.rfind(k.as_str()).is_some_and(|at| f.name.get(at + k.len()..).is_some_and(|n| n.parse::<u32>().is_ok())))
         };
-        for (at, f) in s.doc.features.iter().enumerate().filter(|(_, f)| f.name == *name || its_round(f)) {
+        // A feature lofted through sections of its own ("Rib from Scan 5.1 Section 1"): the values
+        // they name (its width, its crown), not each point's own dimension.
+        let its_section = |f: &solidcraft_doc::Feature| f.name.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with(" Section "));
+        for (at, f) in s.doc.features.iter().enumerate().filter(|(_, f)| f.name == *name || its_round(f) || its_section(f)) {
             let blend = matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. });
+            let section = f.name != *name && its_section(f);
             for param in &f.param_names {
+                // A section's dimension that is the rib's own named value: that value, once.
+                if let Some(own) = names_one.get(param).filter(|own| named.contains_key(*own)) {
+                    if let (Some(&(value, angle)), false) = (named.get(own), trials.iter().any(|t| t.name == *own)) {
+                        trials.push(Trial { feature: f.name.clone(), name: own.clone(), value, angle, at, blend });
+                    }
+                    continue;
+                }
+                if section {
+                    continue;
+                }
                 if let Some(&(value, angle)) = values.get(param) {
                     trials.push(Trial { feature: f.name.clone(), name: param.clone(), value, angle, at, blend });
                 }
@@ -286,10 +323,12 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     // Then all of it built again and judged as a whole: kept only where both sides agree better
     // than before, with the rounds, else every value put back.
     let (shapes, blends): (Vec<&Trial>, Vec<&Trial>) = trials.iter().partition(|t| !t.blend);
-    let last = shapes.iter().map(|t| t.at).max();
-    let first_round = last.and_then(|last| {
-        s.doc.features.iter().enumerate().skip(last + 1).find(|(_, f)| matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. })).map(|(k, _)| k)
+    // (Those built after the rounds, a boss's ribs, wait for the pass with every feature built.)
+    let first = shapes.iter().map(|t| t.at).min();
+    let first_round = first.and_then(|first| {
+        s.doc.features.iter().enumerate().skip(first + 1).find(|(_, f)| matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. })).map(|(k, _)| k)
     });
+    let early: Vec<&Trial> = shapes.iter().copied().filter(|t| first_round.is_none_or(|k| t.at < k)).collect();
     let mut now = before;
     let mut first_pass = String::new();
     let mut rolled_any = false;
@@ -300,7 +339,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             s.refresh();
             rolled_any = true;
         }
-        let searched = shares(s, &scan, &body).map(|at_start| search.values(s, &shapes, at_start));
+        let searched = shares(s, &scan, &body).map(|at_start| search.values(s, &early, at_start));
         if rolled {
             run(s, "timeline.roll_to", json!({}))?;
             s.refresh();

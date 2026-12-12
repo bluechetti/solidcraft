@@ -28,12 +28,12 @@ pub(super) fn open_sketch(s: &mut Session, plane: &Plane, name: &str) -> Result<
 }
 
 /// The curve ids a draw command's reply lists.
-fn curves(reply: &Value) -> Vec<String> {
+pub(super) fn curves(reply: &Value) -> Vec<String> {
     reply.get("curves").and_then(Value::as_array).map(|c| c.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
 }
 
 /// Runs `draw` in the open sketch, cancelling the sketch when it fails.
-fn drawing<T>(s: &mut Session, draw: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+pub(super) fn drawing<T>(s: &mut Session, draw: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
     match draw(s) {
         Ok(done) => {
             // Dimensioned from its origin, as a profile drawn by hand is.
