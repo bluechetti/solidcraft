@@ -139,13 +139,20 @@ struct Lane {
     last: Mutex<Option<(Instant, Arc<Flags>)>>,
 }
 
-/// The lanes, one per place that calls [`spawn`] (each passes work of a type of its own).
+/// The lanes, one per place that calls [`spawn`] (each passes work of a type of its own) and thread
+/// that calls it. In the app every preview is started from the window thread, so this is a lane per
+/// place, as it was. Tests run side by side on threads of their own, each with its own app: keyed
+/// by the place alone, two tests' previews of one kind shared a lane and waited on each other, a
+/// worker held at one test's gate ([`hold`]) keeping the lane from the other's, which then ran out
+/// of its time (Free Form's and Denoise's dialog tests, failing only in the full run; 2026-12-12).
 #[cfg(not(target_arch = "wasm32"))]
-static LANES: LazyLock<Mutex<HashMap<TypeId, Arc<Lane>>>> = LazyLock::new(Mutex::default);
+static LANES: LazyLock<Mutex<HashMap<(TypeId, std::thread::ThreadId), Arc<Lane>>>> = LazyLock::new(Mutex::default);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn lane(of: TypeId) -> Arc<Lane> {
-    LANES.lock().unwrap_or_else(PoisonError::into_inner).entry(of).or_default().clone()
+    // A lane stays once made (it keeps when its last preview began, for the settle): a few
+    // per kind of preview in the app, one per test thread and kind in a test run.
+    LANES.lock().unwrap_or_else(PoisonError::into_inner).entry((of, std::thread::current().id())).or_default().clone()
 }
 
 thread_local! {
