@@ -1,6 +1,34 @@
 {
   "en": {
     "cmd.scan_fit_features": "Fit Features to Scan",
-    "help.scan.fit_features": "Sets the depths, drafts and radii of a model built from a scan again, one at a time, keeping each change only where the scan and the model agree better both ways."
+    "help.scan.fit_features": "Sets a scanned model's depths, drafts and radii again from the scan. Each change is kept only where the scan and the model agree better."
+  },
+  "de": {
+    "cmd.scan_fit_features": "Features an Scan anpassen",
+    "help.scan.fit_features": "Setzt Tiefen, Formschrägen und Radien eines gescannten Modells erneut nach dem Scan. Jede Änderung bleibt nur, wo Scan und Modell besser übereinstimmen."
+  },
+  "ja": {
+    "cmd.scan_fit_features": "フィーチャをスキャンに合わせる",
+    "help.scan.fit_features": "スキャンから作ったモデルの深さ、抜き勾配、半径をスキャンに合わせて設定し直します。スキャンとモデルの一致が良くなる変更だけを残します。"
+  },
+  "ko": {
+    "cmd.scan_fit_features": "피처를 스캔에 맞추기",
+    "help.scan.fit_features": "스캔으로 만든 모델의 깊이, 구배, 반지름을 스캔에 맞게 다시 설정합니다. 스캔과 모델이 더 잘 맞는 변경만 남깁니다."
+  },
+  "zh": {
+    "cmd.scan_fit_features": "使特征贴合扫描",
+    "help.scan.fit_features": "按扫描重新设定扫描模型的深度、拔模角和半径。只保留让扫描与模型更吻合的更改。"
+  },
+  "ar": {
+    "cmd.scan_fit_features": "مطابقة الميزات مع المسح",
+    "help.scan.fit_features": "يعيد ضبط أعماق نموذج ممسوح وزوايا سحبه وأنصاف أقطاره وفق المسح. لا يُبقي إلا التغييرات التي تجعل المسح والنموذج أكثر توافقًا."
+  },
+  "he": {
+    "cmd.scan_fit_features": "התאמת תכונות לסריקה",
+    "help.scan.fit_features": "מגדיר מחדש את העומקים, שיפועי השליפה והרדיוסים של מודל סרוק לפי הסריקה. כל שינוי נשמר רק במקום שבו הסריקה והמודל מתאימים יותר."
+  },
+  "vi": {
+    "cmd.scan_fit_features": "Khớp đặc trưng với bản quét",
+    "help.scan.fit_features": "Đặt lại độ sâu, độ côn và bán kính của mô hình quét theo bản quét. Chỉ giữ thay đổi nào làm bản quét và mô hình khớp nhau hơn."
   }
 }

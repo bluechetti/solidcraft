@@ -262,6 +262,7 @@ mod tests {
             "scan.wall_thickness",
             "scan.fillet",
             "scan.radius",
+            "scan.fit_features",
             "scan.flatten",
             "scan.flat_template",
             "scan.panel_export",

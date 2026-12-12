@@ -1222,6 +1222,8 @@ pub const SECTIONS: &[Section] = &[
             "scan.fillet",
             // A round's radius read by tapping it, before or without a model.
             "scan.radius",
+            // A built model's depths, drafts and radii set again against the scan.
+            "scan.fit_features",
         ],
     },
     Section {
