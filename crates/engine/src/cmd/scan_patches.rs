@@ -18,8 +18,9 @@ use crate::{EngineError, Result, Session};
 
 const PATCHES_CONTRACT: TypedContract<ScanPatchesParams> = TypedContract::new();
 
+// No ribbon place of its own: a Layout of Fit Surface (patches in a grid, blocks or a quad), found
+// by name in command search (the surface tools as two entries, the user's choice 2026-12-11).
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("scan.fit_patches", "Fit Patches", crate::checked!("scan.fit_patches", fit_patches))
-    .at("SCAN", "FREEFORM")
     .icon("scan_fit_patches")
     .contract(&PATCHES_CONTRACT)
     .output(output_schema_for::<ScanPatchesResult>)

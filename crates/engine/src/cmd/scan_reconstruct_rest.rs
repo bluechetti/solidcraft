@@ -347,7 +347,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let exact = want == Some(Want::Exact);
     let second = second.unwrap_or(true) && want != Some(Want::Editable);
     let mut steps: Vec<ScanToCadStep> = Vec::new();
-    // What it is doing, for the status bar (Find All and Wrap Scan report their own): a run on a
+    // What it is doing, for the status bar (Find All and Auto Surface report their own): a run on a
     // big scan takes minutes, and showed nothing (the industrial part, 367 s; RE-UX research
     // 2026-12-10).
     let stage = |name: &'static str| solidcraft_scan::progress::stage(name, 0, 1);
@@ -684,7 +684,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                     percent(w),
                     percent(route_share)
                 ),
-                (None, Err(e)) => format!("Wrap Scan was refused: {e}"),
+                (None, Err(e)) => format!("Auto Surface was refused: {e}"),
                 (None, Ok(_)) => "the wrap could not be read against the scan".to_owned(),
             };
             second_try = Some(ScanSecondTry {

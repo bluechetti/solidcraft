@@ -116,6 +116,7 @@ pub(crate) mod dialogs_scan_fit;
 pub(crate) mod dialogs_scan_flatten;
 pub(crate) mod dialogs_scan_free_form;
 pub(crate) mod dialogs_scan_patches;
+pub(crate) mod dialogs_scan_surface_modes;
 pub(crate) mod dialogs_scan_reconstruct;
 pub(crate) mod dialogs_scan_run;
 pub(crate) mod dialogs_scan_section;
@@ -7130,7 +7131,7 @@ pub fn friendly_error(id: &str, e: &str) -> String {
 
 /// What a scan command's reply says besides its result, for the status line: its `note` and its
 /// `warning`, whether or not the body changed (a note was shown only when nothing changed, so a
-/// warning on a made body went unsaid), and what Wrap Scan and Furring Strips gave up: the most
+/// warning on a made body went unsaid), and what Auto Surface and Furring Strips gave up: the most
 /// patches holding the wrap back, the scan's tunnels closed before it was wrapped, and the batten
 /// lines left out for want of brackets. `None`: it said nothing.
 fn scan_reply_said(id: &str, v: &Value) -> Option<String> {

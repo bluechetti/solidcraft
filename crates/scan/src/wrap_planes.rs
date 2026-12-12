@@ -1,4 +1,4 @@
-//! Wrap Scan's plane faces: where the scan is flat (Find All's planes), the patches laid there are
+//! Auto Surface's plane faces: where the scan is flat (Find All's planes), the patches laid there are
 //! replaced by one plane face each, bounded by the very sides the patches round it share, so the
 //! body is built in one go with no cutting or merging afterwards.
 //!

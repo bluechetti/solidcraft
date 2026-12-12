@@ -608,6 +608,7 @@ pub(crate) fn own_or_set(
 /// The Fit Surface dialog's rows (after the point input).
 pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &[crate::selection::SelInput]) -> bool {
     fit(app, k, inputs);
+    crate::dialogs_scan_surface_modes::fit_layout_row(ui, 0);
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     let areas = [tr("ui.scan_fit_area_round"), tr("ui.scan_fit_area_face"), tr("ui.scan_area_selected")];
     choice_row(ui, tr("ui.scan_fit_area"), "scan_fit_area", &mut k.area, &areas);
@@ -646,6 +647,7 @@ pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &
         }
         Some(Err(why)) => {
             ui_kit::text(ui, &crate::dialogs::shown_error(why), ui_kit::Text::Report("scan_fit_error", true));
+            crate::dialogs_scan_surface_modes::offer_patches(ui);
         }
         None => {}
     }

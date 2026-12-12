@@ -1,4 +1,4 @@
-//! Wrap Scan: one patch network over a whole scan, for parts no exact face describes (cast and
+//! Auto Surface: one patch network over a whole scan, for parts no exact face describes (cast and
 //! organic parts). Design: `~/Projects/solidcraft-handoff/designs/A1-wrap-and-hybrid.md`.
 //!
 //! The layout and the rounds are adapted from d0pawlus/SurfaceCraft's `surface.wrap` (MIT OR

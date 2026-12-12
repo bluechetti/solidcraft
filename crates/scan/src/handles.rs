@@ -1,7 +1,7 @@
 //! Closing a scan's small handles: the tunnels a scanner makes where the two sides of a thin wall come
 //! closer than its resolution (a sponge of them on a casting's fins), and small bridges. They stall a
 //! reduction (a collapse that would close a tunnel is refused, so the region stays at full
-//! resolution) and so cost Wrap Scan its patches.
+//! resolution) and so cost Auto Surface its patches.
 //!
 //! Method (topological noise removal after Guskov and Wood, 2001; adapted from d0pawlus/SurfaceCraft's
 //! `geom/src/handles`): around seeds a quarter of a scale apart along the surface, the geodesic balls

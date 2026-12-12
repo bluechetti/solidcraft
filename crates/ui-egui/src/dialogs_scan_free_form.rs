@@ -351,6 +351,7 @@ pub(crate) fn painting(app: &SolveApp) -> Option<crate::scan_paint::Painting> {
 
 /// The dialog's rows.
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut NewFreeForm) -> bool {
+    crate::dialogs_scan_surface_modes::shape_row(ui, 0);
     let modes = [tr("ui.scan_free_form_four"), tr("ui.scan_free_form_two"), tr("ui.scan_free_form_curves")];
     let before = k.corners_mode;
     choice_row(ui, tr("ui.scan_free_form_corners"), "scan_free_form_corners", &mut k.corners_mode, &modes);
@@ -751,6 +752,7 @@ fn wrap(app: &SolveApp, k: &mut WrapSurface, inputs: &[crate::selection::SelInpu
 
 /// The Wrap Surface dialog's rows (after the point input).
 pub fn wrap_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut WrapSurface, inputs: &[crate::selection::SelInput]) -> bool {
+    crate::dialogs_scan_surface_modes::shape_row(ui, 1);
     crate::scan_area::row(app, ui, "scan_wrap_area", &mut k.area);
     wrap(app, k, inputs);
     let details = [tr("ui.scan_wrap_low"), tr("ui.scan_wrap_medium"), tr("ui.scan_wrap_fine")];

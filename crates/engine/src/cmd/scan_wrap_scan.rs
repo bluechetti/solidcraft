@@ -1,4 +1,4 @@
-//! Wrap Scan (`scan.wrap_scan`): a whole scan wrapped in one network of patches fitted to it by
+//! Auto Surface (`scan.wrap_scan`): a whole scan wrapped in one network of patches fitted to it by
 //! least squares (`solidcraft_scan::wrap_scan`), for parts no exact face describes. The patches are
 //! sewn into one body (a solid when the scan is closed) and kept as STEP in a Scan Surface feature,
 //! so the design opens anywhere. Design: `designs/A1-wrap-and-hybrid.md` in the scan handoff.
@@ -16,7 +16,7 @@ use crate::{EngineError, Result, Session};
 
 const WRAP_CONTRACT: TypedContract<ScanWrapScanParams> = TypedContract::new();
 
-pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("scan.wrap_scan", "Wrap Scan", crate::checked!("scan.wrap_scan", wrap_scan))
+pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("scan.wrap_scan", "Auto Surface", crate::checked!("scan.wrap_scan", wrap_scan))
     .at("SCAN", "FREEFORM")
     .icon("scan_free_form")
     .contract(&WRAP_CONTRACT)
@@ -289,7 +289,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
             let taken: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
             let name = (1..).map(|i| format!("Wrap{i}")).find(|n| !taken.contains(n)).unwrap_or_else(|| "Wrap".into());
             let kind = solidcraft_doc::FeatureKind::ScanSurface { file: "wrap".into(), step: step.into(), recipe: None };
-            (super::super::features::add_feature(s, &json!({ "body_name": name, "name": "Wrap Scan" }), kind)?, name)
+            (super::super::features::add_feature(s, &json!({ "body_name": name, "name": "Auto Surface" }), kind)?, name)
         }
     };
     let solid = s.model.state().body(&name).is_some_and(|b| b.is_closed());

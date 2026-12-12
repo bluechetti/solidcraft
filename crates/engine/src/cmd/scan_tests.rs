@@ -4547,7 +4547,7 @@ fn free_form_refuses_corners_that_enclose_no_area() {
     assert_eq!(s.model.state().bodies.len(), 2, "the scan and the one face; the refusals kept nothing");
 }
 
-/// Wrap Scan on a closed scan of a sphere R 20 (a cube's sides pushed out, 24 × 24 each): one closed
+/// Auto Surface on a closed scan of a sphere R 20 (a cube's sides pushed out, 24 × 24 each): one closed
 /// solid of three patches per coarse triangle, every scan point within the tolerance, its volume
 /// that of the sphere, 4/3 π 20³ = 33,510.3 mm³, within 0.5 % (the scan's own facets lie up to the
 /// chord's sag inside the sphere: R(1 − cos(π/48)) ≈ 0.04 mm at this density, about 0.6 % of the
@@ -4582,7 +4582,7 @@ fn wrap_scan_makes_a_closed_scan_one_solid_within_its_tolerance() {
     assert_eq!(r["checks"]["self_intersection"], "unknown", "{r}");
 }
 
-/// Wrap Scan fits to the scan's tolerance when given none (0.3 mm set for this scan), and the
+/// Auto Surface fits to the scan's tolerance when given none (0.3 mm set for this scan), and the
 /// verdict reads it at that. Asked for a looser one (0.5 mm), it builds to that, says so, and the
 /// verdict still reads the scan's 0.3: whether the model is done is the plan's question.
 #[test]
@@ -4625,7 +4625,7 @@ fn wrap_scan_again_replaces_the_scans_wrap_unless_asked_to_keep_both() {
 }
 
 /// A 20 mm cube's scan (each side cut 8 × 8, two triangles a square). Find All reads its six
-/// sides as planes, and Wrap Scan puts one plane face in place of the patches on each: the body
+/// sides as planes, and Auto Surface puts one plane face in place of the patches on each: the body
 /// is the cube itself, six plane faces and no patch, its volume 20³ = 8000. Without planes it is
 /// patches only.
 #[test]
@@ -4780,7 +4780,7 @@ fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
 }
 
 /// A plate 20 × 20 × 1 mm with a 1 × 1 mm hole through it (a tunnel through a thin wall), its scan
-/// the surface of 0.25 mm cells. Wrap Scan with tunnels up to 5 mm closed closes the one tunnel
+/// the surface of 0.25 mm cells. Auto Surface with tunnels up to 5 mm closed closes the one tunnel
 /// before wrapping (its lining within 0.5 mm of the caps, so a 0.6 mm tolerance); without, none.
 #[test]
 fn wrap_scan_closes_a_tunnel_through_a_thin_wall_first() {
@@ -4860,7 +4860,7 @@ fn a_wrap_whose_tolerance_asks_for_more_than_the_most_says_what_its_patches_hold
 
 /// A lumpy closed blob (a sphere of R 20 whose radius swings ±20 % with direction) holds no plane,
 /// cylinder, cone, sphere or torus, so Reconstruct has no prism or turned part to propose: it
-/// proposes Wrap Scan on the whole scan, and that wrap is a solid.
+/// proposes Auto Surface on the whole scan, and that wrap is a solid.
 #[test]
 fn reconstruct_proposes_wrap_scan_when_it_has_no_route() {
     let lump = |p: Vec3| {

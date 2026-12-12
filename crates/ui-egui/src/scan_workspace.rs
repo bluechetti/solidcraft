@@ -80,7 +80,7 @@ mod tests {
         assert!(!crate::workspace::visible_tabs(&h.app).contains(&"SCAN"), "SCAN is not a design tab");
     }
 
-    /// Wrap Scan and Furring Strips work through the whole scan with no dialog (scan audit #30:
+    /// Auto Surface and Furring Strips work through the whole scan with no dialog (scan audit #30:
     /// both held the window): each is computed beside the window, the design as it was meanwhile.
     #[test]
     fn wrap_and_furring_are_computed_beside_the_window() {
@@ -119,7 +119,7 @@ mod tests {
     }
 
     /// A scan tool's reply that changed the body still has its note and warning said on the status
-    /// line (they were said only when nothing changed), and Wrap Scan and Furring Strips say what
+    /// line (they were said only when nothing changed), and Auto Surface and Furring Strips say what
     /// they gave up (scan audit #30: `capped`, `tunnels_closed`, `warning` never reached the window).
     #[test]
     fn a_scan_replys_note_and_warning_are_said_when_the_body_changed() {
@@ -139,7 +139,7 @@ mod tests {
         h.app.status = None;
         h.app.command_completed("scan.tidy_rim", Ok(json!({"body": "Scan", "changed": true}))).unwrap();
         assert!(status(&h).is_none(), "{:?}", status(&h));
-        // Wrap Scan held back by the most patches, with tunnels closed first.
+        // Auto Surface held back by the most patches, with tunnels closed first.
         let wrap =
             json!({"body": "Scan", "surface": "Wrap", "capped": true, "patches_wanted": 21000, "tunnels_closed": 2, "warning": "short of the goal"});
         h.app.command_completed("scan.wrap_scan", Ok(wrap)).unwrap();
@@ -174,9 +174,9 @@ mod tests {
             "scan.reconstruct",
             "scan.find_all",
             "scan.fit_plane",
+            "scan.wrap_scan",
+            "scan.fit_surface",
             "scan.free_form",
-            "scan.wrap_surface",
-            "scan.fit_patches",
             "scan.edit_surface",
             "scan.section_sketch",
             "scan.curve_on_scan",

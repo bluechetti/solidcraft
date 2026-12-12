@@ -1231,18 +1231,20 @@ pub const SECTIONS: &[Section] = &[
         panel: "FREEFORM",
         promoted: 4,
         ids: &[
-            "scan.free_form",
-            "scan.wrap_surface",
-            "scan.fit_patches",
-            "scan.edit_surface",
+            // The ways a surface is made, as a reverse-engineering user looks for them (the user's
+            // choice, 2026-12-11): the whole scan at once (Auto Surface), one region fitted (Fit
+            // Surface, its Layout one surface or patches: Fit Patches), or shaped by hand (Free
+            // Form, its Shape four corners or a tube: Wrap Surface). Fit Patches and Wrap Surface
+            // are modes of those two, found by name in command search.
+            "scan.wrap_scan",
             "scan.fit_surface",
+            "scan.free_form",
+            "scan.edit_surface",
             "scan.merge_surfaces",
             "scan.slice_surface",
             "scan.close_surface",
             "scan.make_flat",
             "scan.refit",
-            // A whole scan wrapped in one network of patches, for cast and organic parts.
-            "scan.wrap_scan",
             // The fitted surfaces trimmed, joined, patched and thickened without leaving the Scan tab.
             "surface.trim",
             "surface.stitch",

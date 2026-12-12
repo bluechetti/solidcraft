@@ -314,7 +314,7 @@ pub struct ScanReconstructResult {
     pub built: Option<String>,
     /// The next steps, as commands with their parameters, the body first: Revolve from Scan for a turned
     /// part, else Extrude from Scan for each prism, then Cut Hole from Scan and Pattern from Scan for the holes, and Fillet
-    /// It last for the rounds no profile holds; Wrap Scan when the whole scan gives none of them.
+    /// It last for the rounds no profile holds; Auto Surface when the whole scan gives none of them.
     pub proposals: Vec<Value>,
     /// The rounds along edges no profile holds, which Fillet All from Scan fillets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -677,7 +677,7 @@ pub struct ScanToCadParams {
     /// Rounds of Reconstruct the Rest after the proposed steps, 0 to 20 (0: none). Default: 6.
     #[serde(default)]
     pub rest: Option<u64>,
-    /// Whether a part the route builds nothing of is wrapped instead (Wrap Scan). A model the
+    /// Whether a part the route builds nothing of is wrapped instead (Auto Surface). A model the
     /// route built is always the result, shown, whatever it holds; `next` points to the closest
     /// copy (`want: exact`) where it falls short. Default: true. False never wraps.
     #[serde(default)]
