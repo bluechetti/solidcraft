@@ -250,16 +250,16 @@ what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.8171
-recorded = "2026-12-11: 2026-12-10: Scan to CAD keeps the rim it built (features), not a wrap in its place"
+now = 0.846
+recorded = "2026-12-12: 2026-12-11: Scan to CAD keeps its rim (RE-UX) over the wheel's spoke roots: 84.6 %"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.8114
-recorded = "2026-12-11: 2026-12-10: Scan to CAD keeps the rim it built (features), not a wrap in its place"
+now = 0.8418
+recorded = "2026-12-12: 2026-12-11: Scan to CAD keeps its rim (RE-UX) over the wheel's spoke roots: 84.6 %"
 
 # The same wheel, for what the person came for: its bolt pattern (6 on 139.7, a 5.5 inch circle),
 # its stud holes of one size evenly round it, and its bore about the same middle. The mounting
