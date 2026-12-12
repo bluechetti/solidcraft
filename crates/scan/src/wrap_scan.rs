@@ -649,7 +649,7 @@ fn surfaces(nets: &[[Vec3; 16]]) -> Vec<NurbsSurface> {
 
 /// The layout's quads (four layout points each, and the way the quad faces) and each one's net,
 /// its sides fitted one by one and then its inner points.
-fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]]) -> (Vec<([u32; 4], Vec3)>, Vec<[Vec3; 16]>) {
+fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]], tolerance: f64) -> (Vec<([u32; 4], Vec3)>, Vec<[Vec3; 16]>) {
     let cp = positions;
     // Layout points: the coarse corners, then each edge's midpoint, then each triangle's middle.
     let mut points: Vec<Vec3> = cp.to_vec();
@@ -711,7 +711,20 @@ fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]]) -> (Vec<([u
             }
         }
     }
-    let mut placed: Vec<Vec3> = par::map(points.len(), |k| under.under(points[k], facing_of[k]).unwrap_or(points[k]));
+    // How far each point may move onto the scan: a share of the shortest side of the quads under
+    // [`PLACE_SMALL`] tolerances it is a corner of ([`PLACE_SHARE`]); a larger quad's points move
+    // onto the scan as they are placed.
+    let mut reach = vec![f64::INFINITY; points.len()];
+    for (q, _) in &quads {
+        let shortest = (0..4).map(|s| points[q[s] as usize].dist(points[q[(s + 1) % 4] as usize])).fold(f64::INFINITY, f64::min);
+        if shortest >= PLACE_SMALL * tolerance {
+            continue;
+        }
+        for &p in q {
+            reach[p as usize] = reach[p as usize].min(PLACE_SHARE * shortest);
+        }
+    }
+    let mut placed: Vec<Vec3> = par::map(points.len(), |k| placed_within(points[k], under.under(points[k], facing_of[k]), reach[k]));
     // Each side once, from its lower point to its higher one.
     let mut sides: HashMap<(u32, u32), Vec3> = HashMap::new();
     for (q, f) in &quads {
@@ -804,6 +817,25 @@ fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]]) -> (Vec<([u
             .collect();
     }
     (quads, nets)
+}
+
+/// A layout point of a quad shorter than [`PLACE_SMALL`] tolerances moves onto the scan by at most
+/// this share of the quad's shortest side ([`placed_within`]). Held for every quad, the points
+/// near any smallish quad were held off the scan and a water pump's wrap lost 3.6 points within
+/// the tolerance (2026-12-12).
+const PLACE_SHARE: f64 = 0.25;
+const PLACE_SMALL: f64 = 2.0;
+
+/// `p` moved toward its place on the scan `on` by at most `reach`. Placing a point moves it by as
+/// much as the coarse mesh lies off the scan, the tolerance; on a triangle smaller than that the
+/// points cross, and the patch laid on them folds (a water pump's sliver, 0.3 mm across: a patch
+/// whose corners faced opposite ways, refused by the kernel's check, 2026-12-12). Held to a share
+/// of its own patches' size, no point crosses another; a triangle that small is within the
+/// tolerance of the scan where it lies.
+fn placed_within(p: Vec3, on: Option<Vec3>, reach: f64) -> Vec3 {
+    let Some(q) = on else { return p };
+    let d = (q - p).len();
+    if d <= reach || !(d > 0.0) { q } else { p + (q - p) * (reach / d) }
 }
 
 /// A piece of the coarse mesh this many tolerances across or less is a speck ([`without_specks`]).
@@ -2576,7 +2608,7 @@ fn wrap_core(
             // inside the part, and the kernel's check refuses the body (a water pump's wrap,
             // two of six patches 0.2 mm across, 2026-12-12).
             without_specks(&r.positions, &mut r.triangles, SPECK_TOLERANCES * tol);
-            let (quads, nets) = layout(&under, &r.positions, &r.triangles);
+            let (quads, nets) = layout(&under, &r.positions, &r.triangles, tol);
             let mut faces = surfaces(&nets);
             let mut d = distances(fit, &faces, &sampled);
             let mut spread = self::spread(&d, &weight, tol);
@@ -2941,6 +2973,16 @@ mod tests {
             p00 * ((1.0 - u) * (1.0 - v)) + p10 * (u * (1.0 - v)) + p11 * (u * v) + p01 * ((1.0 - u) * v)
         });
         assert_eq!(regular_nets(&[flat, doubled, dart]), [true, true, false]);
+    }
+
+    /// A point 0.2 off the scan, with room for 0.5 of movement, goes onto it; with room for 0.05
+    /// (a sliver's), it moves 0.05 toward it; with no place on the scan it stays.
+    #[test]
+    fn a_point_moves_onto_the_scan_no_farther_than_its_patches_allow() {
+        let (p, on) = (Vec3::new(0.0, 0.0, 0.0), Some(Vec3::new(0.0, 0.0, 0.2)));
+        assert_eq!(placed_within(p, on, 0.5), Vec3::new(0.0, 0.0, 0.2));
+        assert!((placed_within(p, on, 0.05).z - 0.05).abs() < 1e-12);
+        assert_eq!(placed_within(p, None, 0.05), p);
     }
 
     /// A box 10 mm across and a speck 0.1 mm across apart from it: the speck goes, the box stays
