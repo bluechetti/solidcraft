@@ -451,3 +451,52 @@ fn an_extrude_preview_reads_its_new_faces_against_the_scan() {
     let short = fit(&s, 5.0);
     assert!(short.within < on.within - 0.2, "3 mm short: {short:?} against {on:?}");
 }
+
+/// The Extrude dialog itself shows the line: with a scan in the design its preview is the full one
+/// (beside the window), not the window-thread shortcut that only draws the shape, which left the
+/// line out (RE-UX screenshots 2026-12-11).
+#[test]
+fn the_extrude_dialog_shows_the_scan_line_beside_a_scan() {
+    let mut h = crate::scenario::Harness::new();
+    let (n, size) = (24usize, [60.0f64, 40.0, 8.0]);
+    let mut stl = String::from("solid p\n");
+    for (axis, high) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        let (u, v) = if high { (u, v) } else { (v, u) };
+        let at = |i: usize, j: usize| {
+            let mut p = [0.0f64; 3];
+            p[axis] = if high { size[axis] } else { 0.0 };
+            p[u] = size[u] * i as f64 / n as f64;
+            p[v] = size[v] * j as f64 / n as f64;
+            p
+        };
+        for i in 0..n {
+            for j in 0..n {
+                let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                    stl.push_str("facet normal 0 0 0\nouter loop\n");
+                    for [x, y, z] in t {
+                        stl.push_str(&format!("vertex {x} {y} {z}\n"));
+                    }
+                    stl.push_str("endloop\nendfacet\n");
+                }
+            }
+        }
+    }
+    stl.push_str("endsolid p\n");
+    let path = h.dir.join("plate.stl");
+    std::fs::write(&path, stl).unwrap();
+    h.app.run("file.insert_mesh", json!({"path": path, "units": "mm"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY", "name": "Base"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 40]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.call("ui.start", json!({"command": "solid.extrude", "params": {"sketch": "Base"}}));
+    for _ in 0..400 {
+        h.frames(1);
+        if h.app.preview.scan_fit.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(h.app.preview.scan_fit.is_some(), "the Scan at New Faces line: {:?}", h.app.preview.error);
+}
