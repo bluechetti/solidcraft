@@ -1455,9 +1455,14 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
                 .collect();
             selected.sort_unstable();
             selected.dedup();
+            // With several and none selected, what Reconstruct and Scan to CAD built on this scan:
+            // fitted faces beside it are what it was built from, not another model (controls
+            // audit 2026-12-10, problem 8: the Verdict refused after any Fit).
+            let built = reconstruct::built_name(&mesh.body);
             match (selected.as_slice(), models.as_slice()) {
                 ([one], _) | ([], [one]) => (*one).to_owned(),
                 ([], []) => return Err(bad(cmd, "the design has no model to measure the scan against: build one, or insert the model's mesh")),
+                ([], several) if several.contains(&built.as_str()) => built,
                 _ => return Err(bad(cmd, "select the model (a solid, surface or mesh body) to measure the scan against")),
             }
         }

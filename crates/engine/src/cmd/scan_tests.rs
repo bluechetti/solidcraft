@@ -699,6 +699,32 @@ fn scan_deviation_measures_the_scan_against_the_model() {
     assert!(err.contains("more than"), "{err}");
 }
 
+/// With fitted faces shown beside what Reconstruct built, the Verdict and Scan Deviation measure
+/// against `<scan> Reconstructed` when no model is named or selected (they refused, "select the
+/// model", after any Fit); with neither of those built, two models still ask which.
+#[test]
+fn the_verdict_measures_against_what_was_reconstructed_beside_fitted_faces() {
+    let mut tris = Vec::new();
+    let at = |i: u32, j: u32| Vec3::new(f64::from(i), f64::from(j), 8.0);
+    for i in 0..40 {
+        for j in 0..20 {
+            tris.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+            tris.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    let (mut s, scan) = session_with_triangles("verdict-reconstructed", &tris);
+    run(&mut s, "solid.box", json!({"body_name": "Fitted Faces", "operation": "new", "length": 10, "width": 10, "height": 8}));
+    run(&mut s, "solid.box", json!({"body_name": "Fitted Plane", "operation": "new", "length": 10, "width": 10, "height": 8, "corner": [20, 0, 0]}));
+    let refused = s.execute("scan.verdict", &json!({"body": scan})).unwrap_err().to_string();
+    assert!(refused.contains("select the model"), "two models, neither built on the scan: {refused}");
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"body_name": built, "operation": "new", "length": 40, "width": 20, "height": 8}));
+    let deviation = run(&mut s, "scan.deviation", json!({"scan": scan}));
+    assert_eq!(deviation["body"], json!(built), "{deviation}");
+    let verdict = run(&mut s, "scan.verdict", json!({"body": scan}));
+    assert!(verdict["verdict"].is_string(), "{verdict}");
+}
+
 /// Cast lettering the model lacks is said apart from the part's form: a pad 6 × 3 mm, 0.4 mm
 /// proud of a plate's top that is otherwise right, is `detail` (its points' 14.8 of 2,400 mm²), named in the
 /// note `detail_unbuilt` with its height and place, and judged like the rest of the scan.
