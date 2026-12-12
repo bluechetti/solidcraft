@@ -87,13 +87,40 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
             };
             // Completing is a guess that the two sides are alike: the colouring shows whether they are.
             // A plane picked is the mirror plane, used as it is.
+            // And the scan it mirrors: the one selected, else the largest (with two scans the
+            // dialog had no way to choose, controls audit 2026-12-10, problem 6).
+            let mut scan = SelInput::new("Scan", crate::selection::BODIES, false);
+            scan.items = chosen_scan(app).map(|name| Sel::Body { name }).into_iter().collect();
             Some((
                 Kind::ScanSymmetry(Symmetry { square, colour: square == COMPLETE, ..Symmetry::default() }),
-                vec![SelInput::new("Plane", PLANES, false)],
+                vec![SelInput::new("Plane", PLANES, false), scan],
             ))
         }
         _ => None,
     }
+}
+
+/// The scan a Symmetry dialog starts on: the scan selected (a body, or a face of it), else the one
+/// with the most triangles.
+fn chosen_scan(app: &SolveApp) -> Option<String> {
+    let state = app.session.model.state();
+    let is_scan = |n: &str| state.body(n).is_some_and(|b| b.body.is_mesh());
+    let selected = app.session.selection.iter().find_map(|s| match s {
+        Sel::Body { name } | Sel::Face { body: name, .. } if is_scan(name) => Some(name.clone()),
+        _ => None,
+    });
+    selected.or_else(|| {
+        state.bodies.iter().filter_map(|b| Some((b.body.kept_mesh()?.triangles.len(), &b.name))).max_by_key(|(n, _)| *n).map(|(_, name)| name.clone())
+    })
+}
+
+/// The scan the Symmetry dialog's Scan input holds, when it is one.
+fn scan_input(app: &SolveApp, inputs: &[SelInput]) -> Option<String> {
+    let state = app.session.model.state();
+    inputs.get(1)?.items.iter().rev().find_map(|x| match x {
+        Sel::Body { name } if state.body(name).is_some_and(|b| b.body.is_mesh()) => Some(name.clone()),
+        _ => None,
+    })
 }
 
 fn tr(text: &str) -> &str {
@@ -235,7 +262,7 @@ pub struct Symmetry {
 
 #[derive(Clone, Debug)]
 struct Found {
-    key: (Option<[[u64; 3]; 3]>, u64, Option<[[u64; 3]; 2]>, bool),
+    key: (Option<[[u64; 3]; 3]>, u64, Option<[[u64; 3]; 2]>, bool, Option<String>),
     body: Option<(String, Vec3, Vec3)>,
     mirror: Result<ScanMirror, String>,
     /// The plane picked and used as it is, by name.
@@ -320,11 +347,12 @@ fn search(app: &SolveApp, k: &mut Symmetry, inputs: &[SelInput]) {
         .first()
         .and_then(|i| i.items.iter().rev().find_map(|x| if let Sel::Plane { name, .. } = x { Some(name.clone()) } else { None }))
         .and_then(|name| solidcraft_engine::cmd::scan::named_plane(&app.session, &name).map(|(p, n)| (name, p, n)));
-    let key = (k.guide.map(|g| g.map(bits)), app.session.revision, picked.as_ref().map(|(_, p, n)| [bits(*p), bits(*n)]), k.square == COMPLETE);
+    let scan = scan_input(app, inputs);
+    let key = (k.guide.map(|g| g.map(bits)), app.session.revision, picked.as_ref().map(|(_, p, n)| [bits(*p), bits(*n)]), k.square == COMPLETE, scan.clone());
     if k.found.as_ref().is_some_and(|f| f.key == key) {
         return;
     }
-    let body = scan_box(&app.session, None).ok();
+    let body = scan_box(&app.session, scan.as_deref()).ok();
     let on = body.as_ref().map(|b| b.0.as_str());
     let mirror = match &picked {
         Some((_, point, normal)) => solidcraft_engine::cmd::scan::mirror_preview(&app.session, on, *point, *normal, k.square == COMPLETE),
@@ -809,6 +837,29 @@ mod tests {
         let fill = state.bodies.iter().find(|b| b.name.ends_with("Mirror Fill")).expect("the fill, a body of its own");
         let (positions, _) = fill.body.triangle_mesh().expect("a mesh");
         assert!(!positions.is_empty() && positions.iter().all(|p| p.x > 44.0 && p.y > 11.0), "only the corner the scan missed");
+    }
+
+    /// With two scans, Symmetry starts on the one selected, in its Scan input, and works on that
+    /// one: OK names it, and the other is left alone (with two it could not choose, and failed).
+    #[test]
+    fn symmetry_works_on_the_scan_in_its_scan_input() {
+        let mut h = crate::scenario::Harness::new();
+        for (file, at) in [("a.stl", 0.0), ("b.stl", 200.0)] {
+            let path = h.dir.join(file);
+            let boxes = [([at - 40.0, -20.0, 0.0], [at + 40.0, 20.0, 30.0])];
+            std::fs::write(&path, boxes_stl_keeping(&boxes, 12, |_| true)).unwrap();
+            h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        }
+        let scans: Vec<String> = h.app.session.model.state().bodies.iter().filter(|b| b.body.is_mesh()).map(|b| b.name.clone()).collect();
+        assert_eq!(scans.len(), 2);
+        h.app.run("select.set", json!({"items": [serde_json::to_value(Sel::Body { name: scans[1].clone() }).unwrap()]})).unwrap();
+        h.app.start("scan.symmetry");
+        let held = h.app.dialog.as_ref().map(|d| d.inputs[1].items.clone()).unwrap_or_default();
+        assert_eq!(held, vec![Sel::Body { name: scans[1].clone() }], "the Scan input holds the scan selected");
+        h.frames(3);
+        let commands = h.app.dialog.as_ref().and_then(|d| if let Kind::ScanSymmetry(k) = &d.kind { symmetry_commands(k).ok() } else { None });
+        let (_, params) = commands.and_then(|c| c.into_iter().next()).expect("OK's command: a plane found on that scan");
+        assert_eq!(params["body"], json!(scans[1]), "{params}");
     }
 
     /// A box centred on the origin mirrors in YZ and in XZ; with its end past X = 15 never scanned,
