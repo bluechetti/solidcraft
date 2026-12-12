@@ -649,7 +649,7 @@ fn surfaces(nets: &[[Vec3; 16]]) -> Vec<NurbsSurface> {
 
 /// The layout's quads (four layout points each, and the way the quad faces) and each one's net,
 /// its sides fitted one by one and then its inner points.
-fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]]) -> (Vec<([u32; 4], Vec3)>, Vec<[Vec3; 16]>) {
+fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]], tolerance: f64) -> (Vec<([u32; 4], Vec3)>, Vec<[Vec3; 16]>) {
     let cp = positions;
     // Layout points: the coarse corners, then each edge's midpoint, then each triangle's middle.
     let mut points: Vec<Vec3> = cp.to_vec();
@@ -711,7 +711,20 @@ fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]]) -> (Vec<([u
             }
         }
     }
-    let mut placed: Vec<Vec3> = par::map(points.len(), |k| under.under(points[k], facing_of[k]).unwrap_or(points[k]));
+    // How far each point may move onto the scan: a share of the shortest side of the quads under
+    // [`PLACE_SMALL`] tolerances it is a corner of ([`PLACE_SHARE`]); a larger quad's points move
+    // onto the scan as they are placed.
+    let mut reach = vec![f64::INFINITY; points.len()];
+    for (q, _) in &quads {
+        let shortest = (0..4).map(|s| points[q[s] as usize].dist(points[q[(s + 1) % 4] as usize])).fold(f64::INFINITY, f64::min);
+        if shortest >= PLACE_SMALL * tolerance {
+            continue;
+        }
+        for &p in q {
+            reach[p as usize] = reach[p as usize].min(PLACE_SHARE * shortest);
+        }
+    }
+    let mut placed: Vec<Vec3> = par::map(points.len(), |k| placed_within(points[k], under.under(points[k], facing_of[k]), reach[k]));
     // Each side once, from its lower point to its higher one.
     let mut sides: HashMap<(u32, u32), Vec3> = HashMap::new();
     for (q, f) in &quads {
@@ -804,6 +817,79 @@ fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]]) -> (Vec<([u
             .collect();
     }
     (quads, nets)
+}
+
+/// A layout point of a quad shorter than [`PLACE_SMALL`] tolerances moves onto the scan by at most
+/// this share of the quad's shortest side ([`placed_within`]). Held for every quad, the points
+/// near any smallish quad were held off the scan and a water pump's wrap lost 3.6 points within
+/// the tolerance (2026-12-12).
+const PLACE_SHARE: f64 = 0.25;
+const PLACE_SMALL: f64 = 2.0;
+
+/// `p` moved toward its place on the scan `on` by at most `reach`. Placing a point moves it by as
+/// much as the coarse mesh lies off the scan, the tolerance; on a triangle smaller than that the
+/// points cross, and the patch laid on them folds (a water pump's sliver, 0.3 mm across: a patch
+/// whose corners faced opposite ways, refused by the kernel's check, 2026-12-12). Held to a share
+/// of its own patches' size, no point crosses another; a triangle that small is within the
+/// tolerance of the scan where it lies.
+fn placed_within(p: Vec3, on: Option<Vec3>, reach: f64) -> Vec3 {
+    let Some(q) = on else { return p };
+    let d = (q - p).len();
+    if d <= reach || !(d > 0.0) { q } else { p + (q - p) * (reach / d) }
+}
+
+/// A piece of the coarse mesh this many tolerances across or less is a speck ([`without_specks`]).
+const SPECK_TOLERANCES: f64 = 5.0;
+
+/// `triangles` without the pieces (joined through their sides, not their corners alone) whose box
+/// is no more than `size` across, when a larger piece is left. A speck can touch the part at one
+/// corner (a water pump's two did): joined through corners it is the part's, and the sew then
+/// parts it off there as a shell of its own.
+fn without_specks(positions: &[Vec3], triangles: &mut Vec<[u32; 3]>, size: f64) {
+    let n = triangles.len();
+    let mut sets = crate::UnionFind::new(n);
+    let mut by_side: HashMap<(u32, u32), usize> = HashMap::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            match by_side.entry((a.min(b), a.max(b))) {
+                std::collections::hash_map::Entry::Occupied(o) => sets.join(*o.get(), t),
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(t);
+                }
+            }
+        }
+    }
+    // Each piece's box: least x, y, z then most.
+    let mut boxes: HashMap<usize, [f64; 6]> = HashMap::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        let b = boxes.entry(sets.find(t)).or_insert([
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ]);
+        for &v in tri {
+            if let Some(&p) = positions.get(v as usize) {
+                for (i, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+                    b[i] = b[i].min(c);
+                    b[i + 3] = b[i + 3].max(c);
+                }
+            }
+        }
+    }
+    let speck = |b: &[f64; 6]| Vec3::new(b[3] - b[0], b[4] - b[1], b[5] - b[2]).len() <= size;
+    if boxes.values().all(speck) {
+        return;
+    }
+    let roots: Vec<usize> = (0..n).map(|t| sets.find(t)).collect();
+    let mut t = 0;
+    triangles.retain(|_| {
+        let keep = boxes.get(&roots[t]).is_none_or(|b| !speck(b));
+        t += 1;
+        keep
+    });
 }
 
 /// Rounds of the network fit ([`refit`]): each solves every point of the network at once, then
@@ -2517,7 +2603,12 @@ fn wrap_core(
             if let Some(at) = overfull_side(&r.positions, &r.triangles) {
                 return Err(at);
             }
-            let (quads, nets) = layout(&under, &r.positions, &r.triangles);
+            // Specks the reduction left apart from the part, smaller across than a few tolerances,
+            // are no part of it: laid, each is a closed blob of patches the sew takes as a void
+            // inside the part, and the kernel's check refuses the body (a water pump's wrap,
+            // two of six patches 0.2 mm across, 2026-12-12).
+            without_specks(&r.positions, &mut r.triangles, SPECK_TOLERANCES * tol);
+            let (quads, nets) = layout(&under, &r.positions, &r.triangles, tol);
             let mut faces = surfaces(&nets);
             let mut d = distances(fit, &faces, &sampled);
             let mut spread = self::spread(&d, &weight, tol);
@@ -2882,6 +2973,61 @@ mod tests {
             p00 * ((1.0 - u) * (1.0 - v)) + p10 * (u * (1.0 - v)) + p11 * (u * v) + p01 * ((1.0 - u) * v)
         });
         assert_eq!(regular_nets(&[flat, doubled, dart]), [true, true, false]);
+    }
+
+    /// A point 0.2 off the scan, with room for 0.5 of movement, goes onto it; with room for 0.05
+    /// (a sliver's), it moves 0.05 toward it; with no place on the scan it stays.
+    #[test]
+    fn a_point_moves_onto_the_scan_no_farther_than_its_patches_allow() {
+        let (p, on) = (Vec3::new(0.0, 0.0, 0.0), Some(Vec3::new(0.0, 0.0, 0.2)));
+        assert_eq!(placed_within(p, on, 0.5), Vec3::new(0.0, 0.0, 0.2));
+        assert!((placed_within(p, on, 0.05).z - 0.05).abs() < 1e-12);
+        assert_eq!(placed_within(p, None, 0.05), p);
+    }
+
+    /// A box 10 mm across and a speck 0.1 mm across apart from it: the speck goes, the box stays
+    /// whole; so does a speck that touches the box at one corner; a speck alone (no larger piece)
+    /// is left as it is.
+    #[test]
+    fn a_speck_apart_from_the_part_is_no_part_of_it() {
+        let cube = |at: Vec3, size: f64| -> (Vec<Vec3>, Vec<[u32; 3]>) {
+            let p: Vec<Vec3> = (0..8).map(|k| at + Vec3::new(f64::from(k & 1), f64::from((k >> 1) & 1), f64::from((k >> 2) & 1)) * size).collect();
+            let t = vec![
+                [0, 2, 1],
+                [1, 2, 3],
+                [4, 5, 6],
+                [5, 7, 6],
+                [0, 1, 4],
+                [1, 5, 4],
+                [2, 6, 3],
+                [3, 6, 7],
+                [0, 4, 2],
+                [2, 4, 6],
+                [1, 3, 5],
+                [3, 7, 5],
+            ];
+            (p, t)
+        };
+        let (mut positions, mut triangles) = cube(Vec3::new(0.0, 0.0, 0.0), 10.0);
+        let (p2, t2) = cube(Vec3::new(20.0, 0.0, 0.0), 0.1);
+        let base = positions.len() as u32;
+        positions.extend(p2);
+        triangles.extend(t2.iter().map(|t| t.map(|v| v + base)));
+        without_specks(&positions, &mut triangles, 1.0);
+        assert_eq!(triangles.len(), 12, "the box's twelve triangles, none of the speck's");
+        assert!(triangles.iter().all(|t| t.iter().all(|&v| v < base)));
+        // A speck touching the box at one corner (sharing its vertex) goes too.
+        let (mut positions, mut triangles) = cube(Vec3::new(0.0, 0.0, 0.0), 10.0);
+        let (p3, t3) = cube(Vec3::new(10.0, 10.0, 10.0), 0.1);
+        let base = positions.len() as u32;
+        positions.extend(p3.into_iter().skip(1));
+        // The speck's first corner is the box's last (10, 10, 10), vertex 7.
+        triangles.extend(t3.iter().map(|t| t.map(|v| if v == 0 { 7 } else { v - 1 + base })));
+        without_specks(&positions, &mut triangles, 1.0);
+        assert_eq!(triangles.len(), 12, "a speck on one corner of the box is no part of it");
+        let (sp, mut st) = cube(Vec3::new(0.0, 0.0, 0.0), 0.1);
+        without_specks(&sp, &mut st, 1.0);
+        assert_eq!(st.len(), 12, "a speck alone stays");
     }
 
     /// A square net bends as before; a net 10 long along u and 1 along v bends along v 100 times
