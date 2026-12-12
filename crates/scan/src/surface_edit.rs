@@ -158,6 +158,12 @@ pub fn covered(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: usize) ->
     covered_facing(scan, surface, reach, limit).0
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Counts the feet [`covered_facing`] looks for, when a test on this thread sets it.
+    static FEET: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// [`covered`], and which way the scan's outside is from the surface: 1 along the surface's own
 /// normal (u × v), -1 against it.
 pub fn covered_facing(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: usize) -> (Vec<Vec3>, f64) {
@@ -177,10 +183,16 @@ pub fn covered_facing(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: us
     // Thinned before the feet are found, with room for the ones that turn out not to be covered.
     let near = thinned(&near, limit.saturating_mul(3));
     let guesses = samples(surface, &net);
+    #[cfg(test)]
+    let feet = FEET.with(|f| f.borrow().clone());
     // Each foot is found on its own, so they are found side by side (crate::par, in order): one
     // by one, Edit Surface's command took 190 ms on a 180,000 triangle scan, 160 of it here.
     let facing: Vec<(Vec3, f64)> = crate::par::map(near.len(), |k| {
         let &(m, n) = near.get(k)?;
+        #[cfg(test)]
+        if let Some(feet) = &feet {
+            feet.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let &(u, v, _) = guesses.iter().min_by(|a, b| a.2.dist(m).total_cmp(&b.2.dist(m)))?;
         let f = foot_from(surface, &net, m, u, v).filter(|f| f.inside && f.point.dist(m) <= reach)?;
         let (_, su, sv) = frame(surface, &net, f.u, f.v)?;
@@ -547,6 +559,27 @@ mod tests {
         }
         assert_eq!(distance(&surface, &on), ((squares / on.len() as f64).sqrt(), max), "the same to the last digit");
         assert!(max > 0.5, "the raised point is seen: {max}");
+    }
+
+    /// On a dense scan the work of finding the scan under a surface is bounded by what is asked
+    /// for, not by the scan: feet are looked for at most three times the points wanted, and no
+    /// more points than wanted come back. Edit Surface's command asks for 8,000 (`REFIT_POINTS`)
+    /// on the dome of 180,000 triangles its timing uses; how long it takes, side by side, is
+    /// `edit_surface_command_times` in the engine, by hand.
+    #[test]
+    fn the_scan_under_a_surface_is_found_with_work_bounded_by_the_points_asked_for() {
+        let (positions, triangles) = field(60.0, 300, dome);
+        let scan = Scan::new(&positions, &triangles);
+        let seed = nearest_triangle(&scan, Vec3::new(30.0, 30.0, 8.0)).unwrap();
+        let fit = fit_surface(&scan, seed, 28.0, 8, 0.0).unwrap();
+        let limit = 8_000;
+        let feet = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        FEET.with(|f| *f.borrow_mut() = Some(feet.clone()));
+        let on = covered(&scan, &fit.surface, 3.0, limit);
+        FEET.with(|f| *f.borrow_mut() = None);
+        let looked = feet.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(on.len() > limit / 2 && on.len() <= limit, "the points asked for, thinned evenly: {}", on.len());
+        assert!(looked > limit && looked <= 3 * limit, "feet looked for: {looked} of {} triangles", scan.triangle_count());
     }
 
     /// A point of a dome's surface pushed 3 mm off comes back, with the ring round it, to within a

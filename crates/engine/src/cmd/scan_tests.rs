@@ -5040,8 +5040,12 @@ fn edit_surface_command_times() {
 
 /// `scan.edit_surface` on the dense dome stays within its budget: under 100 ms a call (median of
 /// five), about 2.6 times the 38.4 ms it took on the MacBook Air in the dev profile on 2026-12-02
-/// (it was 190 ms before the scan under the surface was found side by side).
+/// (it was 190 ms before the scan under the surface was found side by side). A timing, so run by
+/// hand on a quiet machine: beside the whole suite the clock is not the command's. What the
+/// command's work is bounded by is checked on every run in `solidcraft-scan`
+/// (`the_scan_under_a_surface_is_found_with_work_bounded_by_the_points_asked_for`).
 #[test]
+#[ignore = "a timing, run by hand"]
 fn edit_surface_command_stays_within_its_budget() {
     let each = edit_surface_command_ms();
     assert!(each[2] < 100.0, "scan.edit_surface took {:.1} ms a call (median; range {:.1}–{:.1}), over its 100 ms budget", each[2], each[0], each[4]);
