@@ -682,6 +682,19 @@ Order (the user's "go ahead", 2026-12-08):
      model off the scan, and no rib is among them. Files: `crates/scan/src/turned_fit.rs`,
      `crates/engine/src/cmd/scan_reconstruct_tracks.rs`, `scan_fit_features.rs`. **Test:**
      `cargo test -p solidcraft-scan --lib ribs_round_a_boss`.
+     **The levelling tried again after the ribs (2026-12-12): worse, not kept.** The stack's
+     direction (the boss's axis on the bracket) levelled to the flats: **0.7773 / 0.8153**
+     (0.9326 / 0.8988). The slices read along the turned direction give other tracks, and
+     Extrude from Scan 3 stands 7.5 % of the model far off. `stack::levelled` stays unused.
+     **The refused crown fillet, as a repro (2026-12-12).** In `/Volumes/ProFixesBuild/runs/fillet-repro`
+     (`real1.26.json` … `real0.4.json`, on `runs/ribs/bracket-ribs.sc`, the bracket with its ribs
+     as flat-topped Rib features): `solid.fillet` on rib F229's two top edges is refused at 1.26,
+     0.98 and 0.7 mm ("the blend would break through a wall into the hollow behind it") and at
+     0.4 mm ("it builds at a radius of 0.179722 mm"). The message is honest: that rib's sides
+     stand about 1.2 mm in its middle and run out to nothing where its top comes down to the
+     plate, so a round of one radius along the whole edge cannot fit; it would need a round that
+     runs out (a variable radius). The same rib on a plain plate with full-height sides rounds at
+     every radius (`f0.json` … `f2.json`). Not a kernel fault; a missing blend kind, for upstream.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
