@@ -99,8 +99,10 @@ pub fn read(scan: &Scan, axis: &Axis, tolerance: f64) -> Option<Pattern> {
             let d = if d.dot(direction) < 0.0 { -d } else { d };
             let v = point - hole.middle;
             let off = (v - direction * v.dot(direction)).len();
-            (d.dot(direction) >= LEAN.det_cos() && (radius - hole.radius).abs() <= AS_SEEN * radius.max(hole.radius) && off <= radius.max(hole.radius))
-                .then_some((at, point, d, radius, fitted.rms))
+            (d.dot(direction) >= LEAN.det_cos()
+                && (radius - hole.radius).abs() <= AS_SEEN * radius.max(hole.radius)
+                && off <= radius.max(hole.radius))
+            .then_some((at, point, d, radius, fitted.rms))
         })
         .collect();
     // The plane the pattern is measured on: square to the direction, at the mean height of the

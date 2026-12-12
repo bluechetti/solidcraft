@@ -6,8 +6,8 @@
 //! onto the scan through the triangles they lie over, as 3D sketch splines in `Rolled Curves`.
 //! The same parameters flatten the same pattern again, so a design opens anywhere.
 
-use serde_json::{Value, json};
 use cad_values::{Seg2, Vec2, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::chain::{self, Outline};
 use solidcraft_scan::curve::{self, Laid};

@@ -16,13 +16,14 @@ The skills for working on SolidCraft's code (contributing, PRs, tests, layers, U
 | [`solidcraft-modeling`](solidcraft-modeling/SKILL.md) | builds a new part (enclosure, bracket, plate, flange, …) |
 | [`solidcraft-sheetmetal`](solidcraft-sheetmetal/SKILL.md) | builds or changes a sheet metal part: base, edge and contour flanges, segments, hem, fold, unfold, flat pattern, DXF and bend table, and turns a request in words into flange parameters |
 | [`solidcraft-editing`](solidcraft-editing/SKILL.md) | changes, fixes or extends an existing design |
-| [`solidcraft-checking`](solidcraft-checking/SKILL.md) | builds, changes or ports a design, next to the two above: parameter ranges, every allowed value, exact STEP comparison, regression tests, designs kept in git |
+| [`solidcraft-checking`](solidcraft-checking/SKILL.md) | builds, changes or ports a design, next to the two above: the build, check, fix loop (checks written first, the analysis command for each, a worked engine and robot arm in `reference/check-loop.md`), parameter ranges, every allowed value, exact STEP comparison, regression tests, designs kept in git |
 | [`solidcraft-mechanisms`](solidcraft-mechanisms/SKILL.md) | builds, drives or animates an assembly: components, joints, motion links, closed loops such as actuators, contact sets, motion studies |
 | [`solidcraft-plugins`](solidcraft-plugins/SKILL.md) | authors, packages or tests a command plugin or importer, including its manifest, permissions and budgets |
 | [`solidcraft-scan-to-cad`](solidcraft-scan-to-cad/SKILL.md) | turns a scan (a mesh measured off a real part, wall or object) into CAD: reads it with `scan.survey`, cleans and places it, picks the route (Reconstruct, fitted surfaces, Flat Template or fits by hand) and checks the result with Scan Deviation |
 | [`solidcraft-reporting`](solidcraft-reporting/SKILL.md) | hears that something went wrong (a crash, a failed command, a wrong shape or number, a hang): reproduces it in a fresh design, shrinks it to a minimal script and writes the bug report |
 
 The modelling skills teach the agent to:
+- write down the checks the result must pass before building, then build, check, fix and repeat until they pass
 - plan the part as numbers
 - build it in a few `batch` calls with parametric positions
 - verify every stage with `measure` against values it computed itself

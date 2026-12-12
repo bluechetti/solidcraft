@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use cad_values::Vec3;
+use serde_json::Value;
 use solidcraft_geom::prelude::*;
 
 use super::CommandSpec;

@@ -15,8 +15,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_scan::Scan;
 use solidcraft_scan::curve::{self, Laid};
 use solidcraft_scan::selection::{Topology, View};

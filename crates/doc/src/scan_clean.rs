@@ -14,8 +14,8 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use serde::{Deserialize, Serialize};
 use cad_values::Vec3;
+use serde::{Deserialize, Serialize};
 use solidcraft_kernel::Body;
 use solidcraft_scan::Scan;
 

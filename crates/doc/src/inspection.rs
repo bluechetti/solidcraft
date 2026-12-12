@@ -3,8 +3,8 @@
 //! faces by a body and a point on each face, as a pick does, so it finds them again after the
 //! model is edited. What is measured is not kept: it is worked out from the scan when asked.
 
-use serde::{Deserialize, Serialize};
 use cad_values::Vec3;
+use serde::{Deserialize, Serialize};
 
 /// The most checks a plan holds.
 pub const MAX_CHECKS: usize = 500;

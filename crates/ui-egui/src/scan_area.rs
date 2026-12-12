@@ -5,8 +5,8 @@
 //! and nothing clicked starts on What is selected. The clean tools (Denoise, Reduce Mesh) start on
 //! the whole scan instead, with no click ([`Area::clean`]).
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 
 use crate::SolveApp;
 use crate::dialogs::form_row;

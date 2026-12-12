@@ -1,8 +1,8 @@
 //! Wall Thickness (`scan.wall_thickness`): how thick a scanned part's walls are, read as a probe
 //! reads them. Changes nothing.
 
-use serde_json::Value;
 use cad_values::Vec3;
+use serde_json::Value;
 use solidcraft_scan::metrology::{self, Miss, Reading, WallSettings};
 
 use super::{CommandSpec, length, mesh};

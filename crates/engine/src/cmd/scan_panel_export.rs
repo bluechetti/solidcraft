@@ -8,9 +8,9 @@
 use cad_geom::det::DetMath as _;
 use std::fmt::Write as _;
 
-use serde_json::{Value, json};
 use cad_values::Seg2;
 use cad_values::Vec2;
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_io::{DxfEntity, DxfLayer, DxfShape, write_dxf_drawing_units};
 

@@ -12,8 +12,8 @@
 use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::fitting::{Kind as Shape, Shape as Fitted};
 use solidcraft_engine::cmd::scan::{FitPreview, fit_preview_of};
@@ -522,8 +522,8 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
 #[cfg(test)]
 mod tests {
     use cad_geom::det::DetMath as _;
-    use serde_json::{Value, json};
     use cad_values::Vec3;
+    use serde_json::{Value, json};
     use solidcraft_engine::Sel;
 
     use crate::dialogs::Kind;

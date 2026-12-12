@@ -5,8 +5,8 @@
 //! body; or as a quad whose edges follow the region's edge. The surface is kept as STEP in a
 //! Scan Surface feature, so a design opens anywhere.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::patches::{self, Layout, Patches};
 

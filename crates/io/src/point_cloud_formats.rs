@@ -198,7 +198,9 @@ fn read_e57(data: &[u8], most: usize) -> Result<Points> {
                 ([Some(_), Some(_), Some(_)], _) if state(c_invalid) == 0 => [number(cartesian[0]), number(cartesian[1]), number(cartesian[2])],
                 (_, [Some(_), Some(_), Some(_)]) if state(s_invalid) == 0 => {
                     match (number(spherical[0]), number(spherical[1]), number(spherical[2])) {
-                        (Some(r), Some(a), Some(e)) => [Some(r * e.det_cos() * a.det_cos()), Some(r * e.det_cos() * a.det_sin()), Some(r * e.det_sin())],
+                        (Some(r), Some(a), Some(e)) => {
+                            [Some(r * e.det_cos() * a.det_cos()), Some(r * e.det_cos() * a.det_sin()), Some(r * e.det_sin())]
+                        }
                         _ => [None; 3],
                     }
                 }

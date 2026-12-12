@@ -1086,8 +1086,9 @@ mod tests {
     /// with a point every millimetre is.
     #[test]
     fn an_arc_is_not_drawn_through_points_too_far_apart_to_show_it() {
-        let on =
-            |n: usize| -> Vec<Vec2> { (0..=n).map(|k| 1.7 * k as f64 / n as f64).map(|a: f64| Vec2::new(12.0 * a.det_cos(), 12.0 * a.det_sin())).collect() };
+        let on = |n: usize| -> Vec<Vec2> {
+            (0..=n).map(|k| 1.7 * k as f64 / n as f64).map(|a: f64| Vec2::new(12.0 * a.det_cos(), 12.0 * a.det_sin())).collect()
+        };
         let Some(Outline::Chain(sparse)) = chain(&on(2), false, 0.1) else { panic!("a chain") };
         assert!(sparse.iter().all(|p| matches!(p, Piece::Line { .. })), "{sparse:?}");
         let Some(Outline::Chain(dense)) = chain(&on(20), false, 0.1) else { panic!("a chain") };

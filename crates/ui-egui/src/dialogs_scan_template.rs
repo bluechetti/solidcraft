@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use cad_values::{Vec2, Vec3};
+use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::template::panel::{Seen, Shape};
 use solidcraft_engine::cmd::scan::template::{PanelKeep, PanelPrepared, panel_laid, prepare, prepare_panel};

@@ -2,8 +2,8 @@
 //! field, it fits as one patch, as blocks sewn into one body, and as a quad on its own edges.
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 
 use crate::Session;
 

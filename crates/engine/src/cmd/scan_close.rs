@@ -5,8 +5,8 @@
 //! open. It is the commands that were there, in one undo step: Patch on each loop, Stitch. A loop
 //! a patch cannot close is said, with where it is, before anything is changed.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 
 use super::slice::{run, slice_target, unused};

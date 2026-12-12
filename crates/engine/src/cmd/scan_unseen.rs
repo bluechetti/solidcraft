@@ -13,8 +13,8 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use serde_json::Value;
 use cad_values::Vec3;
+use serde_json::Value;
 use solidcraft_scan::Scan;
 use solidcraft_scan::unseen::{self, Unseen};
 

@@ -447,6 +447,10 @@ pub(crate) fn legacy_description(app: &SolveApp) -> Details {
 /// Returns the rects the legends take, so the scale bar keeps clear of them (#375).
 pub(crate) fn legacy_legends(app: &SolveApp, ui: &mut egui::Ui, viewport: egui::Rect) -> Vec<egui::Rect> {
     let mut descriptions = Vec::new();
+    // The Surface Types view's colours, whatever else the view shows (`inspect.surface_types`).
+    if let Some(legend) = crate::surface_types_view::legend(app) {
+        descriptions.push(("surface_types:legend", legend));
+    }
     // The scan deviation map, and a Scan-tab tool colouring the scan under its result, have no
     // status item of their own: their key shows in the corner whenever they colour and no surface
     // analysis has the corner.

@@ -4,8 +4,8 @@
 //! a cap closes before anything is changed; Keep turns the side round, Cap closes the cut with flat
 //! faces sewn in, so that a part made round with free forms becomes a solid.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::slice::{self, Keep, Slice};
 use solidcraft_engine::geom::prelude::*;

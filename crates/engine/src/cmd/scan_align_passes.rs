@@ -3,8 +3,8 @@
 //! picked in pairs (then fits it onto the surface they were picked on), and `scan.align_to_model`
 //! lays a scan onto a solid or surface body. Every move is an ordinary Move of the scan.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::Scan;
 use solidcraft_scan::align::{self, AllSettings};

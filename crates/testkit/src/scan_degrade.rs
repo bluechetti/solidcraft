@@ -4,8 +4,8 @@
 //! case reproduces exactly, and nothing here uses the scan tools it feeds: plain arithmetic on
 //! points and triangles.
 
-use cad_geom::det::DetMath as _;
 use super::Rng;
+use cad_geom::det::DetMath as _;
 
 /// A triangle mesh: points, and triangles as three point indices.
 #[derive(Clone, Debug, Default, PartialEq)]

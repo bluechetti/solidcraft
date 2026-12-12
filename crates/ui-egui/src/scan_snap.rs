@@ -15,8 +15,8 @@
 use cad_geom::det::DetMath as _;
 use std::cell::RefCell;
 
-use egui::{Color32, Painter};
 use cad_values::Vec3;
+use egui::{Color32, Painter};
 use solidcraft_engine::cmd::scan::select::topology_for_snap;
 use solidcraft_engine::geom::prelude::*;
 

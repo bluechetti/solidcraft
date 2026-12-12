@@ -1045,7 +1045,11 @@ mod tests {
             let down = open * f64::from(i) / f64::from(rings);
             for j in 0..spokes {
                 let round = std::f64::consts::TAU * f64::from(j) / f64::from(spokes);
-                positions.push(Vec3::new(radius * down.det_sin() * round.det_cos(), radius * down.det_sin() * round.det_sin(), radius * down.det_cos()));
+                positions.push(Vec3::new(
+                    radius * down.det_sin() * round.det_cos(),
+                    radius * down.det_sin() * round.det_sin(),
+                    radius * down.det_cos(),
+                ));
             }
         }
         let at = |i: u32, j: u32| 1 + (i - 1) * spokes + j % spokes;
@@ -1129,7 +1133,11 @@ mod tests {
             let down = std::f64::consts::PI * f64::from(i) / f64::from(rings);
             for j in 0..spokes {
                 let round = std::f64::consts::TAU * f64::from(j) / f64::from(spokes);
-                positions.push(Vec3::new(radius * down.det_sin() * round.det_cos(), radius * down.det_sin() * round.det_sin(), radius * down.det_cos()));
+                positions.push(Vec3::new(
+                    radius * down.det_sin() * round.det_cos(),
+                    radius * down.det_sin() * round.det_sin(),
+                    radius * down.det_cos(),
+                ));
             }
         }
         positions.push(Vec3::new(0.0, 0.0, -radius));
@@ -1188,7 +1196,11 @@ mod tests {
         for j in 0..=n {
             for i in 0..=n {
                 let (x, y) = (f64::from(i) / 2.0, f64::from(j) / 2.0);
-                positions.push(Vec3::new(x, y, 0.02 * ((x - 20.0).det_powi(2) + (y - 20.0).det_powi(2)) + 0.3 * (x / 3.0).det_sin() * (y / 4.0).det_cos()));
+                positions.push(Vec3::new(
+                    x,
+                    y,
+                    0.02 * ((x - 20.0).det_powi(2) + (y - 20.0).det_powi(2)) + 0.3 * (x / 3.0).det_sin() * (y / 4.0).det_cos(),
+                ));
             }
         }
         let mut triangles = Vec::new();

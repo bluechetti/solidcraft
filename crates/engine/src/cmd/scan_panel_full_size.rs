@@ -6,8 +6,8 @@
 //! own coordinates (so a page can also be placed by measuring from the piece's 0, 0) and a
 //! 100 mm bar to check the print's scale.
 
-use cad_geom::det::DetMath as _;
 use super::paper::{Anchor, Item, Page};
+use cad_geom::det::DetMath as _;
 use cad_values::{Seg2, Vec2};
 use solidcraft_geom::prelude::*;
 

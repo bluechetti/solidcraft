@@ -430,10 +430,10 @@ pub fn made_exact(faces: &[NurbsSurface], plane: MirrorPlane, gap: f64) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::curve::Projector;
     use crate::{Scan, surface_edit};
+    use cad_geom::det::DetMath as _;
 
     /// A grid mesh of `z = f(x, y)` over 120 × 60, `n` squares a side.
     fn field(n: u32, f: impl Fn(f64, f64) -> f64) -> (Vec<Vec3>, Vec<[u32; 3]>) {

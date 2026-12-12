@@ -9,8 +9,8 @@
 //! selected shows on the scan in the selection colour; it is a view, not an undo step.
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_engine::cmd::scan::curve as engine_curve;
 use solidcraft_engine::cmd::scan::select as engine_select;
 use solidcraft_engine::geom::prelude::*;

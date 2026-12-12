@@ -10,8 +10,8 @@
 use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use cad_values::{Plane, Vec2, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::Scan;
 pub use solidcraft_scan::fit::Shape;
@@ -56,8 +56,7 @@ const NEST_ASTRAY: f64 = 0.01;
 const NEST_CONTRACT: TypedContract<ScanNestParams> = TypedContract::new();
 const SHELL_IT_CONTRACT: TypedContract<ScanShellItParams> = TypedContract::new();
 /// What to try when the kernel refuses Shell from Scan's shell.
-const SHELL_IT_FIX: &str =
-    "run Shell from Scan before Fillet All from Scan (a round on the rim stops the kernel shelling a drafted body), or shell by hand with a thinner wall (solid.shell)";
+const SHELL_IT_FIX: &str = "run Shell from Scan before Fillet All from Scan (a round on the rim stops the kernel shelling a drafted body), or shell by hand with a thinner wall (solid.shell)";
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("scan.find_all", "Find All", crate::checked!("scan.find_all", find_all))
@@ -3168,11 +3167,9 @@ pub(super) fn hole_it(s: &mut Session, p: &Value) -> Result<Value> {
     let reading = view.reading();
     let index = match p.get("hole").and_then(Value::as_u64) {
         Some(k) => k as usize,
-        None => reading
-            .holes
-            .iter()
-            .position(|h| h.form.is_some())
-            .ok_or_else(|| bad(cmd, "Reconstruct reads no counterbore, countersink, blind or tapped hole: cut round holes with Cut Hole from Scan"))?,
+        None => reading.holes.iter().position(|h| h.form.is_some()).ok_or_else(|| {
+            bad(cmd, "Reconstruct reads no counterbore, countersink, blind or tapped hole: cut round holes with Cut Hole from Scan")
+        })?,
     };
     let hole = reading
         .holes

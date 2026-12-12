@@ -21,8 +21,8 @@
 //! meet. The next level is cut elsewhere, so the sides held still in one are simplified in the
 //! next.
 
-use cad_geom::det::DetMath as _;
 use crate::prelude::*;
+use cad_geom::det::DetMath as _;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 

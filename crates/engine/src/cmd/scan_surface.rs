@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
-use solidcraft_kernel::api::record::brep as b;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_geom::bspline::NurbsSurface;
+use solidcraft_kernel::api::record::brep as b;
 pub use solidcraft_scan::merge::Side;
 use solidcraft_scan::net;
 pub use solidcraft_scan::net::{Line, NetError};

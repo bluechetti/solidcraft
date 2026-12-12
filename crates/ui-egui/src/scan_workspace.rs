@@ -27,7 +27,7 @@ pub fn enter(app: &mut SolveApp, scan: bool) -> Result<(), String> {
         crate::render_workspace::enter(app, false)?;
     }
     app.ui.scan_workspace = scan;
-    app.ui.sketch_return_tab = None;
+    app.ui.mode_return_tab = None;
     app.ui.tab = if scan { HOME } else { "MODEL" }.into();
     crate::workspace::sync_context(app);
     Ok(())

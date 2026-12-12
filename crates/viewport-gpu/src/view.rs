@@ -7443,8 +7443,13 @@ mod tests {
         };
         assert!(!indirect::supported(&device), "test exercises standalone instanced_tris path");
         let make_mesh = |seed: u8| {
-            let tris =
-                Arc::new(SharedTris { vertices: vec![seed; 3 * SHARED_SIZE], indices: vec![0, 1, 2], flat: false, bounds: [[0.0; 3], [1.0; 3]], mesh: None });
+            let tris = Arc::new(SharedTris {
+                vertices: vec![seed; 3 * SHARED_SIZE],
+                indices: vec![0, 1, 2],
+                flat: false,
+                bounds: [[0.0; 3], [1.0; 3]],
+                mesh: None,
+            });
             InstancedMesh {
                 key: u64::from(seed),
                 tris,

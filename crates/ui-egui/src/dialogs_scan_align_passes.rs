@@ -3,8 +3,8 @@
 //! says how far each pair is left apart by the best turn and shift, the worst one first to fix;
 //! OK lays the scan so, then fits it onto the surface the partners are on.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::align::{ByPairs, pairs_preview};
 

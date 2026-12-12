@@ -5,8 +5,8 @@
 //! sketches the wire's section where it starts and winds it with Coil.
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::{Plane, Vec2, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::pipe::Piece;
 use solidcraft_scan::tubes::PathPiece;
@@ -334,8 +334,7 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
             if material.is_empty() {
                 continue;
             }
-            let extrude =
-                json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stacked Extrudes from Scan {label}"), "profiles": material});
+            let extrude = json!({"sketch": id, "distance": height, "direction": "positive", "name": format!("Stacked Extrudes from Scan {label}"), "profiles": material});
             feature = run(s, "solid.extrude", merged(extrude, operation)).map_err(|e| {
                 super::super::refusal::refused(cmd, &format!("the kernel could not extrude slab {label} of the stack"), &e.to_string())
             })?;
@@ -1262,7 +1261,8 @@ pub(super) fn thread_it(s: &mut Session, p: &Value) -> Result<Value> {
         run(s, "solid.move", json!({"bodies": [blank], "axis": at(axis), "angle": angle.to_degrees(), "origin": at(origin)}))?;
         Ok(())
     };
-    let join = |s: &mut Session| run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread from Scan Join"}));
+    let join =
+        |s: &mut Session| run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": [blank], "name": "Thread from Scan Join"}));
     let unturned = s.checkpoint();
     let mut turned = false;
     if let (Some(cut), Some(want)) = (phase_of(s), scan_phase) {

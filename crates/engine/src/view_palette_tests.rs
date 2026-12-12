@@ -220,6 +220,7 @@ const MARK: Palette = Palette {
         deviation_unmeasured: [0.44, 0.45, 0.46],
         hatch: true,
     },
+    kernel_kinds: solidcraft_color::KernelKindColors::DEFAULT,
 };
 
 /// Each curve's lines at x = its index, so a line tells which curve it draws.

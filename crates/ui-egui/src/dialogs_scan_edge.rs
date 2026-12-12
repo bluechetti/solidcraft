@@ -4,8 +4,8 @@
 //! with Every Edge each hole's too. The smoothed outlines are drawn over the picture with their
 //! fit points; OK keeps them in one undo step.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_engine::cmd::scan::curve as engine_curve;
 use solidcraft_engine::cmd::scan::select as engine_select;
 

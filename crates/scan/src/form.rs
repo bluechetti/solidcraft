@@ -280,15 +280,24 @@ pub fn read(scan: &Scan, values: &[f32], faces: &[u32], shapes: &BTreeMap<u32, S
     for (face, (_, read)) in best.iter().filter(|(_, (_, read))| read.weak) {
         let Some(kind) = shapes.get(face).map(Shape::kind) else { continue };
         let at = weak_kinds.iter().position(|w| w.kind == kind).unwrap_or_else(|| {
-            weak_kinds.push(WeakKind { kind, faces: 0, few: 0, share: if all > 0.0 { weak_area.get(&kind).copied().unwrap_or(0.0) / all } else { 0.0 }, unsure: 0.0 });
+            weak_kinds.push(WeakKind {
+                kind,
+                faces: 0,
+                few: 0,
+                share: if all > 0.0 { weak_area.get(&kind).copied().unwrap_or(0.0) / all } else { 0.0 },
+                unsure: 0.0,
+            });
             weak_kinds.len() - 1
         });
         weak_kinds[at].faces += 1;
         weak_kinds[at].few += usize::from(read.few);
     }
     for w in &mut weak_kinds {
-        let mut unsure: Vec<f64> =
-            best.iter().filter(|(f, (_, r))| r.weak && !r.few && shapes.get(f).is_some_and(|s| s.kind() == w.kind)).map(|(_, (_, r))| r.unsure).collect();
+        let mut unsure: Vec<f64> = best
+            .iter()
+            .filter(|(f, (_, r))| r.weak && !r.few && shapes.get(f).is_some_and(|s| s.kind() == w.kind))
+            .map(|(_, (_, r))| r.unsure)
+            .collect();
         unsure.sort_by(f64::total_cmp);
         w.unsure = unsure.get(unsure.len() / 2).copied().unwrap_or(0.0);
     }

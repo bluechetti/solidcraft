@@ -151,6 +151,12 @@ pub trait Backend {
     fn design_state(&mut self) -> Option<DesignState> {
         None
     }
+    /// The design as it is now, for a step's `delta`, worked out in the session itself
+    /// (`solidcraft_engine::step_delta`). `None`: the design is elsewhere (a bridged app), and
+    /// the delta reads it through the control channel instead.
+    fn step_state(&mut self) -> Option<std::sync::Arc<solidcraft_engine::step_delta::StepState>> {
+        None
+    }
     /// Open a push subscription stream that delivers [`ChangeEvent`]s to `on_event` whenever the
     /// active design changes externally, avoiding periodic `document.revision` polling.
     #[cfg(not(target_arch = "wasm32"))]
@@ -191,6 +197,9 @@ pub struct Headless {
     /// outlives a session that is killed or closed, and the app offers it at its next launch.
     #[cfg(not(target_arch = "wasm32"))]
     autosave: Option<solidcraft_engine::recovery::Autosaver>,
+    /// The design as the last step's `delta` left it ([`Backend::step_state`]): the next one
+    /// measures only the bodies that are not the very same as there.
+    last_step: Option<std::sync::Arc<solidcraft_engine::step_delta::StepState>>,
 }
 
 /// How often a headless session's unsaved design is autosaved while calls come in.
@@ -217,6 +226,7 @@ impl Headless {
             session,
             view: StandardView::Iso,
             panels: solidcraft_engine::panels::commands::InMemoryPanelBackend::empty(),
+            last_step: None,
             #[cfg(not(target_arch = "wasm32"))]
             autosave: None,
         }
@@ -456,6 +466,11 @@ impl Backend for Headless {
     }
     fn in_process(&self) -> bool {
         true
+    }
+    fn step_state(&mut self) -> Option<std::sync::Arc<solidcraft_engine::step_delta::StepState>> {
+        let now = std::sync::Arc::new(solidcraft_engine::step_delta::StepState::take(&self.session, self.last_step.as_deref()));
+        self.last_step = Some(now.clone());
+        Some(now)
     }
     fn param_check(&self) -> ParamCheck {
         self.session.param_check

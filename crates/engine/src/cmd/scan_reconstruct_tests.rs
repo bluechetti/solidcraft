@@ -4,8 +4,8 @@
 use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 
 use crate::Session;
@@ -1303,7 +1303,8 @@ fn a_scan_plan_and_its_verdict() {
 fn a_hexagon_with_a_recessed_web_is_a_prism_along_its_axis() {
     let mut part = Session::default();
     run(&mut part, "sketch.create", json!({"plane": "XY", "name": "Hex"}));
-    let corners: Vec<[f64; 2]> = (0..=6).map(|i| f64::from(i % 6) * std::f64::consts::PI / 3.0).map(|a| [20.0 * a.det_cos(), 20.0 * a.det_sin()]).collect();
+    let corners: Vec<[f64; 2]> =
+        (0..=6).map(|i| f64::from(i % 6) * std::f64::consts::PI / 3.0).map(|a| [20.0 * a.det_cos(), 20.0 * a.det_sin()]).collect();
     run(&mut part, "sketch.line", json!({"points": corners}));
     run(&mut part, "sketch.finish", json!({}));
     let made = run(&mut part, "solid.extrude", json!({"sketch": "Hex", "distance": 15, "operation": "new"}));
@@ -2471,8 +2472,7 @@ fn a_profile_running_well_past_the_scan_is_refused() {
     use solidcraft_scan::profile::{Outline, Piece};
     let plane = cad_values::Plane { origin: Vec3::new(0.0, 0.0, 0.0), x: Vec3::X, y: Vec3::Y };
     let bounds = (Vec3::new(-46.0, -27.0, -28.5), Vec3::new(46.0, 27.0, 28.5));
-    let square =
-        |corners: Vec<cad_values::Vec2>| Outline { pieces: vec![Piece::Line; corners.len()], faces: vec![None; corners.len()], corners };
+    let square = |corners: Vec<cad_values::Vec2>| Outline { pieces: vec![Piece::Line; corners.len()], faces: vec![None; corners.len()], corners };
     let v = cad_values::Vec2::new;
     let inside = square(vec![v(-45.0, -26.0), v(45.0, -26.0), v(45.0, 26.0), v(-45.0, 26.0)]);
     assert!(super::past_scan(&plane, &[inside], bounds).is_none());

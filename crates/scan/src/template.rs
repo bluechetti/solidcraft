@@ -483,8 +483,8 @@ pub fn template(
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     /// A 400 × 300 outline over a scan that stops 60 mm short of its right side: that side and the
     /// last of the top and bottom are guessed; the rest lies on the scan.

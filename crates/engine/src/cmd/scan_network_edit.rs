@@ -5,8 +5,8 @@
 //! ([`joins_for`], [`wanted_symmetry`]) and keeps them again as they are after it ([`keep`]), in
 //! the same undo step.
 
-use serde_json::Value;
 use cad_values::Vec3;
+use serde_json::Value;
 use solidcraft_doc::free_form::{FreeFormKeep, KeptPlane, MAX_FREE_FORMS};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_geom::bspline::NurbsSurface;

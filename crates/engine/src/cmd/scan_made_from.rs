@@ -9,8 +9,8 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
 use cad_values::Vec3;
+use serde_json::Value;
 use solidcraft_doc::construct::GeoRef;
 use solidcraft_doc::expr::Kind;
 use solidcraft_doc::{Document, FeatureKind, Mat, PlaneRef, apply_point, apply_vector, mat_inverse, mat_mul};

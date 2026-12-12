@@ -104,7 +104,8 @@ fn enveloped(ring: &[Vec2], specks: &[(&[Vec2], bool)]) -> Option<Vec<Vec2>> {
     }
     let along = (b - a) / chord;
     let up = Vec2::new(-along.y, along.x);
-    let stations: Vec<f64> = (1..OUTLINE_STATIONS).map(|j| 0.5 * (1.0 - (std::f64::consts::PI * j as f64 / OUTLINE_STATIONS as f64).det_cos())).collect();
+    let stations: Vec<f64> =
+        (1..OUTLINE_STATIONS).map(|j| 0.5 * (1.0 - (std::f64::consts::PI * j as f64 / OUTLINE_STATIONS as f64).det_cos())).collect();
     let (mut most, mut least) = (vec![f64::NEG_INFINITY; stations.len()], vec![f64::INFINITY; stations.len()]);
     let mut span = |p: Vec2, q: Vec2| {
         let ((x0, v0), (x1, v1)) = (((p - a).dot(along) / chord, (p - a).dot(up)), ((q - a).dot(along) / chord, (q - a).dot(up)));

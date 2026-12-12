@@ -3,8 +3,8 @@
 use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 
 use crate::Session;

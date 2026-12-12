@@ -434,9 +434,9 @@ pub fn near(points: &[Vec3], scan: &Scan, reach: f64) -> HashSet<usize> {
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::test_meshes::{fine_cuboid, turned};
+    use cad_geom::det::DetMath as _;
 
     #[test]
     fn pairs_of_points_give_the_move_that_lays_them_on_each_other() {

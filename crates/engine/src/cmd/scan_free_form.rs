@@ -5,8 +5,8 @@
 //! Surface drags its points, snaps them to the scan and refits them, and Edit Net changes its net.
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::bspline::NurbsSurface;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::free_form;

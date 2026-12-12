@@ -331,8 +331,8 @@ pub fn complete(scan: &Scan, mirror: &Mirror, reach: Option<f64>) -> Option<Mirr
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     /// A sphere of radius `r` as a UV grid of `rings` × `segments`, poles shared.
     fn sphere(r: f64, rings: u32, segments: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {

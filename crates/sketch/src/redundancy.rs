@@ -10,13 +10,13 @@
 //! [`constraint_residual`]): zero where the other constraints hold means it is implied, not in
 //! conflict.
 
-use cad_geom::det::DetMath as _;
 use super::{Block, Hold, Layout, State, block_residuals, build_blocks, columns, initial_x, layout, local_system, max_abs, points_on_curves};
 use crate::linalg::{Mat, cholesky, cholesky_solve, solve as lin_solve};
 use crate::model::Sketch;
 #[cfg(feature = "solver-profiling")]
 use crate::profiling::{self, Phase};
 use crate::union_find::{find, union};
+use cad_geom::det::DetMath as _;
 
 #[cfg(test)]
 #[path = "redundancy_tests.rs"]

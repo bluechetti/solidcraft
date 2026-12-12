@@ -6,8 +6,8 @@
 // Some of the calls are in its tests alone.
 #[cfg_attr(not(test), allow(unused_imports))]
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::{Plane, Vec2};
+use serde_json::{Value, json};
 use solidcraft_engine::cmd::scan::section::{self, Outline, Piece};
 use solidcraft_engine::geom::prelude::*;
 

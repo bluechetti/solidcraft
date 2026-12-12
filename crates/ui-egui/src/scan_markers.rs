@@ -7,8 +7,8 @@
 use cad_geom::det::DetMath as _;
 use std::cell::RefCell;
 
-use serde_json::json;
 use cad_values::Vec3;
+use serde_json::json;
 
 use crate::SolveApp;
 

@@ -5,8 +5,8 @@
 //! five tolerances while the verdict judged at one, so a slab 0.6 mm too tall at 0.2 mm failed
 //! the verdict and was never proposed).
 
-use cad_geom::det::DetMath as _;
 use crate::selection::Topology;
+use cad_geom::det::DetMath as _;
 
 /// How many tolerances from the body a part of the scan may be and still be explained by it.
 pub const EXPLAINED_TOLERANCES: f64 = 5.0;

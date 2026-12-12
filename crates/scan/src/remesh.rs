@@ -1398,7 +1398,11 @@ mod tests {
         let ring = |n: usize, r: f64| {
             (0..n)
                 .map(|k| {
-                    Vec3::new(r * (std::f64::consts::TAU * k as f64 / n as f64).det_cos(), r * (std::f64::consts::TAU * k as f64 / n as f64).det_sin(), 0.0)
+                    Vec3::new(
+                        r * (std::f64::consts::TAU * k as f64 / n as f64).det_cos(),
+                        r * (std::f64::consts::TAU * k as f64 / n as f64).det_sin(),
+                        0.0,
+                    )
                 })
                 .collect::<Vec<_>>()
         };

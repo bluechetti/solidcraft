@@ -3,8 +3,8 @@
 //! sections by drawing one (Section to Sketch), inspecting the sketch and undoing it: 55 to 116 of
 //! their calls; this is one call that makes nothing.
 
-use serde_json::Value;
 use cad_values::{Plane, Vec2, Vec3};
+use serde_json::Value;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::Scan;
 use solidcraft_scan::chain::{Outline, Piece};

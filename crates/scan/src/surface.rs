@@ -325,8 +325,8 @@ pub(crate) fn cholesky_back(l: &[f64], rhs: &[f64], k: usize) -> Option<Vec<f64>
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     /// Distances by step: 6 and 8 control points gain nothing, the aim is met at 20.
     fn plateau(n: usize) -> Result<f64, &'static str> {

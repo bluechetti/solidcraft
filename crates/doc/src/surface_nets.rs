@@ -9,9 +9,9 @@
 //! sides, sewn shut.
 
 use cad_values::Vec3;
-use solidcraft_kernel::api::record::brep as b;
 use solidcraft_geom::bspline::{HPoint, NurbsSurface};
 use solidcraft_kernel as kernel;
+use solidcraft_kernel::api::record::brep as b;
 
 /// A B-spline record surface (rational or not) as a NURBS surface, on the same (u, v); `None` for
 /// any other kind of surface.

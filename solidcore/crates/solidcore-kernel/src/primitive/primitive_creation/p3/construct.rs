@@ -868,7 +868,7 @@ impl PrimitiveCreation {
         matched: bool,
         new_faces: &mut Vec<FaceId>,
         mut trace: Option<&mut SkinTrace>,
-        mut collapsed: Option<&mut Vec<(Surface, crate::geom::extent2d::Extent2d)>>,
+        mut collapsed: Option<&mut Vec<(Surface, Extent2d)>>,
     ) -> Result<()> {
         self.init_entity_maps();
         new_faces.clear();

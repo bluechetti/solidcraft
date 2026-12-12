@@ -6,8 +6,8 @@
 //! sketch on XY with the outline's corner at the origin, so it exports and extrudes like any other.
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::{Vec2, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::chain::{self, Outline, Piece};
 use solidcraft_scan::template::{self, Side};

@@ -1,6 +1,6 @@
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 
 use crate::Session;
@@ -4496,7 +4496,8 @@ fn thicken_makes_a_free_form_network_of_curved_faces_a_solid() {
     run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 20}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "Top", "to": [0, 0, radius + 5.0], "operation": "join", "targets": ["Cup"]}));
-    let boss = std::f64::consts::PI * 100.0 * 60.0 - 2.0 * std::f64::consts::PI / 3.0 * (45f64.det_powi(3) - (45f64.det_powi(2) - 100.0).det_powf(1.5));
+    let boss =
+        std::f64::consts::PI * 100.0 * 60.0 - 2.0 * std::f64::consts::PI / 3.0 * (45f64.det_powi(3) - (45f64.det_powi(2) - 100.0).det_powf(1.5));
     let v = volume(&s);
     assert!((v - v5 - boss).abs() < 0.02 * boss, "the boss up to the curved face: {} against {boss}", v - v5);
 }
@@ -5109,7 +5110,8 @@ fn the_helmets_fit_surface_trims_click_by_click() {
     for (ring, up) in [(1, 65.0f64), (2, 45.0), (3, 25.0)] {
         for k in 0..7 {
             let turn = (360.0 / 7.0 * f64::from(k) + 17.0 * f64::from(ring)).to_radians();
-            let direction = Vec3::new(up.to_radians().det_cos() * turn.det_cos(), up.to_radians().det_cos() * turn.det_sin(), up.to_radians().det_sin());
+            let direction =
+                Vec3::new(up.to_radians().det_cos() * turn.det_cos(), up.to_radians().det_cos() * turn.det_sin(), up.to_radians().det_sin());
             if let Some(at) = on_the_dome(direction) {
                 for radius in [60.0, 80.0] {
                     clicks.push((format!("{up:.0}° up, {:.0}° round", turn.to_degrees()), at, radius));

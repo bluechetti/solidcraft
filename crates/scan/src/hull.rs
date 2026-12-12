@@ -161,8 +161,8 @@ fn closes(rim: &[(usize, usize)]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     #[test]
     fn a_cube_has_twelve_outward_faces_and_a_flat_set_none() {

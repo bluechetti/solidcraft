@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 
 use super::{MOST_PLACES, MOST_RINGS, Mode, NEXT_STAMP, mode, points};
 use crate::params::bad;

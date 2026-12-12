@@ -10,8 +10,8 @@ use cad_geom::det::DetMath as _;
 use std::cell::Cell;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::flatten::flattened;
 use solidcraft_viewport_gpu::view::{CloudStyle, ColorMode, GpuCloud};

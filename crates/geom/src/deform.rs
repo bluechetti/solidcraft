@@ -18,9 +18,9 @@
 //! Everything here is total: a map that is not finite, a spline that needs too many points or a
 //! knot vector that does not fit are errors, never a panic.
 
-use cad_geom::det::DetMath as _;
 use crate::bspline::{HPoint, NurbsSurface, SplineError, SplineResult, find_span};
 use crate::prelude::*;
+use cad_geom::det::DetMath as _;
 use solidcore_record::Vec3;
 
 /// The most control points a deformed curve may have.

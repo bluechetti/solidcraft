@@ -86,8 +86,8 @@ pub fn remove_and_fill(scan: &Scan, chosen: &[bool], fair: bool) -> Option<Defea
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     /// A plate `n` × `n` cells of 1 mm on z = 0, a bump of `height` raised round its middle
     /// (within 3 mm of it), and a hole of its own (the cell at (2, 2) left out).

@@ -198,7 +198,10 @@ pub fn own_centre(scan: &Scan, point: Vec3, axis: Vec3, profile: &[(f64, f64)], 
     }
     let (mut centre, mut radius) = crate::fit::kasa(wall.iter().copied())?;
     for _ in 0..2 {
-        let near = wall.iter().copied().filter(|([x, y], _)| (((x - centre[0]) * (x - centre[0]) + (y - centre[1]) * (y - centre[1])).sqrt() - radius).abs() <= tolerance);
+        let near = wall
+            .iter()
+            .copied()
+            .filter(|([x, y], _)| (((x - centre[0]) * (x - centre[0]) + (y - centre[1]) * (y - centre[1])).sqrt() - radius).abs() <= tolerance);
         let Some((c, r)) = crate::fit::kasa(near) else { break };
         (centre, radius) = (c, r);
     }

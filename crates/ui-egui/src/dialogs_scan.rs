@@ -11,8 +11,8 @@ use cad_geom::det::DetMath as _;
 use std::cell::Cell;
 use std::sync::Arc;
 
-use serde_json::{Map, Value, json};
 use cad_values::Vec3;
+use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::scan::{BasePreview, base_preview, mismatch_preview, scan_box, symmetry_preview};
 use solidcraft_engine::schema::scan::ScanMirror;
@@ -571,8 +571,8 @@ pub(crate) fn sheet(point: Vec3, normal: Vec3, lo: Vec3, hi: Vec3) -> Vec<Vec3> 
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use cad_values::Vec3;
+    use serde_json::json;
 
     use super::*;
 

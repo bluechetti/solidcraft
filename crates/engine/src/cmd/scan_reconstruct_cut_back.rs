@@ -10,8 +10,8 @@
 //! body 2 mm taller than its scan kept the 2 mm (scan audit, rank 6).
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_kernel::PointClass;
 
 use super::{at, built_name, reply, run};

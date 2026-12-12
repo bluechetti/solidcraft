@@ -15,8 +15,8 @@
 use cad_geom::det::DetMath as _;
 use std::sync::Arc;
 
-use serde_json::Value;
 use cad_values::Vec3;
+use serde_json::Value;
 use solidcraft_doc::inspection::{Check, CheckKind, Class, MAX_CHECKS, Nominal as Kept};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::inspect_plan::{self, Cylinder};

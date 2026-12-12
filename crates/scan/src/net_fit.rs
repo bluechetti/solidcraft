@@ -323,8 +323,8 @@ pub(crate) fn row(ku: &[f64], kv: &[f64], nu: usize, nv: usize, s: f64, t: f64) 
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     /// A banded matrix factored as its band alone answers as the full matrix does, to the last
     /// bit: the entries left out are exact zeros in both.

@@ -4,8 +4,8 @@
 //! makes a scan again as one even surface, fusing other passes into it; `scan.denoise` smooths a
 //! scan's noise away, its sharp edges kept.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_doc::scan_clean::{CleanStep, Report};
 use solidcraft_scan::register::{self, Settings};
 use solidcraft_scan::{Scan, denoise, poisson};

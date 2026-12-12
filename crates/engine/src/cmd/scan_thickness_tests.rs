@@ -1,7 +1,7 @@
 //! Wall Thickness on a hollow box: a box with a cavity, 40 × 30 × 20 outside and walls of 3.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 
 use crate::Session;
 

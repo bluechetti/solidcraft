@@ -37,8 +37,8 @@ use cad_geom::det::DetMath as _;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_engine::cmd::scan::network_edit;
 use solidcraft_engine::cmd::scan::surface::network::{self, Dot, Joins, Side};
 use solidcraft_engine::cmd::scan::surface::symmetric::{self, MirrorPlane};

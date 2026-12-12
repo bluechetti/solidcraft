@@ -6,8 +6,8 @@
 //! plane); when it does not, it says so before anything is changed, and the surface can still be
 //! cut without one.
 
-use serde_json::{Value, json};
 use cad_values::{Plane, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 
 use crate::params::bad;

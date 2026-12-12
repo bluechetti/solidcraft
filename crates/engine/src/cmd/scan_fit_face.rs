@@ -15,8 +15,8 @@ use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
-use serde_json::{Value, json};
 use cad_values::{Plane, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::fit::{Fitted, Shape};
 
@@ -259,9 +259,7 @@ fn outlines(mesh: &Mesh, triangles: &[usize], plane: &Plane, tolerance: f64, clo
             .collect()
     };
     let crosses = |rings: &[Vec<[f64; 2]>]| {
-        rings
-            .iter()
-            .any(|r| solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| cad_values::Vec2::new(p[0], p[1])).collect::<Vec<_>>()))
+        rings.iter().any(|r| solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| cad_values::Vec2::new(p[0], p[1])).collect::<Vec<_>>()))
     };
     loop {
         let thinned = thin(eps);
@@ -308,9 +306,8 @@ pub(super) fn outline_sketch(
     if close > 0.0 && rings.is_empty() {
         return Err(bad(cmd, "the area's outline could not be closed over its inlets"));
     }
-    let crossing = |r: &[[f64; 2]]| {
-        solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| cad_values::Vec2::new(p[0], p[1])).collect::<Vec<_>>())
-    };
+    let crossing =
+        |r: &[[f64; 2]]| solidcraft_scan::wall_outline::crosses_itself(&r.iter().map(|p| cad_values::Vec2::new(p[0], p[1])).collect::<Vec<_>>());
     if rings.iter().any(|r| crossing(r)) {
         return Err(bad(cmd, "the area's outline crosses itself once thinned"));
     }
@@ -375,7 +372,8 @@ pub(super) fn keep_face(s: &mut Session, mesh: &Mesh, fitted: &Fitted, tolerance
         Shape::Cone { apex, axis, half_angle } => turned(s, &points, apex, axis, cmd, |h| h.max(0.0) * half_angle.det_tan()),
         Shape::Sphere { center, radius } => {
             let pole = points.iter().fold(Vec3::ZERO, |sum, p| sum + (*p - center)).normalized().unwrap_or(Vec3::Z);
-            let farthest = points.iter().filter_map(|p| (*p - center).normalized()).map(|d| d.dot(pole).clamp(-1.0, 1.0).det_acos()).fold(0.0, f64::max);
+            let farthest =
+                points.iter().filter_map(|p| (*p - center).normalized()).map(|d| d.dot(pole).clamp(-1.0, 1.0).det_acos()).fold(0.0, f64::max);
             let polar = if farthest > PI - WRAPS_GAP { PI } else { farthest.max(1e-3) };
             let (y, _) = across(pole);
             let plane = Plane { origin: center, x: pole, y };
@@ -524,7 +522,10 @@ fn smooth_loop(ring: &[[f64; 2]]) -> solidcraft_kernel::api::record::brep::Curve
 /// `ring` with its corners kept: a straight piece between each two points.
 fn cornered_loop(ring: &[[f64; 2]]) -> Vec<solidcraft_kernel::api::record::brep::Curve2> {
     (0..ring.len())
-        .map(|i| solidcraft_kernel::api::record::brep::Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![ring[i], ring[(i + 1) % ring.len()]] })
+        .map(|i| solidcraft_kernel::api::record::brep::Curve2::Spline {
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![ring[i], ring[(i + 1) % ring.len()]],
+        })
         .collect()
 }
 

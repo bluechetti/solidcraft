@@ -6,8 +6,8 @@
 //! rounds its walls end in are fillets of the radius read, each kept where the kernel builds it.
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::{Plane, Vec2, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::chain::{Outline, Piece};
 use solidcraft_scan::stack::Stack;
@@ -233,7 +233,15 @@ fn turned(
     let centre = own.map_or(centre, |p| Vec2::new((p - stack.origin).dot(stack.x), (p - stack.origin).dot(stack.y)));
     let axis_at = stack.origin + stack.x * centre.x + stack.y * centre.y;
     let round = super::super::with_shown(s, scan, |pos, tri| {
-        solidcraft_scan::turned_fit::round_radii(&view.scan(pos, tri), axis_at, stack.direction, profile, ROUND_REACH * tolerance, 0.5 * tolerance, 2.0 * tolerance)
+        solidcraft_scan::turned_fit::round_radii(
+            &view.scan(pos, tri),
+            axis_at,
+            stack.direction,
+            profile,
+            ROUND_REACH * tolerance,
+            0.5 * tolerance,
+            2.0 * tolerance,
+        )
     });
     if let Some(round) = round.filter(|r| r.as_slice() != profile) {
         let tried = turned_from(s, view, scan, stack, centre, &round, tolerance, name, operation);

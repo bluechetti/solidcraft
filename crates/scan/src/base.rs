@@ -1042,7 +1042,8 @@ mod tests {
             let (p, t) = fine_cuboid(Vec3::ZERO, size, 8);
             assert!(turned_about(&Scan::new(&p, &t)).is_none(), "a box {size:?}");
         }
-        let ball: Vec<[f64; 2]> = (0..=24).map(|i| std::f64::consts::PI * f64::from(i) / 24.0).map(|a| [-20.0 * a.det_cos(), 20.0 * a.det_sin()]).collect();
+        let ball: Vec<[f64; 2]> =
+            (0..=24).map(|i| std::f64::consts::PI * f64::from(i) / 24.0).map(|a| [-20.0 * a.det_cos(), 20.0 * a.det_sin()]).collect();
         let (p, t) = revolved(&ball, 48, false);
         assert!(turned_about(&Scan::new(&p, &t)).is_none(), "a ball has no one axis");
     }

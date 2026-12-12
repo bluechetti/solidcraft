@@ -5,8 +5,8 @@
 //! none given the ones the shapes nearly hold already are taken. Each shape held is kept as the
 //! construction plane, axis or point its Fit tool keeps, one undo step.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::fit::{self, Shape};
 use solidcraft_scan::relate::{self, Datum, Held, Kind as Rel, Relation, Side};

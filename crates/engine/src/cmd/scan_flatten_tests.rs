@@ -2,8 +2,8 @@
 //! line drawn across the pattern rolls back onto the bent sheet.
 
 use cad_geom::det::DetMath as _;
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 
 use crate::Session;
 
@@ -80,7 +80,8 @@ fn a_bent_sheet_flattens_and_a_line_on_the_pattern_rolls_back_onto_it() {
         assert!(off.abs() < 0.1, "on the cylinder: {q:?} ({off})");
     }
     // The sheet unrolls with no stretch, so the curve keeps the length the line had on the pattern.
-    let length: f64 = wire.pts.windows(2).map(|w| ((w[1].x - w[0].x).det_powi(2) + (w[1].y - w[0].y).det_powi(2) + (w[1].z - w[0].z).det_powi(2)).sqrt()).sum();
+    let length: f64 =
+        wire.pts.windows(2).map(|w| ((w[1].x - w[0].x).det_powi(2) + (w[1].y - w[0].y).det_powi(2) + (w[1].z - w[0].z).det_powi(2)).sqrt()).sum();
     assert!((length - (y1 - y0)).abs() < 0.02 * (y1 - y0), "{length} against {}", y1 - y0);
     drop(state);
     // Saved and opened again, the design still knows the pattern and what it was flattened from:

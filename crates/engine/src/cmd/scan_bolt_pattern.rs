@@ -1,8 +1,8 @@
 //! Bolt Pattern (`scan.bolt_pattern`): the holes of one size on a circle read off a scan, with
 //! the circle's diameter and the bore at its middle. Changes nothing.
 
-use serde_json::Value;
 use cad_values::Vec3;
+use serde_json::Value;
 use solidcraft_scan::bolt_pattern::{self, Hole, Pattern};
 use solidcraft_scan::fit::{Kind, Shape};
 use solidcraft_scan::reconstruct::Axis;

@@ -2924,7 +2924,8 @@ mod tests {
         ];
         let areas = [500.0, 100.0, 100.0, 10.0, 10.0, 10.0];
         // The slice's points on the second side, round its middle at y = 5.
-        let points: Vec<Vec2> = (0..5).map(|k| Vec2::new(20.0 + (3.0 + f64::from(k)) * off.det_sin(), (3.0 + f64::from(k)) * off.det_cos())).collect();
+        let points: Vec<Vec2> =
+            (0..5).map(|k| Vec2::new(20.0 + (3.0 + f64::from(k)) * off.det_sin(), (3.0 + f64::from(k)) * off.det_cos())).collect();
         let loops = vec![(points, vec![Some(1); 5])];
         let out = as_designed(&walls, &areas, &loops);
         let Wall::Line { point, direction } = out[1].1 else { panic!("a line") };

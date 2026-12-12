@@ -6,8 +6,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::curve::{self, Fitted, Laid, Projector};
 

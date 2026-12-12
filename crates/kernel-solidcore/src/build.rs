@@ -897,7 +897,11 @@ fn offset_segments(lp: &Loop2, d: f64) -> Result<Vec<Option<Seg2>>> {
             let (Some(s), Some(m), Some(&a), Some(&b)) = (lp.segs.get(i), moved.get(i), starts.get(i), ends.get(i)) else { return Err(bad()) };
             let piece = match (m, *s) {
                 (Some(arc), _) => {
-                    if arc.start().dist(a) > 1e-6 || arc.end().dist(b) > 1e-6 { arc_between(arc, a, b).ok_or_else(closes)? } else { *arc }
+                    if arc.start().dist(a) > 1e-6 || arc.end().dist(b) > 1e-6 {
+                        arc_between(arc, a, b).ok_or_else(closes)?
+                    } else {
+                        *arc
+                    }
                 }
                 (None, Seg2::Line { .. }) => Seg2::Line { a, b },
                 (None, Seg2::Arc { .. }) => return Err(bad()),
@@ -980,9 +984,8 @@ fn crossings(a: &Carrier, b: &Carrier) -> Vec<Vec2> {
         vec![foot + t * h, foot - t * h]
     };
     match (a, b) {
-        (Carrier::Line { point, along }, Carrier::Circle { center, radius }) | (Carrier::Circle { center, radius }, Carrier::Line { point, along }) => {
-            on_line(*point, *along, *center, *radius)
-        }
+        (Carrier::Line { point, along }, Carrier::Circle { center, radius })
+        | (Carrier::Circle { center, radius }, Carrier::Line { point, along }) => on_line(*point, *along, *center, *radius),
         (Carrier::Circle { center: c0, radius: r0 }, Carrier::Circle { center: c1, radius: r1 }) => {
             let between = c0.dist(*c1);
             if !(between > 1e-12) {
@@ -2008,6 +2011,13 @@ pub fn sweep_whole_sides(
 /// normal ([`solidcore_ops::prism::level_on_plane`]).
 pub fn level_on_plane(sketch: &Plane, point: Vec3, plane: &Plane) -> Result<f64> {
     solidcore_ops::prism::level_on_plane(sketch, point, plane).map_err(|e| KernelError::Invalid(e.to_string()))
+}
+
+/// A point on each half of `plane` either side of the axis through `origin` along `axis`
+/// ([`solidcore_ops::prism::half_planes_about`]): where a revolve To the plane can end. Refused
+/// for a plane that does not hold the axis.
+pub fn half_planes_about(origin: Vec3, axis: Vec3, plane: &Plane) -> Result<[Vec3; 2]> {
+    solidcore_ops::prism::half_planes_about(origin, axis, plane).map_err(|e| KernelError::Invalid(e.to_string()))
 }
 
 /// The least and the most level of `plane` above `sketch` over the profiles' outer loops

@@ -256,9 +256,9 @@ pub(crate) fn piece_of(scan: &Scan, list: &[usize]) -> (Vec<Vec3>, Vec<[u32; 3]>
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::test_meshes::fine_cuboid;
+    use cad_geom::det::DetMath as _;
 
     /// A clean closed box: its sizes and area as built, no holes, one piece, no noise to smooth,
     /// most of it flat.

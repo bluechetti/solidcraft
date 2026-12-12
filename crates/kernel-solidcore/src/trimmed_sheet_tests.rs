@@ -120,8 +120,12 @@ const LAT: [f64; 2] = [-PI / 6.0, PI / 3.0];
 fn arc(a0: f64, a1: f64) -> [([f64; 2], f64); 3] {
     let half = 0.5 * (a1 - a0);
     let m = 0.5 * (a0 + a1);
-    [((a0.det_cos(), a0.det_sin()), 1.0), ((m.det_cos() / half.det_cos(), m.det_sin() / half.det_cos()), half.det_cos()), ((a1.det_cos(), a1.det_sin()), 1.0)]
-        .map(|((x, y), w)| ([x, y], w))
+    [
+        ((a0.det_cos(), a0.det_sin()), 1.0),
+        ((m.det_cos() / half.det_cos(), m.det_sin() / half.det_cos()), half.det_cos()),
+        ((a1.det_cos(), a1.det_sin()), 1.0),
+    ]
+    .map(|((x, y), w)| ([x, y], w))
 }
 
 /// The patch of the sphere of radius [`R`] about the origin between longitudes [`LON`] and

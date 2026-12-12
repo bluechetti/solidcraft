@@ -369,8 +369,8 @@ fn try_fix(faces: &[NurbsSurface], b: &Base, face: usize, fix: Fix) -> Option<Su
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     /// A network of `nx` by `ny` cubic faces (4 by 4 points each) on the plane z = 0, one unit
     /// each, sharing whole sides.

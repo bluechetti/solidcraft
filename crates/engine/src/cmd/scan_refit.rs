@@ -13,8 +13,8 @@
 //! fit is brought back into that frame (`unmoved`) before the hand edits are laid on it and it is
 //! written, so it lands on the scan however either was moved.
 
-use serde_json::{Value, json};
 use cad_values::Vec3;
+use serde_json::{Value, json};
 use solidcraft_doc::scan_recipe::ScanRecipe;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::surface_edit::{points, with_points};
@@ -286,8 +286,8 @@ fn refit(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use cad_geom::det::DetMath as _;
-    use serde_json::json;
     use cad_values::Vec3;
+    use serde_json::json;
 
     use crate::Session;
 

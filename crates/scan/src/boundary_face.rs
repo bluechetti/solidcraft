@@ -429,8 +429,8 @@ pub fn edge_deviation(boundary: &Boundary, face: &NurbsSurface) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     fn dome(x: f64, y: f64) -> f64 {
         3.0 * (1.0 - (x * x + y * y) / 2.0).max(-1.0)

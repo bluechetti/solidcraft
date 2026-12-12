@@ -453,7 +453,12 @@ mod tests {
         // A ring all the way round is no bend of a tube.
         let ring = [Face { shape: Shape::Torus { center: Vec3::ZERO, axis: Vec3::Z, major: 30.0, minor: 5.0 }, area: 6000.0 }];
         let round = |_: usize, centre: Vec3, axis: Vec3, u: Vec3| {
-            angular_extent((0..72).map(|i| Vec3::new(30.0 * (i as f64 * 0.0873).det_cos(), 30.0 * (i as f64 * 0.0873).det_sin(), 0.0)), centre, axis, u)
+            angular_extent(
+                (0..72).map(|i| Vec3::new(30.0 * (i as f64 * 0.0873).det_cos(), 30.0 * (i as f64 * 0.0873).det_sin(), 0.0)),
+                centre,
+                axis,
+                u,
+            )
         };
         assert!(read(&ring, &|_| false, &spans, &round).is_empty());
         // A path stepping back where two pieces overlap runs forward only.

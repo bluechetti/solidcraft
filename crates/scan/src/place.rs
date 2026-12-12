@@ -501,7 +501,8 @@ mod tests {
         let (lo, hi) = slab.iter().map(|p| lay.apply(*p)).fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
         assert!(((hi - lo) - Vec3::new(80.0, 50.0, 10.0)).len() < 1e-5, "the slab's box: {:?}", hi - lo);
         // An egg (a ball's box has no longest way to lay along X), turned anywhere.
-        let egg: Vec<[f64; 2]> = (0..=32).map(|i| f64::from(i) * std::f64::consts::PI / 32.0).map(|a| [-45.0 * a.det_cos(), 30.0 * a.det_sin()]).collect();
+        let egg: Vec<[f64; 2]> =
+            (0..=32).map(|i| f64::from(i) * std::f64::consts::PI / 32.0).map(|a| [-45.0 * a.det_cos(), 30.0 * a.det_sin()]).collect();
         let (egg, ball_triangles) = crate::test_meshes::revolved(&egg, 48, false);
         let egg = turned(&egg, axis, angle, shift);
         let ball = Scan::new(&egg, &ball_triangles);

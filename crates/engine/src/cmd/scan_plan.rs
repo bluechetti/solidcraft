@@ -499,7 +499,9 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
         places,
         // A feature's size as Deviation reads it: a square this many of the scan's triangles' edges wide.
         feature_area: super::shown_mesh(s, &scan)
-            .map(|m| (super::FEATURE_EDGES * solidcraft_scan::remesh::typical_edge(&solidcraft_scan::Scan::new(&m.positions, &m.triangles))).det_powi(2))
+            .map(|m| {
+                (super::FEATURE_EDGES * solidcraft_scan::remesh::typical_edge(&solidcraft_scan::Scan::new(&m.positions, &m.triangles))).det_powi(2)
+            })
             .filter(|a| a.is_finite())
             .unwrap_or(0.0),
         // A region the plan skips or infers holds the places within its reach: a tenth of the scan's size.

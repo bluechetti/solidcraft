@@ -359,9 +359,9 @@ pub fn halves(s: &NurbsSurface, d: usize) -> Result<(NurbsSurface, NurbsSurface)
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::free_form::{net_over, surface};
+    use cad_geom::det::DetMath as _;
 
     /// The largest distance between the side `sa` of `a` and `sb` of `b` along them.
     fn worst(a: &NurbsSurface, sa: Side, b: &NurbsSurface, sb: Side, reversed: bool) -> f64 {

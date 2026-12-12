@@ -626,8 +626,8 @@ pub fn close(scan: &Scan, settings: &Settings) -> Option<Closed> {
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
+    use cad_geom::det::DetMath as _;
 
     /// A torus (R 20, r 6) as a mesh of `n` × `m` quads, each two triangles.
     fn torus(n: u32, m: u32, big: f64, small: f64) -> (Vec<Vec3>, Vec<[u32; 3]>) {

@@ -493,10 +493,10 @@ pub fn slid(surface: &NurbsSurface, weights: &[f64], step: impl Fn(usize) -> (f6
 
 #[cfg(test)]
 mod tests {
-    use cad_geom::det::DetMath as _;
     use super::*;
     use crate::base::nearest_triangle;
     use crate::surface::fit_surface;
+    use cad_geom::det::DetMath as _;
 
     /// A grid mesh of `z = f(x, y)` over `size` × `size`, `n` squares a side.
     fn field(size: f64, n: u32, f: impl Fn(f64, f64) -> f64) -> (Vec<Vec3>, Vec<[u32; 3]>) {

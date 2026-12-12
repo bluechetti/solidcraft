@@ -6,8 +6,8 @@
 //! and Extrude arrows do; a press on it never orbits ([`contains_pointer`] in
 //! `canvas::owns_pointer`).
 
-use egui::{Pos2, Rect, Sense, Stroke, vec2};
 use cad_values::Vec3;
+use egui::{Pos2, Rect, Sense, Stroke, vec2};
 use solidcraft_engine::cmd::scan::plane_handle as geometry;
 
 use crate::SolveApp;

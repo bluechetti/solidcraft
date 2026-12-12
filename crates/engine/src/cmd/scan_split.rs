@@ -5,8 +5,8 @@
 //! kept, as 3D sketch curves, the scan untouched. A scan is changed in its Insert Mesh feature and
 //! a new one is an Insert Mesh of its own, so a design opens anywhere.
 
-use serde_json::{Value, json};
 use cad_values::{Region2, Vec2, Vec3};
+use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::curve::{self, Laid};
 use solidcraft_scan::fit::{Kind, Shape};
