@@ -114,9 +114,8 @@ fn mul0(a: Ivl, b: Ivl) -> Ivl {
 /// `x`'s ends are finite: the four end products with `[-1, 1]` are `+-x.lo`, `+-x.hi`
 /// (exact), so their least and greatest are `-+max(|x.lo|, |x.hi|)`; with `[0, 1]` they are
 /// `x.lo`, `x.hi` and two zeros, whose sign the outward rounding drops (`-0` and `0` both
-/// widen to `-+1e-300`). Either way the same ends go through the same [`Ivl::checked`].
-/// Half the time of the general product, which a Taylor model's range and truncation take
-/// once per coefficient.
+/// widen alike). Either way the same ends go through the same [`Ivl::checked`]. A Taylor
+/// model's range and truncation take this product once per coefficient.
 #[inline]
 fn times_power_range(x: Ivl, j: usize) -> Ivl {
     if j == 0 || is_zero(x) || !(x.lo.is_finite() && x.hi.is_finite()) {
@@ -480,8 +479,8 @@ mod tests {
     use super::*;
 
     /// [`times_power_range`] gives every bit [`mul0`] with [`power_range`] gives: ends that are
-    /// zeros of either sign, subnormal, about the widening's 1e-300 and its 9e-293 edge, huge,
-    /// infinite, NaN, out of order, and narrow intervals about random numbers of every size.
+    /// zeros of either sign, subnormal, about the outward rounding's 1e-300 and its 9e-293 edge,
+    /// huge, infinite, NaN, out of order, and narrow intervals about random numbers of every size.
     #[test]
     fn a_product_with_a_power_range_is_the_general_products_bit_for_bit() {
         let mut ends = vec![

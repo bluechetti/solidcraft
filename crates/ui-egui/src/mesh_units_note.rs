@@ -119,6 +119,15 @@ pub(crate) fn note_due(app: &mut SolveApp, ctx: &egui::Context) -> Option<String
     Some(solidcraft_ui_text::format(id, &[("size", &size)]))
 }
 
+/// The note's text while one is pending, for the notices module to describe; no side effects
+/// ([`note_due`] starts and ends its clock).
+pub(crate) fn note_text(app: &SolveApp) -> Option<String> {
+    let offer = app.mesh_units_note.as_ref()?;
+    let size = format!("{} mm", two_figures(offer.across));
+    let id = if offer.across < TINY_MM { "ui.mesh_units_note" } else { "ui.mesh_units_read" };
+    Some(solidcraft_ui_text::format(id, &[("size", &size)]))
+}
+
 /// `v` to two significant figures: 0.16, 2.5, 0.0042.
 fn two_figures(v: f64) -> String {
     let decimals = (1.0 - v.det_log10().floor()).clamp(0.0, 12.0) as usize;

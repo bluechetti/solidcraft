@@ -452,13 +452,12 @@ pub fn bern_taylor(b: &[f64], t0: f64, lj: usize) -> Vec<f64> {
     out
 }
 
-/// `SM_STATION_MEMO`: the stations the memo keeps. Not the fork's 4: the points a boolean
-/// traces, a quadrature integrates and a box searches along a G2 round come back to a station
-/// after more than four others, and a solve (~50 us) is what a miss costs. On the concave G2
-/// round of `crates/kernel`'s carried-on test, 1.7M evaluations solved 298k stations with 4
-/// slots, 159k with 64 (121k are distinct). A hit is what a fresh solve gives (the key is the
-/// definition's identity, s and the truncation), so the size changes no result; a station is
-/// kilobytes, and the lookup's scan is small beside a solve.
+/// `SM_STATION_MEMO`: the stations the memo keeps, 64 where SMLib keeps 4. The points a
+/// boolean traces, a quadrature integrates and a box searches along a G2 round come back to a
+/// station after more than four others, and a miss costs a solve (about 50 us). A hit is what
+/// a fresh solve gives (the key is the definition's identity, s and the truncation), so the
+/// size changes no result; a station is kilobytes, and the lookup's scan is small beside a
+/// solve.
 pub const STATION_MEMO: usize = 64;
 
 /// `sm_StationMemo`: one kept station.
