@@ -1130,7 +1130,7 @@ fn fans(count: usize, triangles: &[[u32; 3]]) -> Vec<Vec<Vec<usize>>> {
 /// The trimmed surface mended: an edge of three or more triangles keeps the two that run it
 /// opposite ways and bend least (Repair Mesh's rule); at a vertex shared by triangles in more than
 /// one fan the largest fan is kept and the others' triangles taken off, again until none is left
-/// (a pinch is taken off, not split into two points at one place: Survey, Repair and Wrap Scan
+/// (a pinch is taken off, not split into two points at one place: Survey, Repair and Auto Surface
 /// weld points at one place back together); and each piece is wound one way ([`wound_alike`]).
 /// Surface nets puts one vertex in each cell, so two sheets through one cell meet at it, and winds
 /// each quad by which way the field rises, so two sheets meshed facing apart meet wound opposite

@@ -284,6 +284,11 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
     out
 }
 
+/// Fit Features to Scan's time in Scan to CAD: the build's own, at least the first and at most
+/// the second (seconds).
+const FIT_LEAST: f64 = 10.0;
+const FIT_MOST: f64 = 120.0;
+
 /// One route's model takes another's place (the stacked over the turned) only when it holds this
 /// much more of the scan (a share, 0 to 1): under it the two are as good.
 const SECOND_TRY_MARGIN: f64 = 0.02;
@@ -311,6 +316,7 @@ const CLEAN: [&str; 5] = ["scan.repair", "scan.remove_floating", "scan.fill_hole
 /// (2026-11-18); an agent then starts from the body and its verdict instead of from the scan.
 pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.to_cad";
+    let started = std::time::Instant::now();
     let named = crate::params::str_(p, "body").or_else(|| crate::params::str_(p, "scan")).filter(|b| !b.trim().is_empty());
     let scan = super::super::mesh_body_name(s, named, cmd)?;
     let solid = built_name(&scan);
@@ -341,7 +347,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let exact = want == Some(Want::Exact);
     let second = second.unwrap_or(true) && want != Some(Want::Editable);
     let mut steps: Vec<ScanToCadStep> = Vec::new();
-    // What it is doing, for the status bar (Find All and Wrap Scan report their own): a run on a
+    // What it is doing, for the status bar (Find All and Auto Surface report their own): a run on a
     // big scan takes minutes, and showed nothing (the industrial part, 367 s; RE-UX research
     // 2026-12-10).
     let stage = |name: &'static str| solidcraft_scan::progress::stage(name, 0, 1);
@@ -562,6 +568,22 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         .then(|| run(s, "scan.reconstruct_rest", json!({"body": scan, "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()})));
     stage("Scan to CAD: checking the model against the scan");
     let mut verdict = built.then(|| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok()).flatten();
+    // The features' values set again against the scan (Fit Features to Scan), where the verdict
+    // names features holding the model off it: each builder reads a value once and never looks at
+    // what it built. In about the time the build took, and nothing where none is named.
+    let named = verdict.as_ref().and_then(|v| v.pointer("/form/model/features")).and_then(Value::as_array).is_some_and(|f| !f.is_empty());
+    // Not where the closest copy is asked for: the wrap takes the model's place (a cast bracket's
+    // copy spent 146 s fitting values the wrap then replaced, 2026-12-11).
+    if built && named && !exact {
+        stage("Scan to CAD: fitting the features' values to the scan");
+        let seconds = started.elapsed().as_secs_f64().clamp(FIT_LEAST, FIT_MOST);
+        let done = run(s, "scan.fit_features", json!({"scan": scan, "body": solid, "seconds": seconds}));
+        let changed = done.as_ref().ok().and_then(|d| d.get("changed")).and_then(Value::as_array).map_or(0, Vec::len);
+        steps.push(record("scan.fit_features", done.is_ok(), done.err().map(|e| e.to_string())));
+        if changed > 0 {
+            verdict = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok();
+        }
+    }
     if let Some(wrap) = &route_wrap {
         verdict = run(s, "scan.verdict", json!({"body": scan, "model": wrap})).ok();
         losses.push(loss(
@@ -662,7 +684,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                     percent(w),
                     percent(route_share)
                 ),
-                (None, Err(e)) => format!("Wrap Scan was refused: {e}"),
+                (None, Err(e)) => format!("Auto Surface was refused: {e}"),
                 (None, Ok(_)) => "the wrap could not be read against the scan".to_owned(),
             };
             second_try = Some(ScanSecondTry {

@@ -255,8 +255,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&MIRROR_FREE_FORM_CONTRACT)
         .output(output_schema_for::<ScanMirrorFreeFormResult>)
         .params("plane: YZ|XZ|XY | a construction plane's name (Find Symmetry's `Symmetry Plane`) | {point, normal}; gap?: length (how far from the plane an edge may be to be put onto it, default a tenth of the net's size, at least 1 mm); surface?: the Free Form (default: the selected one, else the one made last): a half modelled on one side of the plane mirrored and joined to its image on the plane, its edges within the gap put onto it, one Free Form that Edit Surface's Symmetry keeps a mirror image (the design keeps the plane: later edits and Add Face make every change on both sides); one that is a mirror image already is left as it is (how: already); one on both sides that is not, or none of whose edges reaches the plane, is refused (one undo step) → surface, faces, how, added, onto, pairs, on_plane, kink, feature"),
+    // No ribbon place of its own: Free Form's Shape *tube*, found by name in command search (the
+    // surface tools as two entries, the user's choice 2026-12-11).
     CommandSpec::new("scan.wrap_surface", "Wrap Surface", crate::checked!("scan.wrap_surface", free_form::wrap_surface))
-        .at("SCAN", "FREEFORM")
         .icon("surface_revolve")
         .contract(&WRAP_SURFACE_CONTRACT)
         .output(output_schema_for::<ScanWrapSurfaceResult>)

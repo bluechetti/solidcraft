@@ -41,6 +41,13 @@ impl StraightPreview {
     }
     pub(crate) fn compute(&mut self, app: &SolveApp, commands: &[(String, Value)], colors: Colors) -> Option<Result<Built, String>> {
         let [(id, params)] = commands else { return None };
+        // With a scan in the design the preview reads the new faces against it ("Scan at New
+        // Faces", [`crate::preview::scan_fit`]), which this window-thread shortcut cannot: the
+        // full preview, worked out beside the window, does (RE-UX screenshots 2026-12-11: the
+        // line never showed in the Extrude dialog).
+        if app.session.model.state().bodies.iter().any(|b| b.body.is_mesh()) {
+            return None;
+        }
         let params = match id.as_str() {
             "solid.extrude" => params,
             "timeline.redefine" if params.get("command").and_then(Value::as_str) == Some("solid.extrude") => params.get("params")?,

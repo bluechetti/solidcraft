@@ -178,8 +178,8 @@ what = "the scan within 0.2 mm of the rim built"
 step = 5
 value = "/fit/after/within"
 at_least = 0.9
-now = 0.8479
-recorded = "2026-12-11: the spokes' roots flared into the barrel's flange (each cut past where the spoke is a loop of its own, its ends carried into the wall)"
+now = 0.8496
+recorded = "2026-12-12: the windows cut from the hub along their own walls before the spokes are lofted onto it"
 
 # The same wheel stacked along its axis by Stack It: the wrong shape of model for a wheel, kept
 # as a record of what slabs give. No target.
@@ -229,8 +229,8 @@ what = "the scan within 0.2 mm of the rim revolved"
 step = 5
 value = "/fit/after/within"
 at_least = 0.7
-now = 0.8479
-recorded = "2026-12-11: the spokes' roots flared into the barrel's flange (each cut past where the spoke is a loop of its own, its ends carried into the wall)"
+now = 0.8496
+recorded = "2026-12-12: the windows cut from the hub along their own walls before the spokes are lofted onto it"
 
 # The same wheel by the automatic route, as a person who knows no tool's name would run it.
 [[job]]
@@ -264,6 +264,38 @@ recorded = "2026-12-12: 2026-12-11: Scan to CAD keeps its rim (RE-UX) over the w
 # The same wheel, for what the person came for: its bolt pattern (6 on 139.7, a 5.5 inch circle),
 # its stud holes of one size evenly round it, and its bore about the same middle. The mounting
 # face's flatness is not held here: it needs a point on the face.
+[[job]]
+name = "rim-copy"
+scan = "car-rim"
+person = "Copy this wheel as scanned."
+seconds_max = 2400
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2, "want": "exact"}}
+]
+"""
+
+# The wheel copied as scanned: the closest copy, a wrap over its whole scan, beside the rim the
+# automatic route builds as features (rim-automatic). Until 2026-12-10 Scan to CAD swapped its
+# features for this wrap unasked, and rim-automatic read the wrap (0.9864); since then it keeps
+# the features and the wrap is asked for, as the bracket's copy is.
+[[job.check]]
+what = "the scan within 0.2 mm of the model"
+step = 1
+value = "/verdict/scan_within"
+at_least = 0.9
+now = 0.9866
+recorded = "2026-12-12: 2026-12-12: the wheel copied as scanned, its wrap asked for (want: exact)"
+
+[[job.check]]
+what = "the model within 0.2 mm of the scan"
+step = 1
+value = "/verdict/model_within"
+at_least = 0.9
+now = 0.9863
+recorded = "2026-12-12: 2026-12-12: the wheel copied as scanned, its wrap asked for (want: exact)"
+
 [[job]]
 name = "rim-bolt-pattern"
 scan = "car-rim"
@@ -397,24 +429,24 @@ what = "the model's faces (features, not a step for each slice)"
 step = 2
 value = "/bodies/0/faces"
 at_most = 400.0
-now = 227
-recorded = "2026-12-11: a turned track's axis through the middle of its own wall"
+now = 302
+recorded = "2026-12-12: the boss's seven ribs lofted from their sections across (width, full-round crown, foot at the pocket floor), and fit_features searching after the rounds what is built after them"
 
 [[job.check]]
 what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.9224
-recorded = "2026-12-11: a turned track's axis through the middle of its own wall"
+now = 0.9326
+recorded = "2026-12-12: the boss's seven ribs lofted from their sections across (width, full-round crown, foot at the pocket floor), and fit_features searching after the rounds what is built after them"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.887
-recorded = "2026-12-11: a turned track's axis through the middle of its own wall"
+now = 0.8988
+recorded = "2026-12-12: the boss's seven ribs lofted from their sections across (width, full-round crown, foot at the pocket floor), and fit_features searching after the rounds what is built after them"
 
 # A water pump's housing: a thin-walled casting, 8.1 million triangles, no prism and no turned
 # part, so its model is a wrap. Until 2026-12-08 it got none: the wrap's pieces meet at one

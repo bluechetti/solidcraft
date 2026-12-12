@@ -13,7 +13,7 @@ use solidcraft_scan::chain::{Outline, Piece};
 use solidcraft_scan::stack::Stack;
 use solidcraft_scan::tracks::{Form, Track, Tracks};
 
-use super::shapes::{feature_or_take_back, open_sketch};
+use super::shapes::{curves, drawing, feature_or_take_back, open_sketch};
 use super::{View, at, merged, run};
 use crate::{Result, Session};
 
@@ -87,6 +87,9 @@ struct Built {
     in_halves: bool,
     /// A turned track's profile: fitted again to the whole part, or why not.
     refit: Option<String>,
+    /// A turned track's axis (where it crosses the stack's plane) and the profile it was built
+    /// from (along the stack, out from the axis).
+    turn: Option<(Vec3, Vec<(f64, f64)>)>,
 }
 
 /// The sketch being drawn finished, dimensioned where it can be.
@@ -192,7 +195,7 @@ fn straight(
         done => done,
     };
     match feature {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline), square, in_halves, refit: None })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: Some(outline), square, in_halves, refit: None, turn: None })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -269,6 +272,7 @@ fn turned_from(
     if !(high > low) {
         return Ok(None);
     }
+    let said = profile.to_vec();
     // Along the wall low to high, in to the axis, back along it, and out again: the straight
     // sides walked in steps, so a fitter of the outline sees them as the straight runs they are.
     let mut points: Vec<Vec2> = profile.iter().map(|&(at, r)| Vec2::new(at, r.max(0.0))).collect();
@@ -300,7 +304,7 @@ fn turned_from(
     };
     let (id, lines, arcs) = sketched(s, &plane, name, &[(outline, true)])?;
     match feature_or_take_back(s, "solid.revolve", merged(json!({"sketch": id, "axis": "x", "name": name}), operation.clone())) {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None, in_halves: false, refit: Some(refit) })),
+        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None, in_halves: false, refit: Some(refit), turn: Some((plane.origin, said)) })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -433,6 +437,8 @@ pub(super) fn build(
     let mut same_way: [Option<bool>; 2] = [None, None];
     // Each track's outline where it was built, for its rounds.
     let mut drawn: Vec<(usize, Outline)> = Vec::new();
+    // Each turned boss built: its track, axis and profile, for the ribs round it.
+    let mut bosses: Vec<(usize, Vec3, Vec<(f64, f64)>)> = Vec::new();
     let join = |s: &mut Session, pieces: &mut Vec<String>| -> Result<Option<Value>> {
         if pieces.is_empty() {
             return Ok(None);
@@ -521,6 +527,9 @@ pub(super) fn build(
         if let Some(outline) = built.outline {
             drawn.push((k, outline));
         }
+        if let (Some(turn), false) = (built.turn, track.hole()) {
+            bosses.push((k, turn.0, turn.1));
+        }
         made += 1;
         lines += built.lines;
         arcs += built.arcs;
@@ -577,6 +586,16 @@ pub(super) fn build(
         }
     }
 
+    // The ribs standing round each boss, built last: each kept only where the scan and the model
+    // agree better both ways with it.
+    let mut ribbed: Vec<String> = Vec::new();
+    for (k, axis, profile) in &bosses {
+        let built = ribs(s, view, scan, stack, *k, *axis, profile, measures.form, solid);
+        if built > 0 {
+            ribbed.push(format!("{built} round Revolve from Scan {}", k + 1));
+        }
+    }
+
     let Some(last) = last else {
         give_up(s);
         return Ok(None);
@@ -599,6 +618,9 @@ pub(super) fn build(
     ));
     if !refits.is_empty() {
         note.push_str(&format!(". Turned: {}", refits.join("; ")));
+    }
+    if !ribbed.is_empty() {
+        note.push_str(&format!(". Ribs lofted from their sections across: {}", ribbed.join(", ")));
     }
     if halved > 0 {
         note.push_str(&format!(
@@ -624,6 +646,150 @@ pub(super) fn build(
     }
     Ok(Some(Tracked { sketch, feature: last.get("feature").cloned().unwrap_or(Value::Null), lines, arcs, depth, note }))
 }
+
+/// The ribs the scan has round the boss of track `k` (its axis crossing the stack's plane at
+/// `axis`, built from `profile`), from whichever end of it they stand
+/// ([`solidcraft_scan::turned_fit::ribs`]): each lofted through its sections across, as wide as
+/// it reads, round across its top at the crown it reads, from below the floor its sides go down
+/// to, from inside the boss's wall out to where its top comes down to the boss's foot; and kept
+/// only where the scan and the model agree better both ways with it. How many were kept. A cast
+/// bracket's seven ribs built as Rib features with flat tops held less of the model (0.1 point
+/// each), and the kernel would round none of their crowns (2026-12-12).
+#[allow(clippy::too_many_arguments)]
+fn ribs(s: &mut Session, view: &View, scan: &str, stack: &Stack, k: usize, axis: Vec3, profile: &[(f64, f64)], tolerance: f64, solid: &str) -> usize {
+    let (Some(&(low, at_low)), Some(&(high, at_high))) = (profile.first(), profile.last()) else { return 0 };
+    let read = super::super::with_shown(s, scan, |pos, tri| {
+        let scan = view.scan(pos, tri);
+        let from_low = solidcraft_scan::turned_fit::ribs(&scan, axis, stack.direction, stack.x, at_low, low, high, tolerance);
+        if from_low.is_empty() {
+            (solidcraft_scan::turned_fit::ribs(&scan, axis, stack.direction, stack.x, at_high, high, low, tolerance), high, at_high)
+        } else {
+            (from_low, low, at_low)
+        }
+    });
+    let Some((read, foot, at_foot)) = read else { return 0 };
+    let shares = |s: &Session| super::super::step_fit::sample(s, scan, solid).and_then(|f| Some((f.within, f.model_on?)));
+    let Some(mut now) = shares(s) else { return 0 };
+    let failing = |s: &Session| s.model.results.iter().filter(|r| r.error.is_some()).count();
+    let failed = failing(s);
+    let mut kept = 0usize;
+    for (n, rib) in read.iter().enumerate() {
+        let out = stack.x * rib.angle.det_cos() + stack.y * rib.angle.det_sin();
+        let side = stack.direction.cross(out);
+        let name = format!("Rib from Scan {}.{}", k + 1, n + 1);
+        let key = format!("rib_{}_{}", k + 1, n + 1);
+        let Some(stations) = rib_stations(rib, foot, at_foot) else { continue };
+        // Each station's section across the rib: its sides from below the floor, its top round
+        // across at the crown read (flat where none), on the plane square to the rib there.
+        let half = 0.5 * rib.width;
+        let low_end = rib.floor - RIB_INTO;
+        let drop = rib.crown.filter(|r| *r > half).map(|r| (r, r - (r * r - half * half).sqrt()));
+        let mut sketches: Vec<u64> = Vec::new();
+        for (j, station) in stations.iter().enumerate() {
+            let plane = Plane { origin: axis + out * station.x + side * rib.offset, x: side, y: stack.direction };
+            let Ok(sketch) = open_sketch(s, &plane, &format!("{name} Section {}", j + 1)) else { break };
+            sketches.push(sketch);
+            let top = station.y;
+            let shoulder = top - drop.map_or(0.0, |(_, d)| d);
+            // Its width and crown are values of the rib's own, named in its first section and
+            // the same in the rest: one edit (by a person, or Fit Features to Scan) moves it all.
+            let value = |what: &str, v: f64| if j == 0 { format!("{key}_{what} = {v:.3}") } else { format!("{key}_{what}") };
+            let drawn = drawing(s, |s| {
+                let bottom = curves(&run(s, "sketch.line", json!({"points": [[-half, low_end], [half, low_end]]}))?);
+                run(s, "sketch.line", json!({"points": [[half, low_end], [half, shoulder]]}))?;
+                match drop {
+                    Some((radius, _)) => {
+                        let arc = curves(&run(
+                            s,
+                            "sketch.arc.center_point",
+                            json!({"center": [0.0, top - radius], "start": [half, shoulder], "end": [-half, shoulder], "clockwise": false}),
+                        )?);
+                        run(s, "sketch.dimension", json!({"entities": arc, "type": "radius", "value": value("crown", radius)}))?;
+                    }
+                    None => {
+                        run(s, "sketch.line", json!({"points": [[half, shoulder], [-half, shoulder]]}))?;
+                    }
+                };
+                run(s, "sketch.line", json!({"points": [[-half, shoulder], [-half, low_end]]}))?;
+                run(s, "sketch.dimension", json!({"entities": bottom, "type": "length", "value": value("width", rib.width)}))?;
+                Ok(())
+            });
+            if drawn.is_err() {
+                break;
+            }
+        }
+        let take_back = |s: &mut Session, ids: &[u64]| {
+            for id in ids.iter().rev() {
+                let _ = run(s, "timeline.delete", json!({"feature": id}));
+            }
+        };
+        if sketches.len() != stations.len() {
+            take_back(s, &sketches);
+            continue;
+        }
+        // (A sketch finished by a nested command is evaluated by the next refresh only.)
+        s.refresh();
+        let sections: Vec<Value> = sketches.iter().map(|id| json!({"sketch": id})).collect();
+        let lofted = feature_or_take_back(s, "solid.loft", json!({"sections": sections, "name": name, "operation": "join", "targets": [solid]}));
+        let Ok(feature) = lofted else {
+            take_back(s, &sketches);
+            continue;
+        };
+        let mut made = sketches.clone();
+        made.extend(feature.get("feature").and_then(Value::as_u64));
+        match shares(s).filter(|_| failing(s) <= failed) {
+            Some(after) if after.0 >= now.0 - FIT_NOISE && after.1 >= now.1 - FIT_NOISE && after.0 + after.1 >= now.0 + now.1 + 2.0 * FIT_NOISE => {
+                now = after;
+                kept += 1;
+            }
+            _ => take_back(s, &made),
+        }
+    }
+    kept
+}
+
+/// A rib's top is carried on this far into the part at each end, mm.
+const RIB_INTO: f64 = 0.5;
+
+
+/// Where a rib's sections stand, as (out from the axis, its top along it): its top as read,
+/// carried on in past the boss's wall (of radius `at_foot` at its foot) along the way it runs
+/// there, and out to where it comes down to the boss's `foot`; at most [`RIB_STATIONS`], evenly
+/// among the readings between. `None` when the top does not come down outwards.
+fn rib_stations(rib: &solidcraft_scan::turned_fit::Rib, foot: f64, at_foot: f64) -> Option<Vec<Vec2>> {
+    let (&a, &b) = (rib.top.first()?, rib.top.get(1)?);
+    let (&y, &z) = (rib.top.get(rib.top.len().checked_sub(2)?)?, rib.top.last()?);
+    let up = if a.y >= z.y { 1.0 } else { -1.0 };
+    let inner = {
+        let back = a - b;
+        if !(back.x < 0.0) {
+            return None;
+        }
+        a + back * (((a.x - (at_foot - RIB_INTO)) / -back.x).max(0.0))
+    };
+    let outer = {
+        let on = z - y;
+        let fall = up * (y.y - z.y);
+        if !(fall > 0.0 && on.x > 0.0) {
+            return None;
+        }
+        z + on * ((up * (z.y - foot)).max(0.0) / fall)
+    };
+    let between = rib.top.len().saturating_sub(2).min(RIB_STATIONS - 2);
+    let mut stations = vec![inner];
+    for j in 1..=between {
+        stations.push(*rib.top.get(j * (rib.top.len() - 1) / (between + 1))?);
+    }
+    stations.push(outer);
+    Some(stations)
+}
+
+/// A rib is lofted through at most this many sections.
+const RIB_STATIONS: usize = 4;
+
+/// A rib is kept when neither side loses more than this share and the two gain at least twice
+/// it together: a sample's own scatter is about a ten-thousandth.
+const FIT_NOISE: f64 = 1e-4;
 
 /// Holes alike are within this share of each other's area ...
 const ALIKE_AREA: f64 = 0.1;

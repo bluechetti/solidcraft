@@ -4842,8 +4842,8 @@ fn title(k: &Kind) -> &'static str {
         Kind::ScanEditSurface(_) => "EDIT SURFACE",
         Kind::ScanFitSurface(_) => "FIT SURFACE",
         Kind::ScanCurve(_) => "CURVE ON SCAN",
-        Kind::ScanFreeForm(_) => "NEW FREE FORM",
-        Kind::ScanWrapSurface(_) => "WRAP SURFACE",
+        Kind::ScanFreeForm(_) => "FREE FORM",
+        Kind::ScanWrapSurface(_) => "FREE FORM",
         Kind::ScanMergeSurfaces(_) => "MERGE SURFACES",
         Kind::ScanSliceSurface(_) => "SLICE SURFACE",
         Kind::ScanSplit(_) => "SPLIT MESH",
@@ -4853,7 +4853,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::SurfaceCheck(_) => "SURFACE CHECK",
         Kind::ScanFlatten(_) => "FLATTEN",
         Kind::ScanFlatTemplate(_) => "FLAT TEMPLATE",
-        Kind::ScanFitPatches(_) => "FIT PATCHES",
+        Kind::ScanFitPatches(_) => "FIT SURFACE",
         Kind::ScanFloating(_) => "FLOATING PIECES",
         Kind::ScanHoles(_) => "FILL HOLES",
         Kind::ScanFit(_) => "FIT SHAPE",
@@ -7567,7 +7567,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let spec = if press_pull_extrude(&d) {
         solidcraft_engine_app::find_command("solid.press_pull")
     } else {
-        dense::command(&d.kind).and_then(solidcraft_engine::find_command)
+        // A surface tool's mode shows the entry it is a mode of (Fit Patches as Fit Surface).
+        dense::command(&d.kind).map(crate::dialogs_scan_surface_modes::header_command).and_then(solidcraft_engine::find_command)
     };
     let icon = spec.as_ref().map_or("", |s| s.icon);
     let label = spec.as_ref().map_or(heading.as_str(), |s| tr(s.label));

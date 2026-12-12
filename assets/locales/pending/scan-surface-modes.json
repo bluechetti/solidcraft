@@ -1,0 +1,66 @@
+{
+  "en": {
+    "ui.surface_layout": "Layout",
+    "ui.surface_layout_one": "One Surface",
+    "ui.surface_shape": "Shape",
+    "ui.surface_shape_corners": "Four Corners",
+    "ui.surface_shape_tube": "Tube",
+    "ui.surface_try_patches": "Try Patches"
+  },
+  "de": {
+    "ui.surface_layout": "Aufteilung",
+    "ui.surface_layout_one": "Eine Fläche",
+    "ui.surface_shape": "Form",
+    "ui.surface_shape_corners": "Vier Ecken",
+    "ui.surface_shape_tube": "Rohr",
+    "ui.surface_try_patches": "Mit Flicken versuchen"
+  },
+  "ar": {
+    "ui.surface_layout": "التقسيم",
+    "ui.surface_layout_one": "سطح واحد",
+    "ui.surface_shape": "الشكل",
+    "ui.surface_shape_corners": "أربع زوايا",
+    "ui.surface_shape_tube": "أنبوب",
+    "ui.surface_try_patches": "جرّب الرقع"
+  },
+  "he": {
+    "ui.surface_layout": "פריסה",
+    "ui.surface_layout_one": "משטח אחד",
+    "ui.surface_shape": "צורה",
+    "ui.surface_shape_corners": "ארבע פינות",
+    "ui.surface_shape_tube": "צינור",
+    "ui.surface_try_patches": "נסו טלאים"
+  },
+  "ja": {
+    "ui.surface_layout": "レイアウト",
+    "ui.surface_layout_one": "1 つのサーフェス",
+    "ui.surface_shape": "形状",
+    "ui.surface_shape_corners": "4 つの角",
+    "ui.surface_shape_tube": "チューブ",
+    "ui.surface_try_patches": "パッチで試す"
+  },
+  "ko": {
+    "ui.surface_layout": "배치",
+    "ui.surface_layout_one": "곡면 하나",
+    "ui.surface_shape": "모양",
+    "ui.surface_shape_corners": "네 모서리",
+    "ui.surface_shape_tube": "튜브",
+    "ui.surface_try_patches": "패치로 시도"
+  },
+  "vi": {
+    "ui.surface_layout": "Bố cục",
+    "ui.surface_layout_one": "Một bề mặt",
+    "ui.surface_shape": "Hình dạng",
+    "ui.surface_shape_corners": "Bốn góc",
+    "ui.surface_shape_tube": "Ống",
+    "ui.surface_try_patches": "Thử dùng miếng vá"
+  },
+  "zh": {
+    "ui.surface_layout": "布局",
+    "ui.surface_layout_one": "单个曲面",
+    "ui.surface_shape": "形状",
+    "ui.surface_shape_corners": "四个角点",
+    "ui.surface_shape_tube": "管状",
+    "ui.surface_try_patches": "改用曲面片"
+  }
+}

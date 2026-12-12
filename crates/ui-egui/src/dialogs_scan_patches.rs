@@ -195,8 +195,11 @@ fn compute(s: &solidcraft_engine::Session, p: &Value) -> Computed {
 
 /// The dialog's rows (after the click).
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitPatches, inputs: &[SelInput]) -> bool {
-    let layouts = [tr("ui.scan_patches_grid"), tr("ui.scan_patches_blocks"), tr("ui.scan_patches_quads")];
-    choice_row(ui, tr("ui.scan_patches_layout"), "scan_patches_layout", &mut k.layout, &layouts);
+    // The layouts under Fit Surface's Layout, one surface first (`dialogs_scan_surface_modes`).
+    let picked = crate::dialogs_scan_surface_modes::fit_layout_row(ui, k.layout.min(2) + 1);
+    if picked > 0 {
+        k.layout = picked - 1;
+    }
     crate::scan_area::row(app, ui, "scan_patches_area", &mut k.area);
     if k.layout == 1 {
         form_row(ui, tr("ui.scan_patches_rows"), |ui| ui_kit::number_field(ui, &mut k.rows, 1..=8, 0.1, ""));
