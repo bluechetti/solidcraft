@@ -806,6 +806,60 @@ fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]]) -> (Vec<([u
     (quads, nets)
 }
 
+/// A piece of the coarse mesh this many tolerances across or less is a speck ([`without_specks`]).
+const SPECK_TOLERANCES: f64 = 5.0;
+
+/// `triangles` without the pieces (joined through their sides, not their corners alone) whose box
+/// is no more than `size` across, when a larger piece is left. A speck can touch the part at one
+/// corner (a water pump's two did): joined through corners it is the part's, and the sew then
+/// parts it off there as a shell of its own.
+fn without_specks(positions: &[Vec3], triangles: &mut Vec<[u32; 3]>, size: f64) {
+    let n = triangles.len();
+    let mut sets = crate::UnionFind::new(n);
+    let mut by_side: HashMap<(u32, u32), usize> = HashMap::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            match by_side.entry((a.min(b), a.max(b))) {
+                std::collections::hash_map::Entry::Occupied(o) => sets.join(*o.get(), t),
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(t);
+                }
+            }
+        }
+    }
+    // Each piece's box: least x, y, z then most.
+    let mut boxes: HashMap<usize, [f64; 6]> = HashMap::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        let b = boxes.entry(sets.find(t)).or_insert([
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ]);
+        for &v in tri {
+            if let Some(&p) = positions.get(v as usize) {
+                for (i, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+                    b[i] = b[i].min(c);
+                    b[i + 3] = b[i + 3].max(c);
+                }
+            }
+        }
+    }
+    let speck = |b: &[f64; 6]| Vec3::new(b[3] - b[0], b[4] - b[1], b[5] - b[2]).len() <= size;
+    if boxes.values().all(speck) {
+        return;
+    }
+    let roots: Vec<usize> = (0..n).map(|t| sets.find(t)).collect();
+    let mut t = 0;
+    triangles.retain(|_| {
+        let keep = boxes.get(&roots[t]).is_none_or(|b| !speck(b));
+        t += 1;
+        keep
+    });
+}
+
 /// Rounds of the network fit ([`refit`]): each solves every point of the network at once, then
 /// moves each scan point's place on its patch to its foot there (Hoschek's parameter correction,
 /// as [`crate::net_fit`] makes for one net).
@@ -2517,6 +2571,11 @@ fn wrap_core(
             if let Some(at) = overfull_side(&r.positions, &r.triangles) {
                 return Err(at);
             }
+            // Specks the reduction left apart from the part, smaller across than a few tolerances,
+            // are no part of it: laid, each is a closed blob of patches the sew takes as a void
+            // inside the part, and the kernel's check refuses the body (a water pump's wrap,
+            // two of six patches 0.2 mm across, 2026-12-12).
+            without_specks(&r.positions, &mut r.triangles, SPECK_TOLERANCES * tol);
             let (quads, nets) = layout(&under, &r.positions, &r.triangles);
             let mut faces = surfaces(&nets);
             let mut d = distances(fit, &faces, &sampled);
@@ -2882,6 +2941,51 @@ mod tests {
             p00 * ((1.0 - u) * (1.0 - v)) + p10 * (u * (1.0 - v)) + p11 * (u * v) + p01 * ((1.0 - u) * v)
         });
         assert_eq!(regular_nets(&[flat, doubled, dart]), [true, true, false]);
+    }
+
+    /// A box 10 mm across and a speck 0.1 mm across apart from it: the speck goes, the box stays
+    /// whole; so does a speck that touches the box at one corner; a speck alone (no larger piece)
+    /// is left as it is.
+    #[test]
+    fn a_speck_apart_from_the_part_is_no_part_of_it() {
+        let cube = |at: Vec3, size: f64| -> (Vec<Vec3>, Vec<[u32; 3]>) {
+            let p: Vec<Vec3> = (0..8).map(|k| at + Vec3::new(f64::from(k & 1), f64::from((k >> 1) & 1), f64::from((k >> 2) & 1)) * size).collect();
+            let t = vec![
+                [0, 2, 1],
+                [1, 2, 3],
+                [4, 5, 6],
+                [5, 7, 6],
+                [0, 1, 4],
+                [1, 5, 4],
+                [2, 6, 3],
+                [3, 6, 7],
+                [0, 4, 2],
+                [2, 4, 6],
+                [1, 3, 5],
+                [3, 7, 5],
+            ];
+            (p, t)
+        };
+        let (mut positions, mut triangles) = cube(Vec3::new(0.0, 0.0, 0.0), 10.0);
+        let (p2, t2) = cube(Vec3::new(20.0, 0.0, 0.0), 0.1);
+        let base = positions.len() as u32;
+        positions.extend(p2);
+        triangles.extend(t2.iter().map(|t| t.map(|v| v + base)));
+        without_specks(&positions, &mut triangles, 1.0);
+        assert_eq!(triangles.len(), 12, "the box's twelve triangles, none of the speck's");
+        assert!(triangles.iter().all(|t| t.iter().all(|&v| v < base)));
+        // A speck touching the box at one corner (sharing its vertex) goes too.
+        let (mut positions, mut triangles) = cube(Vec3::new(0.0, 0.0, 0.0), 10.0);
+        let (p3, t3) = cube(Vec3::new(10.0, 10.0, 10.0), 0.1);
+        let base = positions.len() as u32;
+        positions.extend(p3.into_iter().skip(1));
+        // The speck's first corner is the box's last (10, 10, 10), vertex 7.
+        triangles.extend(t3.iter().map(|t| t.map(|v| if v == 0 { 7 } else { v - 1 + base })));
+        without_specks(&positions, &mut triangles, 1.0);
+        assert_eq!(triangles.len(), 12, "a speck on one corner of the box is no part of it");
+        let (sp, mut st) = cube(Vec3::new(0.0, 0.0, 0.0), 0.1);
+        without_specks(&sp, &mut st, 1.0);
+        assert_eq!(st.len(), 12, "a speck alone stays");
     }
 
     /// A square net bends as before; a net 10 long along u and 1 along v bends along v 100 times

@@ -72,6 +72,38 @@ fn main() {
         }
         return;
     }
+    if args.get(2).map(String::as_str) == Some("shells") {
+        // All the patches sewn as one body: its regions and shells, each shell's face count and box.
+        let faces: Vec<FaceSpec> = group.iter().map(face).collect();
+        let Ok(body) = sew_network_touching(&faces) else { return eprintln!("the patches were not sewn") };
+        let record = body.record();
+        let points_of = |f: u32| -> Vec<[f64; 3]> {
+            let Some(face) = record.faces.get(f as usize) else { return Vec::new() };
+            face.loops
+                .iter()
+                .flat_map(|l| match l {
+                    solidcore_record::brep::Loop::Edges { edges } => edges.iter().map(|oe| oe.edge).collect::<Vec<_>>(),
+                    solidcore_record::brep::Loop::Vertex { .. } => Vec::new(),
+                })
+                .filter_map(|e| record.edges.get(e as usize))
+                .flat_map(|e| e.vertices)
+                .filter_map(|v| record.vertices.get(v as usize))
+                .map(|v| v.point)
+                .collect()
+        };
+        for (r, region) in record.regions.iter().enumerate() {
+            eprintln!("region {r}: void {} shells {:?}", region.void, region.shells);
+        }
+        for (k, shell) in record.shells.iter().enumerate() {
+            if let solidcore_record::brep::Shell::Faces { faces, .. } = shell {
+                let pts: Vec<[f64; 3]> = faces.iter().flat_map(|of| points_of(of.face)).collect();
+                let lo: [f64; 3] = std::array::from_fn(|i| pts.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min));
+                let hi: [f64; 3] = std::array::from_fn(|i| pts.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max));
+                eprintln!("shell {k}: {} faces, box {lo:.1?} to {hi:.1?}", faces.len());
+            }
+        }
+        return eprintln!("validity: {}", fails(&group).unwrap_or_else(|| "pass".to_owned()));
+    }
     if args.get(2).map(String::as_str) == Some("whole") {
         // All the patches sewn as one body: whether it passes, with the check's words.
         return eprintln!("{} patches: {}", group.len(), fails(&group).unwrap_or_else(|| "pass".to_owned()));
