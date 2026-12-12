@@ -555,6 +555,19 @@ impl NewFreeForm {
     pub(crate) fn corners_clicked(&self) -> &[Vec3] {
         &self.clicks
     }
+
+    /// What the dialog's own clicks have placed: the corners and the curves taken as sides.
+    pub(crate) fn placed(&self) -> String {
+        format!("{:?}{:?}", self.clicks, self.curves)
+    }
+
+    /// The corners and curves clicked dropped, OK not pressed yet. Whether there were any.
+    pub(crate) fn drop_placed(&mut self) -> bool {
+        let any = !self.clicks.is_empty() || !self.curves.is_empty();
+        self.clicks.clear();
+        self.curves.clear();
+        any
+    }
 }
 
 /// Whether the dialog takes clicks in the view as corners.
@@ -1149,6 +1162,42 @@ mod tests {
     /// Two corners make the panel they are the ends of, whatever the view: seen from above, and
     /// from the corner (where the diagonal runs level across the screen, which used to leave a
     /// sliver 8 mm wide in the air). The second click is a corner of it.
+    /// The first Esc drops the corners clicked and keeps New Free Form open, and Undo puts them
+    /// back; the next Esc closes it, as in every dialog that gathers places (it closed at once,
+    /// the corners lost). Undo and Backspace take a corner back one at a time.
+    #[test]
+    fn the_first_esc_drops_the_corners_and_the_second_closes() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("dome.stl");
+        std::fs::write(&path, dome_stl(40)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.free_form");
+        h.frames(2);
+        let z = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
+        for [x, y] in [[16.0, 16.0], [44.0, 16.0], [44.0, 44.0]] {
+            h.step(&json!({"click": {"world": [x, y, z(x, y)]}})).unwrap();
+            h.frames(2);
+        }
+        let clicked = |h: &crate::scenario::Harness| free_form_of(h).clicks.len();
+        assert_eq!(clicked(&h), 3);
+        h.step(&json!({"key": "Backspace"})).unwrap();
+        h.frames(1);
+        assert_eq!(clicked(&h), 2, "Backspace took the last corner back");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(1);
+        assert!(h.app.dialog.is_some(), "the first Esc keeps the dialog open");
+        assert_eq!(clicked(&h), 0, "and drops the corners");
+        h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+        h.frames(1);
+        assert_eq!(clicked(&h), 2, "Undo puts them back");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(1);
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(1);
+        assert!(h.app.dialog.is_none(), "the second Esc closes it");
+    }
+
     #[test]
     fn two_corners_make_the_panel_whatever_the_view() {
         for view in ["top", "iso"] {

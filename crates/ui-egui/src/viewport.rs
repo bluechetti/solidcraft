@@ -13211,9 +13211,13 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         crate::plane_resize::drag_end(app);
     }
+    // A click tool turned on over a scan dialog (Radius from Scan, Length on Scan, Pin Deviation,
+    // Remove Markers, Add Check) takes the clicks until it ends: the dialog's own clicks and drags
+    // wait, so one click never acts twice (controls audit 2026-12-10).
+    let dialog_clicks = !crate::sketch_tools::click_tool_on(app);
     // Symmetry's guide: with "Draw a guide" on, a primary drag draws the line along the mirror
     // plane instead of selecting.
-    if crate::dialogs_scan::drawing_guide(app) && !held && primary_nav.is_none() && mode.is_none() {
+    if dialog_clicks && crate::dialogs_scan::drawing_guide(app) && !held && primary_nav.is_none() && mode.is_none() {
         if resp.dragged_by(egui::PointerButton::Primary)
             && let (Some(a), Some(p)) = (ui.input(|i| i.pointer.press_origin()), hover)
             && rect.contains(a)
@@ -13225,7 +13229,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
     }
     // Edit Surface: a primary drag from a control point's handle moves the point.
-    if crate::dialogs_scan_surface::editing(app) && !held && primary_nav.is_none() && mode.is_none() {
+    if dialog_clicks && crate::dialogs_scan_surface::editing(app) && !held && primary_nav.is_none() && mode.is_none() {
         if resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(a) = ui.input(|i| i.pointer.press_origin()).filter(|a| rect.contains(*a))
         {
@@ -13253,14 +13257,15 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
     }
     // Curve on Scan: a click on the scan adds a point (on the first one, closes the curve).
-    if crate::dialogs_scan_curve::drawing(app)
+    if dialog_clicks
+        && crate::dialogs_scan_curve::drawing(app)
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        crate::dialogs_scan_curve::click(app, &proj, p);
+        crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_curve::click(app, &proj, p));
     }
     // Curve on Scan: a primary drag begun on the scan draws a stroke, added as points let go.
-    if crate::dialogs_scan_curve::drawing(app) && !held && primary_nav.is_none() && mode.is_none() {
+    if dialog_clicks && crate::dialogs_scan_curve::drawing(app) && !held && primary_nav.is_none() && mode.is_none() {
         if resp.dragged_by(egui::PointerButton::Primary)
             && let (Some(a), Some(p)) = (ui.input(|i| i.pointer.press_origin()), hover)
             && rect.contains(a)
@@ -13268,7 +13273,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::dialogs_scan_curve::stroke_to(app, &proj, a, p);
         }
         if resp.drag_stopped() || !primary_down {
-            crate::dialogs_scan_curve::stroke_end(app, &proj);
+            crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_curve::stroke_end(app, &proj));
         }
     }
     // Flat Template's straight panel: the view framed on the item being looked at.
@@ -13284,12 +13289,13 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     if crate::dialogs_scan_select::active(app) {
         crate::dialogs_scan_select::keys(app, mods);
         crate::dialogs_scan_select::tick(app, &proj);
-        if resp.clicked()
+        if dialog_clicks
+            && resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
-            crate::dialogs_scan_select::click(app, &proj, p);
+            crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_select::click(app, &proj, p));
         }
-        if !held && primary_nav.is_none() && mode.is_none() {
+        if dialog_clicks && !held && primary_nav.is_none() && mode.is_none() {
             if resp.dragged_by(egui::PointerButton::Primary)
                 && let (Some(a), Some(p)) = (ui.input(|i| i.pointer.press_origin()), hover)
                 && rect.contains(a)
@@ -13344,32 +13350,36 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::scan_deviation::pin_click(app, &proj, p);
     }
     // Fill Holes: a click by an outline ticks or unticks that hole.
-    if crate::dialogs_scan_clean::choosing_holes(app)
+    if dialog_clicks
+        && crate::dialogs_scan_clean::choosing_holes(app)
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::dialogs_scan_clean::hole_click(app, &proj, p);
     }
     // Sections Along Curve: a click on a 3D curve is the curve the sections follow.
-    if crate::dialogs_scan_sections::choosing(app)
+    if dialog_clicks
+        && crate::dialogs_scan_sections::choosing(app)
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::dialogs_scan_sections::click(app, &proj, p);
     }
     // New Free Form with Four Curves: a click on a 3D curve takes it as a side of the face.
-    if crate::dialogs_scan_free_form::choosing_curves(app)
+    if dialog_clicks
+        && crate::dialogs_scan_free_form::choosing_curves(app)
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        crate::dialogs_scan_free_form::click_curve(app, &proj, p);
+        crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_free_form::click_curve(app, &proj, p));
     }
     // New Free Form: a click puts the next corner on what is under it.
-    if crate::dialogs_scan_free_form::drawing(app)
+    if dialog_clicks
+        && crate::dialogs_scan_free_form::drawing(app)
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        crate::dialogs_scan_free_form::click(app, &proj, p);
+        crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_free_form::click(app, &proj, p));
     }
     // Box selection also follows a pen or finger moved on after a hold, including in a tool;
     // not while a Scan dialog takes the drag.
@@ -14031,6 +14041,9 @@ fn takes_scan_clicks(app: &SolveApp) -> bool {
         || crate::scan_radius::picking(app)
         || crate::scan_line::picking(app)
         || crate::inspection_plan::adding(app)
+        // Select on Scan picks triangles: its clicks never select or clear the scan itself, so a
+        // Delete after them cannot take the whole scan away (controls audit, problem 3).
+        || crate::dialogs_scan_select::active(app)
 }
 
 /// What a box selects: sketch entities while sketching, otherwise what the open

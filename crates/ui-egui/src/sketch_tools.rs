@@ -354,6 +354,11 @@ fn click_mode_on(app: &SolveApp, id: &str) -> bool {
     }
 }
 
+/// Whether any click tool is on: it takes the view's clicks, and an open scan dialog's wait.
+pub(crate) fn click_tool_on(app: &SolveApp) -> bool {
+    CLICK_MODES.into_iter().any(|id| click_mode_on(app, id))
+}
+
 /// Ends the click tool `id`. Whether it was on.
 fn end_click_mode(app: &mut SolveApp, id: &str) -> bool {
     match id {

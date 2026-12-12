@@ -3317,7 +3317,9 @@ impl Dialog {
     /// single picks and ordinary multi selections are left for the next Esc, as everywhere else.
     /// True when it emptied something, which is how the two callers above let the press stop here.
     pub(crate) fn cancel_pending_places(&mut self) -> bool {
-        let mut cleared = false;
+        // A scan tool's points, corners or strokes not kept yet go first too (controls audit
+        // 2026-12-10: the first Esc threw them away with the dialog).
+        let mut cleared = crate::dialog_drag_undo::drop_placed(self);
         for input in &mut self.inputs {
             if input.multi && input.places && !input.items.is_empty() {
                 input.items.clear();

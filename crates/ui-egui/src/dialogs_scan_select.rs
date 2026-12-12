@@ -47,6 +47,25 @@ const STROKE_CHUNK: usize = 6;
 /// How near the first corner a click must be to close the polygon, in pixels.
 const CLOSE: f32 = 10.0;
 
+impl ScanSelect {
+    /// What the dialog's own clicks have placed and not yet applied: the polygon's corners.
+    pub(crate) fn placed(&self) -> String {
+        format!("{:?}", self.corners)
+    }
+
+    /// The stroke being drawn, forgotten (a copy of the values kept for Undo).
+    pub(crate) fn forget_stroke(&mut self) {
+        self.stroke.clear();
+    }
+
+    /// The polygon's corners dropped, not applied yet. Whether there were any.
+    pub(crate) fn drop_placed(&mut self) -> bool {
+        let any = !self.corners.is_empty();
+        self.corners.clear();
+        any
+    }
+}
+
 /// The Select on Scan dialog's values.
 #[derive(Clone, Debug)]
 pub struct ScanSelect {
@@ -886,6 +905,29 @@ mod tests {
         h.frames(2);
         assert_eq!(count(&h), top, "added to what was chosen, not doubled");
         assert_eq!(kind(&mut h).mode, 0, "the dialog's own mode is not changed by the keys");
+    }
+
+    /// Its clicks pick triangles and nothing else: the scan body is not selected by them, nor a
+    /// selection cleared, so Delete afterwards leaves the scan (it deleted the whole scan).
+    #[test]
+    fn its_clicks_leave_the_scan_body_unselected_and_delete_leaves_the_scan() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("box.stl");
+        std::fs::write(&path, box_stl(24)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.select");
+        h.frames(2);
+        kind(&mut h).tool = REGION;
+        h.frames(1);
+        h.step(&json!({"click": {"world": [15.0, 10.0, 10.0]}})).unwrap();
+        h.frames(2);
+        assert!(engine_select::selected(&h.app.session).is_some_and(|s| s.count > 0), "the click picked the top");
+        assert!(!h.app.session.has_selection(), "and not the scan body: {:?}", h.app.session.selection);
+        h.step(&json!({"key": "Delete"})).unwrap();
+        h.frames(2);
+        let scans = h.app.session.model.state().bodies.iter().filter(|b| b.body.is_mesh()).count();
+        assert_eq!(scans, 1, "Delete left the scan");
     }
 
     /// Through the viewport's own input on a box seen from above: a click with Region takes its

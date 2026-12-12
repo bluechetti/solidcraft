@@ -38,6 +38,26 @@ const SAMPLE_STEP: f32 = 4.0;
 /// stroke before they are on different layers of it.
 const LAYER_JUMP: f64 = 6.0;
 
+impl CurveOnScan {
+    /// What the dialog's own clicks and strokes have placed: the points, and whether they close.
+    pub(crate) fn placed(&self) -> String {
+        format!("{:?}{}", self.picks, self.closed)
+    }
+
+    /// The stroke being drawn, forgotten (a copy of the values kept for Undo).
+    pub(crate) fn forget_stroke(&mut self) {
+        self.stroke.clear();
+    }
+
+    /// The points clicked dropped, OK not pressed yet. Whether there were any.
+    pub(crate) fn drop_placed(&mut self) -> bool {
+        let any = !self.picks.is_empty();
+        self.picks.clear();
+        self.closed = false;
+        any
+    }
+}
+
 /// The Curve on Scan dialog's values.
 #[derive(Clone, Debug)]
 pub struct CurveOnScan {
@@ -412,6 +432,72 @@ mod tests {
         assert!(h.app.session.doc.features.iter().any(|f| f.name == engine_curve::SKETCH_NAME), "kept in Scan Curves");
         h.app.run("edit.undo", json!({})).unwrap();
         assert!(!h.app.session.doc.features.iter().any(|f| f.name == engine_curve::SKETCH_NAME), "one undo step");
+    }
+
+    /// Undo and Backspace take back the curve's last point, and a stroke's points together, as a
+    /// sketch spline's last point goes back; Redo puts it again. The design under the dialog is
+    /// left alone (Undo undid it instead). With no point left, Undo is the design's again.
+    #[test]
+    fn undo_and_backspace_take_back_the_last_point_or_stroke() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("tube.stl");
+        std::fs::write(&path, tube_stl(64)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.curve_on_scan");
+        h.frames(2);
+        let doc = h.app.session.doc.clone();
+        let on = |x: f64, y: f64| json!({"world": [x, y, (400.0f64 - x * x).sqrt()]});
+        for [x, y] in [[-12.0, 8.0], [0.0, 20.0], [12.0, 32.0]] {
+            h.step(&json!({"click": on(x, y)})).unwrap();
+            h.frames(2);
+        }
+        assert_eq!(kind(&h).picks.len(), 3);
+        h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+        h.frames(1);
+        assert_eq!(kind(&h).picks.len(), 2, "Undo took the last point back");
+        h.step(&json!({"key": "Backspace"})).unwrap();
+        h.frames(1);
+        assert_eq!(kind(&h).picks.len(), 1, "and Backspace the one before");
+        h.step(&json!({"key": "Z", "cmd": true, "shift": true})).unwrap();
+        h.frames(1);
+        assert_eq!(kind(&h).picks.len(), 2, "Redo put it again");
+        assert!(std::sync::Arc::ptr_eq(&doc, &h.app.session.doc), "the design is as it was");
+        // A stroke along the top: its points go back together.
+        let before = kind(&h).picks.len();
+        h.step(&json!({"drag": [on(-4.0, 24.0), on(0.0, 30.0), on(4.0, 36.0)], "steps": 12})).unwrap();
+        h.frames(2);
+        assert!(kind(&h).picks.len() > before, "the stroke added points");
+        h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+        h.frames(1);
+        assert_eq!(kind(&h).picks.len(), before, "one Undo took the stroke back");
+        assert!(drawing(&h.app), "the dialog stays open");
+    }
+
+    /// A click tool turned on over Curve on Scan (Length on Scan here) takes the clicks: the curve
+    /// gets no point from them, so one click never acts twice. Esc ends the click tool, and the
+    /// next click is the curve's again.
+    #[test]
+    fn a_click_tool_turned_on_takes_the_clicks_until_it_ends() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("tube.stl");
+        std::fs::write(&path, tube_stl(64)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.curve_on_scan");
+        h.frames(2);
+        crate::scan_line::toggle(&mut h.app);
+        assert!(crate::scan_line::picking(&h.app));
+        let z = 20.0f64;
+        h.step(&json!({"click": {"world": [0.0, 20.0, z]}})).unwrap();
+        h.frames(2);
+        assert_eq!(kind(&h).picks.len(), 0, "the click was Length on Scan's, not the curve's");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(1);
+        assert!(!crate::scan_line::picking(&h.app) && drawing(&h.app), "Esc ended the click tool; the curve stays open");
+        h.step(&json!({"click": {"world": [0.0, 20.0, z]}})).unwrap();
+        h.frames(2);
+        assert_eq!(kind(&h).picks.len(), 1, "the curve's click again");
     }
 
     /// A stroke dragged along the top of a tube is followed on the scan and boiled down to a few
