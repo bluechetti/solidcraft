@@ -650,7 +650,13 @@ Order (the user's "go ahead", 2026-12-08):
      part's edges stand sharp where the scan is round, and a value stops short), then the
      rounds' radii. A step that makes a feature fail is never kept. Bracket at 120 s: 65 tries,
      **0.9253 / 0.8918** (7 tries, 0.9234 / 0.8891 before); 300 s 0.9259 / 0.8923. **Test:**
-     `cargo test -p solidcraft-engine --lib fit_features`. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
+     `cargo test -p solidcraft-engine --lib fit_features`.
+     **A step of Scan to CAD (2026-12-12).** After the build and the rest rounds, where the
+     verdict names features holding the model off the scan, and not when the closest copy is
+     asked for (the wrap replaces the model: `bracket-copy` spent 146 s for nothing); its time
+     the build's, 10 to 120 s. `bracket-editable` **0.927 / 0.8942**, 272 faces (227), 287 s
+     (about 140). `rim-automatic` tries and changes nothing, about 2 to 5 minutes longer.
+     `cargo xtask scan-jobs`: 23 met, 4 short, 0 worse. Files: `crates/engine/src/cmd/scan_fit_features.rs`,
      `schema/scan_fit_features.rs`. **Test:**
      `cargo test -p solidcraft-engine --lib fit_features_sets_a_depth_read_wrong_back`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of

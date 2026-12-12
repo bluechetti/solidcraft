@@ -397,24 +397,24 @@ what = "the model's faces (features, not a step for each slice)"
 step = 2
 value = "/bodies/0/faces"
 at_most = 400.0
-now = 227
-recorded = "2026-12-11: a turned track's axis through the middle of its own wall"
+now = 272
+recorded = "2026-12-12: Scan to CAD fits the features' values to the scan after the build (scan.fit_features)"
 
 [[job.check]]
 what = "the scan within 0.2 mm of the model"
 step = 1
 value = "/verdict/scan_within"
 at_least = 0.9
-now = 0.9224
-recorded = "2026-12-11: a turned track's axis through the middle of its own wall"
+now = 0.927
+recorded = "2026-12-12: Scan to CAD fits the features' values to the scan after the build (scan.fit_features)"
 
 [[job.check]]
 what = "the model within 0.2 mm of the scan"
 step = 1
 value = "/verdict/model_within"
 at_least = 0.9
-now = 0.887
-recorded = "2026-12-11: a turned track's axis through the middle of its own wall"
+now = 0.8942
+recorded = "2026-12-12: Scan to CAD fits the features' values to the scan after the build (scan.fit_features)"
 
 # A water pump's housing: a thin-walled casting, 8.1 million triangles, no prism and no turned
 # part, so its model is a wrap. Until 2026-12-08 it got none: the wrap's pieces meet at one
