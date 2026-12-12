@@ -3936,6 +3936,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 touching: w.touching,
                 keep_removed: false,
                 kept_names: Vec::new(),
+                requested_kept_names: Vec::new(),
                 profile_frame: w.profile_frame,
                 made_from: w.made_from,
                 kind: crate::FeatureKind::Sketch { plane: w.plane, sketch: w.sketch },
@@ -4030,6 +4031,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 touching: w.touching,
                 keep_removed: false,
                 kept_names: Vec::new(),
+                requested_kept_names: Vec::new(),
                 profile_frame: w.profile_frame,
                 made_from: w.made_from,
                 kind: crate::FeatureKind::Import {
@@ -4123,6 +4125,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 touching: w.touching,
                 keep_removed: false,
                 kept_names: Vec::new(),
+                requested_kept_names: Vec::new(),
                 profile_frame: w.profile_frame,
                 made_from: w.made_from,
                 kind: crate::FeatureKind::MeshImport { file: w.file, meshes: w.meshes },

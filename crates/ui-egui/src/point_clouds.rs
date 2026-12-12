@@ -248,6 +248,12 @@ fn selection_colour() -> [u8; 3] {
     [r, g, b]
 }
 
+/// Let go of every cloud's records and extents: the design they are of is not shown any more.
+pub(crate) fn forget() {
+    EXTENTS.with_borrow_mut(HashMap::clear);
+    RECORDS.with_borrow_mut(HashMap::clear);
+}
+
 /// The shown point clouds as the GPU draws them.
 pub fn gpu_clouds(app: &SolveApp, ctx: &egui::Context) -> Vec<GpuCloud> {
     let doc = &app.session.doc;

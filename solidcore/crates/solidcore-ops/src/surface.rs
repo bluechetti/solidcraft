@@ -481,7 +481,7 @@ pub fn regular_to_radius_within(
         for (net, &r) in nets.iter().zip(radii) {
             let mut ok = certify_regular_within(k, net, 0.0, None, budget)? == Regularity::Regular;
             if ok && r.is_finite() && r > 0.0 {
-                for d in [r, -r] {
+                for d in [r, r.copysign(-1.0)] {
                     ok = ok
                         && certify_regular_within(k, net, d, None, budget)? == Regularity::Regular;
                 }
