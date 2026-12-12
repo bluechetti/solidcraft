@@ -48,6 +48,14 @@ impl CurveOnScan {
     pub(crate) fn forget_stroke(&mut self) {
         self.stroke.clear();
     }
+
+    /// The points clicked dropped, OK not pressed yet. Whether there were any.
+    pub(crate) fn drop_placed(&mut self) -> bool {
+        let any = !self.picks.is_empty();
+        self.picks.clear();
+        self.closed = false;
+        any
+    }
 }
 
 /// The Curve on Scan dialog's values.

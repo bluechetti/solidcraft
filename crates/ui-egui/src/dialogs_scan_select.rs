@@ -57,6 +57,13 @@ impl ScanSelect {
     pub(crate) fn forget_stroke(&mut self) {
         self.stroke.clear();
     }
+
+    /// The polygon's corners dropped, not applied yet. Whether there were any.
+    pub(crate) fn drop_placed(&mut self) -> bool {
+        let any = !self.corners.is_empty();
+        self.corners.clear();
+        any
+    }
 }
 
 /// The Select on Scan dialog's values.

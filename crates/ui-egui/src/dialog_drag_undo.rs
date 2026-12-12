@@ -213,6 +213,27 @@ pub(crate) fn scan_click(app: &mut SolveApp, f: impl FnOnce(&mut SolveApp)) {
     }
 }
 
+/// The first Esc in a scan dialog that has placed points: they are dropped and the dialog stays
+/// open (the next Esc closes it), and Undo puts them back. False when there were none.
+pub(crate) fn drop_placed(d: &mut Dialog) -> bool {
+    let mut values = Values::of(d);
+    let dropped = match &mut d.kind {
+        Kind::ScanFreeForm(k) => k.drop_placed(),
+        Kind::ScanCurve(k) => k.drop_placed(),
+        Kind::ScanSelect(k) => k.drop_placed(),
+        _ => false,
+    };
+    if dropped {
+        match &mut values.kind {
+            Kind::ScanCurve(k) => k.forget_stroke(),
+            Kind::ScanSelect(k) => k.forget_stroke(),
+            _ => {}
+        }
+        d.drag_undo.keep(values);
+    }
+    dropped
+}
+
 /// Backspace in a scan dialog that places points: the last point, corner or stroke goes back, as
 /// Undo takes it (a sketch spline's Backspace takes its last point). False when there is none.
 pub(crate) fn scan_backspace(app: &mut SolveApp) -> bool {
