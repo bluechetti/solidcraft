@@ -35,6 +35,10 @@ const LENGTH_STEP: f64 = 1.0;
 const ANGLE_STEP: f64 = 0.5;
 /// Most steps one way from where a value stood.
 const MOST_STEPS: usize = 4;
+/// The search stops once a try has taken more than this share of the seconds: a part that takes
+/// that long to build again gets too few tries to gain (a car rim's 121 features, 80 s a try of
+/// 120, two tries in 167 s, none kept, 2026-12-12).
+const MOST_A_TRY: f64 = 0.25;
 /// A change is kept when neither side loses more than this share and the two gain at least
 /// twice it together: a sample's own scatter is about a ten-thousandth.
 const NOISE: f64 = 1e-4;
@@ -83,6 +87,8 @@ struct Search<'a> {
     started: std::time::Instant,
     seconds: f64,
     tried: usize,
+    /// The longest a try has taken, seconds.
+    longest: f64,
     /// Features failing before any change: a change that makes more fail is never kept.
     failing: usize,
     changed: Vec<ScanFitChange>,
@@ -91,6 +97,11 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
+    /// A try has taken more than [`MOST_A_TRY`] of the time.
+    fn too_slow(&self) -> bool {
+        self.longest > MOST_A_TRY * self.seconds
+    }
+
     /// `trials` searched from `now` (the shares as the design stands); the shares it leaves.
     fn values(&mut self, s: &mut Session, trials: &[&Trial], mut now: ScanFitShares) -> ScanFitShares {
         for t in trials {
@@ -101,7 +112,8 @@ impl Search<'_> {
             let (mut kept, mut set) = (at, at);
             for way in [1.0, -1.0] {
                 for _ in 0..MOST_STEPS {
-                    if self.started.elapsed().as_secs_f64() > self.seconds {
+                    // No try begun that would end past the time, or once one has taken too long.
+                    if self.started.elapsed().as_secs_f64() + self.longest > self.seconds || self.too_slow() {
                         out_of_time = true;
                         break;
                     }
@@ -111,6 +123,7 @@ impl Search<'_> {
                         break;
                     }
                     self.tried += 1;
+                    let begun = std::time::Instant::now();
                     // Straight from where the design stands: a step back to the kept value and on
                     // the other way would build it twice.
                     let measured = run(s, "parameters.change", json!({"name": t.name, "expression": expression(next, t.angle)}))
@@ -118,6 +131,7 @@ impl Search<'_> {
                         .filter(|_| failing(s) <= self.failing)
                         .and_then(|_| shares(s, self.scan, self.body));
                     set = next;
+                    self.longest = self.longest.max(begun.elapsed().as_secs_f64());
                     match measured {
                         Some(after) if better(after, now) => {
                             (kept, now) = (next, after);
@@ -266,7 +280,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
-    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
+    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, longest: 0.0, failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
     // The values before the rounds first, with the timeline rolled back to just before the first
     // round after them: a value there rebuilt the bracket's 35 rounds on every try (9 s of 11).
     // Then all of it built again and judged as a whole: kept only where both sides agree better
@@ -331,6 +345,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     if !blends.is_empty() {
         now = search.values(s, &blends, now);
     }
+    let stalled = if search.too_slow() { format!("; stopped: a try took {:.0} s, too long to try more", search.longest) } else { String::new() };
     let (changed, tried) = (search.changed, search.tried);
     let note = format!(
         "{} of {} values tried changed ({} tries in {:.0} s): the scan within the tolerance {:.1} % to {:.1} %, the model {:.1} % to {:.1} %",
@@ -342,7 +357,8 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         100.0 * now.scan,
         100.0 * before.model,
         100.0 * now.model
-    ) + first_pass.as_str();
+    ) + first_pass.as_str()
+        + stalled.as_str();
     serde_json::to_value(ScanFitFeaturesResult { scan: scan.clone(), body: body.clone(), before, after: now, changed, tried, seconds: started.elapsed().as_secs_f64(), note })
         .map_err(|e| EngineError::Other(e.to_string()))
 }
