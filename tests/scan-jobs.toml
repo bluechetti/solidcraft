@@ -265,6 +265,38 @@ recorded = "2026-12-12: 2026-12-11: Scan to CAD keeps its rim (RE-UX) over the w
 # its stud holes of one size evenly round it, and its bore about the same middle. The mounting
 # face's flatness is not held here: it needs a point on the face.
 [[job]]
+name = "rim-copy"
+scan = "car-rim"
+person = "Copy this wheel as scanned."
+seconds_max = 2400
+steps = """
+[
+ {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2, "want": "exact"}}
+]
+"""
+
+# The wheel copied as scanned: the closest copy, a wrap over its whole scan, beside the rim the
+# automatic route builds as features (rim-automatic). Until 2026-12-10 Scan to CAD swapped its
+# features for this wrap unasked, and rim-automatic read the wrap (0.9864); since then it keeps
+# the features and the wrap is asked for, as the bracket's copy is.
+[[job.check]]
+what = "the scan within 0.2 mm of the model"
+step = 1
+value = "/verdict/scan_within"
+at_least = 0.9
+now = 0.9866
+recorded = "2026-12-12: 2026-12-12: the wheel copied as scanned, its wrap asked for (want: exact)"
+
+[[job.check]]
+what = "the model within 0.2 mm of the scan"
+step = 1
+value = "/verdict/model_within"
+at_least = 0.9
+now = 0.9863
+recorded = "2026-12-12: 2026-12-12: the wheel copied as scanned, its wrap asked for (want: exact)"
+
+[[job]]
 name = "rim-bolt-pattern"
 scan = "car-rim"
 person = "I'm making hub-centric spacers for this wheel. I need its bolt pattern, stud hole size, centre bore and the mounting face."
