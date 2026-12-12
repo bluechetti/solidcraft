@@ -124,9 +124,8 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
             "The command catalog: id, label, toolbar tab/panel, shortcut, one-line parameter docs and whether the command is \
              enabled right now. Ids are dotted and lower-case (solid.extrude, sketch.create, \
              solid.fillet, sketch.inspect, timeline.rollback). Optional case-insensitive \
-             substring `filter` over id, label, tab and panel; only when none of those holds it are the parameter docs \
-             searched (\"visible\" finds browser.visibility), so a command id finds that command rather than every \
-             command whose docs mention it. Narrow it further with `prefix` \
+             substring `filter` over id, label, tab and panel, then over the parameter docs only when none of those \
+             holds it. Narrow it further with `prefix` \
              (start of the id) and `panel` (a whole panel or tab name); shrink each entry with `compact` (id and label) \
              or `fields`; page it with `limit` and `offset`, which make the reply {commands, total, offset, next_offset}. \
              With none of these the reply is the whole catalog, about 350 KB.",
@@ -151,14 +150,13 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
         tool(
             "describe_command",
             "Describe a command",
-            "One command's parameter docs (`params`: every parameter, its type, default and meaning, and what it returns). With \
-             `schema: true`, for commands with a typed contract (every new command, and more of the older ones as they are converted), \
-             also the JSON Schemas (2020-12) of its parameters (`input`) and of a successful result (`output`): several KB each, so \
-             ask for them only when the docs leave a shape unclear.",
+            "One command's parameter docs (`params`: each parameter's type, default and meaning, and what it returns). \
+             `schema: true` adds the JSON Schemas (2020-12) of its parameters (`input`) and result (`output`) for commands \
+             with a typed contract: several KB each, so only when the docs leave a shape unclear.",
             object(
                 json!({
                     "id": string("Command id, e.g. \"solid.extrude\""),
-                    "schema": {"type": "boolean", "description": "Also the JSON Schemas of its parameters (`input`) and of a successful result (`output`), several KB each (default false)"},
+                    "schema": {"type": "boolean", "description": "Also the JSON Schemas (default false)"},
                 }),
                 &["id"],
             ),
@@ -263,7 +261,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                     "commands": {
                         "type": "array",
                         "description": "Steps: [{\"command\": id, \"params\": {...}}, ...]",
-                        "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}, "expect": expect_schema()}, "required": ["command"]},
+                        "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}, "expect": {"type": "object", "description": "As execute's"}}, "required": ["command"]},
                     },
                     "path": string("Instead of `commands`: a JSON file holding the steps, an array or {\"commands\": [...]} (as \
                      `solidcraft-cli run` takes and `solidcraft-cli script` writes), read by this server within the folders the \
@@ -397,7 +395,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
              with the app's camera (source \"model\"). Both show an active section (inspect.section) with its cut face \
              capped. A model render's reply names what drew it in `renderer` (`gpu`, `gpu-software` or `cpu`, with a \
              `warning` for `cpu`). `view` first turns the camera to a standard view or a saved named view (view.save), \
-             `camera` to any camera (as view.apply); `views` puts several views (front, top, right, iso) in one picture. \
+             `camera` to any camera (as view.apply). \
              `grid: false` and `axes: false` leave the ground grid (on Z 0) and the origin's axes out of a model render. \
              A body whose appearance is see-through (appearance.assign with an `opacity` below 1) is drawn see-through, \
              so what is inside it shows: that is how to look at the body a cut would remove inside the material it meets.",
@@ -412,9 +410,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                         "items": {"type": "string"},
                         "minItems": 1,
                         "maxItems": MAX_VIEWS,
-                        "description": "Several views in one picture, e.g. [\"front\", \"top\", \"right\", \"iso\"] (standard or saved named views, up to 6): \
-                                        each a model render, laid out left to right, top to bottom in tiles that share width × height; the reply's \
-                                        `tiles` says where each view is. One such picture instead of one screenshot per view. The camera is left at the last view"
+                        "description": "Up to 6 standard or saved views as tiles of one picture; the reply's `tiles` says where each is"
                     },
                     "path": string("Also keep the PNG at this path"),
                     "width": {"type": "integer", "description": "Render width in pixels (model renders; default 960)"},
@@ -818,13 +814,12 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
             "Read a document of SolidCraft's bundled agent skills (solidcraft-modeling, solidcraft-mechanisms, \
              solidcraft-editing, solidcraft-checking, solidcraft-reporting, solidcraft-sheetmetal, solidcraft-scan-to-cad) from the copy built into SolidCraft. \
              `file` defaults to reference.md, or SKILL.md for skills without reference.md; each skill also has SKILL.md. \
-             `section: \"contents\"` lists a document's sections with their sizes, and `section` with a \
-             heading returns that section alone. Unknown skills, files or sections are refused with the available ones.",
+             `section` returns one section (\"contents\" lists them). Unknown skills, files or sections are refused with the available ones.",
             object(
                 json!({
                     "skill": string("Skill name, such as solidcraft-modeling"),
                     "file": {"type": "string", "description": "Document of that skill (defaults to reference.md, or SKILL.md when the skill has none)", "default": "reference.md"},
-                    "section": string("\"contents\" (the sections and their sizes), or one section's heading, such as \"Known problems\" (default: the whole document)"),
+                    "section": string("A heading, or \"contents\" (default: all)"),
                 }),
                 &["skill"],
             ),
@@ -892,20 +887,11 @@ fn inspect_design_tool(opts: Options) -> Value {
          `joints: \"summary\"` the rigid joints holding an imported assembly's contents are only counted, per component, in \
          `joint_summary`), \
          the active sketch, selection and undo depth. On a large design keep the reply small with `timeline: \"summary\"` \
-         (each feature as id, name, type, and error or warning only when it has one) or false, and `bodies: \"names\"` or false; \
-         `sketches` as a list of names or ids gives only those sketches in full and the others summarised, and `bodies` as a \
-         list of names only those bodies.",
+         (each feature as id, name, type, and error or warning only when it has one) or false, and `bodies: \"names\"` or false (lists of names narrow both).",
             object(
                 json!({
                     "measure": {"type": "boolean", "description": "Measure bodies (default true)"},
-                    "sketches": {
-                        "anyOf": [
-                            {"type": "boolean"},
-                            {"type": "string"},
-                            {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
-                        ],
-                        "description": "Full sketch contents: true (every sketch, the default), false (summary only), or a list of sketch names or ids (those in full, the others summarised)",
-                    },
+                    "sketches": {"description": "Full sketch contents: true (default), false (summary), or names or ids (those in full)"},
                     "joints": {"anyOf": [{"type": "boolean"}, {"type": "string"}], "description": JOINTS_ARG},
                     "timeline": timeline_arg(),
                     "bodies": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "boolean"}, {"type": "string"}], "description": BODIES_ARG},
