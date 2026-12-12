@@ -58,15 +58,100 @@ pub(crate) fn shape_row(ui: &mut egui::Ui, current: usize) {
     }
 }
 
-/// Reopen the dialog on the mode asked for, the point clicked carried across.
+/// The command whose name and icon a surface dialog's header shows: the entry it is a mode of, so
+/// the dialog reads as one whichever mode it is in (Fit Patches' and Wrap Surface's as Fit Surface
+/// and Free Form). Others as they are.
+pub(crate) fn header_command(command: &'static str) -> &'static str {
+    match command {
+        "scan.fit_patches" => "scan.fit_surface",
+        "scan.wrap_surface" => "scan.free_form",
+        other => other,
+    }
+}
+
+/// What a change of mode carries to the other mode's values: the area (its way and radius, as
+/// [`crate::scan_area`] has them) and the tolerance changed in the dialog.
+struct Carried {
+    area: Option<(usize, f64)>,
+    tolerance: Option<f64>,
+}
+
+fn carried(kind: &Kind) -> Carried {
+    use crate::dialogs_scan_surface::{AREA_FACE, AREA_ROUND, AREA_SELECTED};
+    use crate::scan_area::{GROW, ROUND, SELECTED};
+    match kind {
+        Kind::ScanFitSurface(k) => {
+            let way = match k.area {
+                AREA_ROUND => ROUND,
+                AREA_FACE => GROW,
+                AREA_SELECTED => SELECTED,
+                _ => ROUND,
+            };
+            Carried { area: Some((way, k.radius)), tolerance: Some(k.tolerance) }
+        }
+        Kind::ScanFitPatches(k) => Carried { area: Some((k.area.way, k.area.radius)), tolerance: Some(k.tolerance) },
+        Kind::ScanWrapSurface(k) => Carried { area: Some((k.area.way, k.area.radius)), tolerance: None },
+        _ => Carried { area: None, tolerance: None },
+    }
+}
+
+fn carry(kind: &mut Kind, c: &Carried) {
+    use crate::dialogs_scan_surface::{AREA_FACE, AREA_ROUND, AREA_SELECTED};
+    use crate::scan_area::{GROW, PIECE, ROUND, SELECTED};
+    let radius_ok = |r: f64| r.is_finite() && r > 0.0;
+    match kind {
+        Kind::ScanFitSurface(k) => {
+            if let Some((way, radius)) = c.area {
+                k.area = match way {
+                    SELECTED => AREA_SELECTED,
+                    GROW | PIECE => AREA_FACE,
+                    _ => AREA_ROUND,
+                };
+                if radius_ok(radius) {
+                    k.radius = radius;
+                }
+            }
+            if let Some(t) = c.tolerance {
+                k.tolerance = t;
+            }
+        }
+        Kind::ScanFitPatches(k) => {
+            if let Some((way, radius)) = c.area {
+                k.area.way = way;
+                if radius_ok(radius) {
+                    k.area.radius = radius;
+                }
+            }
+            if let Some(t) = c.tolerance {
+                k.tolerance = t;
+            }
+        }
+        Kind::ScanWrapSurface(k) => {
+            if let Some((way, radius)) = c.area.filter(|(way, _)| *way == ROUND || *way == SELECTED) {
+                k.area.way = way;
+                if radius_ok(radius) {
+                    k.area.radius = radius;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Reopen the dialog on the mode asked for, the point clicked, the area and the tolerance carried
+/// across: one dialog to the user, its mode changed.
 pub(crate) fn tick(app: &mut SolveApp) {
     let Some((command, layout)) = SWITCH.with(Cell::take) else { return };
     let picked = app.dialog.as_ref().and_then(|d| d.inputs.first()).map(|i| i.items.clone()).unwrap_or_default();
+    let kept = app.dialog.as_ref().map(|d| carried(&d.kind));
     crate::dialogs::cancel(app);
     app.start(command);
     let Some(d) = app.dialog.as_mut() else { return };
     if let Kind::ScanFitPatches(k) = &mut d.kind {
         k.layout = layout;
+    }
+    if let Some(c) = &kept {
+        carry(&mut d.kind, c);
     }
     if let Some(input) = d.inputs.first_mut().filter(|i| i.items.is_empty()) {
         input.items = picked;
@@ -84,9 +169,17 @@ mod tests {
         let mut h = crate::scenario::Harness::new();
         h.app.start("scan.fit_surface");
         assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanFitSurface(_))));
+        if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.radius = 7.5;
+            k.tolerance = 0.3;
+        }
         super::SWITCH.with(|s| s.set(Some(("scan.fit_patches", 2))));
         super::tick(&mut h.app);
-        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanFitPatches(k)) if k.layout == 2), "patches, as a quad");
+        assert!(
+            matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanFitPatches(k)) if k.layout == 2 && k.area.radius == 7.5 && k.tolerance == 0.3),
+            "patches, as a quad, the radius and tolerance carried"
+        );
+        assert_eq!(h.app.dialog.as_ref().and_then(|d| d.command()).map(super::header_command), Some("scan.fit_surface"), "titled Fit Surface");
         super::SWITCH.with(|s| s.set(Some(("scan.fit_surface", 0))));
         super::tick(&mut h.app);
         assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanFitSurface(_))), "back to one surface");
