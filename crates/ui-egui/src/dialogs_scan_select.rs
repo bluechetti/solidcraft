@@ -888,6 +888,29 @@ mod tests {
         assert_eq!(kind(&mut h).mode, 0, "the dialog's own mode is not changed by the keys");
     }
 
+    /// Its clicks pick triangles and nothing else: the scan body is not selected by them, nor a
+    /// selection cleared, so Delete afterwards leaves the scan (it deleted the whole scan).
+    #[test]
+    fn its_clicks_leave_the_scan_body_unselected_and_delete_leaves_the_scan() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("box.stl");
+        std::fs::write(&path, box_stl(24)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.select");
+        h.frames(2);
+        kind(&mut h).tool = REGION;
+        h.frames(1);
+        h.step(&json!({"click": {"world": [15.0, 10.0, 10.0]}})).unwrap();
+        h.frames(2);
+        assert!(engine_select::selected(&h.app.session).is_some_and(|s| s.count > 0), "the click picked the top");
+        assert!(!h.app.session.has_selection(), "and not the scan body: {:?}", h.app.session.selection);
+        h.step(&json!({"key": "Delete"})).unwrap();
+        h.frames(2);
+        let scans = h.app.session.model.state().bodies.iter().filter(|b| b.body.is_mesh()).count();
+        assert_eq!(scans, 1, "Delete left the scan");
+    }
+
     /// Through the viewport's own input on a box seen from above: a click with Region takes its
     /// top; a lasso round the left half, Remove, takes that half away; the buttons invert and keep
     /// it, and a kept selection opens again.

@@ -13868,6 +13868,9 @@ fn takes_scan_clicks(app: &SolveApp) -> bool {
         || crate::scan_radius::picking(app)
         || crate::scan_line::picking(app)
         || crate::inspection_plan::adding(app)
+        // Select on Scan picks triangles: its clicks never select or clear the scan itself, so a
+        // Delete after them cannot take the whole scan away (controls audit, problem 3).
+        || crate::dialogs_scan_select::active(app)
 }
 
 /// What a box selects: sketch entities while sketching, otherwise what the open
