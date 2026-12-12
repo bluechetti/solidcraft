@@ -1285,11 +1285,20 @@ pub(crate) fn begin_applying(app: &SolveApp, d: &Dialog) -> Option<Applying> {
     let computation = DialogComputation::new(app, d).ok()?;
     let cmds = computation.cmds.clone();
     // A scan tool whose preview already computed what OK runs: OK takes it, not a second search.
-    if let Some(prepared) = kept_preview(app, d) {
-        return warm_applying(app, prepared, cmds, crate::now_ms());
-    }
     #[cfg(test)]
     let gate = app.apply_gate.clone();
+    // Tests hold it until let go as well: a small scan's preview is done before OK, and what OK
+    // took from it could be in before the frame that asks whether it is computing.
+    if let Some(prepared) = kept_preview(app, d) {
+        #[cfg(test)]
+        if let Some(gate) = gate {
+            return Some(start_applying(cmds, display_quality(app), crate::now_ms(), std::time::Duration::ZERO, move || {
+                let _ = gate.lock().unwrap().recv();
+                Ok(prepared)
+            }));
+        }
+        return warm_applying(app, prepared, cmds, crate::now_ms());
+    }
     Some(start_applying(cmds, display_quality(app), crate::now_ms(), wait, move || {
         let result = computation.compute();
         #[cfg(test)]

@@ -24,6 +24,5 @@ solidcraft-kernel-solidcore::corner_g2::tests::the_box_corner_g2_patch_is_a_clos
 
 solidcraft-kernel-solidcore::tests::fan_diagonals_travel_with_their_vertices_through_welding_and_a_move this fork's mesh builder (threaded weld, no vertex map) does not carry an OBJ's fan diagonals yet: Body::fan_diagonals is empty, the design still keeps them (#26924)
 solidcraft-ui-egui::file_load_ui_tests::update_links_names_the_design_it_reads_while_the_window_draws held at the part's feature 2 of 3, the card shows "Converting solid 1 of 1" (a STEP conversion count, work 0 of 1, left behind by the link's exchange) where the test wants "Rebuilding feature 3 of 3"; this fork, not looked into further
-solidcraft-ui-egui::history_off_thread_tests::repair_from_the_ribbon_is_computed_beside_the_window Enter in the Repair dialog starts no off-thread apply (`applying` is None the frame after); this fork, not looked into further
 solidcraft-ui-egui::viewport::tests::pencil_mode_pen_double_tap_selects_the_whole_body_or_sketch a pen tap at 85 % across and 80 % down the viewport leaves the face and body selected instead of clearing; this fork, not looked into further
 solidcraft-viewport-gpu::view::glass_tests::opengl_draws_grid_lines_in_every_direction_and_at_a_point wgpu's OpenGL backend raises a validation error on this machine's driver (wgpu_core.rs:1414)
