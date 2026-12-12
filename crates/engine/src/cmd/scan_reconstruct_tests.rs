@@ -3583,6 +3583,17 @@ fn the_rims_revolve_by_region_against_the_scan() {
         let (a, b) = (20.0 * f64::from(k), 20.0 * f64::from(k + 1));
         signed(&format!("  r {a:3.0}..{b:3.0}"), &|_, r, _, _| (a..b).contains(&r) && r < 110.0);
     }
+    // Where the hub meets the windows and the spokes' inner ends: faces (normal along the axis)
+    // and walls apart, by 6° of each 72°.
+    for (name, faces) in [("faces", true), ("walls", false)] {
+        println!("hub's rim, r 90 to 130, {name}, signed, by angle (6° of each 72°):");
+        for k in 0..12 {
+            let (a, b) = (6.0 * f64::from(k), 6.0 * f64::from(k + 1));
+            signed(&format!("  turn mod 72 in {a:2.0}..{b:2.0}"), &|_, r, turn, way| {
+                (90.0..130.0).contains(&r) && (way.abs() >= 0.5) == faces && (a..b).contains(&turn.rem_euclid(72.0))
+            });
+        }
+    }
     println!("barrel, signed, by height along the axis (skins: normal radial):");
     let mut from = (lowest / 20.0).floor() * 20.0;
     while from < highest {

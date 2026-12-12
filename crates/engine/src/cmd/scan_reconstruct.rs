@@ -2230,6 +2230,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             .as_ref()
             .and_then(|o| o.as_ref().ok())
             .map(|window| window.opening.outline.iter().fold((f64::INFINITY, 0.0_f64), |(near, far), p| (near.min(p.len()), far.max(p.len()))));
+        let window: Option<Window> = opening.as_ref().and_then(|o| o.as_ref().ok()).cloned();
         let cut = openings_judged(s, &found.scan, opening, axis, spokes, &solid);
         let (mut count, mut openings) = (cut.count, cut.said.clone());
         let mut fallbacks = cut.fallbacks();
@@ -2249,7 +2250,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             let turned = s.doc.clone();
             s.doc = start.clone();
             s.refresh();
-            let wheel = WheelRead { axis, round, seen: &seen, between_round: &between_round, between: &between, near, far };
+            let wheel = WheelRead { axis, round, seen: &seen, between_round: &between_round, between: &between, near, far, window: window.as_ref() };
             // The spokes with their roots flared into the barrel's flange, and carried straight
             // into its wall as before: each built and measured, the one the scan lies closer to
             // kept (the flare's sections may be more than a loft takes).
@@ -2646,6 +2647,8 @@ struct WheelRead<'a> {
     between: &'a [f64],
     near: f64,
     far: f64,
+    /// The window between the spokes, cut from the hub before the spokes are lofted onto it.
+    window: Option<&'a Window>,
 }
 
 /// [`lofted_spokes`]'s body: the hub's sketch and revolve, what was drawn, and each spoke's
@@ -2724,6 +2727,18 @@ fn lofted_spokes(
     };
     let join = json!({"operation": "join", "targets": [solid]});
     let (sketch, feature, drawn) = turned(s, "hub", "Revolve from Scan", operation.clone())?;
+    // The windows cut from the hub along their own walls: turned, the hub's rim is round out to
+    // the windows' near edge at every height, where a cast wheel's windows slope in at their
+    // inner edge (a car rim's to 115 mm on the front of a hub turned to 126.5: the hub's rim 8 to
+    // 11 mm proud of the scan at every window, 2026-12-12). Where the kernel refuses the cut, the
+    // hub stays as turned.
+    if let Some(window) = wheel.window {
+        let before = s.doc.clone();
+        if cut_openings(s, window, axis, wheel.seen.len(), solid).is_err() {
+            s.doc = before;
+            s.refresh();
+        }
+    }
     let mut size = volume(s);
     let mut counts = Vec::new();
     let mut used: Vec<u64> = Vec::new();
@@ -2887,6 +2902,7 @@ fn skin(s: &mut Session, sketch: u64, ends: [Vec2; 2], wall: f64, solid: &str, o
 
 /// A window between a wheel's spokes: its outline seen along the axis, and its wall through the
 /// web where the scan shows it.
+#[derive(Clone)]
 struct Window {
     opening: solidcraft_scan::wheel::Opening,
     wall: Option<solidcraft_scan::wheel::WindowWall>,
