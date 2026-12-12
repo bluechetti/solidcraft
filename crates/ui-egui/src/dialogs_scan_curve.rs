@@ -414,6 +414,32 @@ mod tests {
         assert!(!h.app.session.doc.features.iter().any(|f| f.name == engine_curve::SKETCH_NAME), "one undo step");
     }
 
+    /// A click tool turned on over Curve on Scan (Length on Scan here) takes the clicks: the curve
+    /// gets no point from them, so one click never acts twice. Esc ends the click tool, and the
+    /// next click is the curve's again.
+    #[test]
+    fn a_click_tool_turned_on_takes_the_clicks_until_it_ends() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("tube.stl");
+        std::fs::write(&path, tube_stl(64)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.curve_on_scan");
+        h.frames(2);
+        crate::scan_line::toggle(&mut h.app);
+        assert!(crate::scan_line::picking(&h.app));
+        let z = 20.0f64;
+        h.step(&json!({"click": {"world": [0.0, 20.0, z]}})).unwrap();
+        h.frames(2);
+        assert_eq!(kind(&h).picks.len(), 0, "the click was Length on Scan's, not the curve's");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(1);
+        assert!(!crate::scan_line::picking(&h.app) && drawing(&h.app), "Esc ended the click tool; the curve stays open");
+        h.step(&json!({"click": {"world": [0.0, 20.0, z]}})).unwrap();
+        h.frames(2);
+        assert_eq!(kind(&h).picks.len(), 1, "the curve's click again");
+    }
+
     /// A stroke dragged along the top of a tube is followed on the scan and boiled down to a few
     /// points on it; a straight stroke is its two ends, a bent one keeps its bend. A drag begun
     /// off the scan draws nothing.
