@@ -3972,6 +3972,7 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
             // design selection behind it.
             Key::Delete | Key::Backspace if app.prefs_window.shell.open => {}
             Key::Backspace if crate::tools::undo_spline_point(app) => {}
+            Key::Backspace if crate::dialog_drag_undo::scan_backspace(app) => {}
             Key::Delete | Key::Backspace => {
                 if !crate::timeline_left::delete_selected_folders(app) {
                     crate::viewport::delete_selection(app);

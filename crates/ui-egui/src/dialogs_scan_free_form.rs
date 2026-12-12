@@ -555,6 +555,11 @@ impl NewFreeForm {
     pub(crate) fn corners_clicked(&self) -> &[Vec3] {
         &self.clicks
     }
+
+    /// What the dialog's own clicks have placed: the corners and the curves taken as sides.
+    pub(crate) fn placed(&self) -> String {
+        format!("{:?}{:?}", self.clicks, self.curves)
+    }
 }
 
 /// Whether the dialog takes clicks in the view as corners.

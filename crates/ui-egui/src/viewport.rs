@@ -12788,7 +12788,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        crate::dialogs_scan_curve::click(app, &proj, p);
+        crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_curve::click(app, &proj, p));
     }
     // Curve on Scan: a primary drag begun on the scan draws a stroke, added as points let go.
     if dialog_clicks && crate::dialogs_scan_curve::drawing(app) && !held && primary_nav.is_none() && mode.is_none() {
@@ -12799,7 +12799,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::dialogs_scan_curve::stroke_to(app, &proj, a, p);
         }
         if resp.drag_stopped() || !primary_down {
-            crate::dialogs_scan_curve::stroke_end(app, &proj);
+            crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_curve::stroke_end(app, &proj));
         }
     }
     // Flat Template's straight panel: the view framed on the item being looked at.
@@ -12819,7 +12819,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             && resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
-            crate::dialogs_scan_select::click(app, &proj, p);
+            crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_select::click(app, &proj, p));
         }
         if dialog_clicks && !held && primary_nav.is_none() && mode.is_none() {
             if resp.dragged_by(egui::PointerButton::Primary)
@@ -12897,7 +12897,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        crate::dialogs_scan_free_form::click_curve(app, &proj, p);
+        crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_free_form::click_curve(app, &proj, p));
     }
     // New Free Form: a click puts the next corner on what is under it.
     if dialog_clicks
@@ -12905,7 +12905,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         && resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        crate::dialogs_scan_free_form::click(app, &proj, p);
+        crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_free_form::click(app, &proj, p));
     }
     // Box selection also follows a pen or finger moved on after a hold, including in a tool;
     // not while a Scan dialog takes the drag.

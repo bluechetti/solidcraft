@@ -47,6 +47,18 @@ const STROKE_CHUNK: usize = 6;
 /// How near the first corner a click must be to close the polygon, in pixels.
 const CLOSE: f32 = 10.0;
 
+impl ScanSelect {
+    /// What the dialog's own clicks have placed and not yet applied: the polygon's corners.
+    pub(crate) fn placed(&self) -> String {
+        format!("{:?}", self.corners)
+    }
+
+    /// The stroke being drawn, forgotten (a copy of the values kept for Undo).
+    pub(crate) fn forget_stroke(&mut self) {
+        self.stroke.clear();
+    }
+}
+
 /// The Select on Scan dialog's values.
 #[derive(Clone, Debug)]
 pub struct ScanSelect {

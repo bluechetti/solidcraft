@@ -126,10 +126,14 @@ fn settle(d: &mut Dialog) {
 /// previous frame. A press that ends after a drag keeps the values from before it for Undo.
 pub(crate) fn track(app: &mut SolveApp, ctx: &egui::Context, pressed: bool, down: bool, dragging: bool) {
     let Some(d) = app.dialog.as_mut() else { return };
+    // Backspace with no field to type in takes a scan dialog's last point back (`scan_backspace`):
+    // it is not typing then.
+    let field = ctx.memory(|m| m.focused().is_some());
     let typed = ctx.input(|i| {
         i.events.iter().any(|e| {
             matches!(e, egui::Event::Text(_) | egui::Event::Paste(_))
-                || matches!(e, egui::Event::Key { key: egui::Key::Backspace | egui::Key::Delete, pressed: true, .. })
+                || matches!(e, egui::Event::Key { key: egui::Key::Delete, pressed: true, .. })
+                || (field || placed(d).is_none()) && matches!(e, egui::Event::Key { key: egui::Key::Backspace, pressed: true, .. })
         })
     });
     if typed {
@@ -170,6 +174,49 @@ pub(crate) fn record(d: &mut Dialog, before: serde_json::Map<String, serde_json:
     track.clicked = None;
     track.picked = false;
     track.keep(values);
+}
+
+/// What a scan dialog's own clicks have placed on the scan and OK has not kept yet (Free Form's
+/// corners, Curve on Scan's points, Select on Scan's polygon); `None` for other dialogs.
+pub(crate) fn placed(d: &Dialog) -> Option<String> {
+    match &d.kind {
+        Kind::ScanFreeForm(k) => Some(k.placed()),
+        Kind::ScanCurve(k) => Some(k.placed()),
+        Kind::ScanSelect(k) => Some(k.placed()),
+        _ => None,
+    }
+}
+
+/// Run `f`, a scan dialog's own click or stroke on the scan. What it placed goes back with Undo
+/// (and Backspace) as a pick does, a stroke's points together (controls audit 2026-12-10: Undo
+/// undid the design under the dialog instead).
+pub(crate) fn scan_click(app: &mut SolveApp, f: impl FnOnce(&mut SolveApp)) {
+    let before = app.dialog.as_ref().and_then(|d| Some((Values::of(d), placed(d)?)));
+    // Without the stroke being drawn: put back, it would be added again as a stroke let go.
+    let before = before.map(|(mut values, was)| {
+        match &mut values.kind {
+            Kind::ScanCurve(k) => k.forget_stroke(),
+            Kind::ScanSelect(k) => k.forget_stroke(),
+            _ => {}
+        }
+        (values, was)
+    });
+    f(app);
+    let (Some((values, was)), Some(d)) = (before, app.dialog.as_mut()) else { return };
+    if placed(d).is_some_and(|now| now != was) {
+        let track = &mut d.drag_undo;
+        track.pressed = None;
+        track.dragged = false;
+        track.clicked = None;
+        track.picked = false;
+        track.keep(values);
+    }
+}
+
+/// Backspace in a scan dialog that places points: the last point, corner or stroke goes back, as
+/// Undo takes it (a sketch spline's Backspace takes its last point). False when there is none.
+pub(crate) fn scan_backspace(app: &mut SolveApp) -> bool {
+    app.dialog.as_ref().and_then(placed).is_some() && step(app, true)
 }
 
 /// The last drag went back by itself (a loft handle dropped where the loft is refused, #16528):
