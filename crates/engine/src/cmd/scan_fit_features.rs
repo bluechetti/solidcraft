@@ -249,10 +249,15 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut trials: Vec<Trial> = Vec::new();
     for name in ranked.iter().take(most) {
-        // Every feature of that name (a builder's sketch is named as its feature is), and Stack
-        // It's rounds of the same loop ("Stack Round 4.2" rounds an edge of "Stack Outline 4").
-        let rounds = name.rsplit(' ').next().filter(|k| k.parse::<u32>().is_ok()).map(|k| format!("Stack Round {k}."));
-        for (at, f) in s.doc.features.iter().enumerate().filter(|(_, f)| f.name == *name || rounds.as_ref().is_some_and(|r| f.name.starts_with(r.as_str()))) {
+        // Every feature of that name (a builder's sketch is named as its feature is), and the rounds
+        // Stack It made on the same loop: a fillet or chamfer named for the loop's number and its
+        // own ("Fillet from Scan 4.2" rounds an edge of "Extrude from Scan 4").
+        let loop_number = name.rsplit(' ').next().filter(|k| k.parse::<u32>().is_ok()).map(|k| format!(" {k}."));
+        let its_round = |f: &solidcraft_doc::Feature| {
+            matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. })
+                && loop_number.as_ref().is_some_and(|k| f.name.rfind(k.as_str()).is_some_and(|at| f.name.get(at + k.len()..).is_some_and(|n| n.parse::<u32>().is_ok())))
+        };
+        for (at, f) in s.doc.features.iter().enumerate().filter(|(_, f)| f.name == *name || its_round(f)) {
             let blend = matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. });
             for param in &f.param_names {
                 if let Some(&(value, angle)) = values.get(param) {
