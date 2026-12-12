@@ -15,7 +15,8 @@ use crate::ui_kit;
 /// saved in, and whether the scan should be read again (it changed since).
 #[derive(Clone, Debug, Default)]
 pub struct Survey {
-    open: Option<String>,
+    /// A next step's tool and the parameters the survey gave it.
+    open: Option<(String, Value)>,
     units: Option<(Value, &'static str)>,
     again: bool,
 }
@@ -107,7 +108,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Survey) -> bool {
         } else {
             let label = solidcraft_ui_text::tr_label(crate::command_label(id));
             if ui_kit::row(ui, "", |ui| ui_kit::button(ui, label, ui_kit::Button::Normal)).clicked() {
-                k.open = Some(id.to_owned());
+                k.open = Some((id.to_owned(), step["params"].clone()));
             }
         }
         if let Some(why) = step["why"].as_str() {
@@ -143,9 +144,9 @@ pub(crate) fn tick(app: &mut SolveApp) {
     let Some(d) = app.dialog.as_mut() else { return };
     let Kind::ScanSurvey(k) = &mut d.kind else { return };
     let (open, units, again) = (k.open.take(), k.units.take(), std::mem::take(&mut k.again));
-    if let Some(id) = open {
+    if let Some((id, params)) = open {
         crate::dialogs::cancel(app);
-        app.start(&id);
+        crate::dialogs_scan_verdict::open_step(app, &id, &params);
     } else if let Some((body, unit)) = units {
         match app.run("mesh.units", json!({"body": body, "units": unit})) {
             Ok(_) => {
@@ -202,6 +203,36 @@ mod tests {
         h.app.run("file.insert_mesh", json!({"path": path, "units": "mm"})).unwrap();
     }
 
+    /// A next step's button opens its tool on what the step names: with two scans, Repair on the
+    /// one the step gives, selected for it (the tool opened bare, on whichever scan it chose); a
+    /// step whose command has no dialog runs with the step's parameters.
+    #[test]
+    fn a_next_step_opens_its_tool_on_the_scan_it_names() {
+        let mut h = crate::scenario::Harness::new();
+        scan(&mut h);
+        scan_at(&mut h, 2.0);
+        let names: Vec<String> = h.app.session.model.state().bodies.iter().filter(|b| b.body.is_mesh()).map(|b| b.name.clone()).collect();
+        assert_eq!(names.len(), 2, "two scans");
+        // The survey read on the other one.
+        let other = serde_json::to_value(solidcraft_engine::Sel::Body { name: names[1].clone() }).unwrap();
+        h.app.run("select.set", json!({"items": [other]})).unwrap();
+        h.app.start("scan.survey");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSurvey(_))), "the survey is open");
+        if let Some(Kind::ScanSurvey(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.open = Some(("scan.repair".into(), json!({"body": names[0]})));
+        }
+        tick(&mut h.app);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanRun(_))), "Repair opened");
+        let named = solidcraft_engine::Sel::Body { name: names[0].clone() };
+        let picked =
+            h.app.dialog.as_ref().is_some_and(|d| d.inputs.iter().any(|i| i.items.contains(&named))) || h.app.session.selection.contains(&named);
+        assert!(picked, "on the scan the step names: {:?}", h.app.dialog.as_ref().map(|d| &d.inputs));
+        crate::dialogs::cancel(&mut h.app);
+        // No dialog: the step's parameters are run as they are.
+        crate::dialogs_scan_verdict::open_step(&mut h.app, "view.fit", &json!({}));
+        assert!(h.app.dialog.is_none());
+    }
+
     /// The button reads the scan and the dialog opens on what it found; a next step's button
     /// closes it and opens that tool; the survey changes nothing in the design.
     #[test]
@@ -215,7 +246,7 @@ mod tests {
         let next: Vec<&str> = r["next"].as_array().unwrap().iter().filter_map(|s| s["command"].as_str()).collect();
         assert_eq!(next.last(), Some(&"scan.find_all"), "{r}");
         if let Some(Kind::ScanSurvey(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.open = Some("scan.find_all".into());
+            k.open = Some(("scan.find_all".into(), Value::Null));
         }
         tick(&mut h.app);
         assert!(!matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSurvey(_))), "the survey closed");

@@ -15,7 +15,8 @@ use crate::ui_kit;
 /// the verdict should be read again (the design changed since).
 #[derive(Clone, Debug, Default)]
 pub struct Verdict {
-    open: Option<String>,
+    /// A next step's tool and the parameters the verdict gave it.
+    open: Option<(String, Value)>,
     show: Option<Value>,
     again: bool,
 }
@@ -76,13 +77,42 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Verdict) -> bool {
         let button = ui_kit::row(ui, "", |ui| ui_kit::button(ui, label, ui_kit::Button::Normal));
         solidcraft_ui_registry::publish_handle(&format!("scan_verdict:next:{i}"), button.rect.center());
         if button.clicked() {
-            k.open = Some(id.to_owned());
+            k.open = Some((id.to_owned(), step["params"].clone()));
         }
         if let Some(why) = step["why"].as_str() {
             ui_kit::text(ui, why, ui_kit::Text::Hint("scan_verdict_why"));
         }
     }
     false
+}
+
+/// A next step of the Verdict or Scan Health: its tool opened on what the step names, as an agent
+/// following the step's `params` would run it (controls audit 2026-12-10, problem 7: the buttons
+/// opened the tool bare). A tool with a dialog opens with the bodies the step names (`body`,
+/// `scan`, `bodies`) selected, which it takes as its picks; one without runs with the parameters.
+pub(crate) fn open_step(app: &mut SolveApp, id: &str, params: &Value) {
+    if !app.starts_its_own_way(id) {
+        if let Err(why) = app.run(id, params.clone()) {
+            app.set_status(why, true);
+        }
+        return;
+    }
+    let names: Vec<&str> = ["body", "scan"]
+        .into_iter()
+        .filter_map(|key| params.get(key).and_then(Value::as_str))
+        .chain(params.get("bodies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str))
+        .collect();
+    let state = app.session.model.state();
+    let items: Vec<Value> = names
+        .into_iter()
+        .filter(|n| state.body(n).is_some())
+        .filter_map(|n| serde_json::to_value(solidcraft_engine::Sel::Body { name: n.to_owned() }).ok())
+        .collect();
+    drop(state);
+    if !items.is_empty() {
+        let _ = app.run("select.set", json!({ "items": items }));
+    }
+    app.start(id);
 }
 
 /// Each frame: turn the view to a place, open the tool a next step asked for (the verdict
@@ -94,9 +124,9 @@ pub(crate) fn tick(app: &mut SolveApp) {
     if let Some(place) = show {
         crate::agent_chat::look_at_place(app, &place);
     }
-    if let Some(id) = open {
+    if let Some((id, params)) = open {
         crate::dialogs::cancel(app);
-        app.start(&id);
+        open_step(app, &id, &params);
     } else if again {
         read_first(app);
     }
@@ -156,7 +186,7 @@ mod tests {
         assert_eq!(h.app.session.doc.features.len(), features, "nothing was built");
         let next = r["next"].as_array().and_then(|n| n.first()).and_then(|s| s["command"].as_str()).map(str::to_owned).expect("a next step: no plan");
         if let Some(Kind::ScanVerdict(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.open = Some(next);
+            k.open = Some((next, Value::Null));
         }
         tick(&mut h.app);
         assert!(!matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanVerdict(_))), "the verdict closed");
