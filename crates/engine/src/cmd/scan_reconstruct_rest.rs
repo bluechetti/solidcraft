@@ -469,7 +469,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                     && verdict.as_deref() == Some("first")
                     && let Some(turned) = holds(&r).filter(|h| *h < target)
                 {
-                    let revolved = s.doc.clone();
+                    let revolved = s.keep_design();
                     s.restore_checkpoint(mark)?;
                     let before_stack = s.checkpoint();
                     let stacked = run(s, "scan.stack_it", json!({"body": scan}));
@@ -494,8 +494,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                         break;
                     }
                     s.restore_checkpoint(before_stack)?;
-                    s.doc = revolved;
-                    s.refresh();
+                    s.put_back_design(&revolved);
                     let why = match (&stacked, stack_holds) {
                         (Err(e), _) => format!("tried in the turned body's place and refused: {e}"),
                         (_, Some(stack)) => {

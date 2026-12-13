@@ -2176,7 +2176,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     // scan audit of 2026-12-02).
     let mut tried: Vec<ScanWheelSpoke> = Vec::new();
     if let Some(axis) = axis.as_ref().filter(|_| wall.is_none()) {
-        let before = s.doc.clone();
+        let before = s.keep_design();
         // Every spoke's section is turned and measured against the scan, and the one the scan
         // lies closest to is kept: the first to close was taken, whatever it held (a cast rim's
         // spokes differ by a casting mark, a valve hole, a patch the scanner missed: 64.6 to
@@ -2199,8 +2199,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
                 Ok(made) => Ok((made, true)),
                 Err(e) => {
                     not_spliced.get_or_insert_with(|| e.to_string());
-                    s.doc = before.clone();
-                    s.refresh();
+                    s.put_back_design(&before);
                     section_revolved(s, &found.scan, axis, angle, &[], &operation).map(|made| (made, false))
                 }
             };
@@ -2210,17 +2209,15 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
                     tried.push(ScanWheelSpoke { angle: turn, refused: None, within });
                     let score = within.unwrap_or(0.0);
                     if score > best_score {
-                        (best, best_score) = (Some((s.doc.clone(), made, turn, spliced, angle)), score);
+                        (best, best_score) = (Some((s.keep_design(), made, turn, spliced, angle)), score);
                     }
                 }
                 Err(e) => tried.push(ScanWheelSpoke { angle: turn, refused: Some(e.to_string()), within: None }),
             }
-            s.doc = before.clone();
-            s.refresh();
+            s.put_back_design(&before);
         }
         if let Some((doc, made, turn, spliced, round)) = best {
-            s.doc = doc;
-            s.refresh();
+            s.put_back_design(&doc);
             sectioned = Some((made, turn, spliced.then_some(String::new()).ok_or(not_spliced.unwrap_or_default()), round));
         }
     }
@@ -2248,9 +2245,8 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
         if let (true, true, Some((start, between_round, between)), Some((near, far)), Some(axis)) =
             (form != SpokesForm::Turned && !web_holds, spliced.is_ok(), lofting, reach, axis.as_ref())
         {
-            let turned = s.doc.clone();
-            s.doc = start.clone();
-            s.refresh();
+            let turned = s.keep_design();
+            s.put_back_design(&start);
             let wheel = WheelRead { axis, round, seen: &seen, between_round: &between_round, between: &between, near, far, window: window.as_ref() };
             // The spokes with their roots flared into the barrel's flange, and carried straight
             // into its wall as before: each built and measured, the one the scan lies closer to
@@ -2258,16 +2254,14 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
             let flared = lofted_spokes(s, &found.scan, &solid, &operation, &wheel, form, true);
             let within_flared = flared.as_ref().ok().and_then(|_| super::step_fit::sample(s, &found.scan, &solid)).map(|fit| fit.within);
             let flare_refused = flared.as_ref().err().map(ToString::to_string);
-            let flared_doc = s.doc.clone();
-            s.doc = start;
-            s.refresh();
+            let flared_doc = s.keep_design();
+            s.put_back_design(&start);
             let plain = lofted_spokes(s, &found.scan, &solid, &operation, &wheel, form, false);
             let within_plain = plain.as_ref().ok().and_then(|_| super::step_fit::sample(s, &found.scan, &solid)).map(|fit| fit.within);
             let flare_kept =
                 matches!((within_flared, within_plain), (Some(f), Some(p)) if f > p) || (within_flared.is_some() && within_plain.is_none());
             let (made, within_lofted) = if flare_kept {
-                s.doc = flared_doc;
-                s.refresh();
+                s.put_back_design(&flared_doc);
                 (flared, within_flared)
             } else {
                 (plain, within_plain)
@@ -2309,8 +2303,7 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             };
             if !kept {
-                s.doc = turned;
-                s.refresh();
+                s.put_back_design(&turned);
                 fallbacks.push("spokes_not_lofted".to_owned());
             }
             built.lofted = Some(ScanWheelLofted {
@@ -2376,11 +2369,10 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     });
     let skinned = match (wall, ends) {
         (Some(wall), Some(ends)) => {
-            let before = s.doc.clone();
+            let before = s.keep_design();
             let built = skin(s, sketch, ends, wall, &solid, &operation);
             if built.is_err() {
-                s.doc = before;
-                s.refresh();
+                s.put_back_design(&before);
             }
             Some(built)
         }
@@ -2543,10 +2535,9 @@ fn openings_judged(
     let asked = opening.is_some();
     let to_cut = matches!(opening, Some(Ok(_))) && axis.is_some();
     let before = if to_cut { super::step_fit::sample(s, scan, solid) } else { None };
-    let kept = s.doc.clone();
+    let kept = s.keep_design();
     let back = move |s: &mut Session| {
-        s.doc = kept;
-        s.refresh();
+        s.put_back_design(&kept);
     };
     judged(s, scan, solid, asked, before, back, |s| openings_cut(s, opening, axis, spokes, solid))
 }
@@ -2734,10 +2725,9 @@ fn lofted_spokes(
     // 11 mm proud of the scan at every window, 2026-12-12). Where the kernel refuses the cut, the
     // hub stays as turned.
     if let Some(window) = wheel.window {
-        let before = s.doc.clone();
+        let before = s.keep_design();
         if cut_openings(s, window, axis, wheel.seen.len(), solid).is_err() {
-            s.doc = before;
-            s.refresh();
+            s.put_back_design(&before);
         }
     }
     let mut size = volume(s);
@@ -2886,16 +2876,14 @@ fn skin(s: &mut Session, sketch: u64, ends: [Vec2; 2], wall: f64, solid: &str, o
         let bbox = solidcraft_kernel::measure(&body.body).map_err(|e| EngineError::Other(e.to_string()))?.bbox;
         Ok(((bbox.max - bbox.min).len(), made))
     };
-    let before = s.doc.clone();
+    let before = s.keep_design();
     let (one, made) = across(s, wall)?;
-    let kept = s.doc.clone();
-    s.doc = before;
-    s.refresh();
+    let kept = s.keep_design();
+    s.put_back_design(&before);
     match across(s, -wall) {
         Ok((other, made)) if other < one => Ok(made),
         _ => {
-            s.doc = kept;
-            s.refresh();
+            s.put_back_design(&kept);
             Ok(made)
         }
     }
@@ -2918,12 +2906,11 @@ struct Window {
 /// the axis is cut straight through.
 fn cut_openings(s: &mut Session, window: &Window, axis: &solidcraft_scan::reconstruct::Axis, count: usize, solid: &str) -> Result<(usize, bool)> {
     if let Some(wall) = &window.wall {
-        let before = s.doc.clone();
+        let before = s.keep_design();
         if let Ok(n) = loft_openings(s, wall, &window.opening, axis, count, solid) {
             return Ok((n, true));
         }
-        s.doc = before;
-        s.refresh();
+        s.put_back_design(&before);
     }
     straight_openings(s, &window.opening, axis, count, solid).map(|n| (n, false))
 }

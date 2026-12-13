@@ -121,6 +121,11 @@ impl Search<'_> {
             // Where an earlier pass left it.
             let at = self.changed.iter().find(|c| c.parameter == t.name).map_or(t.value, |c| c.to);
             let (mut kept, mut set) = (at, at);
+            // The design at the kept value, with its evaluation: a try that is not kept goes back
+            // to it as it was, its results taken as they were. Setting the value again was an
+            // edit of its own, which built every feature after it again (a car rim's last value
+            // put back: 138 s).
+            let mut at_kept = s.keep_design();
             for way in [1.0, -1.0] {
                 for _ in 0..MOST_STEPS {
                     // The tries are the budget, so the same design and scan give the same values on
@@ -148,6 +153,7 @@ impl Search<'_> {
                     match measured {
                         Some(after) if better(after, now) => {
                             (kept, now) = (next, after);
+                            at_kept = s.keep_design();
                             // Said as soon as it is kept: the time can run out at the next try.
                             match self.changed.iter_mut().find(|c| c.parameter == t.name) {
                                 Some(c) => c.to = kept,
@@ -166,7 +172,7 @@ impl Search<'_> {
                 }
             }
             if set != kept {
-                let _ = run(s, "parameters.change", json!({"name": t.name, "expression": expression(kept, t.angle)}));
+                s.put_back_design(&at_kept);
             }
             if out_of_time {
                 break;
@@ -182,21 +188,17 @@ impl Search<'_> {
 /// on a changed body failed on the next full rebuild, the bracket's Fillet from Scan 14.5,
 /// 2026-12-12). Whether it held (no more features failing than `failing`; else the design is left
 /// as it came), and how many seconds it took.
-fn settle(s: &mut Session, original: &std::sync::Arc<solidcraft_doc::Document>, changed: &[ScanFitChange], angles: &BTreeMap<String, bool>, failing0: usize) -> (bool, f64) {
+fn settle(s: &mut Session, original: &crate::KeptDesign, changed: &[ScanFitChange], angles: &BTreeMap<String, bool>, failing0: usize) -> (bool, f64) {
     let started = std::time::Instant::now();
     let kept: serde_json::Map<String, Value> =
         changed.iter().map(|c| (c.parameter.clone(), Value::String(expression(c.to, angles.get(&c.parameter).copied().unwrap_or(false))))).collect();
-    s.doc = original.clone();
-    let applied = if kept.is_empty() {
-        s.refresh();
-        Ok(())
-    } else {
-        run(s, "parameters.change", json!({"changes": kept})).map(|_| ())
-    };
+    // The design as it came, its results taken as they were ([`Session::put_back_design`]),
+    // then the values kept in one change.
+    s.put_back_design(original);
+    let applied = if kept.is_empty() { Ok(()) } else { run(s, "parameters.change", json!({"changes": kept})).map(|_| ()) };
     let held = applied.is_ok() && failing(s) <= failing0;
     if !held {
-        s.doc = original.clone();
-        s.refresh();
+        s.put_back_design(original);
     }
     (held, started.elapsed().as_secs_f64())
 }
@@ -247,7 +249,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let before = shares(s, &scan, &body).ok_or_else(|| bad(cmd, "the model cannot be measured against the scan"))?;
     // The design as it came: what is built again at the end with only the values kept.
-    let original = s.doc.clone();
+    let original = s.keep_design();
     let tolerance = super::tolerance::budget(s, &scan).tolerance;
     // The features holding the most of the model off the scan, from the verdict's own reading.
     let verdict = run(s, "scan.verdict", json!({"scan": scan, "model": body, "form": true}))?;
@@ -390,8 +392,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
                 }
                 None => {
                     if held {
-                        s.doc = original.clone();
-                        s.refresh();
+                        s.put_back_design(&original);
                     }
                     search.changed.clear();
                     first_pass = match after.filter(|_| held) {

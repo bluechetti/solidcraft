@@ -769,6 +769,14 @@ pub(crate) fn normalize_joint_exprs(raw: &[Option<String>], dofs: usize) -> Vec<
     out
 }
 
+/// A design kept with its evaluation, for a command that tries something and may go back
+/// ([`Session::keep_design`], [`Session::put_back_design`]).
+#[derive(Clone)]
+pub(crate) struct KeptDesign {
+    doc: Arc<Document>,
+    evaluation: Option<solidcraft_doc::KeptEvaluation>,
+}
+
 /// One undo step.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -3620,6 +3628,27 @@ impl Session {
     pub(crate) fn evaluate_in_place(&mut self) {
         if self.model.evaluate_shared(&self.doc) {
             self.evaluations = self.evaluations.saturating_add(1);
+        }
+    }
+
+    /// The design as it stands with its evaluation, to go back to ([`Session::put_back_design`]).
+    pub(crate) fn keep_design(&self) -> KeptDesign {
+        KeptDesign { doc: self.doc.clone(), evaluation: self.model.kept_evaluation() }
+    }
+
+    /// Put the design back to one kept earlier ([`Session::keep_design`]): its features take the
+    /// results they had instead of being built again, as undo takes a step's
+    /// ([`solidcraft_doc::Model::offer`]), and only what differs is evaluated. A command that
+    /// tries one way and goes back to the design it had (Scan to CAD's turned body against its
+    /// stack, a wheel's windows cut and taken out, a value Fit Features to Scan tried) built all
+    /// of it again: the evaluation cache keeps few of a large design's states (a car rim's 119
+    /// features, 84 s and 138 s).
+    pub(crate) fn put_back_design(&mut self, kept: &KeptDesign) {
+        self.doc = kept.doc.clone();
+        let offered = kept.evaluation.as_ref().map(|k| self.model.offer(k));
+        self.refresh();
+        if let Some(count) = offered {
+            self.model.unprime_after(count);
         }
     }
 
