@@ -435,8 +435,11 @@ fn conformal(at: &[Vec3], triangles: &[[u32; 3]], sheet: &Sheet, relax: bool, st
     }
     let mut relaxed = 0;
     if relax {
-        let edges: Vec<(u32, u32, f64)> =
+        let mut edges: Vec<(u32, u32, f64)> =
             sheet.uses.keys().map(|&(a, b)| (a, b, at[a as usize].dist(at[b as usize]))).filter(|e| e.2 > 0.0).collect();
+        // In order: the relaxation sums each point's weights edge by edge, and a hash map's order
+        // differs between runs.
+        edges.sort_unstable_by_key(|e| (e.0, e.1));
         relaxed = relax_edges(&mut points, &edges, triangles);
     }
     (points, relaxed, settled)
@@ -677,6 +680,10 @@ mod tests {
         let conformal = flatten(&scan, &all, false).unwrap();
         let relaxed = flatten(&scan, &all, true).unwrap();
         assert!(relaxed.stats.relaxed > 0);
+        // The same sheet relaxed again gives the same pattern, to the last bit.
+        let again = flatten(&scan, &all, true).unwrap();
+        let bits = |f: &Flat| f.points.iter().map(|q| (q.x.to_bits(), q.y.to_bits())).collect::<Vec<_>>();
+        assert_eq!(bits(&again), bits(&relaxed));
         assert!(relaxed.stats.strain_rms < conformal.stats.strain_rms, "{:?} {:?}", relaxed.stats, conformal.stats);
         assert_eq!(relaxed.stats.flipped, 0);
     }

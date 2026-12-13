@@ -108,7 +108,9 @@ pub(crate) fn hull3(points: &[Vec3], tolerance: f64) -> Option<Vec<Face>> {
         let at = points[p];
         let (removed, mut kept): (Vec<Face>, Vec<Face>) = faces.iter().partition(|f| f.normal.dot(at) - f.offset > level);
         let edges: HashSet<(usize, usize)> = removed.iter().flat_map(|f| [(f.a, f.b), (f.b, f.c), (f.c, f.a)]).collect();
-        let rim: Vec<(usize, usize)> = edges.iter().copied().filter(|&(a, b)| !edges.contains(&(b, a))).collect();
+        let mut rim: Vec<(usize, usize)> = edges.iter().copied().filter(|&(a, b)| !edges.contains(&(b, a))).collect();
+        // In order, so the faces added come in the same order in every run (a hash set's does not).
+        rim.sort_unstable();
         if !closes(&rim) {
             return None;
         }
@@ -200,6 +202,10 @@ mod tests {
         assert!(edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1)));
         let worst = points.iter().map(|p| faces.iter().map(|f| f.normal.dot(*p) - f.offset).fold(f64::MIN, f64::max)).fold(f64::MIN, f64::max);
         assert!(worst <= 10.0 * tolerance, "a point {worst} outside");
+        // The same points give the same faces, in the same order.
+        let again = hull3(&points, tolerance).unwrap();
+        let order = |fs: &[Face]| fs.iter().map(|f| (f.a, f.b, f.c)).collect::<Vec<_>>();
+        assert_eq!(order(&again), order(&faces));
     }
 
     #[test]

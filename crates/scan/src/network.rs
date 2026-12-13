@@ -706,6 +706,11 @@ fn solve(rows: &[Row], at: &[Vec3], slot: &[usize], free: usize) -> Option<Vec<V
         for (&(a, b), v) in &entries {
             by_row[a].push((b, *v));
         }
+        // Each row in column order: conjugate gradients sums a row as it is stored, and a hash
+        // map's order differs between runs, so the points moved came out a little different.
+        for row in &mut by_row {
+            row.sort_unstable_by_key(|e| e.0);
+        }
         let start = |c: usize| (0..slot.len()).filter(|p| slot[*p] != usize::MAX).map(|p| [at[p].x, at[p].y, at[p].z][c]).collect::<Vec<f64>>();
         let order: Vec<usize> = (0..slot.len()).filter(|p| slot[*p] != usize::MAX).collect();
         let guess = |c: usize| {
@@ -2017,6 +2022,25 @@ mod tests {
     use super::*;
     use crate::curve::Projector;
     use crate::{Scan, surface_edit};
+
+    /// A large least-squares step (past the dense solve) gives the same points every time: its
+    /// rows were summed in a hash map's order, which differs between maps and runs.
+    #[test]
+    fn a_large_solve_gives_the_same_points_every_time() {
+        let n = DENSE + 100;
+        let mut rows: Vec<Row> = (0..n - 1)
+            .map(|i| Row { cols: vec![(i, 1.0), (i + 1, -1.0)], to: Vec3::new(1.0 + 0.001 * i as f64, 0.3, -0.7), weight: 1.0 + 0.01 * (i % 7) as f64 })
+            .collect();
+        rows.push(Row { cols: vec![(0, 1.0)], to: Vec3::new(0.1, 0.2, 0.3), weight: 100.0 });
+        rows.push(Row { cols: vec![(n / 2, 1.0), (n / 3, 0.5), (n - 1, -0.25)], to: Vec3::new(2.0, -1.0, 0.5), weight: 3.0 });
+        let at = vec![Vec3::ZERO; n];
+        let slot: Vec<usize> = (0..n).collect();
+        let bits = |p: &[Vec3]| p.iter().map(|q| (q.x.to_bits(), q.y.to_bits(), q.z.to_bits())).collect::<Vec<_>>();
+        let first = solve(&rows, &at, &slot, n).expect("solved");
+        for _ in 0..4 {
+            assert_eq!(bits(&solve(&rows, &at, &slot, n).expect("solved")), bits(&first));
+        }
+    }
 
     /// A grid mesh of `z = f(x, y)` over 120 × 60, `n` squares a side.
     fn field(n: u32, f: impl Fn(f64, f64) -> f64) -> (Vec<Vec3>, Vec<[u32; 3]>) {
