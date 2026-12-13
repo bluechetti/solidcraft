@@ -284,10 +284,10 @@ pub(super) fn losses_after(rest: Option<&Value>, verdict: Option<&Value>) -> Vec
     out
 }
 
-/// Fit Features to Scan's time in Scan to CAD: the build's own, at least the first and at most
-/// the second (seconds).
-const FIT_LEAST: f64 = 10.0;
-const FIT_MOST: f64 = 120.0;
+/// Fit Features to Scan's cap on its time in Scan to CAD (seconds): a safety only, past its own
+/// count of tries, which is what makes the same scan give the same design on any machine (the
+/// build's time as the budget kept fewer values on a busy or slower one, 2026-12-13).
+const FIT_CAP: f64 = 600.0;
 
 /// One route's model takes another's place (the stacked over the turned) only when it holds this
 /// much more of the scan (a share, 0 to 1): under it the two are as good.
@@ -322,7 +322,6 @@ const CLEAN: [&str; 5] = ["scan.repair", "scan.remove_floating", "scan.fill_hole
 /// (2026-11-18); an agent then starts from the body and its verdict instead of from the scan.
 pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.to_cad";
-    let started = std::time::Instant::now();
     let named = crate::params::str_(p, "body").or_else(|| crate::params::str_(p, "scan")).filter(|b| !b.trim().is_empty());
     let scan = super::super::mesh_body_name(s, named, cmd)?;
     let solid = built_name(&scan);
@@ -585,9 +584,6 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     // was before the route (beside the route's model its slabs were refused), and the one that
     // holds more of the scan kept. A part the first route builds well pays nothing.
     let stack_tried = steps.iter().any(|st| st.command == "scan.stack_it");
-    // The build's own time, for the fit below: from the start, less a route tried and left out;
-    // from the stack's start where it is kept.
-    let (mut build_started, mut left_out) = (started, std::time::Duration::ZERO);
     // Not where the closest copy is asked for: the wrap decides there.
     if stackable && !stack_tried && !exact && s.model.state().body(&solid).is_some() {
         let first = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok().as_ref().and_then(fit_of).map(|f| f.holds());
@@ -595,7 +591,6 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         // the evaluated model with it): a session keeps its last checkpoints only, and a route of
         // many steps can use them up. A copy of the design put back in its place built a stack
         // whose fillet the timeline then refused rebuilt from the start (2026-12-12).
-        let stack_started = std::time::Instant::now();
         let routed = first.filter(|h| *h < target).map(|_| s.checkpoint());
         let back = routed.is_some_and(|_| s.restore_checkpoint_keeping(before_route, true).is_ok());
         if let (Some(first), Some(routed), true) = (first, routed, back) {
@@ -636,14 +631,12 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
                     why: Some(why),
                 });
                 kept = 1;
-                build_started = stack_started;
                 // The rest rounds were the route's, gone with it. None again for the stack: its
                 // slices hold what the rounds add (the cast bracket stacked held 93.6 % with no
                 // round, 2026-12-12), and the rounds doubled the time on a small part.
                 rest = None;
             } else {
                 s.restore_checkpoint(routed)?;
-                left_out = stack_started.elapsed();
                 let why = match (&stacked, stack) {
                     (Err(e), _) => format!("tried in the route's place, which held {} of the scan, and refused: {e}", percent(first)),
                     (_, Some(held)) if in_slabs => format!(
@@ -668,14 +661,13 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let mut verdict = built.then(|| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok()).flatten();
     // The features' values set again against the scan (Fit Features to Scan), where the verdict
     // names features holding the model off it: each builder reads a value once and never looks at
-    // what it built. In about the time the build took, and nothing where none is named.
+    // what it built. Its own count of tries, and nothing where none is named.
     let named = verdict.as_ref().and_then(|v| v.pointer("/form/model/features")).and_then(Value::as_array).is_some_and(|f| !f.is_empty());
     // Not where the closest copy is asked for: the wrap takes the model's place (a cast bracket's
     // copy spent 146 s fitting values the wrap then replaced, 2026-12-11).
     if built && named && !exact {
         stage("Scan to CAD: fitting the features' values to the scan");
-        let seconds = build_started.elapsed().saturating_sub(left_out).as_secs_f64().clamp(FIT_LEAST, FIT_MOST);
-        let done = run(s, "scan.fit_features", json!({"scan": scan, "body": solid, "seconds": seconds}));
+        let done = run(s, "scan.fit_features", json!({"scan": scan, "body": solid, "seconds": FIT_CAP}));
         let changed = done.as_ref().ok().and_then(|d| d.get("changed")).and_then(Value::as_array).map_or(0, Vec::len);
         steps.push(record("scan.fit_features", done.is_ok(), done.err().map(|e| e.to_string())));
         if changed > 0 {
