@@ -116,6 +116,40 @@ fn one_side_kept_is_written_back_into_the_scan() {
     assert_eq!(scans(&s).len(), 1);
 }
 
+/// A scan a clean step has already changed (reduced) is cut too: one side kept as a Split step
+/// after the clean step, in one undo step, made again the same when the design opens. It was
+/// refused, the scan "reshaped by a later feature" (controls audit 2026-12-10, problem 4).
+#[test]
+fn one_side_of_a_cleaned_scan_is_kept_as_a_step_after_the_cleaning() {
+    let mut s = Session::default();
+    let body = scan(&mut s);
+    run(&mut s, "scan.reduce", json!({"ratio": 0.5}));
+    let reduced = mesh_of(&s, &body).1;
+    let features = s.doc.features.len();
+    let r = run(&mut s, "scan.split", json!({"plane": {"origin": [0, 0, 8], "normal": [0, 0, 1]}, "keep": "back"}));
+    let (kept, count) = mesh_of(&s, &body);
+    assert!(kept.iter().all(|q| q.z <= 8.0 + 1e-6) && kept.iter().any(|q| q.z < 1.0), "only the side behind the plane: {r}");
+    assert_eq!(r["triangles"].as_u64(), Some(count as u64));
+    assert_eq!(s.doc.features.len(), features + 1, "one step added");
+    assert!(matches!(
+        s.doc.feature(r["feature"].as_u64().unwrap()).map(|f| &f.kind),
+        Some(solidcraft_doc::FeatureKind::ScanClean { step: solidcraft_doc::scan_clean::CleanStep::Split { keep: -1, .. }, .. })
+    ));
+    assert_eq!(scans(&s), vec![body.clone()]);
+
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-split-step-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("split.solidcraft");
+    run(&mut s, "file.save", json!({"path": path.to_string_lossy()}));
+    let mut opened = Session::default();
+    run(&mut opened, "doc.open", json!({"path": path.to_string_lossy()}));
+    assert_eq!(mesh_of(&opened, &body).1, count, "made again from the step when the design opens");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!((s.doc.features.len(), mesh_of(&s, &body).1), (features, reduced), "one undo takes it back");
+}
+
 #[test]
 fn a_cylinder_cuts_a_disc_out_of_the_top_and_bottom_and_an_envelope_makes_a_slab() {
     let mut s = Session::default();

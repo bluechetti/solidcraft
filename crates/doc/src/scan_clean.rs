@@ -1,6 +1,6 @@
 //! Cleaning a scan as a step of the timeline: a Scan Clean feature keeps one clean tool's settings
 //! (Remove Floating Pieces, Fill Holes, Reduce Mesh, Repair Mesh, Denoise, Remesh, Remove Markers,
-//! Remove and Fill, Tidy Rim), never the
+//! Remove and Fill, Tidy Rim, and Split Mesh on a scan already cleaned), never the
 //! triangles it makes. The scan itself is kept once, in the Mesh Import that brought it in; each
 //! step reads the scan as the steps before it left it and makes it again, so the cleaned scan is
 //! worked out when the design opens and again from a step that is edited, suppressed or deleted.
@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use cad_values::Vec3;
 use serde::{Deserialize, Serialize};
+use solidcraft_geom::Vec3Geom as _;
 use solidcraft_kernel::Body;
 use solidcraft_scan::Scan;
 
@@ -125,6 +126,113 @@ pub enum CleanStep {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         into: Option<BodyName>,
     },
+    /// Split Mesh on a scan an earlier step has already changed: the scan cut by `cutter` (in the
+    /// scan's own frame) and the side `keep` kept (1 the cutter's positive side, -1 the other);
+    /// with `envelope` (mm, 0: one cut) the slab between two cuts half of it either side goes
+    /// too, and with `facing` only triangles facing that way are cut. A scan no step has changed
+    /// is still cut in its Insert Mesh, as before.
+    Split {
+        cutter: SplitCutter,
+        keep: i8,
+        #[serde(default)]
+        envelope: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facing: Option<[f64; 3]>,
+    },
+}
+
+/// What cuts a scan in a Split step, as plain numbers in the scan's own frame (mm).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SplitCutter {
+    /// The plane through `point` square to the unit `normal`; its front is where `normal` points.
+    Plane { point: [f64; 3], normal: [f64; 3] },
+    /// A 3D curve on the scan through `points` (closing back to the first when `closed`), carried
+    /// straight through space as Split Mesh carries one: square to its own plane, turned to face
+    /// `facing`, an open one carried on `reach` past its ends; with `ribbon`, the cut ends that far
+    /// from the curve.
+    Curve {
+        points: Vec<[f64; 3]>,
+        closed: bool,
+        facing: [f64; 3],
+        reach: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ribbon: Option<f64>,
+    },
+}
+
+/// The most points a Split step's curve keeps.
+pub const MAX_CURVE_POINTS: usize = 10_000;
+
+impl SplitCutter {
+    /// Numbers that are numbers: a plane's normal and a curve's facing about a unit long, a
+    /// curve of 2 to [`MAX_CURVE_POINTS`] points, a reach and a ribbon above 0.
+    fn ok(&self) -> bool {
+        match self {
+            SplitCutter::Plane { point, normal } => finite(point) && unit_ish(normal),
+            SplitCutter::Curve { points, closed, facing, reach, ribbon } => {
+                (if *closed { 3 } else { 2 }..=MAX_CURVE_POINTS).contains(&points.len())
+                    && points_ok(points)
+                    && unit_ish(facing)
+                    && reach.is_finite()
+                    && *reach > 0.0
+                    && ribbon.is_none_or(|r| r.is_finite() && r > 0.0)
+            }
+        }
+    }
+
+    /// The command's parameters that cut with this cutter again.
+    fn params(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            SplitCutter::Plane { point, normal } => json!({ "plane": { "origin": point, "normal": normal } }),
+            SplitCutter::Curve { points, closed, ribbon, .. } => {
+                let mut p = json!({ "curve": { "points": points, "closed": closed } });
+                if let Some(r) = ribbon {
+                    p["offset"] = json!(r);
+                }
+                p
+            }
+        }
+    }
+
+    /// The cutter itself, as Split Mesh builds it.
+    fn build(&self) -> Result<solidcraft_scan::split::Cutter, Refused> {
+        use solidcraft_scan::split::Cutter;
+        match self {
+            SplitCutter::Plane { point, normal } => {
+                let normal = vec3(normal).normalized().ok_or_else(|| Refused::Failed("the cutting plane has no direction".into()))?;
+                Ok(Cutter::shape(solidcraft_scan::fit::Shape::Plane { point: vec3(point), normal }))
+            }
+            SplitCutter::Curve { points, closed, facing, reach, ribbon } => {
+                let points: Vec<Vec3> = points.iter().map(vec3).collect();
+                let made = Cutter::curve(&points, *closed, vec3(facing), *reach).map_err(|e| Refused::Failed(e.to_string()))?;
+                Ok(match ribbon {
+                    Some(r) => {
+                        let mut path = points.clone();
+                        if *closed && let Some(&first) = points.first() {
+                            path.push(first);
+                        }
+                        made.ribbon(&path, *r)
+                    }
+                    None => made,
+                })
+            }
+        }
+    }
+}
+
+fn vec3(a: &[f64; 3]) -> Vec3 {
+    Vec3::new(a[0], a[1], a[2])
+}
+
+fn finite(a: &[f64; 3]) -> bool {
+    a.iter().all(|x| x.is_finite())
+}
+
+/// A direction kept as a unit one, give or take: finite, and between half and twice a unit long.
+fn unit_ish(a: &[f64; 3]) -> bool {
+    finite(a) && (0.5..=2.0).contains(&vec3(a).len())
 }
 
 /// The part of the scan a step works on: triangles of the scan as the step meets it (the steps
@@ -194,6 +302,7 @@ impl CleanStep {
             CleanStep::Remesh { .. } => "scan.remesh",
             CleanStep::RemoveMarkers { .. } => "scan.remove_markers",
             CleanStep::RemoveAndFill { .. } => "scan.remove_and_fill",
+            CleanStep::Split { .. } => "scan.split",
         }
     }
 
@@ -209,6 +318,7 @@ impl CleanStep {
             CleanStep::Remesh { .. } => "Remesh",
             CleanStep::RemoveMarkers { .. } => "Remove Markers",
             CleanStep::RemoveAndFill { .. } => "Remove and Fill",
+            CleanStep::Split { .. } => "Split Mesh",
         }
     }
 
@@ -230,6 +340,7 @@ impl CleanStep {
             CleanStep::Remesh { .. } => K::Remesh,
             CleanStep::RemoveMarkers { .. } => K::RemoveMarkers,
             CleanStep::RemoveAndFill { .. } => K::RemoveAndFill,
+            CleanStep::Split { .. } => K::SplitMesh,
         }
     }
 
@@ -312,6 +423,17 @@ impl CleanStep {
             }
             CleanStep::RemoveMarkers { radius, centres, fair } => json!({ "radius": radius, "centres": centres, "fair": fair }),
             CleanStep::RemoveAndFill { area, fair } => json!({ "area": area, "fair": fair }),
+            CleanStep::Split { cutter, keep, envelope, facing } => {
+                let mut p = cutter.params();
+                p["keep"] = json!(if *keep > 0 { "front" } else { "back" });
+                if *envelope > 0.0 {
+                    p["envelope"] = json!(envelope);
+                }
+                if let Some(f) = facing {
+                    p["facing"] = json!(f);
+                }
+                p
+            }
         }
     }
 
@@ -402,6 +524,12 @@ impl CleanStep {
             CleanStep::RemoveMarkers { centres, .. } if centres.is_empty() || !points_ok(centres) => {
                 bad("takes 1 to 10000 centres of three finite numbers")
             }
+            CleanStep::Split { keep, .. } if !matches!(keep, -1 | 1) => bad("keeps side 1 or -1"),
+            CleanStep::Split { envelope, .. } if !(envelope.is_finite() && *envelope >= 0.0) => bad("needs an envelope that is a length of 0 or more"),
+            CleanStep::Split { facing: Some(f), .. } if !unit_ish(f) => bad("needs a facing that is a direction"),
+            CleanStep::Split { cutter, .. } if !cutter.ok() => {
+                bad("needs a plane of a point and a direction, or a curve of 2 to 10000 points with a facing and a reach above 0")
+            }
             _ => Ok(()),
         }
     }
@@ -488,6 +616,10 @@ pub enum Report {
         failed: usize,
         added_triangles: usize,
         open_to_edge: usize,
+    },
+    Split {
+        before: usize,
+        kept: usize,
     },
 }
 
@@ -763,6 +895,15 @@ fn work(step: &CleanStep, scan: &Body, with: &[&Body]) -> Result<Cleaned, Refuse
             };
             made(&done.positions, &done.triangles, report)
         }
+        CleanStep::Split { cutter, keep, envelope, facing } => {
+            let facing = facing.as_ref().and_then(|f| vec3(f).normalized());
+            let cut = solidcraft_scan::split::split(&on, cutter.build()?, *envelope, facing).map_err(|e| Refused::Failed(e.to_string()))?;
+            let (p, t) = cut.keep(&[*keep]);
+            if t.is_empty() {
+                return Err(Refused::Failed("the cut leaves nothing of the scan on the side kept".into()));
+            }
+            made(&p, &t, Report::Split { before: on.triangle_count(), kept: t.len() })
+        }
         CleanStep::TidyRim { ears, rows, even, holes } => {
             let settings = solidcraft_scan::rim::Settings { ears: *ears, rows: *rows, even: *even, holes: *holes };
             let nothing = |why: &str| Refused::Nothing(why.into(), Report::TidyRim { ears: 0, trimmed: 0, moved: 0, farthest: 0.0 });
@@ -984,6 +1125,27 @@ mod tests {
         assert_eq!(text, r#"{"op":"reduce","within":0.05,"max_error":0.0,"keep_rim":true}"#);
         assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), held);
         assert_eq!(held.params(), serde_json::json!({"within": 0.05, "keep_rim": true}));
+        // A Split step keeps plain numbers, checked as untrusted.
+        let plane = SplitCutter::Plane { point: [0.0, 0.0, 8.0], normal: [0.0, 0.0, 1.0] };
+        let split = CleanStep::Split { cutter: plane.clone(), keep: -1, envelope: 0.0, facing: None };
+        split.check().unwrap();
+        let text = serde_json::to_string(&split).unwrap();
+        assert_eq!(text, r#"{"op":"split","cutter":{"kind":"plane","point":[0.0,0.0,8.0],"normal":[0.0,0.0,1.0]},"keep":-1,"envelope":0.0}"#);
+        assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), split);
+        assert_eq!(split.params(), serde_json::json!({"plane": {"origin": [0.0, 0.0, 8.0], "normal": [0.0, 0.0, 1.0]}, "keep": "back"}));
+        let curve = |points: Vec<[f64; 3]>, reach: f64| SplitCutter::Curve { points, closed: false, facing: [0.0, 0.0, 1.0], reach, ribbon: None };
+        for bad in [
+            CleanStep::Split { cutter: plane.clone(), keep: 0, envelope: 0.0, facing: None },
+            CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: f64::NAN, facing: None },
+            CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: 0.0, facing: Some([0.0, 0.0, 0.0]) },
+            CleanStep::Split { cutter: SplitCutter::Plane { point: [f64::INFINITY, 0.0, 0.0], normal: [0.0, 0.0, 1.0] }, keep: 1, envelope: 0.0, facing: None },
+            CleanStep::Split { cutter: SplitCutter::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1e-12] }, keep: 1, envelope: 0.0, facing: None },
+            CleanStep::Split { cutter: curve(vec![[0.0; 3]], 1.0), keep: 1, envelope: 0.0, facing: None },
+            CleanStep::Split { cutter: curve(vec![[0.0; 3], [1.0, 0.0, 0.0]], 0.0), keep: 1, envelope: 0.0, facing: None },
+            CleanStep::Split { cutter: curve(vec![[0.0; 3]; MAX_CURVE_POINTS + 1], 1.0), keep: 1, envelope: 0.0, facing: None },
+        ] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
         let fine = CleanStep::Reduce { within: None, ratio: Some(0.5), triangles: None, max_error: 0.1, keep_rim: false, area: None };
         fine.check().unwrap();
         let text = serde_json::to_string(&fine).unwrap();

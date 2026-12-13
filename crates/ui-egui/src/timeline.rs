@@ -480,6 +480,7 @@ pub(crate) fn icon_of(k: &FeatureKind) -> &'static str {
             CleanStep::Denoise { .. } => "c_smooth",
             CleanStep::Remesh { .. } => "grid",
             CleanStep::RemoveMarkers { .. } | CleanStep::RemoveAndFill { .. } => "delete",
+            CleanStep::Split { .. } => "split_body",
         },
         FeatureKind::MeshReduce { .. } => "mesh_reduce",
         FeatureKind::BodyTransfer { .. } => "move",

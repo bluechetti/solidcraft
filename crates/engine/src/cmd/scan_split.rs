@@ -3,13 +3,17 @@
 //! carried through space). The scan keeps one side and, with Both, a new scan takes the other; an
 //! envelope's slab between two cuts is a scan of its own, ready to delete. Or only the crossing is
 //! kept, as 3D sketch curves, the scan untouched. A scan is changed in its Insert Mesh feature and
-//! a new one is an Insert Mesh of its own, so a design opens anywhere.
+//! a new one is an Insert Mesh of its own, so a design opens anywhere. A scan a clean step has
+//! already changed is cut by a Split step after it instead (`CleanStep::Split`, controls audit
+//! 2026-12-10, problem 4: it was refused), when the cutter is one a step can keep: a plane, a
+//! fitted plane or a curve.
 
 use cad_values::{Region2, Vec2, Vec3};
 use serde_json::{Value, json};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::curve::{self, Laid};
 use solidcraft_scan::fit::{Kind, Shape};
+use solidcraft_doc::scan_clean::{CleanStep, SplitCutter};
 use solidcraft_scan::split::{self, Cut, Cutter, Sides};
 
 use super::{CommandSpec, Mesh, mesh};
@@ -91,10 +95,55 @@ pub struct Planned {
     pub cutter: String,
     pub sides: Sides,
     pub cut: Cut,
+    /// The cutter as a Split step keeps it, where the scan shows, when a step can keep it (a
+    /// plane or a curve); with the envelope and facing it was cut with.
+    pub saved: Option<SplitCutter>,
+    pub envelope: f64,
+    pub facing: Option<Vec3>,
 }
 
-/// The cutter `p` names, and what to call it. `on` is the scan, for a curve's facing.
-fn cutter(s: &Session, p: &Value, on: &Mesh, cmd: &str) -> Result<(Cutter, String)> {
+impl Planned {
+    /// The Split step that keeps `side` of this cut on the scan, in the scan's own frame (it is
+    /// made again on the scan in its component, wherever the component is placed); none for a
+    /// cutter a step cannot keep.
+    fn step(&self, s: &Session, side: i8) -> Option<CleanStep> {
+        let back = super::scan_frame(s, &self.body).and_then(|w| solidcraft_doc::mat_inverse(&w));
+        let point = |q: [f64; 3]| match &back {
+            Some(m) => {
+                let l = solidcraft_doc::apply_point(m, Vec3::new(q[0], q[1], q[2]));
+                [l.x, l.y, l.z]
+            }
+            None => q,
+        };
+        let way = |v: Vec3| -> Option<[f64; 3]> {
+            let l = back.as_ref().map_or(v, |m| solidcraft_doc::apply_vector(m, v)).normalized()?;
+            Some([l.x, l.y, l.z])
+        };
+        let cutter = match self.saved.as_ref()? {
+            SplitCutter::Plane { point: at, normal } => SplitCutter::Plane { point: point(*at), normal: way(Vec3::new(normal[0], normal[1], normal[2]))? },
+            SplitCutter::Curve { points, closed, facing, reach, ribbon } => SplitCutter::Curve {
+                points: points.iter().map(|q| point(*q)).collect(),
+                closed: *closed,
+                facing: way(Vec3::new(facing[0], facing[1], facing[2]))?,
+                reach: *reach,
+                ribbon: *ribbon,
+            },
+        };
+        let facing = match self.facing {
+            Some(f) => Some(way(f)?),
+            None => None,
+        };
+        Some(CleanStep::Split { cutter, keep: side, envelope: self.envelope, facing })
+    }
+}
+
+fn arr(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+
+/// The cutter `p` names, what to call it, and the cutter as a Split step keeps it when a step can
+/// (a plane or a curve). `on` is the scan, for a curve's facing.
+fn cutter(s: &Session, p: &Value, on: &Mesh, cmd: &str) -> Result<(Cutter, String, Option<SplitCutter>)> {
     let given: Vec<&str> = ["plane", "shape", "cutter", "curve", "sketch"].into_iter().filter(|k| p.get(*k).is_some_and(|v| !v.is_null())).collect();
     let offset = length_or_zero(s, p, "offset", cmd)?;
     match given.as_slice() {
@@ -108,7 +157,9 @@ fn cutter(s: &Session, p: &Value, on: &Mesh, cmd: &str) -> Result<(Cutter, Strin
                 Value::String(n) => format!("plane {n}"),
                 _ => "plane".to_owned(),
             };
-            Ok((Cutter::shape(Shape::Plane { point: pl.origin, normal: pl.normal() }), name))
+            let (point, normal) = (pl.origin, pl.normal());
+            let saved = normal.normalized().map(|n| SplitCutter::Plane { point: arr(point), normal: arr(n) });
+            Ok((Cutter::shape(Shape::Plane { point, normal }), name, saved))
         }
         ["shape"] => {
             let v = p.get("shape").unwrap_or(&Value::Null);
@@ -123,7 +174,11 @@ fn cutter(s: &Session, p: &Value, on: &Mesh, cmd: &str) -> Result<(Cutter, Strin
                 Shape::Cone { .. } => "cone",
                 Shape::Torus { .. } => "torus",
             };
-            Ok((Cutter::shape(shape), name.to_owned()))
+            let saved = match shape {
+                Shape::Plane { point, normal } => normal.normalized().map(|n| SplitCutter::Plane { point: arr(point), normal: arr(n) }),
+                _ => None,
+            };
+            Ok((Cutter::shape(shape), name.to_owned(), saved))
         }
         ["cutter"] => {
             let name = str_(p, "cutter").filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(cmd, "`cutter` must name a body"))?;
@@ -145,7 +200,7 @@ fn cutter(s: &Session, p: &Value, on: &Mesh, cmd: &str) -> Result<(Cutter, Strin
                 }
             }
             .map_err(|e| bad(cmd, e.to_string()))?;
-            Ok((cut, format!("body {name}")))
+            Ok((cut, format!("body {name}"), None))
         }
         ["curve"] => {
             let (points, closed, name) = curve_param(s, p.get("curve").unwrap_or(&Value::Null), cmd)?;
@@ -161,7 +216,14 @@ fn cutter(s: &Session, p: &Value, on: &Mesh, cmd: &str) -> Result<(Cutter, Strin
             } else {
                 made
             };
-            Ok((made, name))
+            let saved = facing.normalized().map(|f| SplitCutter::Curve {
+                points: points.iter().copied().map(arr).collect(),
+                closed,
+                facing: arr(f),
+                reach,
+                ribbon: (offset > 0.0).then_some(offset),
+            });
+            Ok((made, name, saved))
         }
         ["sketch"] => {
             let id = super::super::sketch_store::target(s, p, cmd)?;
@@ -173,7 +235,7 @@ fn cutter(s: &Session, p: &Value, on: &Mesh, cmd: &str) -> Result<(Cutter, Strin
             let made = Cutter::sketch(plane.origin, plane.x, plane.y, &regions, open.as_deref(), on.scan().extent() / 10.0)
                 .map_err(|e| bad(cmd, e.to_string()))?;
             let made = if offset > 0.0 { made.slab(plane.origin, plane.normal(), offset) } else { made };
-            Ok((made, format!("sketch {}", solved.name)))
+            Ok((made, format!("sketch {}", solved.name), None))
         }
         [] => Err(bad(cmd, "give a cutter: plane, shape, cutter (a body), curve or sketch")),
         _ => Err(bad(cmd, format!("give one cutter, not {}", given.join(" and ")))),
@@ -330,10 +392,10 @@ pub fn plan(s: &Session, p: &Value, cmd: &str) -> Result<Planned> {
             ),
             e => bad(cmd, e.to_string()),
         })?;
-        return Ok(Planned { body: on.body, cutter: "selection".into(), sides: Sides::SelectedRest, cut });
+        return Ok(Planned { body: on.body, cutter: "selection".into(), sides: Sides::SelectedRest, cut, saved: None, envelope: 0.0, facing: None });
     }
     let on = mesh(s, p, cmd)?;
-    let (cutter, name) = cutter(s, p, &on, cmd)?;
+    let (cutter, name, saved) = cutter(s, p, &on, cmd)?;
     let envelope = length_or_zero(s, p, "envelope", cmd)?;
     let facing = match p.get("facing").filter(|v| !v.is_null()) {
         Some(v) => Some(crate::params::vec3(v).and_then(|w| w.normalized()).ok_or_else(|| bad(cmd, "`facing` must be a direction [x, y, z]"))?),
@@ -341,7 +403,7 @@ pub fn plan(s: &Session, p: &Value, cmd: &str) -> Result<Planned> {
     };
     let sides = cutter.sides;
     let cut = split::split(&on.scan(), cutter, envelope, facing).map_err(|e| bad(cmd, e.to_string()))?;
-    Ok(Planned { body: on.body, cutter: name, sides, cut })
+    Ok(Planned { body: on.body, cutter: name, sides, cut, saved, envelope, facing })
 }
 
 /// A body name not yet used: `base`, else `base 2`, `base 3`, …
@@ -425,6 +487,26 @@ fn laid(points: &[Vec3], closed: bool) -> Laid {
     Laid { picks, path, at, closed }
 }
 
+/// The scan cut down to `side` (`positions` and `kept`, where it shows): written back into its
+/// Insert Mesh, as always, or, once a clean step has changed it (or while a Split step is being
+/// made again), kept as a Split step after it. A cutter a step cannot keep is refused there, as
+/// before. The feature that keeps it.
+fn keep_side(s: &mut Session, planned: &Planned, side: i8, positions: &[Vec3], kept: &[[u32; 3]], cmd: &str) -> Result<u64> {
+    let redefining = s.pattern_edit.and_then(|id| s.doc.feature(id)).is_some_and(|f| matches!(f.kind, solidcraft_doc::FeatureKind::ScanClean { .. }));
+    if !(redefining || super::clean::reshaped(s, &planned.body)) {
+        return super::clean::replace_mesh(s, &planned.body, positions, kept, cmd);
+    }
+    let Some(step) = planned.step(s, side) else {
+        if redefining {
+            return Err(bad(cmd, "a Split step cuts with a plane, a fitted plane or a curve"));
+        }
+        // Refused as before, saying why.
+        return super::clean::replace_mesh(s, &planned.body, positions, kept, cmd);
+    };
+    let done = super::clean::apply(s, &json!({}), &planned.body, step, cmd)?;
+    done.feature.ok_or_else(|| bad(cmd, done.nothing.unwrap_or_else(|| "the step was not added".into())))
+}
+
 pub(super) fn split_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.split";
     let keep = Keep::parse(str_(p, "keep"), cmd)?;
@@ -448,7 +530,7 @@ pub(super) fn split_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad(cmd, format!("nothing of the scan is {}", if side > 0 { positive } else { negative })));
             }
             triangles = kept.len();
-            feature = Some(super::clean::replace_mesh(s, &planned.body, &positions, &kept, cmd)?);
+            feature = Some(keep_side(s, &planned, side, &positions, &kept, cmd)?);
         }
         Keep::Both => {
             let (positions, kept) = cut.keep(&[1]);
@@ -458,7 +540,7 @@ pub(super) fn split_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad(cmd, "the cut leaves nothing on one side: keep the side there is"));
             }
             triangles = kept.len();
-            feature = Some(super::clean::replace_mesh(s, &planned.body, &positions, &kept, cmd)?);
+            feature = Some(keep_side(s, &planned, 1, &positions, &kept, cmd)?);
             let name = unused(s, &format!("{} {}", planned.body, titled(negative)));
             let f = new_scan(s, &name, &planned.body, &other, &other_kept)?;
             made.push(ScanSplitMade { body: name, side: negative.to_owned(), triangles: other_kept.len(), feature: f });

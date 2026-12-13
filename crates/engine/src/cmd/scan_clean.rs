@@ -55,23 +55,10 @@ fn source(s: &Session, body: &str) -> Option<(u64, usize)> {
 pub fn replace_mesh(s: &mut Session, body: &str, positions: &[Vec3], triangles: &[[u32; 3]], cmd: &str) -> Result<u64> {
     let (feature, k) =
         source(s, body).ok_or_else(|| bad(cmd, format!("`{body}` is not a scan brought in by Insert Mesh, so it cannot be changed here")))?;
-    let now: Vec<Vec3> = s.model.state().body(body).and_then(|b| b.body.triangle_mesh()).map(|(p, _)| p.to_vec()).unwrap_or_default();
-    // The stored points as the kernel builds the body from them: equal points (to the bit) welded,
-    // the first of each kept, in order.
-    let kept: Vec<Vec3> = match s.doc.feature(feature).map(|f| &f.kind) {
-        Some(solidcraft_doc::FeatureKind::MeshImport { meshes, .. }) => meshes.get(k).map(|m| welded_points(&m.positions)).unwrap_or_default(),
-        _ => Vec::new(),
-    };
     // Where the scan lies now against where it was brought in: the same, or moved rigidly.
-    let back = if kept == now {
-        None
-    } else {
-        Some(
-            Rigid::between(&kept, &now)
-                .ok_or_else(|| bad(cmd, format!("`{body}` has been reshaped by a later feature: clean it before that")))?
-                .inverse(),
-        )
-    };
+    let back = moved_since(s, body, feature, k)
+        .ok_or_else(|| bad(cmd, format!("`{body}` has been reshaped by a later feature: clean it before that")))?
+        .map(|moved| moved.inverse());
     let flat: Vec<f64> = positions.iter().map(|p| back.as_ref().map_or(*p, |b| b.apply(*p))).flat_map(|p| [p.x, p.y, p.z]).collect();
     let tris: Vec<u32> = triangles.iter().flatten().copied().collect();
     let f = s.doc_mut().feature_mut(feature).ok_or_else(|| bad(cmd, "the scan's feature is gone"))?;
@@ -86,6 +73,26 @@ pub fn replace_mesh(s: &mut Session, body: &str, positions: &[Vec3], triangles: 
         Some(e) => Err(EngineError::Other(e)),
         None => Ok(feature),
     }
+}
+
+/// Where the scan `body` lies now against where the Mesh Import `feature` brought it in (its
+/// `k`-th mesh): `Some(None)` where it was, `Some(Some(r))` moved rigidly by `r`, `None` reshaped
+/// by a later feature (a clean step, a Split step).
+fn moved_since(s: &Session, body: &str, feature: u64, k: usize) -> Option<Option<Rigid>> {
+    let now: Vec<Vec3> = s.model.state().body(body).and_then(|b| b.body.triangle_mesh()).map(|(p, _)| p.to_vec()).unwrap_or_default();
+    // The stored points as the kernel builds the body from them: equal points (to the bit) welded,
+    // the first of each kept, in order.
+    let kept: Vec<Vec3> = match s.doc.feature(feature).map(|f| &f.kind) {
+        Some(solidcraft_doc::FeatureKind::MeshImport { meshes, .. }) => meshes.get(k).map(|m| welded_points(&m.positions)).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if kept == now { Some(None) } else { Rigid::between(&kept, &now).map(Some) }
+}
+
+/// Whether the scan `body`, brought in by Insert Mesh, has been reshaped by a later feature, so
+/// [`replace_mesh`] would refuse it: a tool changes it by a step of its own instead.
+pub fn reshaped(s: &Session, body: &str) -> bool {
+    source(s, body).is_some_and(|(feature, k)| moved_since(s, body, feature, k).is_none())
 }
 
 /// Flat x, y, z coordinates as points, equal ones (to the bit) kept once, first first: the points
