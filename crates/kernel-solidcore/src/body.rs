@@ -329,6 +329,8 @@ pub struct Body {
     /// A mesh body's shading normals, three per triangle of `mesh` in its order
     /// ([`Body::triangle_corner_normals`]); `None` when it is lit flat.
     pub(crate) mesh_normals: Option<std::sync::Arc<[[Vec3; 3]]>>,
+    /// A mesh body's fan diagonals, by its welded vertices ([`Body::fan_diagonals`]).
+    pub(crate) mesh_fan_diagonals: Option<std::sync::Arc<[[u32; 2]]>>,
     /// Display colour (linear RGB 0..1) from an imported file; operations drop it.
     pub(crate) color: Option<[f32; 3]>,
     /// Opacity and face colours for export (set by the document; operations drop it).
@@ -1124,6 +1126,7 @@ impl Body {
             face_areas: std::sync::Arc::default(),
             mesh,
             mesh_normals: None,
+            mesh_fan_diagonals: None,
             color: None,
             paint: None,
             splits: None,
@@ -2842,6 +2845,7 @@ impl Body {
             face_areas: self.face_areas.clone(),
             mesh: None,
             mesh_normals: None,
+            mesh_fan_diagonals: None,
             color: self.color,
             paint: self.paint.clone(),
             splits: None,
@@ -2892,6 +2896,7 @@ impl Body {
             face_areas: self.face_areas.clone(),
             mesh: None,
             mesh_normals: None,
+            mesh_fan_diagonals: None,
             color: self.color,
             paint: self.paint.clone(),
             splits: None,

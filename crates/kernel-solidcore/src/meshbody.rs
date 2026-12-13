@@ -125,10 +125,40 @@ pub fn mesh_body_with_normals(positions: &[Vec3], triangles: &[[u32; 3]], normal
 }
 
 /// A mesh whose reader marked fan diagonals (vertex index pairs of the sides a polygon fan
-/// split added inside a face). Fork: built as [`mesh_body_with_normals`]; the diagonals are
-/// not kept ([`Body::fan_diagonals`]).
-pub fn mesh_body_with_fan_diagonals(positions: &[Vec3], triangles: &[[u32; 3]], normals: &[[Vec3; 3]], _fan_diagonals: &[[u32; 2]]) -> Result<Body> {
-    mesh_body_with_normals(positions, triangles, normals)
+/// split added inside a face), built as [`mesh_body_with_normals`]; the diagonals follow their
+/// vertices through the weld ([`Body::fan_diagonals`]).
+pub fn mesh_body_with_fan_diagonals(positions: &[Vec3], triangles: &[[u32; 3]], normals: &[[Vec3; 3]], fan_diagonals: &[[u32; 2]]) -> Result<Body> {
+    body_with_fan_diagonals(|i| positions.get(i).copied().unwrap_or(Vec3::ZERO), positions.len(), triangles, normals, fan_diagonals)
+}
+
+/// [`body_from`] with the reader's fan diagonals carried onto the welded vertices: a pair that
+/// welded onto one vertex marks no side and is left out. A fan split adds fewer diagonals than
+/// triangles, so the triangle limit bounds their count too.
+fn body_with_fan_diagonals(
+    point: impl Fn(usize) -> Vec3 + Sync,
+    count: usize,
+    triangles: &[[u32; 3]],
+    normals: &[[Vec3; 3]],
+    fan_diagonals: &[[u32; 2]],
+) -> Result<Body> {
+    if fan_diagonals.is_empty() {
+        return body_from(point, count, triangles, normals);
+    }
+    if fan_diagonals.len() > MAX_TRIANGLES {
+        return Err(KernelError::Invalid(format!("mesh with {} fan diagonals (limit {MAX_TRIANGLES})", fan_diagonals.len())));
+    }
+    if fan_diagonals.iter().flatten().any(|&i| i as usize >= count) {
+        return Err(KernelError::Invalid("mesh fan diagonal refers to a missing vertex".into()));
+    }
+    // The weld as body_from will do it, for where each vertex goes: the second weld, of the
+    // welded points, finds nothing more to merge.
+    let (points, welded, remap) = weld_mapped(&point, count, triangles)?;
+    let mut body = body_from(|i| points.get(i).copied().unwrap_or(Vec3::ZERO), points.len(), &welded, normals)?;
+    let place = |i: u32| remap.as_ref().map_or(Some(i), |r| r.get(i as usize).copied());
+    let kept: Vec<[u32; 2]> =
+        fan_diagonals.iter().filter_map(|&[a, b]| Some([place(a)?, place(b)?])).filter(|[a, b]| a != b).collect();
+    body.mesh_fan_diagonals = Some(kept.into());
+    Ok(body)
 }
 
 /// [`mesh_body_with_normals`] from positions held flat, x, y, z for each (as a design keeps a
@@ -238,6 +268,12 @@ fn bits(p: Vec3) -> [u64; 3] {
 /// second in one table); a stored scan, already welded, has none, and its points are kept as
 /// they are. Each point's slot says the point it copies, then where that one is kept.
 fn weld(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u32; 3]]) -> Result<(Vec<Vec3>, Vec<[u32; 3]>)> {
+    weld_mapped(&point, count, triangles).map(|(points, triangles, _)| (points, triangles))
+}
+
+/// [`weld`], with where each point went (`None`: nothing was merged, each stays where it is).
+#[allow(clippy::type_complexity)]
+fn weld_mapped(point: &(impl Fn(usize) -> Vec3 + Sync), count: usize, triangles: &[[u32; 3]]) -> Result<(Vec<Vec3>, Vec<[u32; 3]>, Option<Vec<u32>>)> {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
     if u32::try_from(count).is_err() {
         return Err(KernelError::Invalid("too many vertices".into()));
@@ -277,7 +313,7 @@ fn weld(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u32; 3
         let n = count as u32;
         let triangles =
             triangles.iter().map(|t| if t.iter().all(|&i| i < n) { Ok(*t) } else { Err(missing_vertex()) }).collect::<Result<Vec<_>>>()?;
-        return Ok(((0..count).map(&point).collect(), triangles));
+        return Ok(((0..count).map(point).collect(), triangles, None));
     }
     // Each point's slot to where its first copy is kept (an earlier point's slot already says).
     let mut kept = Vec::new();
@@ -293,7 +329,8 @@ fn weld(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u32; 3
     }
     let corner = |i: u32| first.get(i as usize).map(|s| s.load(Relaxed)).ok_or_else(missing_vertex);
     let triangles = triangles.iter().map(|t| Ok([corner(t[0])?, corner(t[1])?, corner(t[2])?])).collect::<Result<Vec<_>>>()?;
-    Ok((kept, triangles))
+    let remap = first.iter().map(|s| s.load(Relaxed)).collect();
+    Ok((kept, triangles, Some(remap)))
 }
 
 /// How many threads' shares [`weld`] cuts the points into (a power of two: the top bits of the
@@ -637,16 +674,24 @@ impl Body {
         body_from(|i| positions.get(i).copied().map_or(Vec3::ZERO, Vec3::from), positions.len(), triangles, &normals)
     }
 
-    /// Upstream's entry point for a design's packed mesh with its fan diagonals (two vertex
-    /// indices each). Fork: built as [`Body::from_packed_mesh`]; the diagonals are not kept
+    /// A design's packed mesh with its fan diagonals (two vertex indices each), built as
+    /// [`Body::from_packed_mesh`], the diagonals following their vertices through the weld
     /// ([`Body::fan_diagonals`]).
     pub fn from_packed_mesh_with_fan_diagonals(
         positions: &[[f64; 3]],
         triangles: &[[u32; 3]],
         normals: &[[f64; 9]],
-        _fan_diagonals: &[u32],
+        fan_diagonals: &[u32],
     ) -> Result<Self> {
-        Self::from_packed_mesh(positions, triangles, normals)
+        let normals: Vec<[Vec3; 3]> =
+            normals.iter().map(|&[ax, ay, az, bx, by, bz, cx, cy, cz]| [[ax, ay, az], [bx, by, bz], [cx, cy, cz]].map(Vec3::from)).collect();
+        body_with_fan_diagonals(
+            |i| positions.get(i).copied().map_or(Vec3::ZERO, Vec3::from),
+            positions.len(),
+            triangles,
+            &normals,
+            fan_diagonals.as_chunks::<2>().0,
+        )
     }
 
     /// Make a flat imported body and the same source with shared vertex indices. The source
@@ -680,11 +725,8 @@ impl Body {
     }
     /// The reader's fan diagonals (vertex index pairs) of a mesh body, empty when its source
     /// had no polygons whose fan split added sides inside a face.
-    ///
-    /// Fork: the fork's mesh builder does not carry them yet (its weld keeps no vertex map), so
-    /// a mesh body reports none and its outlines may show a fan's sides; the design keeps them.
     pub fn fan_diagonals(&self) -> Option<&[[u32; 2]]> {
-        self.mesh.as_ref().map(|_| &[][..])
+        self.mesh.as_ref().map(|_| self.mesh_fan_diagonals.as_deref().unwrap_or_default())
     }
     /// Does a mesh body enclose a volume (every side shared by two triangles)?
     pub fn is_closed_mesh(&self) -> bool {
@@ -745,6 +787,8 @@ impl Body {
             }
         }
         let mut placed = Body::of_mesh(out);
+        // A move keeps each vertex where it was in the list, so the diagonals still name theirs.
+        placed.mesh_fan_diagonals = self.mesh_fan_diagonals.clone();
         placed.color = self.color;
         placed.paint = self.paint.clone();
         placed.splits = self.splits.clone();
