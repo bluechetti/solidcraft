@@ -710,3 +710,75 @@ fn feature_names_cache_reuses_arc_across_frames_and_invalidates_on_edit() {
     let after_edit = FeatureNames::cached(&app);
     assert!(!std::sync::Arc::ptr_eq(&first, &after_edit), "editing the document invalidates cached FeatureNames");
 }
+
+/// A bumpy scan of `n` × `n` squares (two triangles each) 100 mm across, as a binary STL.
+fn bumpy_scan_stl(n: u32) -> Vec<u8> {
+    let at = |i: u32, j: u32| {
+        let (x, y) = (100.0 * f64::from(i) / f64::from(n), 100.0 * f64::from(j) / f64::from(n));
+        // A bump every few squares, so the scan is not flat.
+        [x as f32, y as f32, (0.1 * f64::from((i * 7 + j * 13) % 11)) as f32]
+    };
+    let triangles = 2 * n * n;
+    let mut out = vec![0u8; 80];
+    out.extend_from_slice(&triangles.to_le_bytes());
+    for j in 0..n {
+        for i in 0..n {
+            let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+            for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                out.extend_from_slice(&[0u8; 12]);
+                for p in t {
+                    for c in p {
+                        out.extend_from_slice(&c.to_le_bytes());
+                    }
+                }
+                out.extend_from_slice(&[0u8; 2]);
+            }
+        }
+    }
+    out
+}
+
+/// The bracket after Scan to CAD (2026-12-13): a scan of 2.5 million triangles and the solid
+/// built over it, Model vs Scan Check open on the Scan tab, turned with the right button. Each
+/// turning frame leaves the model scene, the highlight and the verdict as they were: none of
+/// them is built or read again for a camera move (the app turned it at the display's 120 Hz).
+#[test]
+fn orbiting_a_scan_with_its_model_and_verdict_builds_nothing_again() {
+    let mut h = crate::scenario::Harness::new();
+    let path = h.dir.join("bumpy.stl");
+    std::fs::write(&path, bumpy_scan_stl(320)).unwrap();
+    h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+    h.app.run("solid.box", json!({"length": 100, "width": 100, "height": 4, "corner": [0, 0, -3]})).unwrap();
+    let scan_triangles: usize = h.app.session.world_state().unwrap().bodies.iter().map(|b| b.mesh().triangles.len()).max().unwrap_or(0);
+    assert!(scan_triangles >= 200_000, "a scan of a decent size: {scan_triangles} triangles");
+    // A renderer's target, so the frames build the model scene as the app does.
+    h.app.viewport.gpu =
+        Some(GpuTarget { format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm, depth: None, samples: 1, tess: false, oit: false, edges: false });
+    h.call("ui.workspace", json!({"workspace": "scan"}));
+    h.app.start("scan.verdict");
+    h.settle();
+    assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::ScanVerdict(_))), "Model vs Scan Check is open");
+    let verdict = h.app.session.scan_verdict.clone().expect("the verdict was read");
+    h.app.fit_view();
+    h.frames(5);
+    let rect = h.app.viewport.rect.unwrap();
+    let at = rect.center();
+    h.frame_with(vec![egui::Event::PointerMoved(at)]);
+    let (builds, key, hl_key, yaw) = (h.app.viewport.scenes_built, h.app.viewport.key, h.app.viewport.hl_key, h.app.cam.yaw);
+    assert!(builds > 0, "the model scene was built");
+    let none = egui::Modifiers::NONE;
+    h.frame_with(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: none }]);
+    let (mut keys, mut highlights) = (0, 0);
+    for i in 0..20 {
+        let (k, hk) = (h.app.viewport.key, h.app.viewport.hl_key);
+        h.frame_with(vec![egui::Event::PointerMoved(at + egui::vec2(6.0 * i as f32, 2.0))]);
+        keys += usize::from(h.app.viewport.key != k);
+        highlights += usize::from(h.app.viewport.hl_key != hk);
+    }
+    h.frame_with(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: none }]);
+    assert_ne!(h.app.cam.yaw, yaw, "the right drag turned the view");
+    assert_eq!(h.app.viewport.scenes_built, builds, "the model scene was built again while turning");
+    assert_eq!((keys, highlights), (0, 0), "turning frames changed the model scene's key {keys} times, the highlight's {highlights} times");
+    assert_eq!((h.app.viewport.key, h.app.viewport.hl_key), (key, hl_key));
+    assert!(std::sync::Arc::ptr_eq(h.app.session.scan_verdict.as_ref().unwrap(), &verdict), "the verdict was read again");
+}

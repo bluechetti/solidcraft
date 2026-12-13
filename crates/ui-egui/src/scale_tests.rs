@@ -891,7 +891,8 @@ fn orbit_over_many_finished_sketches() {
 /// (skipped without an adapter, as with `WGPU_BACKEND=metal` on Linux, to time the window thread
 /// alone). The design is `SOLIDCRAFT_SCALE_STEP` (inserted as the app opens a STEP file),
 /// `SOLIDCRAFT_SCALE_DESIGN` (opened), or the generated assembly of 300 parts and 500 placements.
-/// `SOLIDCRAFT_SCALE_LOOP` frames (default 60). `painted` fingerprints the window's picture once
+/// `SOLIDCRAFT_SCALE_LOOP` frames (default 60); `SOLIDCRAFT_SCALE_WORKSPACE` and
+/// `SOLIDCRAFT_SCALE_START` turn it with that workspace and that command's dialog open. `painted` fingerprints the window's picture once
 /// the view rests, to compare two builds. Run with `--ignored --nocapture`.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -930,6 +931,16 @@ fn orbit_frame_cost() {
         }),
     };
     h.app.fit_view();
+    h.frames(5);
+    // The view turned with a workspace and a tool open: `SOLIDCRAFT_SCALE_WORKSPACE` (`scan`),
+    // `SOLIDCRAFT_SCALE_START` (a command, as a click on its button starts it: `scan.verdict`).
+    if let Some(w) = std::env::var_os("SOLIDCRAFT_SCALE_WORKSPACE") {
+        h.call("ui.workspace", json!({"workspace": w.to_string_lossy()}));
+    }
+    if let Some(c) = std::env::var_os("SOLIDCRAFT_SCALE_START") {
+        h.app.start(&c.to_string_lossy());
+        h.settle();
+    }
     h.frames(5);
     let rect = h.app.viewport.rect.unwrap();
     let at = rect.center();
