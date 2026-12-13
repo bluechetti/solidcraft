@@ -40,10 +40,12 @@ const LENGTH_STEP: f64 = 1.0;
 const ANGLE_STEP: f64 = 0.5;
 /// Most steps one way from where a value stood.
 const MOST_STEPS: usize = 4;
-/// The search stops once a try has taken more than this share of the seconds: a part that takes
-/// that long to build again gets too few tries to gain (a car rim's 121 features, 80 s a try of
-/// 120, two tries in 167 s, none kept, 2026-12-12).
-const MOST_A_TRY: f64 = 0.25;
+/// A value is not tried where each try would build more than this many features again (those
+/// from its feature to the end of the timeline, or to where it is rolled back to): a count, not
+/// a time, so a slower machine tries the same values. A car rim's revolve has 118 after it, 33 to
+/// 80 s a try, and none kept in 167 s (2026-12-12); the bracket's tries build at most 39 rolled
+/// back and 75 for a round's radius (2026-12-13).
+const MOST_REBUILT: usize = 80;
 /// A change is kept when neither side loses more than this share and the two gain at least
 /// twice it together: a sample's own scatter is about a ten-thousandth.
 const NOISE: f64 = 1e-4;
@@ -96,6 +98,8 @@ struct Search<'a> {
     most_tries: usize,
     /// The longest a try has taken, seconds.
     longest: f64,
+    /// The values not tried: each try would build too many features again ([`MOST_REBUILT`]).
+    too_big: std::collections::BTreeSet<String>,
     /// Features failing before any change: a change that makes more fail is never kept.
     failing: usize,
     changed: Vec<ScanFitChange>,
@@ -104,14 +108,14 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// A try has taken more than [`MOST_A_TRY`] of the time.
-    fn too_slow(&self) -> bool {
-        self.longest > MOST_A_TRY * self.seconds
-    }
 
     /// `trials` searched from `now` (the shares as the design stands); the shares it leaves.
     fn values(&mut self, s: &mut Session, trials: &[&Trial], mut now: ScanFitShares) -> ScanFitShares {
         for t in trials {
+            if s.doc.marker.unwrap_or(s.doc.features.len()).saturating_sub(t.at) > MOST_REBUILT {
+                self.too_big.insert(t.name.clone());
+                continue;
+            }
             let mut out_of_time = false;
             let step = if t.angle { ANGLE_STEP } else { LENGTH_STEP * self.tolerance };
             // Where an earlier pass left it.
@@ -119,10 +123,10 @@ impl Search<'_> {
             let (mut kept, mut set) = (at, at);
             for way in [1.0, -1.0] {
                 for _ in 0..MOST_STEPS {
-                    // No try begun that would end past the time, or once one has taken too long.
                     // The tries are the budget, so the same design and scan give the same values on
-                    // any machine however busy; the time is only a cap past them.
-                    if self.tried >= self.most_tries || self.started.elapsed().as_secs_f64() + self.longest > self.seconds || self.too_slow() {
+                    // any machine however busy; the time is only a cap past them (no try begun that
+                    // would end past it).
+                    if self.tried >= self.most_tries || self.started.elapsed().as_secs_f64() + self.longest > self.seconds {
                         out_of_time = true;
                         break;
                     }
@@ -327,7 +331,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
-    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, most_tries, longest: 0.0, failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
+    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, most_tries, longest: 0.0, too_big: std::collections::BTreeSet::new(), failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
     // The values before the rounds first, with the timeline rolled back to just before the first
     // round after them: a value there rebuilt the bracket's 35 rounds on every try (9 s of 11).
     // Then all of it built again and judged as a whole: kept only where both sides agree better
@@ -439,7 +443,11 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             now = before;
         }
     }
-    let stalled = if search.too_slow() { format!("; stopped: a try took {:.0} s, too long to try more", search.longest) } else { String::new() };
+    let stalled = if search.too_big.is_empty() {
+        String::new()
+    } else {
+        format!("; {} value(s) not tried: each try would build more than {MOST_REBUILT} features again", search.too_big.len())
+    };
     let (changed, tried) = (search.changed, search.tried);
     let note = format!(
         "{} of {} values tried changed ({} tries in {:.0} s): the scan within the tolerance {:.1} % to {:.1} %, the model {:.1} % to {:.1} %",
