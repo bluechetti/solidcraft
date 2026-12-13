@@ -22,11 +22,14 @@ pub struct FilletScan {
     /// Index into [`STEPS`].
     pub step: usize,
     shown: Option<Box<Shown>>,
+    /// The round being measured beside the window (a large scan), the last one staying shown
+    /// meanwhile.
+    pending: Option<std::sync::Arc<crate::scan_job::Job<String, Result<Value, String>>>>,
 }
 
 impl Default for FilletScan {
     fn default() -> Self {
-        FilletScan { reach: REACH, step: STEPS.iter().position(|s| *s == STEP).unwrap_or(2), shown: None }
+        FilletScan { reach: REACH, step: STEPS.iter().position(|s| *s == STEP).unwrap_or(2), shown: None, pending: None }
     }
 }
 
@@ -57,19 +60,27 @@ fn params(k: &FilletScan, inputs: &[SelInput]) -> Option<Value> {
     (!edges.is_empty()).then(|| json!({"edges": edges, "body": body, "reach": k.reach, "step": STEPS[k.step.min(STEPS.len() - 1)]}))
 }
 
-/// Measure again when the edges, the values or the design have changed.
+/// The round the scan shows along the edges `p` names, measured on `s`.
+fn measure(s: &solidcraft_engine::Session, p: &Value) -> Result<Value, String> {
+    measuring::measured(s, p, "scan.fillet").map_err(|e| e.to_string()).map(|(_, _, _, m)| {
+        json!({"radius": m.radius, "fitted": m.fitted, "rms": m.rms, "sharp": m.sharp_rms, "low": m.station_low, "high": m.station_high, "on": m.on_round, "points": m.points})
+    })
+}
+
+/// Measure again when the edges, the values or the design have changed: beside the window on a
+/// large scan, the last measure staying shown until the new one is there.
 fn look(app: &SolveApp, k: &mut FilletScan, inputs: &[SelInput]) {
     let Some(p) = params(k, inputs) else {
         k.shown = None;
+        k.pending = None;
         return;
     };
     let key = format!("{p}|{}", app.session.revision);
     if k.shown.as_ref().is_some_and(|s| s.key == key) {
+        k.pending = None;
         return;
     }
-    let result = measuring::measured(&app.session, &p, "scan.fillet").map_err(|e| e.to_string()).map(|(_, _, _, m)| {
-        json!({"radius": m.radius, "fitted": m.fitted, "rms": m.rms, "sharp": m.sharp_rms, "low": m.station_low, "high": m.station_high, "on": m.on_round, "points": m.points})
-    });
+    let Some(result) = crate::scan_job::fetch(app, &mut k.pending, &key, move |s| measure(s, &p)) else { return };
     k.shown = Some(Box::new(Shown { key, result }));
 }
 
@@ -108,6 +119,9 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FilletScan, inputs: &[Sel
             ui_kit::text(ui, tr("ui.scan_fillet_hint"), ui_kit::Text::Hint("scan_fillet_hint"));
         }
     }
+    if k.pending.is_some() {
+        crate::scan_job::refining_note(ui, "scan_fillet_refining");
+    }
     let switch = ui_kit::preview_row(ui, solidcraft_ui_text::tr_label("Preview"), preview, None);
     crate::scenario::publish_handle("dialog:preview", switch.rect.center());
     false
@@ -116,6 +130,10 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FilletScan, inputs: &[Sel
 /// What OK runs: the edges filleted at the radius measured.
 pub fn commands(k: &FilletScan, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let p = params(k, inputs).ok_or_else(|| tr("ui.scan_fillet_hint").to_owned())?;
+    // The round shown is for edges or values since changed: OK waits for the one being measured.
+    if k.pending.is_some() {
+        return Err(tr("ui.scan_refining").into());
+    }
     k.shown.as_ref().ok_or("still measuring")?.result.as_ref().map_err(Clone::clone)?;
     Ok(vec![("scan.fillet".into(), p)])
 }
@@ -221,5 +239,60 @@ mod tests {
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         assert_eq!(h.app.session.model.state().body("Part").map(|b| b.body.face_count()), faces.map(|f| f + 1), "the round face");
+    }
+
+    /// On a large scan the round is measured beside the window: the frame after the search width
+    /// changes still shows the last measure and says it is working, the model untouched; once the
+    /// worker hands back, the measure is the one worked out here.
+    #[test]
+    fn on_a_large_scan_the_round_is_measured_beside_the_window() {
+        let mut h = crate::scenario::Harness::new();
+        let path = rounded_stl(&mut h);
+        h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"})).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.app.start("scan.fillet");
+        if let Some(d) = h.app.dialog.as_mut() {
+            d.inputs[0].items.push(Sel::Edge { body: "Part".into(), index: 0, point: cad_values::Vec3::new(30.0, 0.0, 20.0) });
+        }
+        h.frames(3);
+        let shown = |h: &crate::scenario::Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::ScanFillet(k)) => (k.shown.as_ref().map(|s| (s.key.clone(), s.result.clone())), k.pending.is_some()),
+            _ => panic!("the Fillet from Scan dialog"),
+        };
+        let (first, _) = shown(&h);
+        let first = first.expect("measured");
+        let (features, faces) = (h.app.session.doc.features.len(), h.app.session.model.state().body("Part").map(|b| b.body.face_count()));
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        if let Some(Kind::ScanFillet(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.reach *= 1.5;
+        }
+        h.frames(2);
+        let (now, working) = shown(&h);
+        assert!(working, "measured beside the window");
+        assert_eq!(now.map(|(key, _)| key), Some(first.0.clone()), "the last measure stays shown meanwhile");
+        let inputs = h.app.dialog.as_ref().map(|d| d.inputs.clone()).unwrap();
+        let Some(Kind::ScanFillet(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        assert!(commands(k, &inputs).is_err(), "OK waits for the round being measured");
+        assert_eq!(h.app.session.doc.features.len(), features, "nothing in the design changed");
+        assert_eq!(h.app.session.model.state().body("Part").map(|b| b.body.face_count()), faces);
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if !shown(&h).1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        let (now, working) = shown(&h);
+        assert!(!working, "measured");
+        let (key, result) = now.expect("a measure");
+        assert_ne!(key, first.0, "for the new search width");
+        let Some(Kind::ScanFillet(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        let here = measure(&h.app.session, &params(k, &inputs).unwrap());
+        assert_eq!(result, here, "as measured on the window thread");
+        assert!(result.is_ok(), "{result:?}");
     }
 }
