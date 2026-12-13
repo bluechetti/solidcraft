@@ -2277,8 +2277,9 @@ fn hostile_params_never_panic() {
                                                 | "file.export_urdf_options"
                                         ))
                                     || (id == "diagnostics.profile" && k == "trace")
+                                    || (id == "inspect.hole_table" && k == "csv")
                                 {
-                                    continue; // parameter, script, export, package and trace files: covered by their own tests (no stray files)
+                                    continue; // parameter, script, export, package, trace and hole table files: covered by their own tests (no stray files)
                                 }
                                 if k == "trace" && id == "diagnostics.profile" {
                                     continue; // the profile's trace file: covered by its own test (no stray files)
