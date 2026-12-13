@@ -22,6 +22,35 @@ pub struct EdgeCurve {
     /// How far each curve may stray, in mm: none until the scan gives its own.
     pub tolerance: Option<f64>,
     shown: Option<Shown>,
+    /// The outlines being laid beside the window (a large scan), the last ones staying drawn
+    /// meanwhile.
+    pending: Option<std::sync::Arc<crate::scan_job::Job<Key, Laid>>>,
+    /// The values the scan gave no tolerance for: nothing laid, and not tried again.
+    unlaid: Option<Key>,
+}
+
+/// What outlines were laid for: Every Edge, the smoothing and the tolerance (0 for the scan's
+/// own), the design's revision and the selection's stamp.
+type Key = (bool, u64, u64, u64, u64);
+
+/// The outlines laid, with the smoothing and the tolerance they were laid with (the scan's own
+/// where none was given); `None` when the scan gives no tolerance.
+type Laid = Option<(Option<f64>, f64, Result<Lines, String>)>;
+
+/// The outline of what is selected on the scan in `s`, smoothed over `smooth` and laid within
+/// `tolerance` (each the scan's own when not given: twice its typical triangle side, its curve
+/// tolerance).
+fn laid(s: &solidcraft_engine::Session, every: bool, smooth: Option<f64>, tolerance: Option<f64>) -> Laid {
+    let selection = engine_select::selected(s);
+    let smooth = smooth.or_else(|| {
+        let scan = &selection.as_ref()?.scan;
+        engine_select::topology(s, scan, "scan.curve_from_selection").ok().map(|t| 2.0 * t.edge)
+    });
+    let tolerance = tolerance.or_else(|| engine_curve::default_tolerance(s, Some(&selection.as_ref()?.scan)).ok())?;
+    let result = engine_select::edge_preview(s, every, smooth, tolerance)
+        .map(|(scan, lines, skipped)| (scan, lines.into_iter().map(|(path, f)| (path, f.fit, f.max)).collect(), skipped))
+        .map_err(|e| e.to_string());
+    Some((smooth, tolerance, result))
 }
 
 /// Each outline laid on the scan with its curve's fit points and how far it strays; how many were
@@ -30,7 +59,7 @@ type Lines = (String, Vec<(Vec<Vec3>, Vec<Vec3>, f64)>, usize);
 
 #[derive(Clone, Debug)]
 struct Shown {
-    key: (bool, u64, u64, u64, u64),
+    key: Key,
     result: Result<Lines, String>,
 }
 
@@ -42,30 +71,33 @@ fn tr(id: &'static str) -> &'static str {
     solidcraft_ui_text::tr(id)
 }
 
-/// Lay the outlines again when a value, the design or the selection has changed.
+/// Lay the outlines again when a value, the design or the selection has changed: beside the
+/// window on a large scan (the scan's own smoothing and tolerance with them, the first time), the
+/// last ones staying drawn until the new ones are there.
 fn lay(app: &SolveApp, k: &mut EdgeCurve) {
     let selection = engine_select::selected(&app.session);
-    if k.smooth.is_none()
-        && let Some(s) = &selection
-        && let Ok(t) = engine_select::topology(&app.session, &s.scan, "scan.curve_from_selection")
-    {
-        k.smooth = Some(2.0 * t.edge);
-    }
-    if k.tolerance.is_none()
-        && let Some(s) = &selection
-    {
-        k.tolerance = engine_curve::default_tolerance(&app.session, Some(&s.scan)).ok();
-    }
-    let Some(tolerance) = k.tolerance else { return };
-    // The selection by its stamp, not its address (a freed selection's address can come again).
-    let at = selection.as_ref().map_or(0, |s| s.stamp);
-    let key = (k.every, k.smooth.unwrap_or(0.0).to_bits(), tolerance.to_bits(), app.session.revision, at);
-    if k.shown.as_ref().is_some_and(|s| s.key == key) {
+    // Nothing selected yet, and so no tolerance: nothing to lay.
+    if k.tolerance.is_none() && selection.is_none() {
+        k.pending = None;
         return;
     }
-    let result = engine_select::edge_preview(&app.session, k.every, k.smooth, tolerance)
-        .map(|(scan, lines, skipped)| (scan, lines.into_iter().map(|(path, f)| (path, f.fit, f.max)).collect(), skipped))
-        .map_err(|e| e.to_string());
+    // The selection by its stamp, not its address (a freed selection's address can come again).
+    let at = selection.as_ref().map_or(0, |s| s.stamp);
+    let bits = |v: Option<f64>| v.unwrap_or(0.0).to_bits();
+    let key = (k.every, bits(k.smooth), bits(k.tolerance), app.session.revision, at);
+    if k.shown.as_ref().is_some_and(|s| s.key == key) || k.unlaid == Some(key) {
+        k.pending = None;
+        return;
+    }
+    let (every, smooth, tolerance) = (k.every, k.smooth, k.tolerance);
+    let Some(made) = crate::scan_job::fetch(app, &mut k.pending, &key, move |s| laid(s, every, smooth, tolerance)) else { return };
+    let Some((smooth, tolerance, result)) = made else {
+        k.unlaid = Some(key);
+        return;
+    };
+    (k.smooth, k.tolerance) = (smooth, Some(tolerance));
+    // Under the values now filled in, so that they are not laid again.
+    let key = (k.every, bits(k.smooth), bits(k.tolerance), app.session.revision, at);
     k.shown = Some(Shown { key, result });
 }
 
@@ -103,11 +135,18 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EdgeCurve) -> bool {
         }
     }
     ui_kit::text(ui, tr("ui.scan_edge_hint"), ui_kit::Text::Hint("scan_edge_hint"));
+    if k.pending.is_some() {
+        crate::scan_job::refining_note(ui, "scan_edge_refining");
+    }
     false
 }
 
 /// What OK runs: the curves kept.
 pub fn commands(k: &EdgeCurve) -> Result<Vec<(String, Value)>, String> {
+    // The outlines drawn are for values since changed: OK waits for the ones being laid.
+    if k.pending.is_some() {
+        return Err(tr("ui.scan_refining").into());
+    }
     let shown = k.shown.as_ref().ok_or(tr("ui.scan_edge_need"))?;
     shown.result.as_ref().map_err(Clone::clone)?;
     let mut p = json!({"every": k.every});
@@ -140,11 +179,8 @@ mod tests {
 
     use super::*;
 
-    /// With the top of a box selected, the dialog lays one closed curve round it; OK keeps it in
-    /// the 3D sketch Scan Curves, one undo step.
-    #[test]
-    fn the_edge_of_a_selected_top_is_previewed_and_kept() {
-        let mut h = crate::scenario::Harness::new();
+    /// A 20 mm cube scan, each side cut into 20 × 20 squares, its top selected.
+    fn cube_top_selected(h: &mut crate::scenario::Harness) {
         let mut stl = String::from("solid b\n");
         let n = 20;
         for (axis, high) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
@@ -174,6 +210,14 @@ mod tests {
         std::fs::write(&path, stl + "endsolid b\n").unwrap();
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
         h.app.run("scan.select", json!({"region": {"point": [10, 10, 20]}})).unwrap();
+    }
+
+    /// With the top of a box selected, the dialog lays one closed curve round it; OK keeps it in
+    /// the 3D sketch Scan Curves, one undo step.
+    #[test]
+    fn the_edge_of_a_selected_top_is_previewed_and_kept() {
+        let mut h = crate::scenario::Harness::new();
+        cube_top_selected(&mut h);
         h.app.start("scan.curve_from_selection");
         h.frames(2);
         let Some(Kind::ScanEdgeCurve(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
@@ -187,5 +231,81 @@ mod tests {
         assert!(h.app.session.doc.features.iter().any(|f| f.name == engine_curve::SKETCH_NAME), "in Scan Curves");
         h.app.run("edit.undo", json!({})).unwrap();
         assert_eq!(h.app.session.doc.features.len(), before, "one undo step");
+    }
+
+    /// On a large scan the outline is laid beside the window: the frame after Smooth Over changes
+    /// still draws the last outline and says it is working, the design untouched; once the worker
+    /// hands back, the outline is the one laid here.
+    #[test]
+    fn on_a_large_scan_the_outline_is_laid_beside_the_window() {
+        let mut h = crate::scenario::Harness::new();
+        cube_top_selected(&mut h);
+        h.app.start("scan.curve_from_selection");
+        h.frames(2);
+        let shown = |h: &crate::scenario::Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::ScanEdgeCurve(k)) => (k.shown.clone(), k.pending.is_some(), k.clone()),
+            _ => panic!("the dialog"),
+        };
+        let (first, _, k) = shown(&h);
+        let first = first.expect("an outline");
+        let smooth = k.smooth.expect("the scan's own smoothing");
+        let features = h.app.session.doc.features.len();
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        if let Some(Kind::ScanEdgeCurve(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.smooth = Some(2.0 * smooth);
+        }
+        h.frames(2);
+        let (now, working, k) = shown(&h);
+        assert!(working, "laid beside the window");
+        assert_eq!(now.map(|s| s.key), Some(first.key), "the last outline stays drawn meanwhile");
+        assert!(commands(&k).is_err(), "OK waits for the outline being laid");
+        assert_eq!(h.app.session.doc.features.len(), features, "nothing in the design changed");
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if !shown(&h).1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        let (now, working, k) = shown(&h);
+        assert!(!working, "laid");
+        let now = now.expect("the new outline");
+        assert_ne!(now.key, first.key, "for the new smoothing");
+        let Some((_, _, here)) = laid(&h.app.session, k.every, k.smooth, k.tolerance) else { panic!("laid here") };
+        assert_eq!(format!("{:?}", now.result), format!("{here:?}"), "as laid on the window thread");
+        assert!(now.result.is_ok());
+        assert_eq!(h.app.session.doc.features.len(), features);
+    }
+
+    /// Opened on a large scan, the scan's own smoothing and tolerance are found beside the window
+    /// with the first outline, as they were found here: the outline is the one laid with them.
+    #[test]
+    fn on_a_large_scan_the_first_outline_brings_the_scans_own_values() {
+        let mut h = crate::scenario::Harness::new();
+        cube_top_selected(&mut h);
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        h.app.start("scan.curve_from_selection");
+        h.frames(2);
+        let Some(Kind::ScanEdgeCurve(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        assert!(k.pending.is_some() && k.shown.is_none() && k.smooth.is_none(), "found beside the window");
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanEdgeCurve(k)) if k.pending.is_none()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        h.frames(2);
+        crate::scan_job::force(false);
+        let Some(Kind::ScanEdgeCurve(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        assert!(k.pending.is_none(), "not laid again for the values filled in");
+        let Some((smooth, tolerance, here)) = laid(&h.app.session, false, None, None) else { panic!("laid here") };
+        assert_eq!((k.smooth, k.tolerance), (smooth, Some(tolerance)), "the scan's own");
+        assert_eq!(format!("{:?}", k.shown.as_ref().map(|s| &s.result)), format!("{:?}", Some(&here)));
     }
 }
