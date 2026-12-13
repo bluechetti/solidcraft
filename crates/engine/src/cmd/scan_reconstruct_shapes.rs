@@ -397,7 +397,9 @@ pub(super) fn stack_it(s: &mut Session, p: &Value) -> Result<Value> {
     if !skipped.is_empty() {
         note.push_str(&format!(". The kernel would extrude none of these, tapered or straight, left out: slab {}", skipped.join(", slab ")));
     }
-    let mut fallbacks: Vec<&str> = Vec::new();
+    // Built as slabs, a body for each run of slices, and not a feature for each loop: said, so a
+    // caller weighing models of features (Scan to CAD's other route) can tell steps from features.
+    let mut fallbacks: Vec<&str> = vec!["slabs"];
     if !past.is_empty() {
         note.push_str(&format!(
             ". Slab(s) {:?}, tapered by the draft read, would stand past the scan's own slice at one end (by up to {:.1} mm): not tapered",

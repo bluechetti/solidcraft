@@ -292,6 +292,12 @@ const FIT_MOST: f64 = 120.0;
 /// One route's model takes another's place (the stacked over the turned) only when it holds this
 /// much more of the scan (a share, 0 to 1): under it the two are as good.
 const SECOND_TRY_MARGIN: f64 = 0.02;
+/// Below this share of the scan held (the least of the scan on the model and the model on the
+/// scan), a model of features built nothing useful: in a mode that allows the wrap, the wrap is
+/// tried as where nothing was built. A model under a tenth describes almost none of the part, so
+/// it is a failed build and not a draft to edit; a route that reads the part at all holds far
+/// more (the cast bracket's extrude, misread, still 40 %), and the water pump's misread prism 0 %.
+const USEFUL_LEAST: f64 = 0.1;
 
 /// A verdict's fit ([`solidcraft_scan::verdict::Fit`]): how the model it judged holds the scan.
 fn fit_of(verdict: &Value) -> Option<solidcraft_scan::verdict::Fit> {
@@ -420,13 +426,16 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     run(s, "scan.find_all", find)?;
     stage("Scan to CAD: reading what the shapes make");
     let read = run(s, "scan.reconstruct", json!({"body": scan}));
-    let (proposals, note) = match read {
+    let (proposals, note, stackable) = match read {
         Ok(read) => (
             read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
             read.get("note").and_then(Value::as_str).map(str::to_owned),
+            read.get("stack").and_then(Value::as_bool).unwrap_or(false),
         ),
-        Err(e) => (Vec::new(), Some(e.to_string())),
+        Err(e) => (Vec::new(), Some(e.to_string()), false),
     };
+    // The design before the route, for building another in its place.
+    let before_route = s.checkpoint();
     let mut kept = 0;
     let mut route_wrap: Option<String> = None;
     let mut losses: Vec<ScanLoss> = Vec::new();
@@ -566,6 +575,94 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut rest = (built && rest > 0)
         .then(|| run(s, "scan.reconstruct_rest", json!({"body": scan, "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()})));
+    // The other feature route. Which route a part takes is read off Find All's shapes, and a cast
+    // part near the line falls either side of it by a few faces read or not (a cast bracket read
+    // with no prism was stacked and held 93 % of the scan; with its flat faces found, prisms were
+    // read and extruded, holding 40 to 63 %, and a water pump's prism held 0 %; 2026-12-12). So
+    // where the route proposed, with its rest rounds, falls short of the plan's target and
+    // Stacked Extrudes from Scan can build the part too, it is built as well, on the design as it
+    // was before the route (beside the route's model its slabs were refused), and the one that
+    // holds more of the scan kept. A part the first route builds well pays nothing.
+    let stack_tried = steps.iter().any(|st| st.command == "scan.stack_it");
+    // The build's own time, for the fit below: from the start, less a route tried and left out;
+    // from the stack's start where it is kept.
+    let (mut build_started, mut left_out) = (started, std::time::Duration::ZERO);
+    // Not where the closest copy is asked for: the wrap decides there.
+    if stackable && !stack_tried && !exact && s.model.state().body(&solid).is_some() {
+        let first = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok().as_ref().and_then(fit_of).map(|f| f.holds());
+        // Only while the design before the route can be gone back to whole (the undo history and
+        // the evaluated model with it): a session keeps its last checkpoints only, and a route of
+        // many steps can use them up. A copy of the design put back in its place built a stack
+        // whose fillet the timeline then refused rebuilt from the start (2026-12-12).
+        let stack_started = std::time::Instant::now();
+        let routed = first.filter(|h| *h < target).map(|_| s.checkpoint());
+        let back = routed.is_some_and(|_| s.restore_checkpoint_keeping(before_route, true).is_ok());
+        if let (Some(first), Some(routed), true) = (first, routed, back) {
+            stage("Scan to CAD: building the part stacked as well");
+            let percent = |x: f64| format!("{:.0}%", 100.0 * x);
+            let stacked = run(s, "scan.stack_it", json!({"body": scan}));
+            let stack = stacked
+                .as_ref()
+                .ok()
+                .filter(|_| s.model.state().body(&solid).is_some())
+                .and_then(|_| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok().as_ref().and_then(fit_of).map(|f| f.holds()));
+            // The stacked model takes the route's place only as features: a feature for each loop
+            // of its slices (outlines, pockets, holes, lofted or tapered where they lean, as the
+            // cast bracket's). Slabs, a step for each run of slices, hold a sloped face only as a
+            // staircase, which is no model of features however much of the scan it holds (a
+            // tetrahedron's 91 slabs held 47 %, its extrude 26 %; 2026-12-12).
+            let in_slabs =
+                stacked.as_ref().ok().and_then(|st| st.get("fallbacks")).and_then(Value::as_array).is_some_and(|f| f.iter().any(|k| k == "slabs"));
+            if let (Ok(st), Some(held), false) = (&stacked, stack.filter(|h| *h > first + SECOND_TRY_MARGIN), in_slabs) {
+                let why = format!(
+                    "the route's model held {} of the scan within the tolerance, the stacked one (a feature for each loop of its slices) {}: the part is stacked, and the route's steps are left out",
+                    percent(first),
+                    percent(held)
+                );
+                losses.retain(|l| l.code != "step_taken_back" && l.code != "step_refused");
+                losses.push(loss("route_changed", "note", "scan", why.clone()));
+                for st in &mut steps {
+                    if st.kept && st.command != "scan.repair" && st.command != "scan.quick_align" && st.command != "scan.tolerance" {
+                        st.kept = false;
+                        st.why = Some("left out: the part is stacked".into());
+                    }
+                }
+                steps.push(ScanToCadStep {
+                    command: "scan.stack_it".into(),
+                    kept: true,
+                    verdict: st.pointer("/fit/verdict").and_then(Value::as_str).map(str::to_owned),
+                    explained: st.pointer("/fit/after/explained").and_then(Value::as_f64),
+                    why: Some(why),
+                });
+                kept = 1;
+                build_started = stack_started;
+                // The rest rounds were the route's, gone with it. None again for the stack: its
+                // slices hold what the rounds add (the cast bracket stacked held 93.6 % with no
+                // round, 2026-12-12), and the rounds doubled the time on a small part.
+                rest = None;
+            } else {
+                s.restore_checkpoint(routed)?;
+                left_out = stack_started.elapsed();
+                let why = match (&stacked, stack) {
+                    (Err(e), _) => format!("tried in the route's place, which held {} of the scan, and refused: {e}", percent(first)),
+                    (_, Some(held)) if in_slabs => format!(
+                        "tried in the route's place: it built slabs, a step for each run of slices, not a feature for each loop (it held {} of the scan, the route's model {}), so the route's model of features is kept",
+                        percent(held),
+                        percent(first)
+                    ),
+                    (_, Some(held)) => {
+                        format!(
+                            "tried in the route's place: it held {} of the scan, the route's model {}, so the route's is kept",
+                            percent(held),
+                            percent(first)
+                        )
+                    }
+                    _ => "tried in the route's place: its fit could not be read".to_owned(),
+                };
+                steps.push(record("scan.stack_it", false, Some(why)));
+            }
+        }
+    }
     stage("Scan to CAD: checking the model against the scan");
     let mut verdict = built.then(|| run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok()).flatten();
     // The features' values set again against the scan (Fit Features to Scan), where the verdict
@@ -576,7 +673,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     // copy spent 146 s fitting values the wrap then replaced, 2026-12-11).
     if built && named && !exact {
         stage("Scan to CAD: fitting the features' values to the scan");
-        let seconds = started.elapsed().as_secs_f64().clamp(FIT_LEAST, FIT_MOST);
+        let seconds = build_started.elapsed().saturating_sub(left_out).as_secs_f64().clamp(FIT_LEAST, FIT_MOST);
         let done = run(s, "scan.fit_features", json!({"scan": scan, "body": solid, "seconds": seconds}));
         let changed = done.as_ref().ok().and_then(|d| d.get("changed")).and_then(Value::as_array).map_or(0, Vec::len);
         steps.push(record("scan.fit_features", done.is_ok(), done.err().map(|e| e.to_string())));
@@ -609,8 +706,12 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     let wrapped_already = steps.iter().any(|st| st.command == "scan.wrap_scan");
     let mut model = built.then(|| solid.clone()).or_else(|| route_wrap.clone());
     let mut second_try = None;
+    // A model of features holding under a tenth of the scan is no draft to edit but a route that
+    // misread the part (a water pump's housing extruded off one flat face held 0 %, where its wrap
+    // holds 97 %; 2026-12-12): where a wrap is allowed it is tried as where nothing was built.
+    let useless = built && route_share < USEFUL_LEAST;
     // Asked for the closest copy, the wrap is tried whatever the route's model holds.
-    if second && (!built || exact) && !wrapped_already {
+    if second && (!built || exact || useless) && !wrapped_already {
         let mark = s.checkpoint();
         let wrap = run(s, "scan.wrap_scan", json!({"body": scan}));
         steps.push(record("scan.wrap_scan", wrap.is_ok(), wrap.as_ref().err().map(|e| e.to_string())));
@@ -631,7 +732,14 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
             // The rest rounds were the route's: with its model gone, so is what they left open.
             rest = None;
             model = Some(body.clone());
-            let why = if built {
+            // Asked for the closest copy, that is the reason, not the floor.
+            let why = if useless && !exact {
+                format!(
+                    "the route's model `{solid}` held {:.2}% of the scan within the tolerance, under a tenth: it describes almost none of the part, so it counts as nothing built; the wrap `{body}` holds {} (each the least of the scan on it and it on the scan), so the wrap is shown and `{solid}` hidden",
+                    100.0 * route_share,
+                    percent(wrap_share.unwrap_or(0.0))
+                )
+            } else if built {
                 format!(
                     "the route's model `{solid}` held {} of the scan within the tolerance; the wrap `{body}` holds {} (each the least of the scan on it and it on the scan), so the wrap is shown and `{solid}` hidden, its features kept to edit",
                     percent(route_share),

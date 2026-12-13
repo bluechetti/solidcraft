@@ -312,6 +312,12 @@ pub struct ScanReconstructResult {
     /// The body Reconstruct builds, once Extrude from Scan or Revolve from Scan has made it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub built: Option<String>,
+    /// Whether Stacked Extrudes from Scan can build the part as well: it turns about an axis (read
+    /// as turned or partly), or it is a share in shapes with walls in planes. Scan to CAD builds it
+    /// too where the route proposed falls short of the plan's target, and keeps the one that holds
+    /// more of the scan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stack: bool,
     /// The next steps, as commands with their parameters, the body first: Revolve from Scan for a turned
     /// part, else Extrude from Scan for each prism, then Cut Hole from Scan and Pattern from Scan for the holes, and Fillet
     /// It last for the rounds no profile holds; Auto Surface when the whole scan gives none of them.
@@ -1053,7 +1059,8 @@ pub struct ScanBuildResult {
     /// What the step fell back to, by name, each also said in `note` or `openings`; empty when it
     /// built what it set out to. `barrel_only_profile`: a wheel's profile is Find All's faces
     /// alone, its hub and spokes missing. `openings_taken_back`: a wheel's windows were cut and
-    /// taken out again, the scan fitting worse with them. `slabs_in_steps`: Stacked Extrudes from Scan built a slab
+    /// taken out again, the scan fitting worse with them. `slabs`: Stacked Extrudes from Scan built
+    /// the part as slabs, a body for each run of slices, not a feature for each loop. `slabs_in_steps`: Stacked Extrudes from Scan built a slab
     /// a step for each slice, one straight slab standing past the scan's own slices.
     /// `lip_in_steps`: such a slab is at a turned part's end, a lip Revolve from Scan turns better.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -463,7 +463,7 @@ seconds_max = 1800
 steps = """
 [
  {"command": "file.insert_mesh", "params": {"path": "{scan}"}},
- {"command": "scan.to_cad", "params": {"tolerance": 0.2}}
+ {"command": "scan.to_cad", "params": {"tolerance": 0.2, "want": "exact"}}
 ]
 """
 

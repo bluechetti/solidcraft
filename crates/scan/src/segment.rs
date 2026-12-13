@@ -97,9 +97,9 @@ pub struct Outcome {
 
 /// The kinds tried, simplest first.
 const KINDS: [Kind; 5] = [Kind::Plane, Kind::Cylinder, Kind::Sphere, Kind::Cone, Kind::Torus];
-/// The kinds a seed no shape fits at the full reach is tried as at a smaller one: a shaft's
-/// journal, rounded into its webs.
-const SMALLER_KINDS: [Kind; 1] = [Kind::Cylinder];
+/// The kinds a seed no shape fits at the full reach is tried as at a smaller one: a narrow flat
+/// face, and a shaft's journal, rounded into its webs.
+const SMALLER_KINDS: [Kind; 2] = [Kind::Plane, Kind::Cylinder];
 /// A cylinder read at a smaller reach is a journal only up to this many times the full reach in
 /// radius.
 const SMALL_ROUND: f64 = 2.0;
@@ -1112,9 +1112,10 @@ fn try_seed(reading: &Reading, slot: &mut Slot, seed: usize, reach: f64, options
         let patch_area = reading.area_of(&patch);
         let full = *full_area.get_or_insert(patch_area);
         // Each kind grown; the one that takes most, or a simpler one taking nearly as much. At a
-        // smaller reach only a cylinder, as a shaft's journal between its webs is: a flat or
-        // organic region tried again would only break into pieces. The kinds are grown side by
-        // side, each with its own visits; kept in the kinds' order.
+        // smaller reach only a plane (a narrow flat face) and a cylinder (a shaft's journal between
+        // its webs), each kept only where it grows to the full patch's scale (below): an organic
+        // region tried again would only break into pieces. The kinds are grown side by side, each
+        // with its own visits; kept in the kinds' order.
         let kinds: &[Kind] = if at == reach { &KINDS } else { &SMALLER_KINDS };
         let kind_visits = &slot.kinds;
         let grown: Vec<(Shape, Vec<usize>, f64)> = crate::par::map(kinds.len(), |i| {
@@ -1154,8 +1155,12 @@ fn try_seed(reading: &Reading, slot: &mut Slot, seed: usize, reach: f64, options
         // A shape read off a smaller patch must be a round of about the patch's size (a journal),
         // not a wide curve any small patch of a freeform surface fits, and grow into a face of the
         // full patch's scale.
+        // A plane read off a smaller patch is a narrow flat face (a water pump's gasket flange,
+        // round its bolt holes and between its edges, narrower than a full patch: 2026-12-12),
+        // kept as a journal is, where it grows into a face of the full patch's scale.
         let small_round = |shape: &Shape| matches!(*shape, Shape::Cylinder { radius, .. } if radius <= SMALL_ROUND * reach);
-        if let Some(g) = chosen.filter(|g| at == reach || (g.2 >= GROWN_SHARE * full && small_round(&g.0))) {
+        let small_kept = |shape: &Shape| small_round(shape) || shape.kind() == Kind::Plane;
+        if let Some(g) = chosen.filter(|g| at == reach || (g.2 >= GROWN_SHARE * full && small_kept(&g.0))) {
             found = Some(g);
             break;
         }
@@ -1200,6 +1205,29 @@ fn shapes_on(
     // As u32 (a scan's triangles are numbered so): half the memory of usize, 0.4 GB at 92 million.
     let mut order: Vec<u32> = (0..n).filter(|&t| reading.areas[t] > 0.0).map(|t| t as u32).collect();
     order.sort_by_key(|&t| (std::cmp::Reverse(depth[t as usize]), t));
+    // Spread over the scan first: the deepest triangle of each cell of a grid one seed reach
+    // across, deepest first; then the rest by depth. Deepest first alone clusters the seeds on the
+    // widest faces and, on an organic part, on its freeform, which no shape takes: of a water
+    // pump's 600 seeds none reached its gasket face, a narrow flat face its holes and edges keep
+    // near creases, 6,852 mm² flat to 0.05 (25 % of the pump in shapes; spread, 45 % with the
+    // gasket among them, and Find All 8 s to 5.5 s; 2026-12-12).
+    if reach > 0.0 {
+        let mut cells: std::collections::HashSet<(i64, i64, i64)> = std::collections::HashSet::new();
+        let (mut first, mut rest): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
+        for &t in &order {
+            let key = reading.scan.corners(t as usize).map(|[a, b, c]| {
+                let m = (a + b + c) / 3.0;
+                ((m.x / reach).floor() as i64, (m.y / reach).floor() as i64, (m.z / reach).floor() as i64)
+            });
+            if key.is_some_and(|k| cells.insert(k)) {
+                first.push(t);
+            } else {
+                rest.push(t);
+            }
+        }
+        first.extend(rest);
+        order = first;
+    }
     drop(seeding);
     let mut tried = vec![false; n];
     // Seeds are tried a batch at a time, each on a thread with visits of its own, then taken in
