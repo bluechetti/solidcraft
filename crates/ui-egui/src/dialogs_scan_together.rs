@@ -27,6 +27,20 @@ pub struct Together {
     /// The kind of each click, in order.
     pub kinds: Vec<usize>,
     found: Option<Found>,
+    /// The relations being worked out beside the window (a large scan), the last ones staying
+    /// listed meanwhile.
+    pending: Option<std::sync::Arc<crate::scan_job::Job<String, Relations>>>,
+}
+
+/// The relations the shapes nearly hold, as `scan.fit_together` replies, or why not.
+type Relations = Result<Vec<Value>, String>;
+
+/// The relations `shapes` clicked on `body` nearly hold, worked out on a copy of `s`.
+fn relations(s: &solidcraft_engine::Session, body: &str, shapes: &[Value]) -> Relations {
+    s.scratch()
+        .execute("scan.fit_together", &json!({"body": body, "shapes": shapes, "keep": false}))
+        .map_err(|e| e.to_string())
+        .map(|r| r["relations"].as_array().cloned().unwrap_or_default())
 }
 
 pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
@@ -91,24 +105,23 @@ fn relation_label(r: &Value) -> String {
 }
 
 /// The relations the shapes clicked nearly hold, worked out on a copy of the design when the
-/// clicks or the design changed (each shape is fitted, as its Fit tool fits it).
+/// clicks or the design changed (each shape is fitted, as its Fit tool fits it): beside the window
+/// on a large scan, the last ones staying listed until the new ones are there.
 fn find(app: &SolveApp, k: &mut Together, inputs: &[SelInput]) {
     let shapes = shapes(k, inputs);
     if shapes.len() < 2 {
         k.found = None;
+        k.pending = None;
         return;
     }
     let body = clicks(inputs).first().map(|(b, _)| b.clone()).unwrap_or_default();
     let key = format!("{}|{}|{body}", app.session.revision, Value::Array(shapes.clone()));
     if k.found.as_ref().is_some_and(|(at, _)| *at == key) {
+        k.pending = None;
         return;
     }
-    let mut copy = app.session.scratch();
-    let found = copy
-        .execute("scan.fit_together", &json!({"body": body, "shapes": shapes, "keep": false}))
-        .map_err(|e| e.to_string())
-        .map(|r| r["relations"].as_array().map(|list| list.iter().map(|x| (x.clone(), true)).collect()).unwrap_or_default());
-    k.found = Some((key, found));
+    let Some(found) = crate::scan_job::fetch(app, &mut k.pending, &key, move |s| relations(s, &body, &shapes)) else { return };
+    k.found = Some((key, found.map(|list| list.into_iter().map(|x| (x, true)).collect())));
 }
 
 /// The dialog's rows (after its input).
@@ -142,6 +155,9 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Together, inputs: &[SelIn
             ui_kit::text(ui, tr("ui.scan_together_hint"), ui_kit::Text::Hint("scan_together_hint"));
         }
     }
+    if k.pending.is_some() {
+        crate::scan_job::refining_note(ui, "scan_together_refining");
+    }
     false
 }
 
@@ -150,6 +166,10 @@ pub fn commands(_app: &SolveApp, k: &Together, inputs: &[SelInput]) -> Result<Ve
     let shapes = shapes(k, inputs);
     if shapes.len() < 2 {
         return Err(tr("ui.scan_together_pick").to_owned());
+    }
+    // The relations listed are for shapes since changed: OK waits for the ones being worked out.
+    if k.pending.is_some() {
+        return Err(tr("ui.scan_refining").into());
     }
     let body = clicks(inputs).first().map(|(b, _)| b.clone()).unwrap_or_default();
     let relations: Vec<Value> = match k.found.as_ref().map(|(_, f)| f) {
@@ -177,11 +197,8 @@ pub fn commands(_app: &SolveApp, k: &Together, inputs: &[SelInput]) -> Result<Ve
 mod tests {
     use super::*;
 
-    /// Two clicks on two faces of a box: the relations found say they are perpendicular, ticked;
-    /// OK keeps two construction planes in one undo step.
-    #[test]
-    fn two_faces_of_a_box_are_found_perpendicular_and_kept_together() {
-        let mut h = crate::scenario::Harness::new();
+    /// A box 20 × 10 × 10 scan, each face cut into 8 × 8 squares; its body's name.
+    fn box_scan(h: &mut crate::scenario::Harness) -> String {
         let path = h.dir.join("box.stl");
         // A box 20 × 10 × 10, each face cut into 8 × 8 squares (a plane fit needs points).
         let size = [20.0, 10.0, 10.0];
@@ -211,17 +228,32 @@ mod tests {
         }
         std::fs::write(&path, stl + "endsolid box\n").unwrap();
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
-        let body = h.app.session.model.state().bodies[0].name.clone();
-        let features = h.app.session.doc.features.len();
-        h.app.start("scan.fit_together");
+        h.app.session.model.state().bodies[0].name.clone()
+    }
+
+    /// Opens Fit Together with planes clicked at `points`.
+    fn clicked(h: &mut crate::scenario::Harness, body: &str, points: &[[f64; 3]]) {
+        if h.app.dialog.is_none() {
+            h.app.start("scan.fit_together");
+        }
         if let Some(d) = h.app.dialog.as_mut() {
             if let Kind::ScanTogether(k) = &mut d.kind {
                 k.kind = 0;
             }
-            for p in [[10.0, 5.0, 10.0], [20.0, 5.0, 5.0]] {
-                d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: cad_values::Vec3::new(p[0], p[1], p[2]) });
+            for p in points {
+                d.inputs[0].items.push(Sel::Face { body: body.to_owned(), index: 0, point: cad_values::Vec3::new(p[0], p[1], p[2]) });
             }
         }
+    }
+
+    /// Two clicks on two faces of a box: the relations found say they are perpendicular, ticked;
+    /// OK keeps two construction planes in one undo step.
+    #[test]
+    fn two_faces_of_a_box_are_found_perpendicular_and_kept_together() {
+        let mut h = crate::scenario::Harness::new();
+        let body = box_scan(&mut h);
+        let features = h.app.session.doc.features.len();
+        clicked(&mut h, &body, &[[10.0, 5.0, 10.0], [20.0, 5.0, 5.0]]);
         h.frames(2);
         let Some(Kind::ScanTogether(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
         assert_eq!(k.kinds, vec![0, 0]);
@@ -231,5 +263,52 @@ mod tests {
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         assert_eq!(h.app.session.doc.features.len(), features + 2, "two construction planes");
+    }
+
+    /// On a large scan the relations are worked out beside the window: the frame after a third
+    /// click lists the two shapes' relations still and says it is working, nothing in the design
+    /// changed; once the worker hands back, the three shapes' relations are listed, as worked out
+    /// here.
+    #[test]
+    fn on_a_large_scan_the_relations_are_worked_out_beside_the_window() {
+        let mut h = crate::scenario::Harness::new();
+        let body = box_scan(&mut h);
+        clicked(&mut h, &body, &[[10.0, 5.0, 10.0], [20.0, 5.0, 5.0]]);
+        h.frames(2);
+        let found = |h: &crate::scenario::Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::ScanTogether(k)) => (k.found.clone(), k.pending.is_some()),
+            _ => panic!("the dialog"),
+        };
+        let (two, _) = found(&h);
+        assert!(matches!(&two, Some((_, Ok(list))) if !list.is_empty()), "{two:?}");
+        let features = h.app.session.doc.features.len();
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        clicked(&mut h, &body, &[[10.0, 0.0, 5.0]]);
+        h.frames(2);
+        let (shown, working) = found(&h);
+        assert!(working, "worked out beside the window");
+        assert_eq!(shown.map(|(key, _)| key), two.clone().map(|(key, _)| key), "the two shapes' relations stay listed meanwhile");
+        let inputs = h.app.dialog.as_ref().map(|d| d.inputs.clone()).unwrap();
+        let Some(Kind::ScanTogether(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        assert!(commands(&h.app, k, &inputs).is_err(), "OK waits for the relations being worked out");
+        assert_eq!(h.app.session.doc.features.len(), features, "nothing in the design changed");
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if !found(&h).1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        let (three, working) = found(&h);
+        assert!(!working, "worked out");
+        let Some(Kind::ScanTogether(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
+        let here = relations(&h.app.session, &body, &shapes(k, &inputs)).unwrap();
+        let Some((_, Ok(list))) = three else { panic!("the three shapes' relations: {three:?}") };
+        assert_eq!(list.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), here, "as worked out on the window thread");
+        assert!(list.len() > two.and_then(|(_, f)| f.ok()).map_or(0, |l| l.len()), "a third shape's relations too");
+        assert_eq!(h.app.session.doc.features.len(), features);
     }
 }

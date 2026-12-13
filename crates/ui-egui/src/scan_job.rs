@@ -283,3 +283,35 @@ pub(crate) fn refining_note(ui: &mut egui::Ui, id: &'static str) {
     crate::ui_kit::text(ui, solidcraft_ui_text::tr("ui.scan_refining"), crate::ui_kit::Text::Hint(id));
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
+
+/// What a dialog's preview is for `key`: worked out here on a small scan (as before), else begun
+/// beside the window and kept in `pending`. `Some` when the result is to hand (worked out here, or
+/// handed back by the worker); `None` while the worker works on it, the dialog drawing its last
+/// result meanwhile. A job for other values is let go. Each place that calls this passes a `work`
+/// of its own type, so each kind of preview has its own lane.
+pub(crate) fn fetch<K, T, F>(app: &SolveApp, pending: &mut Option<Arc<Job<K, T>>>, key: &K, work: F) -> Option<T>
+where
+    K: PartialEq + Clone,
+    T: Send + 'static,
+    F: Fn(&Session) -> T + Clone + Send + 'static,
+{
+    if beside_window(app) {
+        if let Some(job) = pending.clone() {
+            match job.poll() {
+                Poll::Working if job.key == *key => return None,
+                Poll::Done(made) if job.key == *key => {
+                    *pending = None;
+                    return Some(made);
+                }
+                _ => *pending = None,
+            }
+        }
+        if let Some(job) = spawn(app, key.clone(), work.clone()) {
+            *pending = Some(Arc::new(job));
+            return None;
+        }
+    }
+    // A small scan, or no thread to work on: here.
+    *pending = None;
+    Some(work(&app.session))
+}
