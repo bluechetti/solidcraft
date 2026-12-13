@@ -1,5 +1,7 @@
 {
   "en": {
+    "ui.scan_edit_grow": "Grow from Edge",
+    "ui.scan_edit_grow_hint": "Drag a point on an open edge to pull a new face out of that edge.",
     "ui.scan_edit_start": "Starts with",
     "ui.scan_edit_start_control_net": "Control net, snapping off",
     "ui.scan_edit_start_lifted": "Lifted off the scan, others following",
@@ -8,6 +10,8 @@
     "ui.scan_edit_start_tip": "How Edit Surface opens next time, also set now: on the scan, a dragged point stays on the scan under the pointer; lifted, it moves in the plane of the screen. Others following: the points round it move smoothly with it. Control net: the net's points are dragged, with snapping off."
   },
   "de": {
+    "ui.scan_edit_grow": "Aus Kante wachsen",
+    "ui.scan_edit_grow_hint": "Einen Punkt an einer offenen Kante ziehen, um eine neue Fläche aus dieser Kante herauszuziehen.",
     "ui.scan_edit_start": "Beginnt mit",
     "ui.scan_edit_start_control_net": "Kontrollnetz, ohne Fangen",
     "ui.scan_edit_start_lifted": "Vom Scan gehoben, andere folgen",
@@ -16,6 +20,8 @@
     "ui.scan_edit_start_tip": "Wie Fläche bearbeiten beim nächsten Mal öffnet, auch jetzt gesetzt: Auf dem Scan bleibt ein gezogener Punkt auf dem Scan unter dem Zeiger; gehoben bewegt er sich in der Bildschirmebene. Andere folgen: Die Punkte um ihn bewegen sich weich mit. Kontrollnetz: Die Punkte des Netzes werden gezogen, ohne Fangen."
   },
   "ja": {
+    "ui.scan_edit_grow": "端から伸ばす",
+    "ui.scan_edit_grow_hint": "開いた端の点をドラッグすると、その端から新しい面を引き出します。",
     "ui.scan_edit_start": "開始時",
     "ui.scan_edit_start_control_net": "制御ネット、スナップなし",
     "ui.scan_edit_start_lifted": "スキャンから浮かせ、他は追従",
@@ -24,6 +30,8 @@
     "ui.scan_edit_start_tip": "次回サーフェスを編集を開くときの状態で、今の状態にも適用されます。スキャン上: ドラッグした点はポインターの下のスキャン上にとどまります。浮かせる: 画面の平面内で動きます。他は追従: 周りの点が滑らかに一緒に動きます。制御ネット: ネットの点をスナップなしでドラッグします。"
   },
   "ko": {
+    "ui.scan_edit_grow": "모서리에서 늘리기",
+    "ui.scan_edit_grow_hint": "열린 모서리의 점을 끌어 그 모서리에서 새 면을 끌어냅니다.",
     "ui.scan_edit_start": "시작 상태",
     "ui.scan_edit_start_control_net": "제어 망, 스냅 끔",
     "ui.scan_edit_start_lifted": "스캔에서 띄움, 나머지 따라가기",
@@ -32,6 +40,8 @@
     "ui.scan_edit_start_tip": "다음에 표면 편집이 열리는 방식이며 지금도 적용됩니다. 스캔 위: 끈 점이 포인터 아래의 스캔 위에 머뭅니다. 띄움: 화면 평면에서 움직입니다. 나머지 따라가기: 주변 점이 부드럽게 함께 움직입니다. 제어 망: 망의 점을 스냅 없이 끕니다."
   },
   "zh": {
+    "ui.scan_edit_grow": "从边生长",
+    "ui.scan_edit_grow_hint": "拖动开放边上的点，从该边拉出新面。",
     "ui.scan_edit_start": "开始方式",
     "ui.scan_edit_start_control_net": "控制网，不吸附",
     "ui.scan_edit_start_lifted": "离开扫描，其余跟随",
@@ -40,6 +50,8 @@
     "ui.scan_edit_start_tip": "编辑曲面下次打开的方式，现在也会应用：在扫描上时，拖动的点留在指针下方的扫描上；离开扫描时，它在屏幕平面内移动。其余跟随：周围的点平滑地一起移动。控制网：拖动网的点，不吸附。"
   },
   "ar": {
+    "ui.scan_edit_grow": "التنمية من الحافة",
+    "ui.scan_edit_grow_hint": "اسحب نقطة على حافة مفتوحة لسحب وجه جديد من تلك الحافة.",
     "ui.scan_edit_start": "يبدأ بـ",
     "ui.scan_edit_start_control_net": "شبكة التحكم، بلا التقاط",
     "ui.scan_edit_start_lifted": "مرفوعة عن المسح، والبقية تتبع",
@@ -48,6 +60,8 @@
     "ui.scan_edit_start_tip": "كيف يُفتح تحرير السطح في المرة القادمة، ويُطبَّق الآن أيضًا: على المسح، تبقى النقطة المسحوبة على المسح تحت المؤشر؛ مرفوعة، تتحرك في مستوى الشاشة. البقية تتبع: تتحرك النقاط حولها معها بسلاسة. شبكة التحكم: تُسحب نقاط الشبكة بلا التقاط."
   },
   "he": {
+    "ui.scan_edit_grow": "צמיחה מקצה",
+    "ui.scan_edit_grow_hint": "גררו נקודה על קצה פתוח כדי למשוך ממנו פאה חדשה.",
     "ui.scan_edit_start": "מתחיל עם",
     "ui.scan_edit_start_control_net": "רשת בקרה, בלי הצמדה",
     "ui.scan_edit_start_lifted": "מורמות מהסריקה, האחרות עוקבות",
@@ -56,6 +70,8 @@
     "ui.scan_edit_start_tip": "איך עריכת משטח תיפתח בפעם הבאה, וחל גם עכשיו: על הסריקה, נקודה נגררת נשארת על הסריקה שמתחת לסמן; מורמת, היא נעה במישור המסך. האחרות עוקבות: הנקודות סביבה נעות איתה בצורה חלקה. רשת בקרה: גוררים את נקודות הרשת, בלי הצמדה."
   },
   "vi": {
+    "ui.scan_edit_grow": "Mọc từ cạnh",
+    "ui.scan_edit_grow_hint": "Kéo một điểm trên cạnh hở để kéo ra một mặt mới từ cạnh đó.",
     "ui.scan_edit_start": "Bắt đầu với",
     "ui.scan_edit_start_control_net": "Lưới điều khiển, không bám",
     "ui.scan_edit_start_lifted": "Nhấc khỏi bản quét, điểm khác đi theo",

@@ -23,6 +23,8 @@
 //! - Control net: a handle at each control point, moved in the plane of the screen or onto the
 //!   scan, with Refit, a Falloff (a soft selection) and Slide along the surface, and the net tools
 //!   on a row or column of one face.
+//! - Grow from Edge: with it on, a dot of an open edge dragged pulls a new face out of that edge,
+//!   tangent to the face it grows from.
 //! - Add Face: click an open edge, then the new face's two far corners (a click near a point of
 //!   the Free Form is that point): the face shares the edge, meets the face it grows from
 //!   tangentially and is fitted to the scan. Corners other than a grid's (red
@@ -265,6 +267,9 @@ pub struct EditSurface {
     /// The Smoothing Brush is on: a drag evens out the points under its circle, and a stroke is
     /// going (one step of Undo Last Change for the whole stroke).
     brushing: bool,
+    /// Grow from Edge is on: a dot of an open edge dragged pulls a new face out of that edge
+    /// (controls audit 2026-12-10: it was Alt-drag, and Alt also takes points off the choice).
+    growing: bool,
     stroke: bool,
     /// The last crease click: the edge, and how many edits the history had after it (a
     /// double-click on it takes it back and creases its whole chain instead).
@@ -364,6 +369,7 @@ impl Default for EditSurface {
             deleting: false,
             creasing: None,
             brushing: false,
+            growing: false,
             stroke: false,
             last_crease: None,
             brush_size: BRUSH_SIZE,
@@ -438,8 +444,8 @@ struct Drag {
     /// Where every dot (or network point) was when the drag began: a soft selection moves those
     /// near the points dragged from there.
     start: Arc<Vec<Vec3>>,
-    /// Alt-dragging a dot on an open edge: the open edges it is on (a face grows from the one the
-    /// drag leaves most squarely), and where the pointer has taken it.
+    /// A dot on an open edge dragged with Grow from Edge on: the open edges it is on (a face grows
+    /// from the one the drag leaves most squarely), and where the pointer has taken it.
     grow: Vec<(usize, Side)>,
     to: Option<Vec3>,
     /// A corner on the network's edge dragged over another such corner: that corner, which it is
@@ -1186,6 +1192,7 @@ fn symmetry_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) {
             k.deleting = false;
             k.creasing = None;
             k.brushing = false;
+            k.growing = false;
             select::clear(k);
         }
     }
@@ -1698,6 +1705,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
         k.adding = None;
         k.creasing = None;
         k.brushing = false;
+        k.growing = false;
     }
     let dots = k.handles != HANDLES_NET;
     symmetry_rows(app, ui, k);
@@ -1792,6 +1800,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
         _ if k.keeping_half => tr("ui.scan_edit_keep_half_hint"),
         _ if k.deleting => tr("ui.scan_edit_delete_face_hint"),
         _ if k.brushing => tr("ui.scan_edit_brush_hint"),
+        _ if k.growing => tr("ui.scan_edit_grow_hint"),
         _ if k.creasing == Some(true) => tr("ui.scan_edit_crease_hint"),
         _ if k.creasing == Some(false) => tr("ui.scan_edit_uncrease_hint"),
         (Some(a), _) if a.side.is_none() => tr("ui.scan_edit_add_face_edge"),
@@ -1837,6 +1846,7 @@ fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loade
         k.deleting = false;
         k.creasing = None;
         k.brushing = false;
+        k.growing = false;
         select::clear(k);
         k.line = None;
     }
@@ -1847,6 +1857,7 @@ fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loade
             k.adding = None;
             k.creasing = None;
             k.brushing = false;
+            k.growing = false;
             select::clear(k);
         }
     }
@@ -1860,9 +1871,23 @@ fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loade
                 k.adding = None;
                 k.deleting = false;
                 k.brushing = false;
+                k.growing = false;
                 select::clear(k);
                 k.line = None;
             }
+        }
+    }
+    // Grow from Edge, on points on the surface: a dot of an open edge dragged pulls out a face.
+    if k.handles == HANDLES_DOTS && !k.joins.open.is_empty() {
+        let style = if k.growing { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
+        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_grow"), style)).clicked() {
+            k.growing = !k.growing;
+            k.adding = None;
+            k.deleting = false;
+            k.creasing = None;
+            k.brushing = false;
+            select::clear(k);
+            k.line = None;
         }
     }
     // The Smoothing Brush, on points on the surface: its size on the screen and its strength.
@@ -1871,6 +1896,7 @@ fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loade
         if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_brush"), style)).clicked() {
             k.brushing = !k.brushing;
             k.stroke = false;
+            k.growing = false;
             k.adding = None;
             k.deleting = false;
             k.creasing = None;
@@ -2685,7 +2711,8 @@ fn rows_for(k: &EditSurface, face: usize, side: Side) -> usize {
 
 /// A primary press at `at`: takes the handle under it, if any. With `copy` (Alt held) a point on
 /// an edge of the net has its edge copied beside itself first and the copy taken, to drag the
-/// surface out (Alt-drag; the control net of one face).
+/// surface out (Alt-drag; the control net of one face). With Grow from Edge on, a dot of an open
+/// edge taken drags a new face out of that edge.
 pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2, mods: egui::Modifiers, brush_keys: bool) -> bool {
     let copy = mods.alt;
     let Some(k) = dialog(app) else { return false };
@@ -2728,8 +2755,9 @@ pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::P
         select::begin_box(k, at, how);
         return true;
     };
-    // Keys that keep the choice make a press on a handle a click (it is added or taken away).
-    if how.keeps() && !copy {
+    // Keys that keep the choice make a press on a handle a click (it is added or taken away);
+    // Alt on the control net copies its edge out instead.
+    if how.keeps() && !(copy && k.handles == HANDLES_NET) {
         return false;
     }
     // A drag starts from the faces as shown (a refit the last drag made is kept).
@@ -2740,8 +2768,8 @@ pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::P
         let group = select::dragged_with(k, index);
         let with: Vec<(usize, Vec3)> = group.iter().filter_map(|&i| k.shown_dots.get(i).map(|d| (i, d.at))).collect();
         let start = Arc::new(k.shown_dots.iter().map(|d| d.at).collect::<Vec<_>>());
-        // Alt on a dot of an open edge drags a new face out of that edge (Alt-drag).
-        let grow: Vec<(usize, Side)> = if copy {
+        // With Grow from Edge on, a dot of an open edge drags a new face out of that edge.
+        let grow: Vec<(usize, Side)> = if k.growing {
             k.joins.open.iter().copied().filter(|&(f, side)| k.joins.side(&k.faces, f, side).contains(&index)).collect()
         } else {
             Vec::new()
@@ -3962,11 +3990,12 @@ mod tests {
         assert_eq!(kind(&h).shown.len(), 2, "opens again as a network");
     }
 
-    /// Alt-drag a point on an open edge: a face is drawn out of that edge
+    /// With Grow from Edge on, a point on an open edge dragged: a face is drawn out of that edge
     /// as far as the point was taken, added when it is let go, sharing the edge and tangent to the
-    /// face it grows from.
+    /// face it grows from. Alt-drag no longer grows one (controls audit 2026-12-10: Alt also takes
+    /// points off the choice).
     #[test]
-    fn alt_drag_on_an_open_edge_grows_a_face() {
+    fn grow_from_edge_drags_a_face_out_of_an_open_edge_and_alt_drag_does_not() {
         let mut h = crate::scenario::Harness::new();
         let path = h.dir.join("dome.stl");
         std::fs::write(&path, dome_stl(40)).unwrap();
@@ -3987,6 +4016,15 @@ mod tests {
             .expect("a dot on the edge");
         let to = dot.at + Vec3::new(10.0, 0.0, 0.0);
         h.step(&json!({"drag": [{"world": [dot.at.x, dot.at.y, dot.at.z]}, {"world": [to.x, to.y, to.z]}], "steps": 6, "alt": true})).unwrap();
+        h.frames(2);
+        assert_eq!(kind(&h).shown.len(), 1, "Alt-drag grows no face");
+        assert!(!kind(&h).growing, "Grow from Edge is off to start with");
+        h.step(&json!({"widget": tr("ui.scan_edit_grow")})).unwrap();
+        h.frames(2);
+        assert!(kind(&h).growing, "Grow from Edge on");
+        let dot = kind(&h).shown_dots[i];
+        let to = dot.at + Vec3::new(10.0, 0.0, 0.0);
+        h.step(&json!({"drag": [{"world": [dot.at.x, dot.at.y, dot.at.z]}, {"world": [to.x, to.y, to.z]}], "steps": 6})).unwrap();
         h.frames(2);
         let after = kind(&h).clone();
         assert_eq!(after.shown.len(), 2, "a face grown out of the edge: {:?}", after.note);
