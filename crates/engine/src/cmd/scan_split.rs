@@ -106,7 +106,7 @@ impl Planned {
     /// The Split step that keeps `side` of this cut on the scan, in the scan's own frame (it is
     /// made again on the scan in its component, wherever the component is placed); none for a
     /// cutter a step cannot keep.
-    fn step(&self, s: &Session, side: i8) -> Option<CleanStep> {
+    fn step(&self, s: &Session, side: i8, other: Option<&str>, slab: Option<&str>) -> Option<CleanStep> {
         let back = super::scan_frame(s, &self.body).and_then(|w| solidcraft_doc::mat_inverse(&w));
         let point = |q: [f64; 3]| match &back {
             Some(m) => {
@@ -133,7 +133,7 @@ impl Planned {
             Some(f) => Some(way(f)?),
             None => None,
         };
-        Some(CleanStep::Split { cutter, keep: side, envelope: self.envelope, facing })
+        Some(CleanStep::Split { cutter, keep: side, envelope: self.envelope, facing, other: other.map(Into::into), slab: slab.map(Into::into) })
     }
 }
 
@@ -409,7 +409,49 @@ pub fn plan(s: &Session, p: &Value, cmd: &str) -> Result<Planned> {
 /// A body name not yet used: `base`, else `base 2`, `base 3`, …
 fn unused(s: &Session, base: &str) -> String {
     let state = s.model.state();
-    (1..).map(|k| if k == 1 { base.to_owned() } else { format!("{base} {k}") }).find(|n| state.body(n).is_none()).unwrap_or_else(|| base.to_owned())
+    // Nor a scan's of its own later in the timeline (a step being made again sees the design only
+    // up to itself).
+    (1..)
+        .map(|k| if k == 1 { base.to_owned() } else { format!("{base} {k}") })
+        .find(|n| state.body(n).is_none() && own_import(s, n).is_none())
+        .unwrap_or_else(|| base.to_owned())
+}
+
+/// The Insert Mesh feature that brought in the scan `name` on its own (as a side split off is).
+fn own_import(s: &Session, name: &str) -> Option<u64> {
+    s.doc
+        .features
+        .iter()
+        .find(|f| match &f.kind {
+            solidcraft_doc::FeatureKind::MeshImport { meshes, .. } => {
+                matches!(meshes.as_slice(), [m] if m.name == name) || f.body_names.first().is_some_and(|n| n == name)
+            }
+            _ => false,
+        })
+        .map(|f| f.id)
+}
+
+/// The scans a Split step being made again (`timeline.redefine`) made at the time, with Both:
+/// the other side's and the slab's, those still there.
+fn made_at_the_time(s: &Session) -> (Option<String>, Option<String>) {
+    let step = s.pattern_edit.and_then(|id| s.doc.feature(id)).map(|f| &f.kind);
+    let Some(solidcraft_doc::FeatureKind::ScanClean { step: CleanStep::Split { other, slab, .. }, .. }) = step else { return (None, None) };
+    let there = |n: &Option<solidcraft_doc::BodyName>| n.as_ref().filter(|n| own_import(s, n).is_some()).map(|n| n.to_string());
+    (there(other), there(slab))
+}
+
+/// A side split off as the scan `name`: its Insert Mesh written again from the new cut when it
+/// has one (a Split step made again), else a new scan.
+fn side_scan(s: &mut Session, name: &str, from: &str, positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<u64> {
+    let Some(feature) = own_import(s, name) else { return new_scan(s, name, from, positions, triangles) };
+    let f = s.doc_mut().feature_mut(feature).ok_or_else(|| EngineError::Other(format!("the scan `{name}`'s feature is gone")))?;
+    if let solidcraft_doc::FeatureKind::MeshImport { meshes, .. } = &mut f.kind
+        && let Some(m) = meshes.first_mut()
+    {
+        m.positions = positions.iter().flat_map(|q| [q.x, q.y, q.z]).collect::<Vec<f64>>().into();
+        m.triangles = triangles.iter().flatten().copied().collect::<Vec<u32>>().into();
+    }
+    Ok(feature)
 }
 
 /// A side's name as a body's: `in_front` → `In Front`.
@@ -491,12 +533,21 @@ fn laid(points: &[Vec3], closed: bool) -> Laid {
 /// Insert Mesh, as always, or, once a clean step has changed it (or while a Split step is being
 /// made again), kept as a Split step after it. A cutter a step cannot keep is refused there, as
 /// before. The feature that keeps it.
-fn keep_side(s: &mut Session, planned: &Planned, side: i8, positions: &[Vec3], kept: &[[u32; 3]], cmd: &str) -> Result<u64> {
+/// With Both, `others` names the scans the other side and the slab become, kept in the step.
+fn keep_side(
+    s: &mut Session,
+    planned: &Planned,
+    side: i8,
+    others: (Option<&str>, Option<&str>),
+    positions: &[Vec3],
+    kept: &[[u32; 3]],
+    cmd: &str,
+) -> Result<u64> {
     let redefining = s.pattern_edit.and_then(|id| s.doc.feature(id)).is_some_and(|f| matches!(f.kind, solidcraft_doc::FeatureKind::ScanClean { .. }));
     if !(redefining || super::clean::reshaped(s, &planned.body)) {
         return super::clean::replace_mesh(s, &planned.body, positions, kept, cmd);
     }
-    let Some(step) = planned.step(s, side) else {
+    let Some(step) = planned.step(s, side, others.0, others.1) else {
         if redefining {
             return Err(bad(cmd, "a Split step cuts with a plane, a fitted plane or a curve"));
         }
@@ -530,7 +581,7 @@ pub(super) fn split_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad(cmd, format!("nothing of the scan is {}", if side > 0 { positive } else { negative })));
             }
             triangles = kept.len();
-            feature = Some(keep_side(s, &planned, side, &positions, &kept, cmd)?);
+            feature = Some(keep_side(s, &planned, side, (None, None), &positions, &kept, cmd)?);
         }
         Keep::Both => {
             let (positions, kept) = cut.keep(&[1]);
@@ -540,13 +591,26 @@ pub(super) fn split_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad(cmd, "the cut leaves nothing on one side: keep the side there is"));
             }
             triangles = kept.len();
-            feature = Some(keep_side(s, &planned, 1, &positions, &kept, cmd)?);
-            let name = unused(s, &format!("{} {}", planned.body, titled(negative)));
-            let f = new_scan(s, &name, &planned.body, &other, &other_kept)?;
-            made.push(ScanSplitMade { body: name, side: negative.to_owned(), triangles: other_kept.len(), feature: f });
-            if !slab_kept.is_empty() {
-                let name = unused(s, &format!("{} Slab", planned.body));
-                let f = new_scan(s, &name, &planned.body, &slab, &slab_kept)?;
+            // A Split step made again writes the scans it made at the time again, from the new
+            // cut, so both sides follow it (they were left as they were cut first).
+            let (was_other, was_slab) = made_at_the_time(s);
+            if slab_kept.is_empty()
+                && let Some(left) = &was_slab
+            {
+                return Err(bad(
+                    cmd,
+                    format!(
+                        "the new cut has no slab, and the slab scan `{left}` made at the time would be left empty: delete it, then change the split"
+                    ),
+                ));
+            }
+            let other_name = was_other.unwrap_or_else(|| unused(s, &format!("{} {}", planned.body, titled(negative))));
+            let slab_name = (!slab_kept.is_empty()).then(|| was_slab.unwrap_or_else(|| unused(s, &format!("{} Slab", planned.body))));
+            feature = Some(keep_side(s, &planned, 1, (Some(&other_name), slab_name.as_deref()), &positions, &kept, cmd)?);
+            let f = side_scan(s, &other_name, &planned.body, &other, &other_kept)?;
+            made.push(ScanSplitMade { body: other_name, side: negative.to_owned(), triangles: other_kept.len(), feature: f });
+            if let Some(name) = slab_name {
+                let f = side_scan(s, &name, &planned.body, &slab, &slab_kept)?;
                 made.push(ScanSplitMade { body: name.clone(), side: "slab".into(), triangles: slab_kept.len(), feature: f });
                 // The slab chosen, ready to delete.
                 s.selection = vec![crate::Sel::Body { name }];

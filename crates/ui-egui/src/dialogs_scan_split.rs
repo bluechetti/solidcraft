@@ -82,10 +82,11 @@ impl SavedCutter {
 
 /// The Split dialog set to the Split `step` being edited: its cutter and facing turned from the
 /// scan's own frame into the world by `frame` (where the scan's component is placed, as the
-/// command turned them the other way), the side it kept, its envelope and its ribbon.
+/// command turned them the other way), the side it kept (Both when it made the other side a scan),
+/// its envelope and its ribbon.
 pub fn refill(k: &mut SplitMesh, step: &solidcraft_engine::doc::scan_clean::CleanStep, frame: Option<&solidcraft_engine::doc::Mat>) {
     use solidcraft_engine::doc::scan_clean::{CleanStep, SplitCutter};
-    let CleanStep::Split { cutter, keep, envelope, facing, .. } = step else { return };
+    let CleanStep::Split { cutter, keep, envelope, facing, other, .. } = step else { return };
     let point = |q: &[f64; 3]| {
         let q = cad_values::Vec3::new(q[0], q[1], q[2]);
         frame.map_or(q, |m| solidcraft_engine::doc::apply_point(m, q))
@@ -102,7 +103,12 @@ pub fn refill(k: &mut SplitMesh, step: &solidcraft_engine::doc::scan_clean::Clea
             SavedCutter::Curve { points: points.iter().map(point).collect(), closed: *closed }
         }
     });
-    k.keep = if *keep > 0 { 1 } else { 2 };
+    // Both when the step made the other side a scan of its own.
+    k.keep = match (*keep > 0, other.is_some()) {
+        (true, true) => 0,
+        (true, false) => 1,
+        (false, _) => 2,
+    };
     k.envelope = *envelope;
     k.saved_facing = facing.as_ref().map(way);
     k.facing_only = k.saved_facing.is_some();
@@ -640,6 +646,51 @@ mod tests {
             h.app.session.doc.feature(step).map(|f| &f.kind),
             Some(solidcraft_engine::doc::FeatureKind::ScanClean { step: solidcraft_engine::doc::scan_clean::CleanStep::Split { keep: -1, .. }, .. })
         ));
+    }
+
+    /// The lowest and highest Z of the scan `name`.
+    fn heights(h: &crate::scenario::Harness, name: &str) -> (f64, f64) {
+        let state = h.app.session.model.state();
+        let (positions, _) = state.body(name).and_then(|b| b.body.triangle_mesh()).expect("the scan");
+        positions.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)))
+    }
+
+    /// Both sides kept of a cleaned scan: the scan keeps the side in front as a Split step, and the
+    /// side behind becomes a scan of its own. Editing the step opens on Both; the plane moved up 4
+    /// mm by its arrow's value and OK, both sides follow the new cut, still two scans and one step.
+    /// The other side's scan was left as it was first cut (its top at Z = 8).
+    #[test]
+    fn editing_a_both_split_moves_both_sides() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("block.stl");
+        std::fs::write(&path, grid_box_stl(8)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("scan.reduce", json!({"ratio": 0.5})).unwrap();
+        let r = h.app.run("scan.split", json!({"plane": {"origin": [0, 0, 8], "normal": [0, 0, 1]}, "keep": "both"})).unwrap();
+        let step = r["feature"].as_u64().expect("a Split step");
+        let scan = r["body"].as_str().unwrap().to_owned();
+        let other = r["made"][0]["body"].as_str().expect("the other side, a scan of its own").to_owned();
+        h.app.run("select.clear", json!({})).unwrap();
+        assert!((heights(&h, &scan).0 - 8.0).abs() < 1e-6 && (heights(&h, &other).1 - 8.0).abs() < 1e-6, "cut at Z = 8");
+        let features = h.app.session.doc.features.len();
+
+        h.app.edit_feature(step);
+        h.frames(3);
+        if let Some(Kind::ScanSplit(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            assert_eq!(k.keep, 0, "Both");
+            k.shift = 4.0;
+        }
+        h.frames(3);
+        let at = first_crossing(&h.app).expect("the cut worked out again");
+        assert!((at.z - 12.0).abs() < 1e-6, "on the moved plane: {at:?}");
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        let names: Vec<String> = scans(&h).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names.len(), 2, "the scan and the other side, no third: {names:?}");
+        assert!((heights(&h, &scan).0 - 12.0).abs() < 1e-6, "the scan's side starts at the new cut: {:?}", heights(&h, &scan));
+        assert!((heights(&h, &other).1 - 12.0).abs() < 1e-6, "the other side's scan reaches the new cut: {:?}", heights(&h, &other));
+        assert_eq!(h.app.session.doc.features.len(), features, "still one step and one other scan");
     }
 
     /// A construction plane picked: the crossing is worked out and drawn before anything

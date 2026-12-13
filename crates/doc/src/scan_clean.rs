@@ -131,7 +131,9 @@ pub enum CleanStep {
     /// scan's own frame) and the side `keep` kept (1 the cutter's positive side, -1 the other);
     /// with `envelope` (mm, 0: one cut) the slab between two cuts half of it either side goes
     /// too, and with `facing` only triangles facing that way are cut. A scan no step has changed
-    /// is still cut in its Insert Mesh, as before.
+    /// is still cut in its Insert Mesh, as before. With Both (`keep` 1), `other` is the scan made
+    /// at the time of the other side, and `slab` the envelope's slab's, each an Insert Mesh of its
+    /// own: the step made again (redefined) writes them again from its new cut.
     Split {
         cutter: SplitCutter,
         keep: i8,
@@ -139,6 +141,10 @@ pub enum CleanStep {
         envelope: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         facing: Option<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        other: Option<BodyName>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slab: Option<BodyName>,
     },
     /// Complete by Mirroring: the scan reflected in the plane through `point` square to the unit
     /// `normal` (in the scan's own frame), and the reflected triangles that land where the scan
@@ -437,9 +443,13 @@ impl CleanStep {
             }
             CleanStep::RemoveMarkers { radius, centres, fair } => json!({ "radius": radius, "centres": centres, "fair": fair }),
             CleanStep::RemoveAndFill { area, fair } => json!({ "area": area, "fair": fair }),
-            CleanStep::Split { cutter, keep, envelope, facing } => {
+            CleanStep::Split { cutter, keep, envelope, facing, other, .. } => {
                 let mut p = cutter.params();
-                p["keep"] = json!(if *keep > 0 { "front" } else { "back" });
+                p["keep"] = json!(match (*keep > 0, other.is_some()) {
+                    (true, true) => "both",
+                    (true, false) => "front",
+                    (false, _) => "back",
+                });
                 if *envelope > 0.0 {
                     p["envelope"] = json!(envelope);
                 }
@@ -546,6 +556,10 @@ impl CleanStep {
                 bad("takes 1 to 10000 centres of three finite numbers")
             }
             CleanStep::Split { keep, .. } if !matches!(keep, -1 | 1) => bad("keeps side 1 or -1"),
+            CleanStep::Split { keep: -1, other: Some(_), .. } => bad("names the other side's scan only when it keeps side 1 (Both)"),
+            CleanStep::Split { other, slab, .. } if [other, slab].into_iter().flatten().any(|n| n.trim().is_empty()) => {
+                bad("names the other side's scan and the slab's by a name that is not empty")
+            }
             CleanStep::Split { envelope, .. } if !(envelope.is_finite() && *envelope >= 0.0) => bad("needs an envelope that is a length of 0 or more"),
             CleanStep::Split { facing: Some(f), .. } if !unit_ish(f) => bad("needs a facing that is a direction"),
             CleanStep::MirrorFill { point, normal, .. } if !(finite(point) && unit_ish(normal)) => {
@@ -929,7 +943,7 @@ fn work(step: &CleanStep, scan: &Body, with: &[&Body]) -> Result<Cleaned, Refuse
             };
             made(&done.positions, &done.triangles, report)
         }
-        CleanStep::Split { cutter, keep, envelope, facing } => {
+        CleanStep::Split { cutter, keep, envelope, facing, .. } => {
             let facing = facing.as_ref().and_then(|f| vec3(f).normalized());
             let cut = solidcraft_scan::split::split(&on, cutter.build()?, *envelope, facing).map_err(|e| Refused::Failed(e.to_string()))?;
             let (p, t) = cut.keep(&[*keep]);
@@ -1185,12 +1199,19 @@ mod tests {
         assert_eq!(held.params(), serde_json::json!({"within": 0.05, "keep_rim": true}));
         // A Split step and a Mirror Fill step keep plain numbers, checked as untrusted.
         let plane = SplitCutter::Plane { point: [0.0, 0.0, 8.0], normal: [0.0, 0.0, 1.0] };
-        let split = CleanStep::Split { cutter: plane.clone(), keep: -1, envelope: 0.0, facing: None };
+        let split = CleanStep::Split { cutter: plane.clone(), keep: -1, envelope: 0.0, facing: None, other: None, slab: None };
         split.check().unwrap();
         let text = serde_json::to_string(&split).unwrap();
         assert_eq!(text, r#"{"op":"split","cutter":{"kind":"plane","point":[0.0,0.0,8.0],"normal":[0.0,0.0,1.0]},"keep":-1,"envelope":0.0}"#);
         assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), split);
         assert_eq!(split.params(), serde_json::json!({"plane": {"origin": [0.0, 0.0, 8.0], "normal": [0.0, 0.0, 1.0]}, "keep": "back"}));
+        // With Both, the other side's scan is named, and the step is made again as Both.
+        let both = CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: 0.0, facing: None, other: Some("b Behind".into()), slab: None };
+        both.check().unwrap();
+        let text = serde_json::to_string(&both).unwrap();
+        assert!(text.ends_with(r#""keep":1,"envelope":0.0,"other":"b Behind"}"#), "{text}");
+        assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), both);
+        assert_eq!(both.params()["keep"], "both");
         let fill = CleanStep::MirrorFill { point: [30.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0], reach: None };
         fill.check().unwrap();
         let text = serde_json::to_string(&fill).unwrap();
@@ -1198,14 +1219,16 @@ mod tests {
         assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), fill);
         let curve = |points: Vec<[f64; 3]>, reach: f64| SplitCutter::Curve { points, closed: false, facing: [0.0, 0.0, 1.0], reach, ribbon: None };
         for bad in [
-            CleanStep::Split { cutter: plane.clone(), keep: 0, envelope: 0.0, facing: None },
-            CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: f64::NAN, facing: None },
-            CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: 0.0, facing: Some([0.0, 0.0, 0.0]) },
-            CleanStep::Split { cutter: SplitCutter::Plane { point: [f64::INFINITY, 0.0, 0.0], normal: [0.0, 0.0, 1.0] }, keep: 1, envelope: 0.0, facing: None },
-            CleanStep::Split { cutter: SplitCutter::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1e-12] }, keep: 1, envelope: 0.0, facing: None },
-            CleanStep::Split { cutter: curve(vec![[0.0; 3]], 1.0), keep: 1, envelope: 0.0, facing: None },
-            CleanStep::Split { cutter: curve(vec![[0.0; 3], [1.0, 0.0, 0.0]], 0.0), keep: 1, envelope: 0.0, facing: None },
-            CleanStep::Split { cutter: curve(vec![[0.0; 3]; MAX_CURVE_POINTS + 1], 1.0), keep: 1, envelope: 0.0, facing: None },
+            CleanStep::Split { cutter: plane.clone(), keep: 0, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: f64::NAN, facing: None, other: None, slab: None },
+            CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: 0.0, facing: Some([0.0, 0.0, 0.0]), other: None, slab: None },
+            CleanStep::Split { cutter: SplitCutter::Plane { point: [f64::INFINITY, 0.0, 0.0], normal: [0.0, 0.0, 1.0] }, keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split { cutter: SplitCutter::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1e-12] }, keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split { cutter: curve(vec![[0.0; 3]], 1.0), keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split { cutter: curve(vec![[0.0; 3], [1.0, 0.0, 0.0]], 0.0), keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split { cutter: curve(vec![[0.0; 3]; MAX_CURVE_POINTS + 1], 1.0), keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split { cutter: plane.clone(), keep: -1, envelope: 0.0, facing: None, other: Some("b".into()), slab: None },
+            CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: 0.0, facing: None, other: Some(" ".into()), slab: None },
             CleanStep::MirrorFill { point: [f64::NAN, 0.0, 0.0], normal: [1.0, 0.0, 0.0], reach: None },
             CleanStep::MirrorFill { point: [0.0; 3], normal: [0.0; 3], reach: None },
             CleanStep::MirrorFill { point: [0.0; 3], normal: [1.0, 0.0, 0.0], reach: Some(-1.0) },
