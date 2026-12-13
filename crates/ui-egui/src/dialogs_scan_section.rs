@@ -37,17 +37,35 @@ pub struct SectionSketch {
     /// the preference `section_tolerance_from_scan` off starts it at 0.1 mm, as before.
     pub from_scan: bool,
     shown: Option<Shown>,
+    /// The cut being worked out beside the window (a large scan), the last one staying drawn
+    /// meanwhile.
+    pending: Option<std::sync::Arc<crate::scan_job::Job<Key, Cut>>>,
+}
+
+/// What a cut was worked out for: the plane, the offset, the tolerance asked (0: the cut's own),
+/// the design's revision, and whether the tolerance follows the cut.
+type Key = (usize, u64, u64, u64, bool);
+
+/// The scan cut, the plane, the outlines fitted and the tolerance they were fitted within; or why not.
+type Cut = Result<(String, Plane, Vec<Outline>, f64), String>;
+
+/// The cut of the scan by `plane` (of [`PLANES`]) at `offset`, fitted within `asked` (else the
+/// cut's own tolerance), on `s`.
+fn cut_on(s: &solidcraft_engine::Session, plane: usize, offset: f64, asked: Option<f64>) -> Cut {
+    section::standard_plane(PLANES[plane.min(PLANES.len() - 1)], offset)
+        .ok_or_else(|| "no such plane".to_owned())
+        .and_then(|plane| section::preview(s, None, plane, asked).map_err(|e| e.to_string()))
 }
 
 impl Default for SectionSketch {
     fn default() -> Self {
-        SectionSketch { plane: 0, offset: 0.0, offset_set: false, tolerance: section::TOLERANCE, from_scan: false, shown: None }
+        SectionSketch { plane: 0, offset: 0.0, offset_set: false, tolerance: section::TOLERANCE, from_scan: false, shown: None, pending: None }
     }
 }
 
 #[derive(Clone, Debug)]
 struct Shown {
-    key: (usize, u64, u64, u64, bool),
+    key: Key,
     result: Result<(String, Plane, Vec<Outline>), String>,
 }
 
@@ -65,7 +83,8 @@ fn in_sketch(app: &SolveApp) -> bool {
     app.session.active_sketch.is_some()
 }
 
-/// Cut and fit again when the plane, the tolerance or the design has changed; while the tolerance
+/// Cut and fit again when the plane, the tolerance or the design has changed (beside the window on
+/// a large scan, the last cut staying drawn until the new one is there); while the tolerance
 /// follows the cut, it is the cut's.
 fn cut(app: &SolveApp, k: &mut SectionSketch) {
     if !k.offset_set
@@ -78,13 +97,11 @@ fn cut(app: &SolveApp, k: &mut SectionSketch) {
     let tolerance = if k.from_scan { 0 } else { k.tolerance.to_bits() };
     let key = (k.plane, k.offset.to_bits(), tolerance, app.session.revision, k.from_scan);
     if k.shown.as_ref().is_some_and(|s| s.key == key) {
+        k.pending = None;
         return;
     }
-    let plane = section::standard_plane(PLANES[k.plane.min(PLANES.len() - 1)], k.offset);
-    let asked = (!k.from_scan).then_some(k.tolerance);
-    let result = plane
-        .ok_or_else(|| "no such plane".to_owned())
-        .and_then(|plane| section::preview(&app.session, None, plane, asked).map_err(|e| e.to_string()));
+    let (plane, offset, asked) = (k.plane, k.offset, (!k.from_scan).then_some(k.tolerance));
+    let Some(result) = crate::scan_job::fetch(app, &mut k.pending, &key, move |s| cut_on(s, plane, offset, asked)) else { return };
     let result = result.map(|(body, plane, outlines, used)| {
         if k.from_scan {
             k.tolerance = used;
@@ -138,11 +155,18 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SectionSketch) -> bool {
         None => {}
     }
     ui_kit::text(ui, tr("ui.scan_section_hint"), ui_kit::Text::Hint("scan_section_hint"));
+    if k.pending.is_some() {
+        crate::scan_job::refining_note(ui, "scan_section_refining");
+    }
     false
 }
 
 /// What OK runs: the cut sketched.
 pub fn commands(app: &SolveApp, k: &SectionSketch) -> Result<Vec<(String, Value)>, String> {
+    // The cut drawn is for a plane or tolerance since changed: OK waits for the one being worked out.
+    if k.pending.is_some() {
+        return Err(tr("ui.scan_refining").into());
+    }
     let (body, _, outlines) = k.shown.as_ref().ok_or("still cutting the scan")?.result.as_ref().map_err(Clone::clone)?;
     if outlines.is_empty() {
         return Err(tr("ui.scan_section_nothing").into());
@@ -315,5 +339,54 @@ mod tests {
         let (k, p) = open(&mut h);
         assert!(!k.from_scan && k.tolerance == section::TOLERANCE);
         assert_eq!(p["tolerance"], "0.1 mm", "as before: {p}");
+    }
+
+    /// On a large scan the cut is worked out beside the window: the frame after the offset changes
+    /// still draws the last cut and says it is working, the design untouched; once the worker hands
+    /// back, the cut is the one worked out here.
+    #[test]
+    fn on_a_large_scan_the_cut_is_worked_out_beside_the_window() {
+        let mut h = crate::scenario::Harness::new();
+        tube(&mut h);
+        h.app.start("scan.section_sketch");
+        if let Some(Kind::ScanSection(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.offset = 10.0;
+            k.offset_set = true;
+        }
+        h.frames(2);
+        let shown = |h: &crate::scenario::Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::ScanSection(k)) => (k.shown.clone(), k.pending.is_some(), k.clone()),
+            _ => panic!("the dialog"),
+        };
+        let first = shown(&h).0.expect("a cut");
+        let features = h.app.session.doc.features.len();
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        if let Some(Kind::ScanSection(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.offset = 15.0;
+        }
+        h.frames(2);
+        let (now, working, k) = shown(&h);
+        assert!(working, "worked out beside the window");
+        assert_eq!(now.map(|s| s.key), Some(first.key), "the last cut stays drawn meanwhile");
+        assert!(commands(&h.app, &k).is_err(), "OK waits for the cut being worked out");
+        assert_eq!(h.app.session.doc.features.len(), features, "nothing in the design changed");
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if !shown(&h).1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        let (now, working, k) = shown(&h);
+        assert!(!working, "worked out");
+        let now = now.expect("the new cut");
+        let Ok((body, plane, outlines, used)) = cut_on(&h.app.session, k.plane, 15.0, None) else { panic!("cut here") };
+        let here: Result<_, String> = Ok((body, plane, outlines));
+        assert_eq!(format!("{:?}", now.result), format!("{here:?}"), "as cut on the window thread");
+        assert_eq!(k.tolerance, used, "the tolerance follows the new cut");
+        assert_eq!(h.app.session.doc.features.len(), features);
     }
 }
