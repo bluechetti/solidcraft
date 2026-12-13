@@ -352,8 +352,11 @@ fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 fn trace(cells: &[usize], n: usize, cell: f64, reach: f64) -> Option<Vec<Vec2>> {
     let member: std::collections::HashSet<usize> = cells.iter().copied().collect();
     // Each side between a member and a non-member, run with the member on its left: from grid
-    // corner to grid corner (corner (i, j) is the cell's lower left).
-    let mut next: std::collections::HashMap<(usize, usize), (usize, usize)> = std::collections::HashMap::new();
+    // corner to grid corner (corner (i, j) is the cell's lower left). Kept in order, so each loop
+    // is walked from its lowest corner: walked from whichever corner a hash map gave first, the
+    // outline began somewhere else in every run, and the sums over it rounded otherwise (a car
+    // rim's window wall, and so its model, a little different each time, 2026-12-13).
+    let mut next: std::collections::BTreeMap<(usize, usize), (usize, usize)> = std::collections::BTreeMap::new();
     for &c in cells {
         let (i, j) = (c % n, c / n);
         let out = |di: i64, dj: i64| {
@@ -375,7 +378,7 @@ fn trace(cells: &[usize], n: usize, cell: f64, reach: f64) -> Option<Vec<Vec2>> 
     }
     let mut loops: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut left = next.clone();
-    while let Some((&start, _)) = left.iter().next() {
+    while let Some((&start, _)) = left.first_key_value() {
         let mut ring = vec![start];
         let mut here = start;
         while let Some(to) = left.remove(&here) {
@@ -918,6 +921,26 @@ mod tests {
         assert!(middle.len() > 40.0 && middle.len() < 75.0, "{middle:?}");
         // Five spokes asked of a wheel with four openings: none.
         assert!(opening(&scan, &axis, 5).is_none());
+    }
+
+    /// The same scan gives the same opening, to the last bit, however often it is read: its
+    /// outline begins at its lowest corner (the least along the plane's x, then y), not wherever
+    /// a hash map's order began it, which differs between maps and runs (a car rim's window wall,
+    /// and so its model, came out a little different in every run, 2026-12-13).
+    #[test]
+    fn an_opening_is_read_the_same_every_time() {
+        let (positions, triangles) = flat_wheel(4);
+        let scan = Scan::new(&positions, &triangles);
+        let axis = Axis { point: Vec3::ZERO, direction: Vec3::Z };
+        let bits = |o: &Opening| o.outline.iter().map(|p| (p.x.to_bits(), p.y.to_bits())).collect::<Vec<_>>();
+        let first = opening(&scan, &axis, 4).expect("four openings");
+        for _ in 0..8 {
+            let again = opening(&scan, &axis, 4).expect("four openings");
+            assert_eq!(bits(&again), bits(&first));
+            assert_eq!(again.depth.map(|(a, b)| (a.to_bits(), b.to_bits())), first.depth.map(|(a, b)| (a.to_bits(), b.to_bits())));
+        }
+        let lowest = first.outline.iter().copied().min_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y))).expect("an outline");
+        assert_eq!(first.outline.first().map(|p| (p.x.to_bits(), p.y.to_bits())), Some((lowest.x.to_bits(), lowest.y.to_bits())));
     }
 
     /// A wheel of five spokes seen along its axis: five windows, 72° apart, halfway between the
