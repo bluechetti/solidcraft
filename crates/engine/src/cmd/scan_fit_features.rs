@@ -161,47 +161,36 @@ impl Search<'_> {
         }
         now
     }
-
-    /// The values changed put back one at a time, the last first, until no more features fail
-    /// than before and both sides agree better than `before`: the shares then, or `None` once
-    /// all are put back. Each try builds the whole design again.
-    fn mend(&mut self, s: &mut Session, before: ScanFitShares) -> Option<ScanFitShares> {
-        while let Some(c) = self.changed.pop() {
-            // Out of time: each step back is a rebuild; the rest are put back at once.
-            if self.started.elapsed().as_secs_f64() > self.seconds {
-                self.changed.push(c);
-                return None;
-            }
-            let angle = self.angles.get(&c.parameter).copied().unwrap_or(false);
-            if run(s, "parameters.change", json!({"name": c.parameter, "expression": expression(c.from, angle)})).is_err() {
-                continue;
-            }
-            if self.changed.is_empty() {
-                return None;
-            }
-            if failing(s) <= self.failing
-                && let Some(after) = shares(s, self.scan, self.body).filter(|after| better(*after, before))
-            {
-                return Some(after);
-            }
-        }
-        None
-    }
-
-    /// Every value changed put back as it was, in one change, and forgotten.
-    fn put_back(&mut self, s: &mut Session) -> Result<()> {
-        if self.changed.is_empty() {
-            return Ok(());
-        }
-        let changes: serde_json::Map<String, Value> = self
-            .changed
-            .iter()
-            .map(|c| (c.parameter.clone(), Value::String(expression(c.from, self.angles.get(&c.parameter).copied().unwrap_or(false)))))
-            .collect();
-        self.changed.clear();
-        run(s, "parameters.change", json!({"changes": changes})).map(|_| ())
-    }
 }
+
+/// The design built again from `original` (as it came) with only the values `changed` keeps, in
+/// one change: one rebuild, which also rolls a rolled-back timeline forward. Putting each tried
+/// value back by its number left a design that rebuilt otherwise than it had (a round re-picked
+/// on a changed body failed on the next full rebuild, the bracket's Fillet from Scan 14.5,
+/// 2026-12-12). Whether it held (no more features failing than `failing`; else the design is left
+/// as it came), and how many seconds it took.
+fn settle(s: &mut Session, original: &std::sync::Arc<solidcraft_doc::Document>, changed: &[ScanFitChange], angles: &BTreeMap<String, bool>, failing0: usize) -> (bool, f64) {
+    let started = std::time::Instant::now();
+    let kept: serde_json::Map<String, Value> =
+        changed.iter().map(|c| (c.parameter.clone(), Value::String(expression(c.to, angles.get(&c.parameter).copied().unwrap_or(false))))).collect();
+    s.doc = original.clone();
+    let applied = if kept.is_empty() {
+        s.refresh();
+        Ok(())
+    } else {
+        run(s, "parameters.change", json!({"changes": kept})).map(|_| ())
+    };
+    let held = applied.is_ok() && failing(s) <= failing0;
+    if !held {
+        s.doc = original.clone();
+        s.refresh();
+    }
+    (held, started.elapsed().as_secs_f64())
+}
+
+/// The pass before the rounds leaves this share of the time for the design to be built again
+/// after it: the bracket's rebuild took 22 to 28 s of a 60 s budget (2026-12-13).
+const SETTLE_SHARE: f64 = 0.4;
 
 fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.fit_features";
@@ -339,6 +328,9 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     let mut now = before;
     let mut first_pass = String::new();
     let mut rolled_any = false;
+    let mut rebuilt = String::new();
+    // How long building the design again takes: what each pass leaves time for after it.
+    let mut rebuild = 0.0;
     if !shapes.is_empty() {
         // (A marker moved by a nested command is evaluated by the next edit only: refreshed here.)
         let rolled = first_round.is_some_and(|k| run(s, "timeline.roll_to", json!({"position": k})).is_ok());
@@ -346,79 +338,72 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             s.refresh();
             rolled_any = true;
         }
+        // The rolled pass leaves a share of the time for the design to be built again after it.
+        let whole = search.seconds;
+        search.seconds = whole * (1.0 - SETTLE_SHARE);
         let searched = shares(s, &scan, &body).map(|at_start| search.values(s, &early, at_start));
-        if rolled {
-            run(s, "timeline.roll_to", json!({}))?;
-            s.refresh();
-        }
+        search.seconds = whole;
+        // Built again as it came with the values kept: the timeline rolled forward in the same
+        // rebuild.
+        let found = search.changed.len();
+        let (held, took) = settle(s, &original, &search.changed, &search.angles, search.failing);
+        rebuild = took;
         if let Some(rolled_to) = searched {
-            let found = search.changed.len();
-            let broke = failing(s) > search.failing;
-            match shares(s, &scan, &body) {
-                // Better with the rounds, but a round now fails: the values put back the last
-                // first, until none does.
-                Some(after) if rolled && broke && better(after, now) => match search.mend(s, now) {
-                    Some(mended) => {
-                        first_pass = format!("; before the rounds {found} value(s) moved, {} kept: a round the rest left failing", search.changed.len());
-                        now = mended;
+            match (held, shares(s, &scan, &body)) {
+                (true, Some(after)) if found == 0 || better(after, now) => now = after,
+                (held, after) => {
+                    if held {
+                        s.doc = original.clone();
+                        s.refresh();
                     }
-                    None => {
-                        search.put_back(s)?;
-                        first_pass = format!("; before the rounds {found} value(s) moved, put back: each left a round failing");
-                    }
-                },
-                Some(after) if rolled && (broke || !better(after, now)) => {
-                    search.put_back(s)?;
-                    first_pass = format!(
-                        "; before the rounds {found} value(s) moved (the scan {:.1} %, the model {:.1} % without the rounds), put back: with the rounds the scan {:.1} %, the model {:.1} %{}",
-                        100.0 * rolled_to.scan,
-                        100.0 * rolled_to.model,
-                        100.0 * after.scan,
-                        100.0 * after.model,
-                        if broke { ", a round failing" } else { "" }
-                    );
+                    search.changed.clear();
+                    first_pass = match after.filter(|_| held) {
+                        Some(after) => format!(
+                            "; before the rounds {found} value(s) moved (the scan {:.1} %, the model {:.1} % without the rounds), put back: with the rounds the scan {:.1} %, the model {:.1} %",
+                            100.0 * rolled_to.scan,
+                            100.0 * rolled_to.model,
+                            100.0 * after.scan,
+                            100.0 * after.model
+                        ),
+                        None => format!("; before the rounds {found} value(s) moved, put back: a feature failed with them"),
+                    };
                 }
-                Some(after) => now = after,
-                None => search.put_back(s)?,
             }
         }
     }
-    // Then, as time allows, the same values again with every feature built: without its rounds a
-    // part's edges stand sharp where the scan is round, and a value judged so stops short.
-    if rolled_any {
-        now = search.values(s, &shapes, now);
+    // Then, as time allows, the same values again with every feature built (without its rounds a
+    // part's edges stand sharp where the scan is round, and a value judged so stops short), and
+    // the rounds' radii; time left for one more rebuild after them.
+    search.seconds = (search.seconds - rebuild).max(0.0);
+    let tried_before = search.tried;
+    // Only what the rolled pass could not reach (built after the rounds) and the values it moved
+    // (judged without the rounds, a value stops short of where it fits with them), each try
+    // counted as long as building the design again took: a try with every round built took 22 s
+    // on the bracket, one with the timeline rolled back 3 s (2026-12-13).
+    let moved: Vec<String> = search.changed.iter().map(|c| c.parameter.clone()).collect();
+    let late: Vec<&Trial> =
+        shapes.iter().copied().filter(|t| !rolled_any || first_round.is_some_and(|k| t.at >= k) || moved.contains(&t.name)).collect();
+    let rolled_longest = search.longest;
+    search.longest = search.longest.max(rebuild);
+    if !late.is_empty() {
+        now = search.values(s, &late, now);
     }
+    // A round's radius rebuilds only from the round on: its tries are timed as they go.
+    search.longest = rolled_longest;
     if !blends.is_empty() {
         now = search.values(s, &blends, now);
     }
-    // Built again from the design as it came with only the values kept, in one change: putting
-    // each tried value back by its number left a design that rebuilt otherwise than it had (a
-    // round re-picked on a changed body failed on the next full rebuild, the bracket's Fillet
-    // from Scan 14.5, 2026-12-12). Where a feature then fails, the design is left as it came.
-    let mut rebuilt = String::new();
-    {
-        let kept: serde_json::Map<String, Value> = search
-            .changed
-            .iter()
-            .map(|c| (c.parameter.clone(), Value::String(expression(c.to, search.angles.get(&c.parameter).copied().unwrap_or(false)))))
-            .collect();
-        s.doc = original.clone();
-        let applied = if kept.is_empty() {
-            s.refresh();
-            Ok(())
+    if search.tried > tried_before {
+        let kept = search.changed.len();
+        let (held, _) = settle(s, &original, &search.changed, &search.angles, search.failing);
+        if held {
+            now = shares(s, &scan, &body).unwrap_or(now);
         } else {
-            run(s, "parameters.change", json!({"changes": kept})).map(|_| ())
-        };
-        if applied.is_err() || failing(s) > search.failing {
-            s.doc = original.clone();
-            s.refresh();
-            if !search.changed.is_empty() {
-                rebuilt = format!("; the {} value(s) kept put back: built again from the design as it came, a feature failed with them", search.changed.len());
+            if kept > 0 {
+                rebuilt = format!("; the {kept} value(s) kept put back: built again from the design as it came, a feature failed with them");
             }
             search.changed.clear();
             now = before;
-        } else if !kept.is_empty() {
-            now = shares(s, &scan, &body).unwrap_or(now);
         }
     }
     let stalled = if search.too_slow() { format!("; stopped: a try took {:.0} s, too long to try more", search.longest) } else { String::new() };
