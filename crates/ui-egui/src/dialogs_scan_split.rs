@@ -52,8 +52,61 @@ pub struct SplitMesh {
     /// How far (mm) a plane cutter is moved along its normal from the one picked: dragged by its
     /// arrow ([`crate::plane_handle`]) or typed.
     pub shift: f64,
+    /// Editing a Split step: the cutter it was saved with, in the world, used while nothing is
+    /// picked (a plane moved by [`Self::shift`] as a picked one is).
+    pub saved: Option<SavedCutter>,
+    /// And the way its cut faced, in the world, used while Facing Only stays ticked.
+    pub saved_facing: Option<cad_values::Vec3>,
     shown: Option<Box<Shown>>,
     pending: Option<Arc<scan_job::Job<String, Result<Marked, String>>>>,
+}
+
+/// A Split step's cutter as the dialog shows it again, in the world.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedCutter {
+    Plane { origin: cad_values::Vec3, normal: cad_values::Vec3 },
+    Curve { points: Vec<cad_values::Vec3>, closed: bool },
+}
+
+impl SavedCutter {
+    /// The cutter as `scan.split` takes it, a plane moved `shift` along its normal.
+    fn param(&self, shift: f64) -> Value {
+        match self {
+            SavedCutter::Plane { origin, normal } => json!({"plane": crate::plane_handle::shifted(*origin, *normal, shift)}),
+            SavedCutter::Curve { points, closed } => {
+                json!({"curve": {"points": points.iter().map(|q| [q.x, q.y, q.z]).collect::<Vec<_>>(), "closed": closed}})
+            }
+        }
+    }
+}
+
+/// The Split dialog set to the Split `step` being edited: its cutter and facing turned from the
+/// scan's own frame into the world by `frame` (where the scan's component is placed, as the
+/// command turned them the other way), the side it kept, its envelope and its ribbon.
+pub fn refill(k: &mut SplitMesh, step: &solidcraft_engine::doc::scan_clean::CleanStep, frame: Option<&solidcraft_engine::doc::Mat>) {
+    use solidcraft_engine::doc::scan_clean::{CleanStep, SplitCutter};
+    let CleanStep::Split { cutter, keep, envelope, facing, .. } = step else { return };
+    let point = |q: &[f64; 3]| {
+        let q = cad_values::Vec3::new(q[0], q[1], q[2]);
+        frame.map_or(q, |m| solidcraft_engine::doc::apply_point(m, q))
+    };
+    let way = |v: &[f64; 3]| {
+        let v = cad_values::Vec3::new(v[0], v[1], v[2]);
+        let v = frame.map_or(v, |m| solidcraft_engine::doc::apply_vector(m, v));
+        v.normalized().unwrap_or(v)
+    };
+    k.saved = Some(match cutter {
+        SplitCutter::Plane { point: at, normal } => SavedCutter::Plane { origin: point(at), normal: way(normal) },
+        SplitCutter::Curve { points, closed, ribbon, .. } => {
+            k.offset = ribbon.unwrap_or(0.0);
+            SavedCutter::Curve { points: points.iter().map(point).collect(), closed: *closed }
+        }
+    });
+    k.keep = if *keep > 0 { 1 } else { 2 };
+    k.envelope = *envelope;
+    k.saved_facing = facing.as_ref().map(way);
+    k.facing_only = k.saved_facing.is_some();
+    k.shift = 0.0;
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +148,10 @@ fn cutter(app: &SolveApp, k: &SplitMesh, inputs: &[SelInput]) -> Option<Value> {
     let s = &app.session;
     // Nothing picked: what is selected on the scan, if anything.
     let Some(first) = items(inputs, 0).first() else {
+        // Editing a Split step: the cutter it was saved with.
+        if let Some(saved) = &k.saved {
+            return Some(saved.param(k.shift));
+        }
         return solidcraft_engine::cmd::scan::select::selected(s).filter(|k| k.count > 0).map(|_| json!({"selection": true}));
     };
     let scan = target(app)?;
@@ -145,10 +202,15 @@ fn params(app: &SolveApp, k: &SplitMesh, inputs: &[SelInput]) -> Option<Value> {
         p["offset"] = json!(format!("{} mm", k.offset));
     }
     if k.facing_only {
-        // To about 3°: a view turned a little does not cut again.
-        let back = app.cam.back();
+        // To about 3°: a view turned a little does not cut again. A step edited keeps its own.
         let r = |x: f64| (x * 20.0).round() / 20.0;
-        p["facing"] = json!([r(back.x), r(back.y), r(back.z)]);
+        p["facing"] = match k.saved_facing {
+            Some(f) => json!([f.x, f.y, f.z]),
+            None => {
+                let back = app.cam.back();
+                json!([r(back.x), r(back.y), r(back.z)])
+            }
+        };
     }
     Some(p)
 }
@@ -266,6 +328,16 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SplitMesh, inputs: &[SelI
         choice_row(ui, tr("ui.scan_split_fit"), "scan_split_fit", &mut k.kind, &kinds);
     }
     look(app, k, inputs);
+    // Editing a Split step with nothing picked: say it cuts where it did.
+    if items(inputs, 0).is_empty()
+        && let Some(saved) = &k.saved
+    {
+        let note = match saved {
+            SavedCutter::Plane { .. } => "ui.scan_split_saved_plane",
+            SavedCutter::Curve { .. } => "ui.scan_split_saved_curve",
+        };
+        ui_kit::text(ui, tr(note), ui_kit::Text::Note("scan_split_saved"));
+    }
     let names = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).map(|m| m.planned.sides.names());
     let side = |name: &str| {
         tr(match name {
@@ -383,12 +455,14 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
 fn handle_plane(app: &SolveApp) -> Option<(crate::plane_handle::Plane, f64)> {
     let d = app.dialog.as_ref()?;
     let Kind::ScanSplit(k) = &d.kind else { return None };
-    let first = items(&d.inputs, 0).first()?.clone();
     let scan = target(app)?;
-    if matches!(&first, Sel::Face { body, .. } if *body == scan) {
-        return None;
-    }
-    let (origin, normal) = crate::plane_handle::picked(app, &first)?;
+    let (origin, normal) = match (items(&d.inputs, 0).first(), &k.saved) {
+        (Some(Sel::Face { body, .. }), _) if *body == scan => return None,
+        (Some(first), _) => crate::plane_handle::picked(app, first)?,
+        // Editing a Split step cut by a plane: its plane.
+        (None, Some(SavedCutter::Plane { origin, normal })) => (*origin, *normal),
+        (None, _) => return None,
+    };
     let b = scan_bounds(app, &scan)?;
     let middle = (b.min + b.max) * 0.5;
     let size = (b.max - b.min).len();
@@ -488,6 +562,84 @@ mod tests {
         }
         out.push_str("endsolid b\n");
         out
+    }
+
+    /// A box of 40 × 30 × 20 as an STL, each side cut into `n` × `n` squares: fine enough for a
+    /// clean step to change it.
+    fn grid_box_stl(n: u32) -> String {
+        let size = [40.0f64, 30.0, 20.0];
+        let mut out = String::from("solid b\n");
+        for axis in 0..3 {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            for high in [false, true] {
+                let at = |i: u32, j: u32| {
+                    let mut c = [0.0; 3];
+                    if high {
+                        c[axis] = size[axis];
+                    }
+                    c[u] = size[u] * f64::from(i) / f64::from(n);
+                    c[v] = size[v] * f64::from(j) / f64::from(n);
+                    c
+                };
+                for i in 0..n {
+                    for j in 0..n {
+                        for tri in [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] {
+                            out.push_str("facet normal 0 0 0\nouter loop\n");
+                            for [x, y, z] in tri {
+                                out.push_str(&format!("vertex {x} {y} {z}\n"));
+                            }
+                            out.push_str("endloop\nendfacet\n");
+                        }
+                    }
+                }
+            }
+        }
+        out.push_str("endsolid b\n");
+        out
+    }
+
+    /// The scans in the design, by name, and their triangles.
+    fn scans(h: &crate::scenario::Harness) -> Vec<(String, usize)> {
+        let state = h.app.session.model.state();
+        state.bodies.iter().filter_map(|b| Some((b.name.clone(), b.body.triangle_mesh().filter(|_| b.body.is_mesh())?.1.len()))).collect()
+    }
+
+    /// Editing a Split step (a scan reduced, then cut) from the timeline opens Split Mesh on the
+    /// plane and the side it was saved with, the crossing drawn there; OK unchanged makes the same
+    /// scan again, still one step. It opened on nothing picked, so OK cut nothing (or what was
+    /// selected) instead.
+    #[test]
+    fn editing_a_split_step_shows_its_plane_and_side_and_ok_unchanged_keeps_it() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("block.stl");
+        std::fs::write(&path, grid_box_stl(8)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("scan.reduce", json!({"ratio": 0.5})).unwrap();
+        let r = h.app.run("scan.split", json!({"plane": {"origin": [0, 0, 8], "normal": [0, 0, 1]}, "keep": "back"})).unwrap();
+        let step = r["feature"].as_u64().expect("a Split step");
+        h.app.run("select.clear", json!({})).unwrap();
+        let (features, before) = (h.app.session.doc.features.len(), scans(&h));
+        assert_eq!(before.len(), 1, "{before:?}");
+
+        h.app.edit_feature(step);
+        h.frames(3);
+        let Some(Kind::ScanSplit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("Split Mesh opens") };
+        let Some(SavedCutter::Plane { origin, normal }) = k.saved else { panic!("the plane saved: {:?}", k.saved) };
+        assert!((origin.z - 8.0).abs() < 1e-9 && (normal.z - 1.0).abs() < 1e-9, "the plane Z = 8: {origin:?} {normal:?}");
+        assert_eq!(k.keep, 2, "the side behind it kept");
+        let at = first_crossing(&h.app).expect("the cut worked out");
+        assert!((at.z - 8.0).abs() < 1e-6, "on the saved plane: {at:?}");
+        assert!(crate::scenario::rect_of("dialog:note:scan_split_saved").is_some(), "the dialog says it cuts where it did");
+
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        assert_eq!(scans(&h), before, "the same scan, as many triangles");
+        assert_eq!(h.app.session.doc.features.len(), features, "still one step");
+        assert!(matches!(
+            h.app.session.doc.feature(step).map(|f| &f.kind),
+            Some(solidcraft_engine::doc::FeatureKind::ScanClean { step: solidcraft_engine::doc::scan_clean::CleanStep::Split { keep: -1, .. }, .. })
+        ));
     }
 
     /// A construction plane picked: the crossing is worked out and drawn before anything

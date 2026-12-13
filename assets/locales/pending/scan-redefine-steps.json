@@ -1,0 +1,42 @@
+{
+  "ar": {
+    "ui.scan_split_saved_curve": "يقطع بالمنحنى المحفوظ مع الخطوة. اختر أداة قطع لتغييره.",
+    "ui.scan_split_saved_plane": "يقطع بالمستوى المحفوظ مع الخطوة. اختر أداة قطع لتغييره، أو حرّك المستوى بسهمه.",
+    "ui.scan_symmetry_saved_plane": "يعكس في المستوى المحفوظ مع الخطوة حتى تختار مستوى أو ترسم خطًا إرشاديًا."
+  },
+  "de": {
+    "ui.scan_split_saved_curve": "Schneidet mit der im Schritt gespeicherten Kurve. Wählen Sie einen Schneider, um sie zu ändern.",
+    "ui.scan_split_saved_plane": "Schneidet mit der im Schritt gespeicherten Ebene. Wählen Sie einen Schneider, um sie zu ändern, oder verschieben Sie die Ebene an ihrem Pfeil.",
+    "ui.scan_symmetry_saved_plane": "Spiegelt an der im Schritt gespeicherten Ebene, bis Sie eine Ebene wählen oder eine Führungslinie zeichnen."
+  },
+  "en": {
+    "ui.scan_split_saved_curve": "Cuts with the curve saved with the step. Pick a cutter to change it.",
+    "ui.scan_split_saved_plane": "Cuts with the plane saved with the step. Pick a cutter to change it, or move the plane by its arrow.",
+    "ui.scan_symmetry_saved_plane": "Mirrors in the plane saved with the step until you pick a plane or draw a guide."
+  },
+  "he": {
+    "ui.scan_split_saved_curve": "חותך בעקומה שנשמרה עם השלב. בחר חותך כדי לשנות אותה.",
+    "ui.scan_split_saved_plane": "חותך במישור שנשמר עם השלב. בחר חותך כדי לשנות אותו, או הזז את המישור בעזרת החץ שלו.",
+    "ui.scan_symmetry_saved_plane": "משקף במישור שנשמר עם השלב עד שתבחר מישור או תצייר קו מנחה."
+  },
+  "ja": {
+    "ui.scan_split_saved_curve": "ステップに保存された曲線で切ります。変えるにはカッターを選んでください。",
+    "ui.scan_split_saved_plane": "ステップに保存された平面で切ります。変えるにはカッターを選ぶか、矢印で平面を動かしてください。",
+    "ui.scan_symmetry_saved_plane": "平面を選ぶかガイドを描くまで、ステップに保存された平面で反転します。"
+  },
+  "ko": {
+    "ui.scan_split_saved_curve": "단계에 저장된 곡선으로 자릅니다. 바꾸려면 절단 도구를 고르세요.",
+    "ui.scan_split_saved_plane": "단계에 저장된 평면으로 자릅니다. 바꾸려면 절단 도구를 고르거나 화살표로 평면을 옮기세요.",
+    "ui.scan_symmetry_saved_plane": "평면을 고르거나 가이드를 그릴 때까지 단계에 저장된 평면으로 대칭합니다."
+  },
+  "vi": {
+    "ui.scan_split_saved_curve": "Cắt bằng đường cong đã lưu cùng bước. Chọn một vật cắt để đổi nó.",
+    "ui.scan_split_saved_plane": "Cắt bằng mặt phẳng đã lưu cùng bước. Chọn một vật cắt để đổi nó, hoặc kéo mũi tên để dời mặt phẳng.",
+    "ui.scan_symmetry_saved_plane": "Đối xứng qua mặt phẳng đã lưu cùng bước cho đến khi bạn chọn một mặt phẳng hoặc vẽ đường dẫn."
+  },
+  "zh": {
+    "ui.scan_split_saved_curve": "用随该步骤保存的曲线切割。选择一个切割对象即可更改。",
+    "ui.scan_split_saved_plane": "用随该步骤保存的平面切割。选择一个切割对象即可更改，或拖动箭头移动该平面。",
+    "ui.scan_symmetry_saved_plane": "在选择平面或绘制引导线之前，按随该步骤保存的平面镜像。"
+  }
+}

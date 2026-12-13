@@ -4800,7 +4800,10 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     trial.construct_only = false;
     trial.pattern_edit = None;
     let r = r?;
-    let made = r.get("feature").and_then(Value::as_u64).ok_or_else(|| match r.get("occurrences") {
+    // A command whose reply holds the feature's own reply (Complete by Mirroring's `feature`, as a
+    // feature command replies) made the feature it names there.
+    let made = r.get("feature").and_then(|f| f.as_u64().or_else(|| f.get("feature").and_then(Value::as_u64)));
+    let made = made.ok_or_else(|| match r.get("occurrences") {
         // A pattern of picked placements adds them again once and keeps no feature (#22942).
         Some(_) => bad(
             cmd,

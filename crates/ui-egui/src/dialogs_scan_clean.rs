@@ -132,6 +132,24 @@ pub fn refill(kind: &mut Kind, step: &CleanStep) {
     }
 }
 
+/// The dialog `d` set to the Scan Clean `step` of the scan `body` being edited, for the steps that
+/// keep a place on it (Split Mesh's cutter, Mirror Fill's plane): kept in the scan's own frame,
+/// shown in the world where the scan's component puts it, as the commands turn them.
+pub fn refill_placed(app: &SolveApp, d: &mut crate::dialogs::Dialog, body: &str, step: &CleanStep) {
+    let frame = solidcraft_engine::cmd::scan::scan_frame(&app.session, body);
+    match (&mut d.kind, step) {
+        (Kind::ScanSplit(k), CleanStep::Split { .. }) => crate::dialogs_scan_split::refill(k, step, frame.as_ref()),
+        (Kind::ScanSymmetry(k), CleanStep::MirrorFill { .. }) => {
+            crate::dialogs_scan::refill(k, step, frame.as_ref());
+            // On the step's own scan, whatever else is selected.
+            if let Some(scan) = d.inputs.get_mut(1) {
+                scan.items = vec![solidcraft_engine::Sel::Body { name: body.to_owned() }];
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The smallest share the Remove Floating slider shows, in percent.
 const MIN_PERCENT: f64 = 0.01;
 

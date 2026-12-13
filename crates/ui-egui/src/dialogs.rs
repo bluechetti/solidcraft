@@ -15221,9 +15221,10 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
         }
         // A Scan Clean step opens its tool's dialog with the step's settings, on the scan as the
         // steps before it left it (the design is rolled back to just before the step).
-        FeatureKind::ScanClean { step, .. } => {
+        FeatureKind::ScanClean { step, body } => {
             let mut d = start(step.command())?;
             crate::dialogs_scan_clean::refill(&mut d.kind, step);
+            crate::dialogs_scan_clean::refill_placed(app, &mut d, body.as_ref(), step);
             d
         }
         kind @ FeatureKind::Move { bodies, copy_frames, .. } => {
