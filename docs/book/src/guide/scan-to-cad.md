@@ -124,7 +124,9 @@ curve points only, until a selection tool has read the scan.
 
 **The same keys.** Shift adds to what is chosen and Ctrl or Alt takes away, with a click or a
 brush, in Edit Surface and Select. Shift and the wheel size the soft selection; Ctrl+Shift and the
-wheel size the brush (Edit Surface's Smoothing Brush and Select's brush).
+wheel size the brush (Edit Surface's Smoothing Brush and Select's brush). In Edit Surface, Undo (Ctrl+Z, or the
+key it is bound to) takes back its last change, as Undo Last Change does; with none left, it
+undoes the design.
 
 **Refit after a re-scan.** A surface made by New Free Form or by Fit Patches (from a click) keeps
 its recipe in the design: the scan, the command with its parameters, and where the fit put each

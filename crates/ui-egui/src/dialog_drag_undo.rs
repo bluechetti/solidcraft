@@ -277,12 +277,19 @@ pub(crate) fn keys(app: &mut SolveApp, ctx: &egui::Context) -> bool {
 
 /// Put the open dialog's values back to before its last handle drag or pick (`back`), or to after
 /// the last one taken back; the Endplate Connector's last sketch edit first. False when there is
-/// none, or while the primary button is held.
+/// none, or while the primary button is held. Edit Surface's last change goes back first too.
 fn step(app: &mut SolveApp, back: bool) -> bool {
     let Some(d) = app.dialog.as_mut() else { return false };
     // The Endplate Connector's sketch keeps its own edits (`end_plate_canvas`), taken back first.
     if let Kind::EndPlate(k) = &mut d.kind
         && crate::end_plate_canvas::step(k, back)
+    {
+        return true;
+    }
+    // Edit Surface keeps its own changes (Undo Last Change), taken back first; it has no Redo.
+    if back
+        && let Kind::ScanEditSurface(k) = &mut d.kind
+        && crate::dialogs_scan_surface::undo_key(k)
     {
         return true;
     }

@@ -1050,6 +1050,18 @@ fn undo_last(k: &mut EditSurface) {
     refresh_mirror(k, plane);
 }
 
+/// Undo's key in Edit Surface (`edit.undo`, as the keymap binds it): its last change goes back
+/// as Undo Last Change takes it, not the design under the dialog (controls audit 2026-12-10:
+/// after New Free Form opened Edit Surface, Ctrl+Z undid the Free Form). False when there is no
+/// change to take back, or while a drag goes: the key then works as before.
+pub(crate) fn undo_key(k: &mut EditSurface) -> bool {
+    if k.history.is_empty() || k.drag.is_some() || k.stroke {
+        return false;
+    }
+    undo_last(k);
+    true
+}
+
 /// The faces' shape changed (a face added, points doubled): `faces` as edited from now on, what
 /// was moved kept moved where it still is.
 fn reshaped_to(k: &mut EditSurface, faces: Vec<NurbsSurface>) {
@@ -4175,6 +4187,54 @@ mod tests {
         assert!((p.z - dome).abs() < 0.1, "on the scan: {p:?}, the dome at {dome}");
         let moved = (0..after.len()).filter(|&i| i != k && after[i].at.dist(before[i].at) > 0.2).count();
         assert!(moved >= 4, "the points round it moved with it: {moved}");
+    }
+
+    /// Undo's key in Edit Surface takes back its last change, as Undo Last Change does, and leaves
+    /// the design under the dialog alone (controls audit 2026-12-10: after New Free Form, Ctrl+Z
+    /// undid the Free Form). Undo moved to another key does the same. With no change left to take
+    /// back, the key undoes the design as before.
+    #[test]
+    fn undo_in_edit_surface_takes_back_its_last_change_not_the_free_form() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("dome.stl");
+        std::fs::write(&path, dome_stl(40)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("scan.free_form", json!({"corners": [[10, 10, 0], [50, 10, 0], [50, 50, 0], [10, 50, 0]], "count": 6})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.edit_surface");
+        h.frames(3);
+        let (doc, depth) = (h.app.session.doc.clone(), h.app.session.undo.len());
+        let free_form = |h: &crate::scenario::Harness| h.app.session.model.state().body("FreeForm1").is_some();
+        assert!(free_form(&h));
+        let before = kind(&h).shown_dots.clone();
+        let near = Vec3::new(30.0, 30.0, 8.0);
+        let k = before.iter().enumerate().min_by(|a, b| a.1.at.dist(near).total_cmp(&b.1.at.dist(near))).map(|(i, _)| i).unwrap();
+        let drag = |h: &mut crate::scenario::Harness| {
+            let from = kind(h).shown_dots[k].at;
+            let to = from + Vec3::new(5.0, 0.0, 0.0);
+            h.step(&json!({"drag": [{"world": [from.x, from.y, from.z]}, {"world": [to.x, to.y, to.z]}], "steps": 6})).unwrap();
+            h.frames(2);
+            assert!(kind(h).shown_dots[k].at.dist(from) > 2.0, "the point dragged");
+        };
+        drag(&mut h);
+        h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+        h.frames(2);
+        assert!(kind(&h).shown_dots[k].at.dist(before[k].at) < 1e-6, "Undo put the point back");
+        assert!(free_form(&h), "the Free Form is still there");
+        assert!(std::sync::Arc::ptr_eq(&doc, &h.app.session.doc), "the design is as it was");
+        assert_eq!(h.app.session.undo.len(), depth, "and its undo history too");
+        // Undo on another key.
+        crate::keymap::bind(&mut h.app, "edit.undo", "Ctrl+U", true).unwrap();
+        drag(&mut h);
+        h.step(&json!({"key": "U", "cmd": true})).unwrap();
+        h.frames(2);
+        assert!(kind(&h).shown_dots[k].at.dist(before[k].at) < 1e-6, "Undo on Ctrl+U put the point back");
+        assert_eq!(h.app.session.undo.len(), depth);
+        // Nothing left to take back: the design's Undo, as before.
+        assert!(kind(&h).history.is_empty());
+        h.step(&json!({"key": "U", "cmd": true})).unwrap();
+        h.frames(2);
+        assert!(h.app.session.undo.len() < depth || !free_form(&h), "the design's Undo ran");
     }
 
     /// Started lifted off the scan, a point of a Free Form dragged up in the front view lifts off
