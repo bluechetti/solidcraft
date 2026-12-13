@@ -547,7 +547,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
         let turned: f64 = f.part_deviation.iter().map(|d| d.area).sum();
         let (least, most) = f.part_deviation.iter().fold((f64::INFINITY, 0.0f64), |(l, m), d| (l.min(d.degrees), m.max(d.degrees)));
         let said = format!(
-            "the part stands turned from the model on {} face(s) ({:.0} mm² of the scan, {:.2}° to {:.2}°, each surely read and parallel in the model to another of its faces): with that set aside {:.1} % of the scan and {:.1} % of the model are within the tolerance ({:.1} % and {:.1} % as built); the model keeps the design's intent",
+            "the part stands turned from the model on {} face(s) turning as one ({:.0} mm² of the scan, {:.2}° to {:.2}°, each surely read and parallel in the model to another of its faces): with that set aside {:.1} % of the scan and {:.1} % of the model are within the tolerance ({:.1} % and {:.1} % as built); the model keeps the design's intent",
             f.part_deviation.len(),
             turned,
             least,

@@ -19,8 +19,10 @@ use crate::form::FaceOff;
 /// A model plane the part stands turned from: on `face`, the model's plane (unit `normal`) and the
 /// plane the scan reads there turned to the unit `tilted` about `pivot`, a point of the model's
 /// plane under the middle of the scan on the face, `degrees` apart; the turn moves the face by at
-/// most `span` (mm) where the scan is, over the scan's `area` (mm²) on it. `sense` is the sign the
-/// scan's distances take along `normal` (1 when a point outside along it reads positive).
+/// most `span` (mm) where the scan is, over the scan's `area` (mm²) on it, whose farthest point
+/// lies `reach` (mm) from the pivot. `sense` is the sign the scan's distances take along `normal`
+/// (1 when a point outside along it reads positive); `unsure` is how far the plane read may be off
+/// where the scan is (mm, [`crate::form::FaceRead::unsure`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tilt {
     pub face: u32,
@@ -30,10 +32,23 @@ pub struct Tilt {
     pub degrees: f64,
     pub span: f64,
     pub area: f64,
+    pub reach: f64,
     pub sense: f64,
+    pub unsure: f64,
 }
 
 impl Tilt {
+    /// The turn as one vector: about its axis, as long as the sine of its angle.
+    pub fn turn(&self) -> Vec3 {
+        self.normal.cross(self.tilted)
+    }
+
+    /// How unsure the turn is (radians, one standard deviation): the plane read may be off by
+    /// `unsure` where the scan is, and over `reach` that turns it by `unsure / reach`.
+    fn turn_unsure(&self) -> f64 {
+        if self.reach > 0.0 { self.unsure / self.reach } else { f64::INFINITY }
+    }
+
     /// How far the turned plane stands from the model's at `p`, along the model's normal: what the
     /// turn alone moves the face by there.
     pub fn delta(&self, p: Vec3) -> f64 {
@@ -105,7 +120,8 @@ pub fn tilts(scan: &Scan, values: &[f32], faces: &[u32], offs: &[FaceOff], shape
         // Which way the scan's distances run along the model's normal.
         let lean: f64 = on.iter().map(|(p, v)| v * (*p - point).dot(n)).sum();
         let sense = if lean < 0.0 { -1.0 } else { 1.0 };
-        let mut tilt = Tilt { face: off.face, normal: n, pivot, tilted: b, degrees, span: 0.0, area: off.read.area, sense };
+        let reach = on.iter().map(|(p, _)| { let d = *p - pivot; (d - n * d.dot(n)).len() }).fold(0.0, f64::max);
+        let mut tilt = Tilt { face: off.face, normal: n, pivot, tilted: b, degrees, span: 0.0, area: off.read.area, reach, sense, unsure: off.read.unsure };
         tilt.span = on.iter().map(|(p, _)| tilt.delta(*p).abs()).fold(0.0, f64::max);
         if tilt.span > MOST_SPAN * tolerance {
             continue;
@@ -113,6 +129,40 @@ pub fn tilts(scan: &Scan, values: &[f32], faces: &[u32], offs: &[FaceOff], shape
         found.push(tilt);
     }
     found
+}
+
+/// Two turns agree when what tells them apart moves neither face by more than this share of the
+/// tolerance at its farthest point: the faces turn as one, to within what the tolerance can see.
+const AGREE_SHARE: f64 = 0.25;
+/// ... or when the two readings cannot tell them apart: within this many of their standard
+/// deviations.
+const AGREE_SIGMAS: f64 = 3.0;
+
+/// The largest set of `tilts` (by the scan's area on them) that turn as one: the part's one
+/// deviation (a plate standing a tenth of a degree off its boss), not each face's own excuse.
+/// Two faces' turns agree when their difference, as a turn vector (about its axis, as long as
+/// its angle), moves neither face by more than [`AGREE_SHARE`] of the tolerance at the face's
+/// farthest point (`|Δ| · reach ≤ tolerance / 4`: 0.064° over the 45 mm of a plate's half at a
+/// tolerance of 0.2 mm), or lies within [`AGREE_SIGMAS`] of the two readings' own uncertainty
+/// (`unsure / reach` each, in quadrature). Each face is tried as the set's seed; a face whose turn
+/// agrees with no larger set stays the model's.
+pub fn agreeing(tilts: &[Tilt], tolerance: f64) -> Vec<Tilt> {
+    let agree = |a: &Tilt, b: &Tilt| {
+        let apart = (a.turn() - b.turn()).len();
+        let seen = AGREE_SHARE * tolerance / a.reach.max(b.reach).max(1e-9);
+        let unsure = Some(AGREE_SIGMAS * (a.turn_unsure() * a.turn_unsure() + b.turn_unsure() * b.turn_unsure()).sqrt()).filter(|u| u.is_finite()).unwrap_or(0.0);
+        apart <= seen.max(unsure)
+    };
+    let mut best: Vec<Tilt> = Vec::new();
+    let mut best_area = 0.0;
+    for seed in tilts {
+        let group: Vec<Tilt> = tilts.iter().filter(|t| agree(seed, t)).copied().collect();
+        let area: f64 = group.iter().map(|t| t.area).sum();
+        if area > best_area {
+            (best, best_area) = (group, area);
+        }
+    }
+    best
 }
 
 /// The scan's distances from the model with the part's turns set aside: a point on a turned face
@@ -193,6 +243,28 @@ mod tests {
         // The model's corner moved onto the turned plane is where the scan's corner is.
         let corner = moved(Vec3::new(45.0, 45.0, 0.0), 1, &found);
         assert!((corner.z - 45.0 * 0.13f64.to_radians().det_tan()).abs() < 1e-6, "{corner:?}");
+    }
+
+    /// Three caps of a plate, two turned 0.13° and 0.15° about Y, one 0.13° about X: the two
+    /// that turn as one are the part's (0.02° apart moves a 45 mm face by 0.016 mm, within a
+    /// quarter of 0.2), the third stays the model's (0.18° apart moves it by 0.14 mm).
+    #[test]
+    fn only_the_faces_that_turn_as_one_are_the_parts() {
+        let turned = |face: u32, about: Vec3, degrees: f64, area: f64| {
+            let normal = Vec3::new(0.0, 0.0, 1.0);
+            let r = degrees.to_radians();
+            // The normal turned about `about` (X or Y) by `degrees`.
+            let tilted = (normal * r.det_cos() + about.cross(normal) * r.det_sin()).normalized().unwrap();
+            Tilt { face, normal, pivot: Vec3::ZERO, tilted, degrees, span: 0.1, area, reach: 45.0, sense: 1.0, unsure: 0.0003 }
+        };
+        let y = Vec3::new(0.0, 1.0, 0.0);
+        let x = Vec3::new(1.0, 0.0, 0.0);
+        let all = [turned(1, y, 0.13, 2600.0), turned(2, y, 0.15, 1500.0), turned(3, x, 0.13, 3000.0)];
+        let faces: Vec<u32> = agreeing(&all, 0.2).iter().map(|t| t.face).collect();
+        assert_eq!(faces, vec![1, 2], "the two together hold 4,100 mm², the lone one 3,000");
+        // At a tolerance four times finer the two no longer turn as one: the larger alone.
+        let faces: Vec<u32> = agreeing(&all, 0.05).iter().map(|t| t.face).collect();
+        assert_eq!(faces, vec![3]);
     }
 
     #[test]

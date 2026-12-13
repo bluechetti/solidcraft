@@ -705,9 +705,14 @@ Order (the user's "go ahead", 2026-12-08):
      measure again with the turns set aside (scan points from the turned face, the model's places
      moved onto it). The verdict is met by those, with the issue `part_deviation` saying so, only
      where the plain shares alone kept it from the target; a feature-wide place off, a failed
-     feature or an open region still fail it. Nothing of the model changes. The bracket: 12 faces,
-     0.08° to 0.47°, 7,700 mm² of the scan; **93.7 % / 90.4 %** with them aside (93.3 / 89.9);
-     still not met, for one place a feature wide off (`feature_off`). Files:
+     feature or an open region still fail it. Nothing of the model changes. Only the faces that
+     turn as one are the part's (`agreeing`): two turns agree when their difference moves neither
+     face by more than a quarter of the tolerance at its farthest point (0.064° over a plate's
+     45 mm at 0.2 mm), or lies within three of the two readings' uncertainties; the largest such
+     set by area is the part's, the rest stay the model's. The bracket: of 12 faces turned 0.08°
+     to 0.47°, 3 turn as one (0.12°, 0.13°, 0.17°; 5,123 mm² of the scan); **93.7 % / 90.4 %**
+     with them aside (93.3 / 89.9); still not met, for one place a feature wide off
+     (`feature_off`). Files:
      `crates/scan/src/part_deviation.rs`, `crates/engine/src/cmd/scan_form.rs`, `scan.rs`,
      `scan_plan.rs`. **Test:** `cargo test -p solidcraft-scan --lib part_deviation`,
      `cargo test -p solidcraft-engine --lib the_verdict_tells_a_part_turned_a_little`.
