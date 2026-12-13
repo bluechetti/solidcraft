@@ -328,9 +328,11 @@ pub struct Body {
     pub(crate) mesh: Option<std::sync::Arc<Mesh>>,
     /// A mesh body's shading normals, three per triangle of `mesh` in its order
     /// ([`Body::triangle_corner_normals`]); `None` when it is lit flat.
-    pub(crate) mesh_normals: Option<std::sync::Arc<[[Vec3; 3]]>>,
+    // (Thin pointers, a `Vec` behind each `Arc`: a fat one each made the body 16 bytes larger,
+    // and an enum holding a body past clippy's size between variants.)
+    pub(crate) mesh_normals: Option<std::sync::Arc<Vec<[Vec3; 3]>>>,
     /// A mesh body's fan diagonals, by its welded vertices ([`Body::fan_diagonals`]).
-    pub(crate) mesh_fan_diagonals: Option<std::sync::Arc<[[u32; 2]]>>,
+    pub(crate) mesh_fan_diagonals: Option<std::sync::Arc<Vec<[u32; 2]>>>,
     /// Display colour (linear RGB 0..1) from an imported file; operations drop it.
     pub(crate) color: Option<[f32; 3]>,
     /// Opacity and face colours for export (set by the document; operations drop it).
@@ -1235,7 +1237,7 @@ impl Body {
         let normals = std::mem::take(&mut mesh.corner_normals);
         let mut body = Body::bare(empty_record(), Some(std::sync::Arc::new(mesh.into_kept())));
         if !normals.is_empty() {
-            body.mesh_normals = Some(normals.into());
+            body.mesh_normals = Some(std::sync::Arc::new(normals));
         }
         body
     }
@@ -3345,7 +3347,7 @@ impl Body {
     pub fn retained_bytes(&self) -> usize {
         use crate::topology::BodyTopology;
         if let Some(m) = &self.mesh {
-            let normals = self.mesh_normals.as_deref().map_or(0, <[_]>::len);
+            let normals = self.mesh_normals.as_deref().map_or(0, Vec::len);
             return m
                 .positions
                 .len()

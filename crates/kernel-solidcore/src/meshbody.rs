@@ -157,7 +157,7 @@ fn body_with_fan_diagonals(
     let place = |i: u32| remap.as_ref().map_or(Some(i), |r| r.get(i as usize).copied());
     let kept: Vec<[u32; 2]> =
         fan_diagonals.iter().filter_map(|&[a, b]| Some([place(a)?, place(b)?])).filter(|[a, b]| a != b).collect();
-    body.mesh_fan_diagonals = Some(kept.into());
+    body.mesh_fan_diagonals = Some(std::sync::Arc::new(kept));
     Ok(body)
 }
 
@@ -721,12 +721,12 @@ impl Body {
     /// Shading metadata independent of the mesh body's certified geometric triangles: a normal
     /// for each corner of each of [`Body::triangle_mesh`]'s triangles, or none (lit flat).
     pub fn triangle_corner_normals(&self) -> Option<&[[Vec3; 3]]> {
-        self.mesh.as_ref().map(|_| self.mesh_normals.as_deref().unwrap_or_default())
+        self.mesh.as_ref().map(|_| self.mesh_normals.as_deref().map(Vec::as_slice).unwrap_or_default())
     }
     /// The reader's fan diagonals (vertex index pairs) of a mesh body, empty when its source
     /// had no polygons whose fan split added sides inside a face.
     pub fn fan_diagonals(&self) -> Option<&[[u32; 2]]> {
-        self.mesh.as_ref().map(|_| self.mesh_fan_diagonals.as_deref().unwrap_or_default())
+        self.mesh.as_ref().map(|_| self.mesh_fan_diagonals.as_deref().map(Vec::as_slice).unwrap_or_default())
     }
     /// Does a mesh body enclose a volume (every side shared by two triangles)?
     pub fn is_closed_mesh(&self) -> bool {
@@ -750,7 +750,7 @@ impl Body {
     /// A mesh body moved by a column-major affine matrix (reflections keep outward winding).
     pub(crate) fn mesh_transformed(&self, m: &[[f64; 4]; 4]) -> Option<Body> {
         let tm = self.mesh.as_ref()?;
-        let corner_normals = self.mesh_normals.as_deref().unwrap_or_default();
+        let corner_normals = self.mesh_normals.as_deref().map(Vec::as_slice).unwrap_or_default();
         let f = |p: Vec3| {
             Vec3::new(
                 m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0],
