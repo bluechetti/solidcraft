@@ -1156,6 +1156,7 @@ fn solve_network(
 /// starts from and is held lightly to.
 fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: &[usize], tolerance: f64) -> Option<Vec<[Vec3; 16]>> {
     let _span = solidcraft_profile::span("scan", "wrap: refit");
+    let mut answers = NetAnswers::default();
     if quads.len() != nets.len() || nets.is_empty() {
         return None;
     }
@@ -1196,7 +1197,7 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
         } else {
             // The places are kept; the nets that fold or that the kernel's check would refuse, and
             // those round them, are made stiffer.
-            let folded: Vec<usize> = sound_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
+            let folded: Vec<usize> = sound_nets_known(&current, &mut answers).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
             if folded.is_empty() {
                 break;
             }
@@ -1216,7 +1217,7 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
     // its sides made straight (they are shared: the nets beside them are checked again).
     let mut laid_coons = vec![false; nets.len()];
     for _ in 0..=MEND_ROUNDS {
-        let folded: Vec<usize> = sound_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
+        let folded: Vec<usize> = sound_nets_known(&current, &mut answers).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
         if folded.is_empty() {
             return Some(current);
         }
@@ -1246,7 +1247,7 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
     // their fit (two of a wrap's 30,853 folded still, and all of it was laid unfitted).
     let mut before: Vec<usize> = Vec::new();
     for _ in 0..UNFIT_ROUNDS {
-        let folded: Vec<usize> = sound_nets(&current).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
+        let folded: Vec<usize> = sound_nets_known(&current, &mut answers).iter().enumerate().filter(|(_, ok)| !**ok).map(|(k, _)| k).collect();
         if folded.is_empty() {
             return Some(current);
         }
@@ -1266,7 +1267,7 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
     // A net laid as before the fit that is still not sound (a layout's inner row doubling back on
     // a patch 0.06 mm across, a water pump's wrap, 2026-12-10) has its own four inner points laid
     // as the Coons net of its sides: no neighbour shares them.
-    for (k, ok) in sound_nets(&current).into_iter().enumerate() {
+    for (k, ok) in sound_nets_known(&current, &mut answers).into_iter().enumerate() {
         let (false, Some(id), Some(net)) = (ok, ids.get(k), current.get(k)) else { continue };
         let row = |a: usize| [net[a], net[a + 1], net[a + 2], net[a + 3]];
         let col = |a: usize| [net[a], net[a + 4], net[a + 8], net[a + 12]];
@@ -1276,7 +1277,7 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
         }
     }
     current = ids.iter().map(|id| std::array::from_fn(|k| x[id[k]])).collect();
-    regular_nets(&current).iter().all(|ok| *ok).then_some(current)
+    regular_nets_known(&current, &mut answers).iter().all(|ok| *ok).then_some(current)
 }
 
 /// The most a net's bending along one direction is weighed against a square net's ([`bend_shape`]).
@@ -1337,6 +1338,7 @@ const REGULAR_BUDGET: usize = 1_000;
 /// threads. Where the kernel cannot say, a net counts as regular: sewing asks again with the
 /// kernel's whole budget, and refuses a folded patch by name.
 fn regular_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
+    let _span = solidcraft_profile::span("scan", "wrap: regular_nets");
     const BATCH: usize = 256;
     let batches = nets.len().div_ceil(BATCH);
     let answers: Vec<Vec<bool>> = par::map(batches, |b| {
@@ -1391,6 +1393,7 @@ const CURL: f64 = 1e-3;
 /// batches across the threads. Where the kernel cannot say, a net counts as sound, as in
 /// [`regular_nets`].
 fn uncurled_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
+    let _span = solidcraft_profile::span("scan", "wrap: uncurled_nets");
     const BATCH: usize = 256;
     let batches = nets.len().div_ceil(BATCH);
     let answers: Vec<Vec<bool>> = par::map(batches, |b| {
@@ -1407,8 +1410,55 @@ fn uncurled_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
 
 /// Whether each net is one the fit keeps as it is: regular and not curled ([`uncurled_nets`]),
 /// and taken by the kernel's check ([`checks_out`]).
+#[cfg(test)]
 fn sound_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
-    uncurled_nets(nets).into_iter().zip(nets).map(|(sound, net)| sound && checks_out(net)).collect()
+    sound_nets_known(nets, &mut NetAnswers::default())
+}
+
+/// The kernel's answers for nets already asked about, by each net's control points bit for bit:
+/// a fit's rounds ask again of every net while only those it moved have changed (a water pump's
+/// refit asked 48 times of 12,000 nets, 74 s, 2026-12-13). A net's answer is its own (the kernel
+/// examines each within its own budget), so the answers are those asked afresh.
+#[derive(Default)]
+struct NetAnswers {
+    regular: HashMap<[u64; 48], bool>,
+    uncurled: HashMap<[u64; 48], bool>,
+}
+
+fn net_key(net: &[Vec3; 16]) -> [u64; 48] {
+    std::array::from_fn(|i| {
+        let p = net[i / 3];
+        [p.x, p.y, p.z][i % 3].to_bits()
+    })
+}
+
+/// `ask` of the nets not yet in `known` (each once, in their order), then every net's answer.
+fn known_answers(nets: &[[Vec3; 16]], known: &mut HashMap<[u64; 48], bool>, ask: impl Fn(&[[Vec3; 16]]) -> Vec<bool>) -> Vec<bool> {
+    let keys: Vec<[u64; 48]> = nets.iter().map(net_key).collect();
+    let mut fresh: Vec<usize> = Vec::new();
+    let mut seen: std::collections::HashSet<[u64; 48]> = std::collections::HashSet::new();
+    for (k, key) in keys.iter().enumerate() {
+        if !known.contains_key(key) && seen.insert(*key) {
+            fresh.push(k);
+        }
+    }
+    if !fresh.is_empty() {
+        let asked: Vec<[Vec3; 16]> = fresh.iter().map(|&k| nets[k]).collect();
+        for (&k, answer) in fresh.iter().zip(ask(&asked)) {
+            known.insert(keys[k], answer);
+        }
+    }
+    keys.iter().map(|key| known.get(key).copied().unwrap_or(true)).collect()
+}
+
+/// [`regular_nets`], asking only of nets not asked about before.
+fn regular_nets_known(nets: &[[Vec3; 16]], answers: &mut NetAnswers) -> Vec<bool> {
+    known_answers(nets, &mut answers.regular, regular_nets)
+}
+
+/// [`sound_nets`], asking only of nets not asked about before.
+fn sound_nets_known(nets: &[[Vec3; 16]], answers: &mut NetAnswers) -> Vec<bool> {
+    known_answers(nets, &mut answers.uncurled, uncurled_nets).into_iter().zip(nets).map(|(sound, net)| sound && checks_out(net)).collect()
 }
 
 /// A bicubic net (u fastest) as the record's surface: one Bézier patch on [0, 1]².
@@ -1423,6 +1473,7 @@ fn bicubic_record(net: &[Vec3; 16]) -> solidcore_record::brep::Surface {
 /// crosses a crease), both sides are made straight: the corner keeps its chords' angle, which the
 /// mesher can fill. The sides are shared, so both patches on each side see the same curve.
 fn straighten_sharp_corners(curve: &mut HashMap<(u32, u32), [Vec3; 4]>, quads: &[([u32; 4], Vec3)], placed: &[Vec3]) {
+    let _span = solidcraft_profile::span("scan", "wrap: straighten_sharp_corners");
     let at = |v: u32| placed.get(v as usize).copied().unwrap_or(Vec3::ZERO);
     let angle = |u: Vec3, v: Vec3| {
         let l = u.len() * v.len();

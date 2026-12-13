@@ -346,6 +346,7 @@ fn has(t: [u32; 3], v: u32) -> bool {
 
 impl<'a> Reducer<'a> {
     fn new(scan: &Scan, settings: Settings, area: Option<&[bool]>, guard: Option<(&[f64], &'a TriangleTree)>) -> Self {
+        let _span = solidcraft_profile::span("scan", "reduce: new");
         // Points at one place are one point, so a seam the file wrote is not an open edge.
         let weld = welded(scan.positions);
         let mut id = vec![u32::MAX; scan.positions.len()];
@@ -584,8 +585,15 @@ impl<'a> Reducer<'a> {
     }
 
     fn run(&mut self) -> Reduced {
-        self.prepare();
-        self.seed();
+        {
+            let _s = solidcraft_profile::span("scan", "reduce: prepare");
+            self.prepare();
+        }
+        {
+            let _s = solidcraft_profile::span("scan", "reduce: seed");
+            self.seed();
+        }
+        let _s = solidcraft_profile::span("scan", "reduce: drain");
         self.drain()
     }
 
