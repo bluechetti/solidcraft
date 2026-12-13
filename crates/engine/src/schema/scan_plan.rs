@@ -221,6 +221,14 @@ pub struct ScanVerdictResult {
     /// face of that kind holds. A reading: it does not change `verdict`. Absent against a mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<super::scan::ScanForm>,
+    /// `scan_within` and `model_within` with the part's own deviation set aside
+    /// (`form.part_deviation`), when it has one: the verdict is met by these with the deviation
+    /// listed (`part_deviation` among the issues) where only the scan and the model being off
+    /// each other kept it from the target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan_within_aside: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_within_aside: Option<f64>,
     pub issues: Vec<ScanVerdictIssue>,
     pub places: Vec<ScanVerdictPlace>,
     pub next: Vec<ScanVerdictStep>,
