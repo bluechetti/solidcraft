@@ -217,6 +217,32 @@ pub(crate) fn surface_centre(scan: &Scan) -> Option<Vec3> {
 }
 
 /// Each position's representative: the first position at the same place.
+/// [`welded`] kept as the points grow: each point added is welded to the first one before it at
+/// the same place, as [`welded`] of all of them would. For a scan many fills add to, where
+/// welding the whole again for each fill was a fifth of the time (a water pump's tunnels,
+/// 2026-12-13).
+pub(crate) struct Welder {
+    first: HashMap<[u64; 3], u32>,
+    pub(crate) weld: Vec<u32>,
+}
+
+impl Welder {
+    pub(crate) fn new(positions: &[Vec3]) -> Self {
+        let mut w = Welder { first: HashMap::with_capacity(positions.len()), weld: Vec::with_capacity(positions.len()) };
+        w.extend(positions);
+        w
+    }
+
+    /// `positions` (the points welded so far, then more) welded: the ones past those welded so
+    /// far are added.
+    pub(crate) fn extend(&mut self, positions: &[Vec3]) {
+        for (i, p) in positions.iter().enumerate().skip(self.weld.len()) {
+            let w = *self.first.entry([(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits(), (p.z + 0.0).to_bits()]).or_insert(i as u32);
+            self.weld.push(w);
+        }
+    }
+}
+
 pub(crate) fn welded(positions: &[Vec3]) -> Vec<u32> {
     let mut first: HashMap<[u64; 3], u32> = HashMap::with_capacity(positions.len());
     positions

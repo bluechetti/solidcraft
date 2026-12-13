@@ -239,6 +239,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
     // show. Checked on the plan the view draws (display tolerance, as an import's parts are
     // checked), not on a standard export mesh: on a large scan's wrap (26,000 patches, 4 m) that
     // mesh took 1,450 s and 27 GB to say only that the wrap can be drawn.
+    let _span_mesh = solidcraft_profile::span("scan", "wrap cmd: after sew");
     let unmeshed = match sewn.mesh_plan(&solidcraft_kernel::display_tolerance(sewn.size())) {
         Ok(plan) => solidcraft_kernel::api::DisplayPlan::faces_with_triangles(&plan, sewn.face_count()).iter().filter(|h| !**h).count(),
         Err(e) => {
@@ -401,6 +402,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
 /// The kernel's full validity check of a wrap's sewn body, as the reply gives it. Faces passing
 /// through each other are checked by nothing yet: `unknown`.
 fn checks_of(sewn: &solidcraft_kernel::Body) -> ScanWrapScanChecks {
+    let _span = solidcraft_profile::span("scan", "wrap cmd: checks_of");
     use solidcraft_kernel::SmlibCheck;
     let validity = solidcraft_kernel::validity(sewn);
     let (state, detail) = match (&validity.record, &validity.smlib) {

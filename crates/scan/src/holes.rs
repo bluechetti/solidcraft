@@ -245,10 +245,24 @@ pub fn fill_rings(scan: &Scan, holes: &[&Ring], fair: bool) -> Option<Filled> {
     if holes.is_empty() {
         return None;
     }
-    let weld = welded(scan.positions);
-    let around = Surroundings::new(scan, &weld, holes, fair);
+    fill_rings_welded(scan, &welded(scan.positions), holes, fair)
+}
+
+/// [`fill_rings`] with the scan's points already welded (`weld`, as [`crate::welded`] gives them
+/// for `scan.positions`): for many fills on one scan as it grows ([`crate::Welder`]).
+pub(crate) fn fill_rings_welded(scan: &Scan, weld: &[u32], holes: &[&Ring], fair: bool) -> Option<Filled> {
+    if holes.is_empty() {
+        return None;
+    }
+    let around = {
+        let _s = solidcraft_profile::span("scan", "fill: surroundings");
+        Surroundings::new(scan, weld, holes, fair)
+    };
+    let _s_copy = solidcraft_profile::span("scan", "fill: copy");
     let mut positions = scan.positions.to_vec();
     let mut triangles = scan.triangles.to_vec();
+    drop(_s_copy);
+    let _s_patches = solidcraft_profile::span("scan", "fill: patches");
     let (mut filled, mut left) = (0, Vec::new());
     for (k, &ring) in holes.iter().enumerate() {
         let patch = match patch(k, ring, scan.positions, &around, fair) {
@@ -357,40 +371,62 @@ impl Surroundings {
     /// `near` lists the triangles near each ring too (asked for when patches are faired).
     fn new(scan: &Scan, weld: &[u32], rings: &[&Ring], near: bool) -> Self {
         let on: HashSet<u32> = rings.iter().flat_map(|r| r.points.iter().copied()).collect();
-        let (mut triangles, mut at, mut edges) = (Vec::new(), HashMap::<u32, Vec<usize>>::new(), HashSet::new());
         let grid = if near { NearRings::new(scan.positions, rings) } else { None };
-        let mut near = vec![Vec::new(); if grid.is_some() { rings.len() } else { 0 }];
-        let mut meeting = Vec::new();
-        for (t, tri) in scan.triangles.iter().enumerate() {
-            let Some(corners) = scan.corners(t) else { continue };
-            let [a, b, c] = tri.map(|i| weld[i as usize]);
-            if a == b || b == c || c == a {
-                continue;
-            }
-            if let Some(grid) = &grid {
-                let (low, high) = (corners[0].min(corners[1]).min(corners[2]), corners[0].max(corners[1]).max(corners[2]));
-                if low.is_finite() && high.is_finite() {
-                    grid.meeting(low, high, &mut meeting);
-                    for &k in &meeting {
-                        near[k as usize].push([a, b, c]);
+        let ring_count = if grid.is_some() { rings.len() } else { 0 };
+        // The scan's triangles read in runs side by side, each run's finds kept in the triangles'
+        // order and the runs joined in theirs: the same lists as one pass over them in order, in
+        // a fraction of the time (a hole fill on an 8 M triangle scan read all of them for each
+        // fill, 0.3 s each, 49 times in a water pump's tunnels, 2026-12-13).
+        let n = scan.triangles.len();
+        let runs = crate::par::threads().max(1) * 4;
+        let size = n.div_ceil(runs).max(1);
+        let found = crate::par::map(n.div_ceil(size), |r| {
+            let (mut triangles, mut edges) = (Vec::new(), Vec::new());
+            let mut near = vec![Vec::new(); ring_count];
+            let mut meeting = Vec::new();
+            for t in r * size..((r + 1) * size).min(n) {
+                let Some(corners) = scan.corners(t) else { continue };
+                let [a, b, c] = scan.triangles[t].map(|i| weld[i as usize]);
+                if a == b || b == c || c == a {
+                    continue;
+                }
+                if let Some(grid) = &grid {
+                    let (low, high) = (corners[0].min(corners[1]).min(corners[2]), corners[0].max(corners[1]).max(corners[2]));
+                    if low.is_finite() && high.is_finite() {
+                        grid.meeting(low, high, &mut meeting);
+                        for &k in &meeting {
+                            near[k as usize].push([a, b, c]);
+                        }
+                    }
+                }
+                let flags = [on.contains(&a), on.contains(&b), on.contains(&c)];
+                if !flags.iter().any(|f| *f) {
+                    continue;
+                }
+                triangles.push(([a, b, c], flags));
+                for ((p, q), (fp, fq)) in [((a, b), (flags[0], flags[1])), ((b, c), (flags[1], flags[2])), ((c, a), (flags[2], flags[0]))] {
+                    if fp && fq {
+                        edges.push(pair(p, q));
                     }
                 }
             }
-            let flags = [on.contains(&a), on.contains(&b), on.contains(&c)];
-            if !flags.iter().any(|f| *f) {
-                continue;
-            }
-            let k = triangles.len();
-            triangles.push([a, b, c]);
-            for (v, f) in [a, b, c].into_iter().zip(flags) {
-                if f {
-                    at.entry(v).or_default().push(k);
+            (triangles, edges, near)
+        });
+        let (mut triangles, mut at, mut edges) = (Vec::new(), HashMap::<u32, Vec<usize>>::new(), HashSet::new());
+        let mut near = vec![Vec::new(); ring_count];
+        for (run_triangles, run_edges, run_near) in found {
+            for (tri, flags) in run_triangles {
+                let k = triangles.len();
+                triangles.push(tri);
+                for (v, f) in tri.into_iter().zip(flags) {
+                    if f {
+                        at.entry(v).or_default().push(k);
+                    }
                 }
             }
-            for ((p, q), (fp, fq)) in [((a, b), (flags[0], flags[1])), ((b, c), (flags[1], flags[2])), ((c, a), (flags[2], flags[0]))] {
-                if fp && fq {
-                    edges.insert(pair(p, q));
-                }
+            edges.extend(run_edges);
+            for (all, mut more) in near.iter_mut().zip(run_near) {
+                all.append(&mut more);
             }
         }
         Surroundings { triangles, at, edges, near }

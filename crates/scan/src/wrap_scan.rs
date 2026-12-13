@@ -244,6 +244,7 @@ fn evenly(n: usize, most: usize) -> Vec<usize> {
 /// the budgets as given would have laid, the third how many reductions were made (the scan's own,
 /// and one for each try taken further from it).
 fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> Result<(reduce::Reduced, bool, f64, usize, usize), WrapError> {
+    let _span = solidcraft_profile::span("scan", "wrap: reduce_once");
     let held = reduce::Settings { target: 4, max_error: 0.0, keep_rim: true };
     let mut reductions = 1;
     // Patches it would lay: three to a triangle, four to each pair laid as one quad (a little
@@ -350,6 +351,7 @@ const EVEN_ROUNDS: usize = 6;
 /// triangles cannot go round closed: 66 % of that scan within the tolerance, not 58; half the
 /// patches that turn past a right angle.
 fn evened(r: &mut reduce::Reduced, under: &Under) -> Option<usize> {
+    let _span = solidcraft_profile::span("scan", "wrap: evened");
     let had = patches_laid(&r.positions, &r.triangles);
     // Only a reduction that is mostly slivers: one of well-shaped triangles lays the scan as
     // well as its number allows (a closed blob's, 6 to 12 % of them slivers, held 99.5 % of it
@@ -643,6 +645,7 @@ fn solve4(mut m: [[f64; 4]; 4], r: [Vec3; 4]) -> Option<[Vec3; 4]> {
 /// one connected piece.
 /// Bicubic nets (u fastest) as the patches' surfaces.
 fn surfaces(nets: &[[Vec3; 16]]) -> Vec<NurbsSurface> {
+    let _span = solidcraft_profile::span("scan", "wrap: surfaces");
     let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     nets.iter().filter_map(|net| NurbsSurface::new([3, 3], [knots.clone(), knots.clone()], net, &[1.0; 16]).ok()).collect()
 }
@@ -650,6 +653,7 @@ fn surfaces(nets: &[[Vec3; 16]]) -> Vec<NurbsSurface> {
 /// The layout's quads (four layout points each, and the way the quad faces) and each one's net,
 /// its sides fitted one by one and then its inner points.
 fn layout(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]], tolerance: f64) -> (Vec<([u32; 4], Vec3)>, Vec<[Vec3; 16]>) {
+    let _span = solidcraft_profile::span("scan", "wrap: layout");
     let cp = positions;
     // Layout points: the coarse corners, then each edge's midpoint, then each triangle's middle.
     let mut points: Vec<Vec3> = cp.to_vec();
@@ -975,6 +979,7 @@ fn eval_d(net: &[Vec3; 16], u: f64, v: f64) -> (Vec3, Vec3, Vec3) {
 /// Each scan point of `sampled` on the patch nearest it, and its place there moved to its foot:
 /// (patch, u, v, point). Points farther than `reach` from every patch are left out.
 fn feet(scan: &Scan, nets: &[[Vec3; 16]], sampled: &[usize], reach: f64) -> Vec<(usize, f64, f64, Vec3)> {
+    let _span = solidcraft_profile::span("scan", "wrap: feet");
     const G: usize = 6;
     let mut positions = Vec::with_capacity(nets.len() * (G + 1) * (G + 1));
     let mut triangles = Vec::with_capacity(nets.len() * G * G * 2);
@@ -1054,6 +1059,7 @@ fn solve_network(
     stiff: &[f64],
     aspect: &[[f64; 3]],
 ) -> Option<Vec<Vec3>> {
+    let _span = solidcraft_profile::span("scan", "wrap: solve_network");
     let n = ids.len();
     let mut blocks = vec![[[0.0f64; 16]; 16]; n];
     let mut rhs = vec![[Vec3::ZERO; 16]; n];
@@ -1149,6 +1155,7 @@ fn solve_network(
 /// bending. `None` when it cannot be solved. Laid from `nets` (as [`layout`] fitted them), which it
 /// starts from and is held lightly to.
 fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: &[usize], tolerance: f64) -> Option<Vec<[Vec3; 16]>> {
+    let _span = solidcraft_profile::span("scan", "wrap: refit");
     if quads.len() != nets.len() || nets.is_empty() {
         return None;
     }
@@ -1475,6 +1482,7 @@ fn edge_faces(triangles: &[[u32; 3]]) -> HashMap<(u32, u32), Vec<usize>> {
 /// the longest side of each long needle left split at a point of the scan (a thin strip such as a
 /// rounded rim gets points along it). Rounds until nothing changes.
 fn tidy(positions: &mut [Vec3], triangles: &mut Vec<[u32; 3]>, under: &Under, tolerance: f64, poor_only: bool) {
+    let _span = solidcraft_profile::span("scan", "wrap: tidy");
     let poor = |c: [Vec3; 3]| shape(c) < DEGENERATE || smallest_angle(c) < MIN_ANGLE;
     let on_scan = |p: Vec3| under.tree.nearest(p).is_some_and(|(d, _)| d <= tolerance);
     let corners = |positions: &[Vec3], t: [u32; 3]| t.map(|i| positions.get(i as usize).copied().unwrap_or(Vec3::ZERO));
@@ -1582,6 +1590,7 @@ fn tidy(positions: &mut [Vec3], triangles: &mut Vec<[u32; 3]>, under: &Under, to
 /// touches turns over or grows worse in shape below [`NEEDLE`], every such face's middle lies
 /// within the tolerance of the scan, and the old place is still covered.
 fn relax(positions: &mut [Vec3], triangles: &[[u32; 3]], under: &Under, tolerance: f64) -> bool {
+    let _span = solidcraft_profile::span("scan", "wrap: relax");
     let n = positions.len();
     let mut around: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (t, tri) in triangles.iter().enumerate() {
@@ -1941,6 +1950,7 @@ fn layout_unfair(under: &Under, positions: &[Vec3], triangles: &[[u32; 3]], part
 /// most `room` triangles, so the patches stay within the most allowed. Rounds until none is unfair
 /// or [`FAIR_ROUNDS`]; how many triangles are still unfair.
 fn fair_corners(positions: &mut Vec<Vec3>, triangles: &mut Vec<[u32; 3]>, under: &Under, tolerance: f64, room: usize) -> usize {
+    let _span = solidcraft_profile::span("scan", "wrap: fair_corners");
     // The triangles splits may add: a split adds one for each face on its side (two, or one on
     // the rim), about three patches each.
     let mut room = room;
@@ -2253,6 +2263,7 @@ fn fair_corners(positions: &mut Vec<Vec3>, triangles: &mut Vec<[u32; 3]>, under:
 /// condition), no point on the open rim moves, no face is turned over or left poorer than it was,
 /// the faces it changes stay on the scan, and the old point is still covered.
 fn collapse_degenerate(positions: &[Vec3], triangles: &mut Vec<[u32; 3]>, under: &Under, tolerance: f64) -> bool {
+    let _span = solidcraft_profile::span("scan", "wrap: collapse_degenerate");
     let corners = |t: [u32; 3]| t.map(|i| positions.get(i as usize).copied().unwrap_or(Vec3::ZERO));
     let on_scan = |p: Vec3| under.tree.nearest(p).is_some_and(|(d, _)| d <= tolerance);
     let point = |v: u32| positions.get(v as usize).copied().unwrap_or(Vec3::ZERO);
@@ -2426,6 +2437,7 @@ pub fn wrap(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
 /// [`wrap`] of the scan as it is, never of a reduction of it ([`thinned`]): for a caller that
 /// asked [`thinned`] itself.
 pub fn wrap_whole(scan: &Scan, settings: &Settings) -> Result<Wrap, WrapError> {
+    let _span = solidcraft_profile::span("scan", "wrap: wrap_whole");
     wrap_on(scan, scan, settings, 0)
 }
 
@@ -2455,6 +2467,7 @@ const THIN_OVER: usize = 4;
 /// of the scan within the tolerance for 42 % (99 % of it within 4.7 mm for 14.4 mm). `None`
 /// where the tolerance is within reach or nearly: that scan is wrapped as it always was.
 pub fn thinned(scan: &Scan, settings: &Settings) -> Option<Thinned> {
+    let _span = solidcraft_profile::span("scan", "wrap: thinned");
     let tol = settings.tolerance;
     if !(tol.is_finite() && tol > 0.0) || scan.triangle_count() == 0 {
         return None;
@@ -2474,6 +2487,7 @@ pub fn thinned(scan: &Scan, settings: &Settings) -> Option<Thinned> {
 /// `wanted` is about how many patches the tolerance asks for ([`Thinned::wanted`]). `None` when
 /// the most patches did not bound the wrap after all: the scan is then wrapped by [`wrap`].
 pub fn wrap_fitted(reduced: &Scan, scan: &Scan, settings: &Settings, wanted: usize) -> Result<Option<Wrap>, WrapError> {
+    let _span = solidcraft_profile::span("scan", "wrap: wrap_fitted");
     let w = wrap_on(reduced, scan, settings, wanted)?;
     Ok(w.coarse.capped.then_some(w))
 }
@@ -2502,6 +2516,7 @@ fn wrap_on(scan: &Scan, fit: &Scan, settings: &Settings, wanted_at_least: usize)
 /// first the cap is kept and the triangles go to the surface: 26,402 patches held 70.5 % of it
 /// within 0.1 mm and 99 % within 2.14 mm, where 30,853 had held 57.6 % and 8.2 mm.
 fn without_small_holes(scan: &Scan, cap: usize) -> Option<(Vec<Vec3>, Vec<[u32; 3]>, usize)> {
+    let _span = solidcraft_profile::span("scan", "wrap: without_small_holes");
     let whole: f64 = (0..scan.triangles.len()).filter_map(|t| scan.corners(t)).map(|[a, b, c]| (b - a).cross(c - a).len() / 2.0).sum();
     let triangles = (cap * 2 / 5).max(1);
     let side = (whole / triangles as f64 * 4.0 / 3f64.sqrt()).sqrt();
@@ -2525,6 +2540,7 @@ fn wrap_core(
     closed: usize,
     may_close: bool,
 ) -> Result<Wrap, WrapError> {
+    let _span = solidcraft_profile::span("scan", "wrap: wrap_core");
     let tol = settings.tolerance;
     if !(tol.is_finite() && tol > 0.0) || !(settings.share > 0.0 && settings.share <= 1.0) {
         return Err(WrapError::Input("the tolerance must be above zero and the share in (0, 1]"));
@@ -2709,6 +2725,7 @@ fn overfull_side(positions: &[Vec3], triangles: &[[u32; 3]]) -> Option<Vec3> {
 
 /// The sampled scan points' distances to the patches, each patch drawn as a 6 × 6 grid of triangles.
 fn distances(scan: &Scan, faces: &[NurbsSurface], sampled: &[usize]) -> Vec<f64> {
+    let _span = solidcraft_profile::span("scan", "wrap: distances");
     const G: usize = 6;
     let mut positions = Vec::with_capacity(faces.len() * (G + 1) * (G + 1));
     let mut triangles = Vec::with_capacity(faces.len() * G * G * 2);

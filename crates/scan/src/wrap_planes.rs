@@ -51,6 +51,7 @@ const ON_PLANE: f64 = 1e-9;
 /// on either side of the crease lie on their planes; planes within [`CREASE_SIN`] of parallel
 /// count as one (the first).
 pub fn snapped(scan: &Scan, regions: &[PlaneRegion], tolerance: f64) -> Vec<Vec3> {
+    let _span = solidcraft_profile::span("scan", "planes: snapped");
     let units: Vec<Option<(Vec3, Vec3)>> = regions.iter().map(|r| r.normal.normalized().map(|n| (r.point, n))).collect();
     // Each point's regions, in order, within the tolerance of their planes.
     let mut of: Vec<Vec<usize>> = vec![Vec::new(); scan.positions.len()];
@@ -127,6 +128,7 @@ fn bits(p: Vec3) -> [u64; 3] {
 /// returned as plane faces. `size`: the scan's size. A group whose outline cannot be traced as
 /// simple loops (two of its corners touching) keeps its patches.
 pub fn planes(faces: &[NurbsSurface], regions: &[PlaneRegion], size: f64) -> (Vec<[Vec3; 16]>, Vec<PlaneFace>) {
+    let _span = solidcraft_profile::span("scan", "planes: planes");
     let mut nets: Vec<[Vec3; 16]> = faces
         .iter()
         .map(|f| {
