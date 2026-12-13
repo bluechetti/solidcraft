@@ -600,6 +600,22 @@ features are computed.
 - **For translators:** not a rigid group (a joint), not a fixed browser *folder* and not a
   *sketch group*.
 
+### Grow from Edge
+
+A mode of the Edit Surface dialog in which dragging a point on an *open edge* of a *Free Form*
+pulls a new face out of that edge, to where the pointer is let go.
+
+With it off, the same drag moves the point. It replaces the Alt-drag of earlier versions, as Alt
+takes points off the choice in the other scan tools.
+
+- **In SolidCraft:** the Grow from Edge button in the Edit Surface dialog (shown on points on the
+  surface when the Free Form has an open edge); it makes the face as `scan.add_face` does (`edge`,
+  `far`).
+- **Don't use:** extrude edge, Alt-drag (for this action).
+- **Elsewhere:** extend face, add patch, pull edge.
+- **For translators:** a mode that adds a face at an edge; not growing a region over the scan
+  (the Area row's Grow in the scan tools).
+
 ### interleaved grooves
 
 The count of separate helical grooves a thread has wound side by side at an even spacing, each turn
