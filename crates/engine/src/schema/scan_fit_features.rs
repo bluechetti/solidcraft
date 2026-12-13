@@ -16,7 +16,12 @@ pub struct ScanFitFeaturesParams {
     /// The model built from it. Default: the only solid body.
     #[serde(default)]
     pub body: Option<String>,
-    /// The most seconds spent trying values (it stops between tries). Default: 120.
+    /// The most values tried in all: the budget that makes the search the same on every machine.
+    /// Default: 20.
+    #[serde(default)]
+    pub tries: Option<u32>,
+    /// A cap on the seconds spent trying values, past the tries (it stops between tries).
+    /// Default: 120.
     #[serde(default)]
     pub seconds: Option<f64>,
     /// The most features tried, those that hold the most of the model off the scan first.
