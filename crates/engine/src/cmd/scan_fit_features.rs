@@ -167,6 +167,11 @@ impl Search<'_> {
     /// all are put back. Each try builds the whole design again.
     fn mend(&mut self, s: &mut Session, before: ScanFitShares) -> Option<ScanFitShares> {
         while let Some(c) = self.changed.pop() {
+            // Out of time: each step back is a rebuild; the rest are put back at once.
+            if self.started.elapsed().as_secs_f64() > self.seconds {
+                self.changed.push(c);
+                return None;
+            }
             let angle = self.angles.get(&c.parameter).copied().unwrap_or(false);
             if run(s, "parameters.change", json!({"name": c.parameter, "expression": expression(c.from, angle)})).is_err() {
                 continue;
