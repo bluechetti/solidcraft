@@ -234,6 +234,8 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         (scan, body)
     };
     let before = shares(s, &scan, &body).ok_or_else(|| bad(cmd, "the model cannot be measured against the scan"))?;
+    // The design as it came: what is built again at the end with only the values kept.
+    let original = s.doc.clone();
     let tolerance = super::tolerance::budget(s, &scan).tolerance;
     // The features holding the most of the model off the scan, from the verdict's own reading.
     let verdict = run(s, "scan.verdict", json!({"scan": scan, "model": body, "form": true}))?;
@@ -384,6 +386,36 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     if !blends.is_empty() {
         now = search.values(s, &blends, now);
     }
+    // Built again from the design as it came with only the values kept, in one change: putting
+    // each tried value back by its number left a design that rebuilt otherwise than it had (a
+    // round re-picked on a changed body failed on the next full rebuild, the bracket's Fillet
+    // from Scan 14.5, 2026-12-12). Where a feature then fails, the design is left as it came.
+    let mut rebuilt = String::new();
+    {
+        let kept: serde_json::Map<String, Value> = search
+            .changed
+            .iter()
+            .map(|c| (c.parameter.clone(), Value::String(expression(c.to, search.angles.get(&c.parameter).copied().unwrap_or(false)))))
+            .collect();
+        s.doc = original.clone();
+        let applied = if kept.is_empty() {
+            s.refresh();
+            Ok(())
+        } else {
+            run(s, "parameters.change", json!({"changes": kept})).map(|_| ())
+        };
+        if applied.is_err() || failing(s) > search.failing {
+            s.doc = original.clone();
+            s.refresh();
+            if !search.changed.is_empty() {
+                rebuilt = format!("; the {} value(s) kept put back: built again from the design as it came, a feature failed with them", search.changed.len());
+            }
+            search.changed.clear();
+            now = before;
+        } else if !kept.is_empty() {
+            now = shares(s, &scan, &body).unwrap_or(now);
+        }
+    }
     let stalled = if search.too_slow() { format!("; stopped: a try took {:.0} s, too long to try more", search.longest) } else { String::new() };
     let (changed, tried) = (search.changed, search.tried);
     let note = format!(
@@ -397,7 +429,8 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         100.0 * before.model,
         100.0 * now.model
     ) + first_pass.as_str()
-        + stalled.as_str();
+        + stalled.as_str()
+        + rebuilt.as_str();
     serde_json::to_value(ScanFitFeaturesResult { scan: scan.clone(), body: body.clone(), before, after: now, changed, tried, seconds: started.elapsed().as_secs_f64(), note })
         .map_err(|e| EngineError::Other(e.to_string()))
 }
