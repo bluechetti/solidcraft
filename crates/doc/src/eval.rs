@@ -4490,7 +4490,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         face_names,
         plain_face_names,
         participants,
-        made_from,
+        made_from: _,
         shell_piece_order,
         kernel_piece_order,
         least_face_piece_order,
@@ -4526,7 +4526,6 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         && *face_names == b.face_names
         && *plain_face_names == b.plain_face_names
         && *participants == b.participants
-        && *made_from == b.made_from
         && *shell_piece_order == b.shell_piece_order
         && *kernel_piece_order == b.kernel_piece_order
         && *least_face_piece_order == b.least_face_piece_order
@@ -4554,6 +4553,7 @@ fn import_json(f: &Feature, step: &Arc<str>, digest: u64, of_records: Option<u64
     import_fingerprint_tests::count_written();
     let mut g = f.clone();
     g.requested_body_names.clear();
+    g.made_from.clear();
     if let FeatureKind::Import { step: text, records: kept, .. } = &mut g.kind {
         *kept = None;
         *text = match of_records {
@@ -4569,14 +4569,18 @@ fn feature_json(f: &Feature, steps: &ImportDigests) -> String {
     // Requests record the user's naming intent; only the evaluated pins affect evaluation.
     // Strip provenance for every kind, including imports and sketches, without changing
     // document serialization or the full Feature equality used by history and script replay.
+    // The scans a feature was made from are provenance too: noted on the features a scan command
+    // added after it built them, they changed every fingerprint from the first one on, and the
+    // next evaluation built all of them again (Scan to CAD on a car rim: 172 s, 2026-12-13).
     let definition;
-    let f = if f.requested_body_names.is_empty() && f.requested_kept_names.is_empty() {
+    let f = if f.requested_body_names.is_empty() && f.requested_kept_names.is_empty() && f.made_from.is_empty() {
         f
     } else {
         definition = {
             let mut feature = f.clone();
             feature.requested_body_names.clear();
             feature.requested_kept_names.clear();
+            feature.made_from.clear();
             feature
         };
         &definition

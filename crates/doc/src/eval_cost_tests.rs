@@ -1348,6 +1348,38 @@ fn a_frame_without_turns_keeps_its_fingerprint() {
     assert_eq!(key(&doc), before);
 }
 
+/// The scans a feature was made from are noted on it after it is built (a scan command notes them
+/// on each feature it added): bookkeeping, as a requested name is, so its fingerprint and the key
+/// its result is cached under stay what they were, and the evaluation after the note builds
+/// nothing again. With them in, Scan to CAD's note built a car rim's 119 features again (172 s).
+#[test]
+fn the_scans_a_feature_was_made_from_build_nothing_again() {
+    let kind = |v: serde_json::Value| serde_json::from_value::<FeatureKind>(v).unwrap();
+    let mut doc = Document::new("noted");
+    let frame = doc
+        .add_feature(
+            kind(serde_json::json!({"type": "frame_member", "path_sketch": 1,
+                "profile": {"source": "library", "profile": {"kind": "rect_tube", "width": 40, "height": 40, "wall": 3}}})),
+            None,
+        )
+        .unwrap();
+    let key = |doc: &Document| {
+        let vals = super::evaluation_values(doc).0;
+        let f = doc.feature(frame).unwrap();
+        let steps = super::ImportDigests::default();
+        let constructions = super::construction_indices(doc);
+        let fp = super::chain_fingerprint(doc, &vals, f, 0, false, &steps, None, &constructions, &super::FeatureComponents::new(doc));
+        let comps = super::ComponentDigests::of(doc);
+        (fp, super::EvalKey::new(doc, &vals, f, fp, 0, 0, &ModelState::default(), &steps, &constructions, &comps).whole)
+    };
+    let before = key(&doc);
+    doc.features.iter_mut().filter(|f| f.id == frame).for_each(|f| f.made_from.push("Scan".into()));
+    assert_eq!(key(&doc), before, "the note is not in the keys");
+    // The feature itself changed still is.
+    doc.features.iter_mut().filter(|f| f.id == frame).for_each(|f| f.suppressed = true);
+    assert_ne!(key(&doc), before);
+}
+
 #[test]
 fn an_imported_file_is_fingerprinted_by_its_text() {
     let doc = placed_imports(2);

@@ -29,12 +29,13 @@ fn feature_json_as_it_was(f: &Feature, steps: &ImportDigests) -> String {
     // Strip provenance for every kind, including imports and sketches, without changing
     // document serialization or the full Feature equality used by history and script replay.
     let definition;
-    let f = if f.requested_body_names.is_empty() {
+    let f = if f.requested_body_names.is_empty() && f.made_from.is_empty() {
         f
     } else {
         definition = {
             let mut feature = f.clone();
             feature.requested_body_names.clear();
+            feature.made_from.clear();
             feature
         };
         &definition
@@ -258,6 +259,7 @@ fn an_imports_fingerprint_follows_every_field_of_it() {
             }),
         ),
         ("requested body names", false, Box::new(|f: &mut Feature| f.requested_body_names = vec!["Asked".into()])),
+        ("the scans it was made from", false, Box::new(|f: &mut Feature| f.made_from = vec!["Scan".into()])),
     ];
     for (what, changes, edit) in edits {
         let base = linked_import(4);
