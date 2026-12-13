@@ -215,9 +215,33 @@ impl Ord for Front {
     }
 }
 
+/// A hasher for vertex numbers: one multiply, where the standard one (built to resist chosen keys)
+/// took most of a reach's time; the reach's distances do not depend on it (its result is sorted by
+/// vertex). The tunnels' ball search and seeds, 70 s of a water pump's wrap (2026-12-13).
+#[derive(Default)]
+struct VertexHasher(u64);
+
+impl std::hash::Hasher for VertexHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        self.0 = (u64::from(v) ^ self.0).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+type VertexMap<V> = HashMap<u32, V, std::hash::BuildHasherDefault<VertexHasher>>;
+
 /// The vertices within `reach` of `seed` along the edges, with their distances, sorted by vertex.
 fn reach_of(positions: &[Vec3], topo: &Topo, seed: u32, reach: f64) -> Vec<(u32, f64)> {
-    let mut dist: HashMap<u32, f64> = HashMap::new();
+    let mut dist: VertexMap<f64> = VertexMap::default();
     let mut heap = BinaryHeap::new();
     dist.insert(seed, 0.0);
     heap.push(Front(0.0, seed));
