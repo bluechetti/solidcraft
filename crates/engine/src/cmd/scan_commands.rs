@@ -13,6 +13,7 @@ pub(super) fn extend(v: &mut Vec<&'static CommandSpec>) {
     v.extend(scan::fit_features::COMMANDS.iter());
     v.extend(scan::flatten::COMMANDS.iter());
     v.extend(scan::furring::COMMANDS.iter());
+    v.extend(scan::mating::COMMANDS.iter());
     v.extend(scan::patches::COMMANDS.iter());
     v.extend(scan::plan::COMMANDS.iter());
     v.extend(scan::reconstruct::COMMANDS.iter());

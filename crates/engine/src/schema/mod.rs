@@ -191,6 +191,7 @@ pub mod scan_fillet;
 pub mod scan_fit_features;
 pub mod scan_flatten;
 pub mod scan_furring;
+pub mod scan_mating;
 pub mod scan_mesh;
 pub mod scan_patches;
 pub mod scan_plan;

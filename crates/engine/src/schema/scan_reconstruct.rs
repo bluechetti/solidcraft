@@ -779,6 +779,11 @@ pub struct ScanToCadResult {
     /// The second try, when the route's own model fell short and the scan was wrapped too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub second_try: Option<ScanSecondTry>,
+    /// The faces the part mates by, as `scan.mating` reads them off the scan (its large flat faces
+    /// with round holes in them, the holes sized), where the closest copy was asked for: a wrap
+    /// holds them only as surface, so they are said as measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mating: Option<serde_json::Value>,
     /// What to do next, in words: why nothing was built, or that the verdict lists what is open.
     pub next: String,
     /// What the scan shows that the model does not hold, or holds worse, each with a code, a severity and where

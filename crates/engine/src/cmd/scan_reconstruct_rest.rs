@@ -369,6 +369,7 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         rest: None,
         verdict: None,
         second_try: None,
+        mating: None,
         losses: vec![loss("nothing_built", "lost", "scan", why.clone())],
         next: why,
         param_warnings: Vec::new(),
@@ -831,5 +832,8 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(note) = coarse_tolerance(super::super::tolerance::of(s, &scan), size) {
         losses.insert(0, note);
     }
-    reply(ScanToCadResult { body: scan, solid: model, steps, kept, rest, verdict, second_try, next, losses, param_warnings: Vec::new() })
+    // The closest copy holds the faces the part mates by only as surface: they are said as the
+    // scan measures them (the gasket face of a water pump and its bolt holes, 2026-12-12).
+    let mating = exact.then(|| run(s, "scan.mating", json!({"body": scan})).ok()).flatten();
+    reply(ScanToCadResult { body: scan, solid: model, steps, kept, rest, verdict, second_try, mating, next, losses, param_warnings: Vec::new() })
 }

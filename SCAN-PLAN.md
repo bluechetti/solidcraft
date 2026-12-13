@@ -716,6 +716,35 @@ Order (the user's "go ahead", 2026-12-08):
      `crates/scan/src/part_deviation.rs`, `crates/engine/src/cmd/scan_form.rs`, `scan.rs`,
      `scan_plan.rs`. **Test:** `cargo test -p solidcraft-scan --lib part_deviation`,
      `cargo test -p solidcraft-engine --lib the_verdict_tells_a_part_turned_a_little`.
+   - **Find All's seeds spread, the other feature route, and the pump's mating faces
+     (2026-12-13, the pump session).** Find All's 600 seeds went deepest first and, on the water
+     pump, spent themselves on its freeform before its gasket face (25 % in shapes, the gasket
+     freeform). Now the deepest of each cell of a grid one seed reach across goes first
+     (`segment.rs`), and a plane read off a smaller patch is kept where it grows to the full
+     patch's scale (`SMALLER_KINDS`): the pump 45 % in shapes with the gasket a plane, Find All
+     8 s to 5.5 s; rim-whole/revolve 0.8496 to 0.8557, rim-automatic 0.846/0.8418 to
+     0.8537/0.8500. *Tried and not kept:* the most seeds scaled to cover the scan 12 times over
+     (to 20,000): the pump 51 %, Find All 9.4 s, bracket-editable 0.9422/0.9135, but the rims
+     0.8513 and 0.8508/0.8465, and slower; without the spread (depth order), bracket-editable
+     0.6294/0.4045 and pump-copy 0.0002/0.3495 (the route change below was not in yet).
+     More shapes made Reconstruct read prisms on two cast parts, and Scan to CAD kept the
+     extrude whatever it held. Now, where the route with its rest rounds falls short of the
+     target and the part can be stacked, Stack It is built in its place and kept when it builds
+     a feature for each loop (not slabs: `slabs` in its `fallbacks`) and holds more
+     (`route_changed`): bracket-editable 0.9367/0.9042, 284 faces. A model of features holding
+     under a tenth of the scan counts as nothing built where a wrap is allowed; pump-copy asks
+     `want: exact`. Fit Features to Scan's budget is the kept model's own build time.
+     **Mating faces** (`scan.mating`, `crates/scan/src/mating.rs`): a part's large planes with
+     round holes in them, holes seen through the part along the normal (whole, and within 12 mm
+     of the face) and the openings in the face itself, each read off its wall, holes drilled
+     alike snapped to one size (`bolt_pattern::sizes`), each hole's own deviation, a pattern only
+     where one fits. The exact copy's reply carries them as `mating`: a wrap holds them only as
+     surface (cutting Hole features into the pump's wrap left half-freeform bores no hole reader
+     sees, 2026-12-13). The pump's gasket face: 6,870 mm², flatness 0.054; 8 of its 9 bolt holes
+     (one hidden yet), six Ø 6.848 (−0.126 to +0.127) and two Ø 7.248. PUMP-FITMENT's Ø 6.18 was
+     read off a 0.25 mm grid at the face, about a cell narrow. **Test:**
+     `cargo test -p solidcraft-engine --lib a_flanges_mating_faces`,
+     `cargo test -p solidcraft-scan --lib bolt_pattern mating`, `scan_to_cad`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

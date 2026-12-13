@@ -482,3 +482,57 @@ value = "/verdict/model_within"
 at_least = 0.9
 now = 0.9583
 recorded = "2026-12-08: a wrap whose pieces meet at a point is sewn; Scan to CAD names the wrap its route made"
+
+# The face the pump mates with the engine by, and its bolt holes, as the scan measures them
+# (~/Projects/scan-audit/pump-fitment/PUMP-FITMENT.md, 2026-12-12): a wrap holds them only as
+# surface, so the exact copy says them as measured. The gasket face: a plane, 6,769 mm² of the scan
+# within 0.2 mm of it (Fit Plane, rms 0.051); 0.9 of that is the target. Its bolt holes: nine
+# through it; read off their walls the most of them are Ø 6.81 (six, 6.74 to 6.90), within ±0.1 of
+# it, and holes of one size read within a tolerance (0.2 mm) of their size.
+[[job.check]]
+what = "the gasket face's area on the scan, mm²"
+step = 1
+value = "/mating/faces/0/area"
+at_least = 6092.0
+now = 6868.7373
+recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+
+[[job.check]]
+what = "the gasket face's flatness on the scan, mm"
+step = 1
+value = "/mating/faces/0/flatness"
+at_most = 0.1
+now = 0.0541
+recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+
+[[job.check]]
+what = "the bolt holes read in the gasket face"
+step = 1
+value = "/mating/faces/0/hole_count"
+at_least = 9.0
+now = 8.0
+recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+
+[[job.check]]
+what = "the bolt holes' size, at least (Ø 6.81 - 0.1)"
+step = 1
+value = "/mating/faces/0/sizes/0/diameter"
+at_least = 6.71
+now = 6.8582
+recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+
+[[job.check]]
+what = "the bolt holes' size, at most (Ø 6.81 + 0.1)"
+step = 1
+value = "/mating/faces/0/sizes/0/diameter"
+at_most = 6.91
+now = 6.8582
+recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+
+[[job.check]]
+what = "the farthest a bolt hole reads from its size, mm"
+step = 1
+value = "/mating/faces/0/sizes/0/most_deviation"
+at_most = 0.2
+now = 0.171
+recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"

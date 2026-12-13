@@ -667,6 +667,50 @@ fn a_wheels_bolt_pattern_is_read_off_its_scan() {
     assert!(e.contains("`direction`"), "{e}");
 }
 
+/// The faces a flange mates by, read off its scan: a plate 80 × 60 × 8 with four bolt holes Ø 6.6
+/// through it at its corners, 10 in from each edge, and a blind hole Ø 5, 4 deep, in its top at the
+/// middle. Its top face holds five round holes: the four one size, Ø 6.6, each reading within a
+/// tenth of it, their middles on the face where they were drilled, on a circle through the
+/// rectangle's corners (the diagonal, √(60² + 40²) = 72.11 across); and the blind one, seen in the
+/// face though not through the plate, a size of its own. The bottom face holds the four. Nothing
+/// is changed.
+#[test]
+fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 80, "width": 60, "height": 8, "body_name": "Flange"}));
+    for (x, y) in [(10, 10), (70, 10), (10, 50), (70, 50)] {
+        run(&mut part, "solid.hole", json!({"position": [x, y, 8], "diameter": 6.6, "targets": ["Flange"]}));
+    }
+    run(&mut part, "solid.hole", json!({"position": [40, 30, 8], "diameter": 5, "depth": 4, "targets": ["Flange"]}));
+    let (mut s, scan) = scanned(&part, "Flange", 1, "flange-mating");
+    let before = s.doc.clone();
+    let read = run(&mut s, "scan.mating", json!({}));
+    assert_eq!(read["body"], json!(scan), "{read}");
+    let faces = read["faces"].as_array().unwrap_or_else(|| panic!("{read}"));
+    let number = |v: &Value| v.as_f64().unwrap_or_else(|| panic!("{read}"));
+    let top = faces.iter().find(|f| number(&f["normal"][2]) > 0.999).unwrap_or_else(|| panic!("the top face: {read}"));
+    assert_eq!(top["hole_count"], 5, "{top}");
+    let sizes = top["sizes"].as_array().unwrap();
+    assert_eq!(sizes.len(), 2, "{top}");
+    assert!((number(&sizes[0]["diameter"]) - 5.0).abs() < 0.1 && sizes[0]["count"] == 1, "the blind hole: {top}");
+    assert!((number(&sizes[1]["diameter"]) - 6.6).abs() < 0.1 && sizes[1]["count"] == 4, "the bolt holes: {top}");
+    assert!(number(&sizes[1]["most_deviation"]) < 0.1, "{top}");
+    for (x, y) in [(10.0, 10.0), (70.0, 10.0), (10.0, 50.0), (70.0, 50.0), (40.0, 30.0)] {
+        assert!(
+            top["holes"].as_array().unwrap().iter().any(|h| (number(&h["middle"][0]) - x).det_hypot(number(&h["middle"][1]) - y) < 0.1
+                && (number(&h["middle"][2]) - 8.0).abs() < 0.1
+                && number(&h["axis"][2]) < -0.999),
+            "a hole at ({x}, {y}) on the face, its axis down: {top}"
+        );
+    }
+    assert_eq!(top["pattern"]["count"], 4, "{top}");
+    assert!((number(&top["pattern"]["pcd"]) - 72.11).abs() < 0.1, "{top}");
+    assert!(number(&top["flatness"]) < 0.01, "{top}");
+    let bottom = faces.iter().find(|f| number(&f["normal"][2]) < -0.999).unwrap_or_else(|| panic!("the bottom face: {read}"));
+    assert_eq!(bottom["hole_count"], 4, "{bottom}");
+    assert_eq!(s.doc, before, "it changes nothing");
+}
+
 /// A block 40 × 30 × 10 with its four upright edges rounded R 5: Find All finds its two ends,
 /// four sides and four rounds; Reconstruct reads one prism, and Extrude from Scan builds it back as a
 /// sketch of lines and arcs extruded, the part's own volume.

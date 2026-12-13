@@ -78,9 +78,19 @@ pub fn direction(v: Vec3) -> Option<Vec3> {
 /// one size lie on a circle.
 pub fn read(scan: &Scan, axis: &Axis, tolerance: f64) -> Option<Pattern> {
     let direction = axis.direction.normalized()?;
+    pattern_of(holes_through(scan, axis, tolerance), direction, tolerance)
+}
+
+/// Every round hole through `scan` seen along `axis` (any point of the part and the normal of the
+/// face the holes are in), each read within `tolerance` off cuts square to its own wall, its
+/// middle where its own axis crosses the plane square to the direction at the mean height of the
+/// walls read. A hole not through the part, or hidden behind another part of it seen that way, is
+/// not found.
+pub fn holes_through(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<Hole> {
+    let Some(direction) = axis.direction.normalized() else { return Vec::new() };
     let seen = crate::wheel::rounds_seen(scan, &Axis { point: axis.point, direction });
-    if seen.len() < 3 {
-        return None;
+    if seen.is_empty() {
+        return Vec::new();
     }
     let weld = crate::welded(scan.positions);
     // Each opening's wall point and its fit, the openings at once.
@@ -109,11 +119,39 @@ pub fn read(scan: &Scan, axis: &Axis, tolerance: f64) -> Option<Pattern> {
     // walls read. Each hole's middle is where its own axis crosses it, so a hole leaning a degree
     // is not moved by how far along its axis its fit's point happens to lie.
     let height = read.iter().map(|(at, ..)| at.dot(direction)).sum::<f64>() / read.len().max(1) as f64;
-    let holes: Vec<Hole> = read
-        .into_iter()
+    read.into_iter()
         .map(|(_, point, d, radius, rms)| Hole { middle: point + d * ((height - point.dot(direction)) / d.dot(direction)), axis: d, radius, rms })
-        .collect();
-    pattern_of(holes, direction, tolerance)
+        .collect()
+}
+
+/// Holes of one size: the members (indices into the holes given) and the size they are made to,
+/// their mean radius. A part's holes drilled with one drill read a few hundredths apart off a
+/// scan (a water pump's seven bolt holes Ø 6.12 to 6.28, 2026-12-12); they are one size when
+/// their radii lie within [`ONE_SIZE`] of the smallest's, and at least a tolerance, as a pattern's
+/// are. Each hole's own deviation is its radius less the size's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Size {
+    pub radius: f64,
+    pub members: Vec<usize>,
+}
+
+/// `holes` in sizes, smallest first: each run of radii within [`ONE_SIZE`] of its smallest (and at
+/// least `tolerance`) one size. A hole with no radius is in none.
+pub fn sizes(holes: &[Hole], tolerance: f64) -> Vec<Size> {
+    let mut order: Vec<usize> = (0..holes.len()).filter(|&k| holes[k].radius > 0.0 && holes[k].radius.is_finite()).collect();
+    order.sort_by(|&a, &b| holes[a].radius.total_cmp(&holes[b].radius));
+    let mut out: Vec<Size> = Vec::new();
+    let mut from = 0;
+    while from < order.len() {
+        let first = holes[order[from]].radius;
+        let limit = first + (ONE_SIZE * first).max(tolerance);
+        let to = (from..order.len()).take_while(|&k| holes[order[k]].radius <= limit).last().map_or(from + 1, |k| k + 1);
+        let members: Vec<usize> = order[from..to].to_vec();
+        let radius = members.iter().map(|&k| holes[k].radius).sum::<f64>() / members.len() as f64;
+        out.push(Size { radius, members });
+        from = to;
+    }
+    out
 }
 
 /// The pattern among `holes` (each measured on one plane square to `direction`): the most holes of
@@ -193,6 +231,29 @@ mod tests {
                 hole(cx + 0.5 * diameter * c, cy + 0.5 * diameter * s, radius)
             })
             .collect()
+    }
+
+    /// A water pump's bolt holes as its scan reads them (2026-12-12): seven Ø 6.12 to 6.28, two
+    /// Ø 7.59 and 7.67, and its impeller's bore Ø 39.7, at a tolerance of 0.2 mm. The seven are one
+    /// size, their mean (radius 3.089), as the two are (3.815): each lies within 4 % of its run's
+    /// smallest or a tolerance (0.2 mm), and 3.06 to 3.795 is 0.735 mm, past both, so the sizes do
+    /// not run together. The bore is a size of its own.
+    #[test]
+    fn holes_drilled_alike_are_one_size_and_the_rest_their_own() {
+        let radii = [3.06, 3.13, 3.09, 3.08, 3.10, 3.07, 3.09, 3.795, 3.835, 19.85];
+        let holes: Vec<Hole> = radii.iter().enumerate().map(|(k, &r)| hole(10.0 * k as f64, 0.0, r)).collect();
+        let found = sizes(&holes, 0.2);
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found[0].members.len(), 7);
+        assert!((found[0].radius - 21.62 / 7.0).abs() < 1e-9, "{found:?}");
+        assert_eq!(found[1].members, vec![7, 8]);
+        assert!((found[1].radius - 3.815).abs() < 1e-9);
+        assert_eq!(found[2].members, vec![9]);
+        // A hole a drill size apart (Ø 6.2 beside Ø 6.8, 0.3 mm in radius) is not snapped to them.
+        let apart = [hole(0.0, 0.0, 3.1), hole(10.0, 0.0, 3.1), hole(20.0, 0.0, 3.4)];
+        assert_eq!(sizes(&apart, 0.2).len(), 2);
+        assert!(sizes(&[], 0.2).is_empty());
+        assert!(sizes(&[hole(0.0, 0.0, f64::NAN)], 0.2).is_empty());
     }
 
     /// A wheel's six stud holes Ø 18.5 on a 139.7 circle about (12, −7), with its bore Ø 77.8 and a

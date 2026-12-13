@@ -2711,6 +2711,9 @@ pub mod furring;
 #[path = "scan_made_from.rs"]
 pub mod made_from;
 
+#[path = "scan_mating.rs"]
+pub mod mating;
+
 #[path = "scan_mesh.rs"]
 pub mod mesh;
 

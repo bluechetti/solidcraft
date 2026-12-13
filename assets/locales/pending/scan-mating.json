@@ -1,0 +1,26 @@
+{
+  "ar": {
+    "cmd.scan_mating": "أوجه التركيب"
+  },
+  "de": {
+    "cmd.scan_mating": "Anlageflächen"
+  },
+  "en": {
+    "cmd.scan_mating": "Mating Faces"
+  },
+  "he": {
+    "cmd.scan_mating": "משטחי הרכבה"
+  },
+  "ja": {
+    "cmd.scan_mating": "合わせ面"
+  },
+  "ko": {
+    "cmd.scan_mating": "결합면"
+  },
+  "vi": {
+    "cmd.scan_mating": "Mặt lắp ghép"
+  },
+  "zh": {
+    "cmd.scan_mating": "配合面"
+  }
+}
