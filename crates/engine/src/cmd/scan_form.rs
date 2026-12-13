@@ -52,7 +52,8 @@ pub(super) fn read(
         .filter_map(|f| Some((f, shape_of(solidcraft_kernel::face_surface(model, f as usize)?))))
         .filter(|(_, shape)| matches!(shape, Shape::Plane { .. }))
         .collect();
-    let tilts = part_deviation::tilts(&scan, values, faces, &form.faces, &planes, tolerance);
+    // Only the faces that turn as one: the part's one deviation, not each face's own.
+    let tilts = part_deviation::agreeing(&part_deviation::tilts(&scan, values, faces, &form.faces, &planes, tolerance), tolerance);
     let within_aside = (!tilts.is_empty()).then(|| {
         let aside = part_deviation::aside(positions, values, faces, &tilts);
         let share = |v: &[f32]| solidcraft_scan::deviation::shares(positions, triangles, v, tolerance, far).within_all;
