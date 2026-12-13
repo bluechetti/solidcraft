@@ -40,6 +40,17 @@ macro_rules! unpaged_preferences {
             custom_themes: Vec<crate::theme_files::ThemeFile> = Vec::new();
             /// The user has agreed to Open with EasyPrint uploading a model to Printables' servers.
             easyprint_consent: bool = false;
+            /// Retired: Edit Surface put a dragged point onto the scan with the rest held. A saved
+            /// value is folded into `edit_surface_start` once ([`migrate`]) and this is emptied.
+            edit_surface_drags_onto_scan: Option<bool> = None;
+            /// Retired: off, Edit Surface opened on the control net with snapping off. A saved value is
+            /// folded into `edit_surface_start` once ([`migrate`]) and this is emptied.
+            edit_surface_on_surface: Option<bool> = None;
+            /// How Edit Surface starts (controls audit 2026-12-10): its handles, whether a dragged point
+            /// goes onto the scan and what the points round it do. A choice in its options, kept for
+            /// the next time, across restarts too; no Preferences page shows or resets it. The default
+            /// puts a dragged point onto the scan under the pointer, the points round it following.
+            edit_surface_start: crate::dialogs_scan_surface::EditSurfaceStart = Default::default();
             /// The distance the last new extrude was applied with, in mm (empty until one is); kept when
             /// defaults are restored.
             extrude_last_distance: String = String::new();

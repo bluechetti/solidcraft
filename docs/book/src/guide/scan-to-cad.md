@@ -85,7 +85,10 @@ Form** makes a surface by hand over the scan: place its corners, then drag the p
 it. **Add Face** grows it across an open edge, **Wrap Surface** wraps a tube round a scan,
 **Merge Surfaces** joins two, and **Edit Surface** moves points with falloff, snaps them to the
 scan and refits round them. Each of these is kept as a **scan surface** (the Scan Surface
-feature in the history), and double-clicking one there opens Edit Surface.
+feature in the history), and double-clicking one there opens Edit Surface. Edit Surface opens with
+a dragged point staying on the scan under the pointer and the points round it following; its
+**Starts with** choice opens it with the other points staying put, lifted off the scan, or on the
+control net with snapping off, and is kept for next time.
 
 **7. Finish the surfaces.** The FREEFORM panel's drop-down also has **Trim**, **Stitch**, **Patch** and
 **Thicken**, the same commands as on the SURFACE tab, so a scan surface can be trimmed to a

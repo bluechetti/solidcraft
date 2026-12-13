@@ -1,0 +1,66 @@
+{
+  "en": {
+    "ui.scan_edit_start": "Starts with",
+    "ui.scan_edit_start_control_net": "Control net, snapping off",
+    "ui.scan_edit_start_lifted": "Lifted off the scan, others following",
+    "ui.scan_edit_start_on_scan_following": "On the scan, others following",
+    "ui.scan_edit_start_on_scan_held": "On the scan, others staying put",
+    "ui.scan_edit_start_tip": "How Edit Surface opens next time, also set now: on the scan, a dragged point stays on the scan under the pointer; lifted, it moves in the plane of the screen. Others following: the points round it move smoothly with it. Control net: the net's points are dragged, with snapping off."
+  },
+  "de": {
+    "ui.scan_edit_start": "Beginnt mit",
+    "ui.scan_edit_start_control_net": "Kontrollnetz, ohne Fangen",
+    "ui.scan_edit_start_lifted": "Vom Scan gehoben, andere folgen",
+    "ui.scan_edit_start_on_scan_following": "Auf dem Scan, andere folgen",
+    "ui.scan_edit_start_on_scan_held": "Auf dem Scan, andere bleiben",
+    "ui.scan_edit_start_tip": "Wie Fläche bearbeiten beim nächsten Mal öffnet, auch jetzt gesetzt: Auf dem Scan bleibt ein gezogener Punkt auf dem Scan unter dem Zeiger; gehoben bewegt er sich in der Bildschirmebene. Andere folgen: Die Punkte um ihn bewegen sich weich mit. Kontrollnetz: Die Punkte des Netzes werden gezogen, ohne Fangen."
+  },
+  "ja": {
+    "ui.scan_edit_start": "開始時",
+    "ui.scan_edit_start_control_net": "制御ネット、スナップなし",
+    "ui.scan_edit_start_lifted": "スキャンから浮かせ、他は追従",
+    "ui.scan_edit_start_on_scan_following": "スキャン上、他は追従",
+    "ui.scan_edit_start_on_scan_held": "スキャン上、他は動かさない",
+    "ui.scan_edit_start_tip": "次回サーフェスを編集を開くときの状態で、今の状態にも適用されます。スキャン上: ドラッグした点はポインターの下のスキャン上にとどまります。浮かせる: 画面の平面内で動きます。他は追従: 周りの点が滑らかに一緒に動きます。制御ネット: ネットの点をスナップなしでドラッグします。"
+  },
+  "ko": {
+    "ui.scan_edit_start": "시작 상태",
+    "ui.scan_edit_start_control_net": "제어 망, 스냅 끔",
+    "ui.scan_edit_start_lifted": "스캔에서 띄움, 나머지 따라가기",
+    "ui.scan_edit_start_on_scan_following": "스캔 위, 나머지 따라가기",
+    "ui.scan_edit_start_on_scan_held": "스캔 위, 나머지 그대로",
+    "ui.scan_edit_start_tip": "다음에 표면 편집이 열리는 방식이며 지금도 적용됩니다. 스캔 위: 끈 점이 포인터 아래의 스캔 위에 머뭅니다. 띄움: 화면 평면에서 움직입니다. 나머지 따라가기: 주변 점이 부드럽게 함께 움직입니다. 제어 망: 망의 점을 스냅 없이 끕니다."
+  },
+  "zh": {
+    "ui.scan_edit_start": "开始方式",
+    "ui.scan_edit_start_control_net": "控制网，不吸附",
+    "ui.scan_edit_start_lifted": "离开扫描，其余跟随",
+    "ui.scan_edit_start_on_scan_following": "在扫描上，其余跟随",
+    "ui.scan_edit_start_on_scan_held": "在扫描上，其余保持不动",
+    "ui.scan_edit_start_tip": "编辑曲面下次打开的方式，现在也会应用：在扫描上时，拖动的点留在指针下方的扫描上；离开扫描时，它在屏幕平面内移动。其余跟随：周围的点平滑地一起移动。控制网：拖动网的点，不吸附。"
+  },
+  "ar": {
+    "ui.scan_edit_start": "يبدأ بـ",
+    "ui.scan_edit_start_control_net": "شبكة التحكم، بلا التقاط",
+    "ui.scan_edit_start_lifted": "مرفوعة عن المسح، والبقية تتبع",
+    "ui.scan_edit_start_on_scan_following": "على المسح، والبقية تتبع",
+    "ui.scan_edit_start_on_scan_held": "على المسح، والبقية تبقى مكانها",
+    "ui.scan_edit_start_tip": "كيف يُفتح تحرير السطح في المرة القادمة، ويُطبَّق الآن أيضًا: على المسح، تبقى النقطة المسحوبة على المسح تحت المؤشر؛ مرفوعة، تتحرك في مستوى الشاشة. البقية تتبع: تتحرك النقاط حولها معها بسلاسة. شبكة التحكم: تُسحب نقاط الشبكة بلا التقاط."
+  },
+  "he": {
+    "ui.scan_edit_start": "מתחיל עם",
+    "ui.scan_edit_start_control_net": "רשת בקרה, בלי הצמדה",
+    "ui.scan_edit_start_lifted": "מורמות מהסריקה, האחרות עוקבות",
+    "ui.scan_edit_start_on_scan_following": "על הסריקה, האחרות עוקבות",
+    "ui.scan_edit_start_on_scan_held": "על הסריקה, האחרות נשארות במקום",
+    "ui.scan_edit_start_tip": "איך עריכת משטח תיפתח בפעם הבאה, וחל גם עכשיו: על הסריקה, נקודה נגררת נשארת על הסריקה שמתחת לסמן; מורמת, היא נעה במישור המסך. האחרות עוקבות: הנקודות סביבה נעות איתה בצורה חלקה. רשת בקרה: גוררים את נקודות הרשת, בלי הצמדה."
+  },
+  "vi": {
+    "ui.scan_edit_start": "Bắt đầu với",
+    "ui.scan_edit_start_control_net": "Lưới điều khiển, không bám",
+    "ui.scan_edit_start_lifted": "Nhấc khỏi bản quét, điểm khác đi theo",
+    "ui.scan_edit_start_on_scan_following": "Trên bản quét, điểm khác đi theo",
+    "ui.scan_edit_start_on_scan_held": "Trên bản quét, điểm khác đứng yên",
+    "ui.scan_edit_start_tip": "Cách Sửa bề mặt mở lần sau, cũng áp dụng ngay: trên bản quét, điểm được kéo nằm trên bản quét dưới con trỏ; nhấc lên, nó di chuyển trong mặt phẳng màn hình. Điểm khác đi theo: các điểm quanh nó di chuyển mượt mà theo. Lưới điều khiển: kéo các điểm của lưới, không bám."
+  }
+}

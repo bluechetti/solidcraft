@@ -22,15 +22,6 @@ macro_rules! tools_preferences {
             /// a smoothing brush is commonly used. Off: Ctrl+Shift drags and the wheel with Ctrl+Shift do what
             /// they do elsewhere (the wheel zooms), as before.
             edit_surface_brush_keys: bool = true, PAGE_TOOLS => check_id("prefs.edit_surface_brush_keys");
-            /// Edit Surface with points on the surface: a dragged point lifts off the scan, moved in the
-            /// plane of the screen, and the points round it follow smoothly. On: a dragged point goes onto
-            /// the scan under the pointer and the points round it stay put, as before (a point dragged
-            /// up slid along the scan instead of rising).
-            edit_surface_drags_onto_scan: bool = false, PAGE_TOOLS => check_id("prefs.edit_surface_drags_onto_scan");
-            /// Edit Surface opens with its points on the surface (the surface runs through each) and Snap
-            /// set to Under the pointer, as freeform surfaces are commonly edited. Off: it opens on the
-            /// control net with snapping off, as before.
-            edit_surface_on_surface: bool = true, PAGE_TOOLS => check_id("prefs.edit_surface_on_surface");
             /// Dragging Extrude's distance arrow stops at flat faces parallel to the profile over it and
             /// outlines them (`extrude_face_snap`, #2398). Off: the drag moves in round steps only.
             extrude_arrow_face_stops: bool = true, PAGE_TOOLS => check_id("prefs.extrude_arrow_face_stops");

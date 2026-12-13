@@ -4724,6 +4724,13 @@ pub fn migrate(mut p: Prefs) -> Prefs {
             p.accent.clear();
         }
     }
+    // Edit Surface's two retired starting preferences become its Starts with choice, so a user
+    // who had changed one keeps what they chose (the old default reads as the new one).
+    if let Some(start) =
+        crate::dialogs_scan_surface::EditSurfaceStart::from_retired(p.edit_surface_on_surface.take(), p.edit_surface_drags_onto_scan.take())
+    {
+        p.edit_surface_start = start;
+    }
     // Every saved file carries the old default limit; it reads as no limit.
     if p.agent_chat_turn_limit == crate::agent_chat::gate::OLD_DEFAULT_TURN_LIMIT {
         p.agent_chat_turn_limit = 0;
