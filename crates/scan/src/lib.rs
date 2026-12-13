@@ -92,6 +92,7 @@ pub mod net;
 mod net_fit;
 pub mod network;
 pub mod panel;
+pub mod part_deviation;
 mod par;
 pub mod patches;
 pub mod pattern;

@@ -5288,3 +5288,61 @@ fn faces_meshed_farther_off_than_a_quarter_of_the_tolerance_are_named() {
     assert!((named.share - 2.5 / 3.0).abs() < 1e-12, "{}", named.share);
     assert!(super::mesh_off(&surface, &[off(0, 0.01), off(2, 0.025)], 0.1).is_none());
 }
+
+/// The part's own deviation is told apart from the model's faults: a plate's top scanned turned
+/// 0.13° about its middle, against a model whose top is level, is the part's (`part_deviation`, a
+/// tilt of 0.13°), and with it set aside the scan is within the tolerance where it was not; the
+/// same top scanned level but 0.3 mm high is the model's depth read wrong, and nothing is set
+/// aside. The model is not changed either way.
+#[test]
+fn the_verdict_tells_a_part_turned_a_little_from_a_model_built_wrong() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-turned-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let top = |name: &str, height: &dyn Fn(f64) -> f64| {
+        let at = |i: u32, j: u32| {
+            let (x, y) = (0.5 * f64::from(i), 0.5 * f64::from(j));
+            Vec3::new(x, y, height(x))
+        };
+        let mut stl = String::from("solid p\n");
+        for i in 0..120 {
+            for j in 0..80 {
+                for t in [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] {
+                    stl += "facet normal 0 0 0\nouter loop\n";
+                    for p in t {
+                        stl += &format!("vertex {} {} {}\n", p.x, p.y, p.z);
+                    }
+                    stl += "endloop\nendfacet\n";
+                }
+            }
+        }
+        let path = dir.join(name);
+        std::fs::write(&path, stl + "endsolid p\n").unwrap();
+        path
+    };
+    let slope = 0.13f64.to_radians().det_tan();
+    let judge = |path: std::path::PathBuf| {
+        let mut s = Session::default();
+        run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
+        let scan = s.model.state().bodies.iter().find(|b| b.body.is_mesh()).map(|b| b.name.clone()).unwrap();
+        run(&mut s, "solid.box", json!({"body_name": "Plate", "operation": "new", "length": 60, "width": 40, "height": 8}));
+        run(&mut s, "scan.verdict", json!({"body": scan, "model": "Plate", "tolerance": "0.05 mm"}))
+    };
+    // Turned: 30 mm each side of the middle at 0.13° is 0.068 mm, past the tolerance of 0.05 on
+    // the outer 8 mm of each side.
+    let turned = judge(top("turned.stl", &|x| 8.0 + slope * (x - 30.0)));
+    let deviation = turned["form"]["part_deviation"].as_array().unwrap_or_else(|| panic!("{turned}"));
+    assert_eq!(deviation.len(), 1, "{turned}");
+    assert_eq!(deviation[0]["kind"], "tilt");
+    assert!((deviation[0]["degrees"].as_f64().unwrap() - 0.13).abs() < 0.01, "{turned}");
+    let (plain, aside) = (turned["scan_within"].as_f64().unwrap(), turned["scan_within_aside"].as_f64().unwrap());
+    assert!(plain < 0.8 && aside > 0.99, "{plain} {aside}: {turned}");
+    assert!(turned["issues"].as_array().unwrap().iter().any(|i| i["code"] == "part_deviation"), "{turned}");
+    // Level but 0.3 mm high: the model's depth, not the part's.
+    let high = judge(top("high.stl", &|_| 8.3));
+    assert!(high["form"].get("part_deviation").is_none() && high.get("scan_within_aside").is_none(), "{high}");
+    assert!(!high["issues"].as_array().unwrap().iter().any(|i| i["code"] == "part_deviation"), "{high}");
+    // Turned a degree: a draft or a model built wrong, not the part's.
+    let steep = judge(top("steep.stl", &|x| 8.0 + 1.0f64.to_radians().det_tan() * (x - 30.0)));
+    assert!(steep["form"].get("part_deviation").is_none(), "{steep}");
+}

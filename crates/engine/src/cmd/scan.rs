@@ -1512,13 +1512,17 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     // missing, made up or of another shape does, however wide the colour scale's limit is.
     let far = (FAR_TOLERANCES * tolerance).min(limit);
     // Why it is off, face by face of the model: against a solid or surface, whose faces have shapes.
-    let mut form = (crate::params::bool_(p, "form") == Some(true) && !model.body.is_mesh())
-        .then(|| form::read(&model.body, &mesh.positions, &mesh.triangles, &d.values, &nearest_faces, tolerance, far));
+    let (mut form, tilts) = match (crate::params::bool_(p, "form") == Some(true) && !model.body.is_mesh())
+        .then(|| form::read(&model.body, &mesh.positions, &mesh.triangles, &d.values, &nearest_faces, tolerance, far))
+    {
+        Some((form, tilts)) => (Some(form), tilts),
+        None => (None, Vec::new()),
+    };
     drop(nearest_faces);
     // And the other way round, by the features that made the model's faces.
     if let (Some(form), Some(scan)) = (form.as_mut(), shown_mesh(s, &mesh.body)) {
         let feature_name = |id: u64| s.doc.features.iter().find(|f| f.id == id).map(|f| f.name.clone());
-        form.model = Some(form::model_side(model, &feature_name, &surface, &scan, tolerance, far, 4.0 * limit));
+        form.model = Some(form::model_side(model, &feature_name, &surface, &scan, tolerance, far, 4.0 * limit, &tilts));
     }
     // The other way round: the model's surface against the scan, which alone shows material the
     // scan does not have.

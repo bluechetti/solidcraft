@@ -753,6 +753,32 @@ pub struct ScanForm {
     /// made what the scan does not bear out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ScanModelSide>,
+    /// Where the part itself stands turned from a model that keeps the design's intent: a model
+    /// plane parallel to another of the model's, which the scan reads surely as the same plane
+    /// turned by 0.02 to 0.5 degrees, moving it by no more than three tolerances (a casting a
+    /// tenth of a degree out of square). Reported on its own; nothing of the model changes. A
+    /// plane off by its depth, or turned more, stays the model's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part_deviation: Vec<ScanPartDeviation>,
+    /// `within` with the part's deviation set aside: each scan point on a turned face measured
+    /// from the face turned as the part is, its depth and all else as the model has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_aside: Option<f64>,
+}
+
+/// One model face the part stands turned from (`ScanForm::part_deviation`).
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ScanPartDeviation {
+    /// The model's face.
+    pub face: u32,
+    /// What the part does there: `tilt`, the face turned.
+    pub kind: String,
+    /// How far it is turned, in degrees.
+    pub degrees: f64,
+    /// The most the turn moves the face where the scan is, in mm.
+    pub span: f64,
+    /// The scan's area on the face, mm².
+    pub area: f64,
 }
 
 /// The model's surface by how the scan bears it out, as shares of its area that add up to 1, and
@@ -775,6 +801,10 @@ pub struct ScanModelSide {
     pub features: Vec<ScanModelSideFeature>,
     /// The faces that hold the most, the most first (five at most), in mm².
     pub faces: Vec<ScanModelSideFace>,
+    /// `within` with the part's deviation set aside (`ScanForm::part_deviation`): the model's
+    /// places on a turned face moved onto it turned as the part is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_aside: Option<f64>,
 }
 
 /// What one feature's faces hold of the model's surface beyond the tolerance of the scan.

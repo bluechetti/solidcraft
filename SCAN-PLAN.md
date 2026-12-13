@@ -695,6 +695,22 @@ Order (the user's "go ahead", 2026-12-08):
      plate, so a round of one radius along the whole edge cannot fit; it would need a round that
      runs out (a variable radius). The same rib on a plain plate with full-height sides rounds at
      every radius (`f0.json` … `f2.json`). Not a kernel fault; a missing blend kind, for upstream.
+   - **The part's own deviation, told apart from the model's faults (2026-12-12, the user's pick
+     (b) of `~/Projects/scan-audit/PROPOSAL-2026-12-12-part-deviation.md`).** `part_deviation::tilts`:
+     a model plane whose scan reads surely (500 readings or more, unsure under a tenth of the
+     tolerance) as the same plane turned 0.02° to 0.5°, the turn moving it no more than three
+     tolerances, and parallel in the model to another of its planes, is the part's. The turn is
+     about the point under the middle of the scan on the face, so a depth read wrong stays the
+     model's. The deviation reads `form.part_deviation`; `scan_within_aside` / `model_within_aside`
+     measure again with the turns set aside (scan points from the turned face, the model's places
+     moved onto it). The verdict is met by those, with the issue `part_deviation` saying so, only
+     where the plain shares alone kept it from the target; a feature-wide place off, a failed
+     feature or an open region still fail it. Nothing of the model changes. The bracket: 12 faces,
+     0.08° to 0.47°, 7,700 mm² of the scan; **93.7 % / 90.4 %** with them aside (93.3 / 89.9);
+     still not met, for one place a feature wide off (`feature_off`). Files:
+     `crates/scan/src/part_deviation.rs`, `crates/engine/src/cmd/scan_form.rs`, `scan.rs`,
+     `scan_plan.rs`. **Test:** `cargo test -p solidcraft-scan --lib part_deviation`,
+     `cargo test -p solidcraft-engine --lib the_verdict_tells_a_part_turned_a_little`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

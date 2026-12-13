@@ -13,7 +13,8 @@ use solidcraft_scan::deviation::NO_FACE;
 use solidcraft_scan::fit::Shape;
 use solidcraft_scan::form::FaceOff;
 
-use crate::schema::scan::{ScanForm, ScanFormDetail, ScanFormFace, ScanFormWeakKind, ScanModelSide, ScanModelSideFace, ScanModelSideFeature};
+use crate::schema::scan::{ScanForm, ScanFormDetail, ScanFormFace, ScanFormWeakKind, ScanModelSide, ScanModelSideFace, ScanModelSideFeature, ScanPartDeviation};
+use solidcraft_scan::part_deviation::{self, Tilt};
 
 /// The most faces a reply names.
 const MOST_FACES: usize = 5;
@@ -38,12 +39,26 @@ pub(super) fn read(
     faces: &[u32],
     tolerance: f64,
     far: f64,
-) -> ScanForm {
+) -> (ScanForm, Vec<Tilt>) {
     let named: BTreeSet<u32> = faces.iter().copied().filter(|f| *f != NO_FACE).collect();
     let shapes: BTreeMap<u32, Shape> =
         named.into_iter().filter_map(|f| Some((f, shape_of(solidcraft_kernel::face_surface(model, f as usize)?)))).collect();
-    let form = solidcraft_scan::form::read(&Scan::new(positions, triangles), values, faces, &shapes, tolerance, far);
-    ScanForm {
+    let scan = Scan::new(positions, triangles);
+    let form = solidcraft_scan::form::read(&scan, values, faces, &shapes, tolerance, far);
+    // The part's own turns, told apart from the model's faults, and the scan read again with them
+    // set aside: as much more of it within as the turns hold.
+    // (Every plane of the model, scanned or not: a plate's top answers to its bottom.)
+    let planes: BTreeMap<u32, Shape> = (0..model.face_count() as u32)
+        .filter_map(|f| Some((f, shape_of(solidcraft_kernel::face_surface(model, f as usize)?))))
+        .filter(|(_, shape)| matches!(shape, Shape::Plane { .. }))
+        .collect();
+    let tilts = part_deviation::tilts(&scan, values, faces, &form.faces, &planes, tolerance);
+    let within_aside = (!tilts.is_empty()).then(|| {
+        let aside = part_deviation::aside(positions, values, faces, &tilts);
+        let share = |v: &[f32]| solidcraft_scan::deviation::shares(positions, triangles, v, tolerance, far).within_all;
+        (form.split.within + share(&aside) - share(values)).clamp(0.0, 1.0)
+    });
+    let part = ScanForm {
         within: form.split.within,
         model_off: form.split.model_off,
         extent_off: form.split.extent_off,
@@ -69,7 +84,13 @@ pub(super) fn read(
             .collect(),
         faces: form.faces.iter().take(MOST_FACES).map(face_of).collect(),
         model: None,
-    }
+        part_deviation: tilts
+            .iter()
+            .map(|t| ScanPartDeviation { face: t.face, kind: "tilt".into(), degrees: t.degrees, span: t.span, area: t.area })
+            .collect(),
+        within_aside,
+    };
+    (part, tilts)
 }
 
 /// The most features a model-side reading names.
@@ -89,11 +110,17 @@ pub(super) fn model_side(
     tolerance: f64,
     far: f64,
     reach: f64,
+    tilts: &[Tilt],
 ) -> ScanModelSide {
     use solidcraft_scan::deviation;
     let places = deviation::places_on_faces(surface, deviation::MOST_PLACES);
     let (tree, rim) = (super::select::scan_tree(scan), super::select::scan_rim(scan));
     let (whole, faces) = deviation::model_side(&places, deviation::Against::of(scan, &tree, &rim), tolerance, far, reach);
+    // With the part's turns set aside: each place on a turned face moved onto it turned.
+    let within_aside = (!tilts.is_empty()).then(|| {
+        let moved: Vec<(Vec3, f64, u32)> = places.iter().map(|&(p, a, f)| (part_deviation::moved(p, f, tilts), a, f)).collect();
+        deviation::model_side(&moved, deviation::Against::of(scan, &tree, &rim), tolerance, far, reach).0.within
+    });
     let all: f64 = places.iter().map(|(_, area, _)| area).sum();
     let names = solidcraft_doc::naming::face_names(model);
     let made_by = |face: u32| names.get(face as usize).and_then(|name| solidcraft_doc::persistent_name::made_by(name)).and_then(feature_name);
@@ -143,6 +170,7 @@ pub(super) fn model_side(
                 off: f.worst,
             })
             .collect(),
+        within_aside,
     }
 }
 

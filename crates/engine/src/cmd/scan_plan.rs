@@ -51,7 +51,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("curvature_map")
         .contract(&VERDICT)
         .output(output_schema_for::<ScanVerdictResult>)
-        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it); tolerance?: length (judge this once at another tolerance; the scan's own is not changed, and `scan_tolerance` says what it is); form?: bool (default true: false leaves `form` out): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, tolerance_source (kept|from_noise|default|given), scan_within, model_within, form? (why the scan is off the model, as scan.deviation's `form`: the model's faces misplaced or missized against what no face of that kind holds; a reading that does not change the verdict, with the note `face_off` when half a hundredth of the scan or more is on such faces, and `detail_unbuilt` when a fifth of a hundredth or more is lettering or marks the model lacks), issues [{code, detail}] (model_mesh_off among them does not fail the verdict: it says how far the measurement itself is out; nor does region_stale: a region whose kept extent no longer fits the scan, so an ignored one is judged with the rest until it is marked again), places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
+        .params("scan? (or body?): mesh body; model?: the solid or surface body (default: as scan.deviation picks it); tolerance?: length (judge this once at another tolerance; the scan's own is not changed, and `scan_tolerance` says what it is); form?: bool (default true: false leaves `form` out): whether the model of the scan is done, met only when the scan and the model are each within the tolerance of the other over the plan's target share (else the default, 0.90), every region of the plan is built, skipped or inferred, no feature failed and the design is not rolled back; changes nothing → verdict: met|not_done, scan, model, planned, target, tolerance, tolerance_source (kept|from_noise|default|given), scan_within, model_within, scan_within_aside?, model_within_aside? (with the part's own deviation set aside, `form.part_deviation`: a face of the design turned a little, surely read; met by these, the deviation listed as the issue part_deviation, where only the two shares fell short), form? (why the scan is off the model, as scan.deviation's `form`: the model's faces misplaced or missized against what no face of that kind holds; a reading that does not change the verdict, with the note `face_off` when half a hundredth of the scan or more is on such faces, and `detail_unbuilt` when a fifth of a hundredth or more is lettering or marks the model lacks), issues [{code, detail}] (model_mesh_off among them does not fail the verdict: it says how far the measurement itself is out; nor does region_stale: a region whose kept extent no longer fits the scan, so an ignored one is judged with the rest until it is marked again), places [{at, depth, area, kind: extra|missing}] (the worst three), next [{command, why, params}]"),
 ];
 
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value> {
@@ -529,6 +529,41 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(plan) = plan.as_ref() {
         v.issues.extend(stale_regions(s, &scan, plan));
     }
+    // The part's own deviation, told apart from the model's faults (`form.part_deviation`): the
+    // two shares again with it set aside. Where the plain shares fall short only by the scan and
+    // the model being off each other, and the shares with the deviation aside meet the target,
+    // the verdict is met with the deviation listed; nothing of the model changes.
+    let read_form: Option<crate::schema::scan::ScanForm> = read.get("form").cloned().and_then(|f| serde_json::from_value(f).ok());
+    let aside = read_form.as_ref().filter(|f| !f.part_deviation.is_empty()).and_then(|f| {
+        let model_side = f.model.as_ref()?;
+        Some((
+            (reading.scan_within + f.within_aside? - f.within).clamp(0.0, 1.0),
+            (reading.model_within + model_side.within_aside? - model_side.within).clamp(0.0, 1.0),
+            f,
+        ))
+    });
+    let (scan_within_aside, model_within_aside) = aside.map_or((None, None), |(a, b, _)| (Some(a), Some(b)));
+    if let Some((scan_aside, model_aside, f)) = aside {
+        let turned: f64 = f.part_deviation.iter().map(|d| d.area).sum();
+        let (least, most) = f.part_deviation.iter().fold((f64::INFINITY, 0.0f64), |(l, m), d| (l.min(d.degrees), m.max(d.degrees)));
+        let said = format!(
+            "the part stands turned from the model on {} face(s) ({:.0} mm² of the scan, {:.2}° to {:.2}°, each surely read and parallel in the model to another of its faces): with that set aside {:.1} % of the scan and {:.1} % of the model are within the tolerance ({:.1} % and {:.1} % as built); the model keeps the design's intent",
+            f.part_deviation.len(),
+            turned,
+            least,
+            most,
+            100.0 * scan_aside,
+            100.0 * model_aside,
+            100.0 * reading.scan_within,
+            100.0 * reading.model_within
+        );
+        let only_apart = v.issues.iter().all(|i| matches!(i.code, "out_of_tolerance" | "not_on_the_scan" | "no_plan" | "unseen" | "unchecked"));
+        if !v.met && only_apart && scan_aside >= target && model_aside >= target {
+            v.met = true;
+            v.issues.retain(|i| !matches!(i.code, "out_of_tolerance" | "not_on_the_scan"));
+        }
+        v.issues.push(solidcraft_scan::verdict::Issue { code: "part_deviation", detail: said });
+    }
     // Faces of the model its mesh lies off: said, the verdict as measured.
     if let Some(off) = read.get("model_mesh_off") {
         let n = |k: &str| off.get(k).and_then(Value::as_f64).unwrap_or(0.0);
@@ -608,6 +643,8 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
         scan_within: reading.scan_within,
         model_within: reading.model_within,
         model_unchecked: reading.model_unchecked,
+        scan_within_aside,
+        model_within_aside,
         form,
         issues: v.issues.into_iter().map(|i| ScanVerdictIssue { code: i.code.into(), detail: i.detail }).collect(),
         places: v
