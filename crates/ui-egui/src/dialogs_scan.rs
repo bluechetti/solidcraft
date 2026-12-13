@@ -812,7 +812,7 @@ mod tests {
 
     /// Complete by Mirroring opens Symmetry with the scan coloured by mismatch, on the plane it finds
     /// by itself; the corner the scan missed (X beyond 45, Y beyond 12) lands on nothing, and OK adds
-    /// it back from the other side as a body of its own.
+    /// it back from the other side, to the scan itself.
     #[test]
     fn complete_by_mirroring_colours_the_mismatch_and_adds_what_was_missed() {
         let mut h = crate::scenario::Harness::new();
@@ -834,9 +834,10 @@ mod tests {
         h.settle();
         assert!(h.app.dialog.is_none() && gpu_mismatch(&h.app).is_none());
         let state = h.app.session.model.state();
-        let fill = state.bodies.iter().find(|b| b.name.ends_with("Mirror Fill")).expect("the fill, a body of its own");
-        let (positions, _) = fill.body.triangle_mesh().expect("a mesh");
-        assert!(!positions.is_empty() && positions.iter().all(|p| p.x > 44.0 && p.y > 11.0), "only the corner the scan missed");
+        let scans: Vec<_> = state.bodies.iter().filter(|b| b.body.is_mesh()).collect();
+        assert_eq!(scans.len(), 1, "added to the scan, no body of its own");
+        let (positions, _) = scans[0].body.triangle_mesh().expect("a mesh");
+        assert!(positions.iter().any(|p| p.x > 59.0 && p.y > 19.0), "the corner the scan missed is there now");
     }
 
     /// With two scans, Symmetry starts on the one selected, in its Scan input, and works on that
@@ -884,9 +885,10 @@ mod tests {
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
         let state = h.app.session.model.state();
-        let fill = state.bodies.iter().find(|b| b.name.ends_with("Mirror Fill")).expect("the fill");
-        let (positions, _) = fill.body.triangle_mesh().expect("a mesh");
-        assert!(positions.iter().any(|p| p.x > 35.0), "the missing end filled, out to X = 40");
+        let scans: Vec<_> = state.bodies.iter().filter(|b| b.body.is_mesh()).collect();
+        assert_eq!(scans.len(), 1, "one scan, the fill added to it");
+        let (positions, _) = scans[0].body.triangle_mesh().expect("a mesh");
+        assert!(positions.iter().any(|p| p.x > 39.0), "the missing end filled, out to X = 40");
     }
 
     /// A slab with a tall post on one corner is no mirror image: Complete by Mirroring says what OK

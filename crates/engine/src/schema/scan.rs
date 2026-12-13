@@ -162,9 +162,10 @@ pub struct ScanPlane {
 }
 
 /// Complete a scan by its mirror image: the scan reflected in its mirror plane, and the reflected
-/// triangles kept where the scan has nothing, as a mesh body of their own beside the scan (amber,
-/// named `<scan> Mirror Fill`). It is a guess that the two sides are alike. One undo step, kept as
-/// a mesh import. A scan missing nothing on either side is refused.
+/// triangles kept where the scan has nothing, added to the scan itself. It is a guess that the two
+/// sides are alike. One undo step, kept as a Mirror Fill step of the scan's in the timeline (its
+/// plane and reach only), so it can be edited, suppressed or deleted. A scan missing nothing on
+/// either side is refused.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ScanCompleteParams {
@@ -190,11 +191,12 @@ pub struct ScanCompleteParams {
 pub struct ScanCompleteResult {
     /// The scan.
     pub body: String,
-    /// The mesh body added: the reflected triangles where the scan had nothing.
+    /// The mesh body the reflected triangles were added to: the scan itself (a Mirror Fill step;
+    /// once a body of its own, `<scan> Mirror Fill`).
     pub fill: String,
     /// The plane reflected in, and how well the scan matches itself in it.
     pub mirror: ScanMirror,
-    /// Separate pieces added, their triangles and area (mm²).
+    /// Separate pieces added, their triangles (added to the scan's) and area (mm²).
     pub pieces: usize,
     pub triangles: usize,
     pub area: f64,

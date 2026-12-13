@@ -1,6 +1,7 @@
 //! Cleaning a scan as a step of the timeline: a Scan Clean feature keeps one clean tool's settings
 //! (Remove Floating Pieces, Fill Holes, Reduce Mesh, Repair Mesh, Denoise, Remesh, Remove Markers,
-//! Remove and Fill, Tidy Rim, and Split Mesh on a scan already cleaned), never the
+//! Remove and Fill, Tidy Rim, Complete by Mirroring, and Split Mesh on a scan already cleaned),
+//! never the
 //! triangles it makes. The scan itself is kept once, in the Mesh Import that brought it in; each
 //! step reads the scan as the steps before it left it and makes it again, so the cleaned scan is
 //! worked out when the design opens and again from a step that is edited, suppressed or deleted.
@@ -138,6 +139,16 @@ pub enum CleanStep {
         envelope: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         facing: Option<[f64; 3]>,
+    },
+    /// Complete by Mirroring: the scan reflected in the plane through `point` square to the unit
+    /// `normal` (in the scan's own frame), and the reflected triangles that land where the scan
+    /// has nothing (farther than `reach` mm from it; when none, as the tool works it out) added
+    /// to the scan.
+    MirrorFill {
+        point: [f64; 3],
+        normal: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reach: Option<f64>,
     },
 }
 
@@ -303,6 +314,7 @@ impl CleanStep {
             CleanStep::RemoveMarkers { .. } => "scan.remove_markers",
             CleanStep::RemoveAndFill { .. } => "scan.remove_and_fill",
             CleanStep::Split { .. } => "scan.split",
+            CleanStep::MirrorFill { .. } => "scan.complete_by_mirroring",
         }
     }
 
@@ -319,6 +331,7 @@ impl CleanStep {
             CleanStep::RemoveMarkers { .. } => "Remove Markers",
             CleanStep::RemoveAndFill { .. } => "Remove and Fill",
             CleanStep::Split { .. } => "Split Mesh",
+            CleanStep::MirrorFill { .. } => "Mirror Fill",
         }
     }
 
@@ -341,6 +354,7 @@ impl CleanStep {
             CleanStep::RemoveMarkers { .. } => K::RemoveMarkers,
             CleanStep::RemoveAndFill { .. } => K::RemoveAndFill,
             CleanStep::Split { .. } => K::SplitMesh,
+            CleanStep::MirrorFill { .. } => K::MirrorFill,
         }
     }
 
@@ -431,6 +445,13 @@ impl CleanStep {
                 }
                 if let Some(f) = facing {
                     p["facing"] = json!(f);
+                }
+                p
+            }
+            CleanStep::MirrorFill { point, normal, reach } => {
+                let mut p = json!({ "plane": { "point": point, "normal": normal } });
+                if let Some(r) = reach {
+                    p["reach"] = json!(r);
                 }
                 p
             }
@@ -527,6 +548,10 @@ impl CleanStep {
             CleanStep::Split { keep, .. } if !matches!(keep, -1 | 1) => bad("keeps side 1 or -1"),
             CleanStep::Split { envelope, .. } if !(envelope.is_finite() && *envelope >= 0.0) => bad("needs an envelope that is a length of 0 or more"),
             CleanStep::Split { facing: Some(f), .. } if !unit_ish(f) => bad("needs a facing that is a direction"),
+            CleanStep::MirrorFill { point, normal, .. } if !(finite(point) && unit_ish(normal)) => {
+                bad("needs a plane of a point and a direction")
+            }
+            CleanStep::MirrorFill { reach: Some(r), .. } if !(r.is_finite() && *r > 0.0) => bad("needs a reach that is a length above 0"),
             CleanStep::Split { cutter, .. } if !cutter.ok() => {
                 bad("needs a plane of a point and a direction, or a curve of 2 to 10000 points with a facing and a reach above 0")
             }
@@ -620,6 +645,15 @@ pub enum Report {
     Split {
         before: usize,
         kept: usize,
+    },
+    /// Complete by Mirroring: the pieces added, their triangles and area (mm²), their corners put
+    /// on a vertex of the scan, and the reach used (mm).
+    MirrorFill {
+        pieces: usize,
+        added_triangles: usize,
+        area: f64,
+        joined: usize,
+        reach: f64,
     },
 }
 
@@ -904,6 +938,30 @@ fn work(step: &CleanStep, scan: &Body, with: &[&Body]) -> Result<Cleaned, Refuse
             }
             made(&p, &t, Report::Split { before: on.triangle_count(), kept: t.len() })
         }
+        CleanStep::MirrorFill { point, normal, reach } => {
+            let plane = solidcraft_scan::symmetry::measure(&on, vec3(point), vec3(normal))
+                .ok_or_else(|| Refused::Failed("the plane has no direction, or the scan is too small".into()))?;
+            let Some(fill) = solidcraft_scan::mirror_fill::complete(&on, &plane, *reach) else {
+                let nothing = Report::MirrorFill { pieces: 0, added_triangles: 0, area: 0.0, joined: 0, reach: reach.unwrap_or(0.0) };
+                return Err(Refused::Nothing(
+                    "nothing is missing: every reflected triangle lands on the scan (a smaller reach finds smaller gaps)".into(),
+                    nothing,
+                ));
+            };
+            // The fill's own points after the scan's, its triangles numbered on from them.
+            let first = u32::try_from(positions.len()).map_err(|_| Refused::Failed("the scan has too many points".into()))?;
+            let mut p = positions.to_vec();
+            p.extend_from_slice(&fill.positions);
+            let mut t = triangles.to_vec();
+            for tri in &fill.triangles {
+                let [a, b, c] = tri.map(|i| i.checked_add(first));
+                let (Some(a), Some(b), Some(c)) = (a, b, c) else { return Err(Refused::Failed("the scan has too many points".into())) };
+                t.push([a, b, c]);
+            }
+            let report =
+                Report::MirrorFill { pieces: fill.pieces, added_triangles: fill.triangles.len(), area: fill.area, joined: fill.joined, reach: fill.reach };
+            made(&p, &t, report)
+        }
         CleanStep::TidyRim { ears, rows, even, holes } => {
             let settings = solidcraft_scan::rim::Settings { ears: *ears, rows: *rows, even: *even, holes: *holes };
             let nothing = |why: &str| Refused::Nothing(why.into(), Report::TidyRim { ears: 0, trimmed: 0, moved: 0, farthest: 0.0 });
@@ -1125,7 +1183,7 @@ mod tests {
         assert_eq!(text, r#"{"op":"reduce","within":0.05,"max_error":0.0,"keep_rim":true}"#);
         assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), held);
         assert_eq!(held.params(), serde_json::json!({"within": 0.05, "keep_rim": true}));
-        // A Split step keeps plain numbers, checked as untrusted.
+        // A Split step and a Mirror Fill step keep plain numbers, checked as untrusted.
         let plane = SplitCutter::Plane { point: [0.0, 0.0, 8.0], normal: [0.0, 0.0, 1.0] };
         let split = CleanStep::Split { cutter: plane.clone(), keep: -1, envelope: 0.0, facing: None };
         split.check().unwrap();
@@ -1133,6 +1191,11 @@ mod tests {
         assert_eq!(text, r#"{"op":"split","cutter":{"kind":"plane","point":[0.0,0.0,8.0],"normal":[0.0,0.0,1.0]},"keep":-1,"envelope":0.0}"#);
         assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), split);
         assert_eq!(split.params(), serde_json::json!({"plane": {"origin": [0.0, 0.0, 8.0], "normal": [0.0, 0.0, 1.0]}, "keep": "back"}));
+        let fill = CleanStep::MirrorFill { point: [30.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0], reach: None };
+        fill.check().unwrap();
+        let text = serde_json::to_string(&fill).unwrap();
+        assert_eq!(text, r#"{"op":"mirror_fill","point":[30.0,0.0,0.0],"normal":[1.0,0.0,0.0]}"#);
+        assert_eq!(serde_json::from_str::<CleanStep>(&text).unwrap(), fill);
         let curve = |points: Vec<[f64; 3]>, reach: f64| SplitCutter::Curve { points, closed: false, facing: [0.0, 0.0, 1.0], reach, ribbon: None };
         for bad in [
             CleanStep::Split { cutter: plane.clone(), keep: 0, envelope: 0.0, facing: None },
@@ -1143,6 +1206,9 @@ mod tests {
             CleanStep::Split { cutter: curve(vec![[0.0; 3]], 1.0), keep: 1, envelope: 0.0, facing: None },
             CleanStep::Split { cutter: curve(vec![[0.0; 3], [1.0, 0.0, 0.0]], 0.0), keep: 1, envelope: 0.0, facing: None },
             CleanStep::Split { cutter: curve(vec![[0.0; 3]; MAX_CURVE_POINTS + 1], 1.0), keep: 1, envelope: 0.0, facing: None },
+            CleanStep::MirrorFill { point: [f64::NAN, 0.0, 0.0], normal: [1.0, 0.0, 0.0], reach: None },
+            CleanStep::MirrorFill { point: [0.0; 3], normal: [0.0; 3], reach: None },
+            CleanStep::MirrorFill { point: [0.0; 3], normal: [1.0, 0.0, 0.0], reach: Some(-1.0) },
         ] {
             assert!(bad.check().is_err(), "{bad:?}");
         }

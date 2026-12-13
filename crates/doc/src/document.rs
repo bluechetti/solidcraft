@@ -6260,6 +6260,7 @@ define_default_feature_kinds!(
     RemoveMarkers => ("RemoveMarkers", "feature_name.RemoveMarkers", None),
     RemoveAndFill => ("RemoveAndFill", "feature_name.RemoveAndFill", None),
     SplitMesh => ("SplitMesh", "feature_name.SplitMesh", None),
+    MirrorFill => ("MirrorFill", "feature_name.MirrorFill", None),
 );
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

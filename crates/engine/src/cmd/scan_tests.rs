@@ -397,29 +397,44 @@ fn find_symmetry_on_a_region_finds_that_regions_plane() {
     assert!(off.abs() < 0.05, "through X = 30: {off} {reply}");
 }
 
-/// A scan that missed the block's end beyond X = 45 gets that end back from the other side, as an
-/// amber mesh body of its own, in one undo step; the whole block is missing nothing.
+/// A scan that missed the block's end beyond X = 45 gets that end back from the other side, added
+/// to the scan itself as a Mirror Fill step, in one undo step: still one scan, so a scan tool that
+/// works on the only scan goes on working (a body of its own beside it made two, and every later
+/// scan tool refused: controls audit 2026-12-10, problem 5). The whole block is missing nothing.
 #[test]
 fn complete_by_mirroring_adds_what_the_scan_missed() {
+    use solidcraft_doc::FeatureKind;
+    use solidcraft_doc::scan_clean::CleanStep;
     let (mut s, body, place) = session_with_part_of_the_block("mirror-fill", |t| t.iter().any(|p| p.x < 45.0));
     let (point, normal) = (place(Vec3::new(30.0, 10.0, 10.0)), place(Vec3::X) - place(Vec3::ZERO));
     let plane = json!({"point": [point.x, point.y, point.z], "normal": [normal.x, normal.y, normal.z]});
+    // Along the block, as it was made.
+    let back = |p: Vec3| (p - point).dot(normal) + 30.0;
+    let farthest = |s: &Session| {
+        let state = s.model.state();
+        let (positions, triangles) = state.body(&body).and_then(|b| b.body.triangle_mesh()).expect("the scan is a mesh body");
+        (positions.iter().map(|p| back(*p)).fold(f64::MIN, f64::max), triangles.len())
+    };
+    let (end, triangles) = farthest(&s);
+    assert!(end < 46.0, "the scan stops short of the end: {end}");
     let before = s.doc.features.len();
     let reply = run(&mut s, "scan.complete_by_mirroring", json!({"plane": plane}));
-    assert_eq!(reply["body"], body.as_str());
-    let fill = reply["fill"].as_str().unwrap().to_owned();
-    assert_eq!(fill, format!("{body} Mirror Fill"));
-    assert!(reply["triangles"].as_u64().unwrap() > 50 && reply["joined"].as_u64().unwrap() > 0, "{reply}");
-    let state = s.model.state();
-    let (positions, _) = state.body(&fill).and_then(|b| b.body.triangle_mesh()).expect("the fill is a mesh body");
-    // Every point of the fill, as the block was made, is on the missing end.
-    let back = |p: Vec3| (p - point).dot(normal) + 30.0;
-    assert!(positions.iter().all(|p| back(*p) > 44.0 - STL), "only the missing end");
-    assert!(positions.iter().any(|p| (back(*p) - 60.0).abs() < 1e-3), "out to the block's end");
-    drop(state);
+    let meshes: Vec<String> = s.model.state().bodies.iter().filter(|b| b.body.is_mesh()).map(|b| b.name.clone()).collect();
+    assert_eq!(meshes, vec![body.clone()], "one scan");
+    assert_eq!((reply["body"].as_str(), reply["fill"].as_str()), (Some(body.as_str()), Some(body.as_str())), "{reply}");
+    let added = reply["triangles"].as_u64().unwrap();
+    assert!(added > 50 && reply["joined"].as_u64().unwrap() > 0, "{reply}");
+    let (end, now) = farthest(&s);
+    assert!((end - 60.0).abs() < 1e-3, "the scan out to the block's end: {end}");
+    assert_eq!(now as u64, triangles as u64 + added);
     assert_eq!(s.doc.features.len(), before + 1, "one feature");
+    let step = s.doc.features.last().map(|f| &f.kind);
+    assert!(matches!(step, Some(FeatureKind::ScanClean { step: CleanStep::MirrorFill { reach: None, .. }, .. })), "{step:?}");
+    // A scan tool that needs one scan works on it.
+    let survey = run(&mut s, "scan.survey", json!({}));
+    assert_eq!(survey["body"].as_str(), Some(body.as_str()), "{survey}");
     run(&mut s, "edit.undo", json!({}));
-    assert!(s.model.state().body(&fill).is_none(), "one undo takes it away");
+    assert_eq!((s.doc.features.len(), farthest(&s).1), (before, triangles), "one undo takes it away");
 
     let (mut whole, _, _) = session_with_a_symmetric_scan("mirror-whole");
     let refused = whole.execute("scan.complete_by_mirroring", &json!({"plane": plane})).unwrap_err().to_string();

@@ -4181,6 +4181,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
                 | "scan.denoise"
                 | "scan.remesh"
                 | "scan.split"
+                | "scan.complete_by_mirroring"
                 | "frame.end_cap"
                 | "frame.end_plate"
                 | "frame.rotate_member"

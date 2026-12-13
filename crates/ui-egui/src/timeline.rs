@@ -481,6 +481,7 @@ pub(crate) fn icon_of(k: &FeatureKind) -> &'static str {
             CleanStep::Remesh { .. } => "grid",
             CleanStep::RemoveMarkers { .. } | CleanStep::RemoveAndFill { .. } => "delete",
             CleanStep::Split { .. } => "split_body",
+            CleanStep::MirrorFill { .. } => "scan_mirror_fill",
         },
         FeatureKind::MeshReduce { .. } => "mesh_reduce",
         FeatureKind::BodyTransfer { .. } => "move",

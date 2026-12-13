@@ -195,6 +195,8 @@ pub(super) struct Applied {
     pub feature: Option<u64>,
     /// Why there was nothing to do: the scan is as it was and no step was added.
     pub nothing: Option<String>,
+    /// What adding the step replied, as a feature command replies; none written back in place.
+    pub added: Option<Value>,
 }
 
 impl Applied {
@@ -234,19 +236,20 @@ pub(super) fn apply(s: &mut Session, p: &Value, body: &str, step: CleanStep, cmd
             Ok(done) => done,
             Err(Refused::Nothing(why, report)) => {
                 let (vertices, triangles) = scan.body.triangle_mesh().map_or((0, 0), |(p, t)| (p.len(), t.len()));
-                return Ok(Applied { report, triangle_count: triangles, vertices, feature: None, nothing: Some(why) });
+                return Ok(Applied { report, triangle_count: triangles, vertices, feature: None, nothing: Some(why), added: None });
             }
             Err(e) => return Err(bad(cmd, e.why())),
         };
         (done, s.doc.model_body_component(scan))
     };
     let (vertices, count) = done.body.triangle_mesh().map_or((0, 0), |(p, t)| (p.len(), t.len()));
-    let applied = |feature: u64| Applied { report: done.report.clone(), triangle_count: count, vertices, feature: Some(feature), nothing: None };
+    let applied =
+        |feature: u64, added: Option<Value>| Applied { report: done.report.clone(), triangle_count: count, vertices, feature: Some(feature), nothing: None, added };
     if in_place(p) {
         let (positions, triangles) = done.body.triangle_mesh().ok_or_else(|| bad(cmd, "the cleaned scan has no triangles"))?;
         let (positions, triangles) = (positions.to_vec(), triangles.to_vec());
         let feature = replace_mesh(s, body, &positions, &triangles, cmd)?;
-        return Ok(applied(feature));
+        return Ok(applied(feature, None));
     }
     let mut params = json!({});
     if let Some(name) = crate::params::str_(p, "name") {
@@ -256,8 +259,9 @@ pub(super) fn apply(s: &mut Session, p: &Value, body: &str, step: CleanStep, cmd
     let active = std::mem::replace(&mut s.active_component, component);
     let added = super::super::features::add_feature_in(s, &params, FeatureKind::ScanClean { body: body.into(), step }, false);
     s.active_component = active;
-    let feature = added?.get("feature").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "the step was not added"))?;
-    Ok(applied(feature))
+    let added = added?;
+    let feature = added.get("feature").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "the step was not added"))?;
+    Ok(applied(feature, Some(added)))
 }
 
 /// Points clicked on the scan, `key` a list of [x, y, z]; none when not given.
