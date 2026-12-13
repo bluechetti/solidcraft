@@ -1759,6 +1759,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
         k.brushing = false;
         k.growing = false;
     }
+    grow_row(ui, k);
     let dots = k.handles != HANDLES_NET;
     symmetry_rows(app, ui, k);
     if l.covered.is_some() {
@@ -1869,6 +1870,25 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
     false
 }
 
+/// Grow from Edge, on points on the surface: a dot of an open edge dragged pulls out a face. Under
+/// Starts with and Handles, the modes, so that it shows without scrolling in a 1280 × 720 window
+/// (below Add Face, the long panel hid it).
+fn grow_row(ui: &mut egui::Ui, k: &mut EditSurface) {
+    if k.handles != HANDLES_DOTS || k.joins.open.is_empty() {
+        return;
+    }
+    let style = if k.growing { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
+    if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_grow"), style)).clicked() {
+        k.growing = !k.growing;
+        k.adding = None;
+        k.deleting = false;
+        k.creasing = None;
+        k.brushing = false;
+        select::clear(k);
+        k.line = None;
+    }
+}
+
 /// Starts with: how Edit Surface opens next time (`edit_surface_start`), put in the open dialog
 /// at once too.
 fn start_row(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) {
@@ -1927,19 +1947,6 @@ fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loade
                 select::clear(k);
                 k.line = None;
             }
-        }
-    }
-    // Grow from Edge, on points on the surface: a dot of an open edge dragged pulls out a face.
-    if k.handles == HANDLES_DOTS && !k.joins.open.is_empty() {
-        let style = if k.growing { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
-        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_grow"), style)).clicked() {
-            k.growing = !k.growing;
-            k.adding = None;
-            k.deleting = false;
-            k.creasing = None;
-            k.brushing = false;
-            select::clear(k);
-            k.line = None;
         }
     }
     // The Smoothing Brush, on points on the surface: its size on the screen and its strength.
@@ -4040,6 +4047,26 @@ mod tests {
         h.app.start("scan.edit_surface");
         h.frames(3);
         assert_eq!(kind(&h).shown.len(), 2, "opens again as a network");
+    }
+
+    /// In a 1280 × 720 window Grow from Edge shows in Edit Surface's options without scrolling,
+    /// beside the modes and above Add Face (it sat below Add Face, under the fold).
+    #[test]
+    fn grow_from_edge_shows_without_scrolling_in_a_small_window() {
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.resize", json!({"width": 1280, "height": 720}));
+        let path = h.dir.join("dome.stl");
+        std::fs::write(&path, dome_stl(40)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("scan.free_form", json!({"corners": [[16, 20, 0], [28, 20, 0], [28, 40, 0], [16, 40, 0]], "count": 5})).unwrap();
+        h.app.start("scan.edit_surface");
+        h.frames(3);
+        let viewport = crate::scenario::rect_of("dialog:body:viewport").expect("the dialog's options");
+        assert!(viewport.max.y <= 720.0, "the options in the window: {viewport:?}");
+        let grow = crate::scenario::handle_at("dialog:button::Grow from Edge").expect("Grow from Edge");
+        let add = crate::scenario::handle_at("dialog:button::Add Face").expect("Add Face");
+        assert!(viewport.contains(grow), "Grow from Edge at {grow:?} shows in {viewport:?} unscrolled");
+        assert!(grow.y < add.y, "above Add Face: {grow:?} vs {add:?}");
     }
 
     /// With Grow from Edge on, a point on an open edge dragged: a face is drawn out of that edge
