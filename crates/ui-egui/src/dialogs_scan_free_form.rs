@@ -696,7 +696,12 @@ pub struct WrapSurface {
     pub stiffness: f64,
     pub stiffness_set: bool,
     shown: Option<Box<WrapShown>>,
+    /// The net being wrapped beside the window (a large scan), the last one staying drawn meanwhile.
+    pending: Option<Arc<scan_job::Job<String, WrapMade>>>,
 }
+
+/// A net wrapped and the stiffness it chose (or was given); or why not.
+type WrapMade = Result<(Wrapped, f64), String>;
 
 #[derive(Clone, Debug)]
 struct WrapShown {
@@ -729,7 +734,8 @@ fn wrap_params(app: &SolveApp, k: &WrapSurface, inputs: &[crate::selection::SelI
     Some((p, point))
 }
 
-/// Wrap again when the part, the settings or the design have changed.
+/// Wrap again when the part, the settings or the design have changed: beside the window on a large
+/// scan, the last net staying drawn until the new one is there.
 fn wrap(app: &SolveApp, k: &mut WrapSurface, inputs: &[crate::selection::SelInput]) {
     // The reach starts at the scan's own default: the scan clicked, else the selected or only one.
     if !(k.area.radius > 0.0) {
@@ -740,6 +746,7 @@ fn wrap(app: &SolveApp, k: &mut WrapSurface, inputs: &[crate::selection::SelInpu
     }
     let Some((p, point)) = wrap_params(app, k, inputs) else {
         k.shown = None;
+        k.pending = None;
         return;
     };
     // The selection is not in the design's revision: its stamp stands for it.
@@ -747,18 +754,21 @@ fn wrap(app: &SolveApp, k: &mut WrapSurface, inputs: &[crate::selection::SelInpu
     let set = k.stiffness_set.then_some(k.stiffness);
     let key = format!("{p}|{}|{}|{}|{:?}|{}|{selection}", k.details, k.axis, k.arc, set, app.session.revision);
     if k.shown.as_ref().is_some_and(|s| s.key == key) {
+        k.pending = None;
         return;
     }
     let axis = [None, Some(Vec3::X), Some(Vec3::Y), Some(Vec3::Z)][k.axis.min(3)];
     let arc = (k.arc > 0.0).then(|| k.arc.to_radians());
     let wrap = Wrap { axis, details: k.details.min(2), arc, stiffness: 0.0 };
-    let result = free_form::wrapped_auto(&app.session, &p, point, wrap, set)
-        .map(|(_, w, used)| {
-            // Shown as chosen until it is set by hand.
-            k.stiffness = used;
-            w
-        })
-        .map_err(|e| e.to_string());
+    let work = move |s: &solidcraft_engine::Session| {
+        free_form::wrapped_auto(s, &p, point, wrap, set).map(|(_, w, used)| (w, used)).map_err(|e| e.to_string())
+    };
+    let Some(made) = scan_job::fetch(app, &mut k.pending, &key, work) else { return };
+    let result = made.map(|(w, used)| {
+        // Shown as chosen until it is set by hand.
+        k.stiffness = used;
+        w
+    });
     let trouble = result.as_ref().map_or([0; 3], |w| w.trouble);
     k.shown = Some(Box::new(WrapShown { key, result, trouble }));
 }
@@ -815,12 +825,19 @@ pub fn wrap_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut WrapSurface, inputs:
         None => {}
     }
     ui_kit::text(ui, crate::scan_area::waiting(&k.area, "ui.scan_wrap_hint"), ui_kit::Text::Hint("scan_wrap_hint"));
+    if k.pending.is_some() {
+        scan_job::refining_note(ui, "scan_wrap_refining");
+    }
     false
 }
 
 /// What OK runs: the net wrapped round the point clicked.
 pub fn wrap_commands(app: &SolveApp, k: &WrapSurface, inputs: &[crate::selection::SelInput]) -> Result<Vec<(String, Value)>, String> {
     let (mut p, _) = wrap_params(app, k, inputs).ok_or_else(|| crate::scan_area::waiting(&k.area, "ui.scan_wrap_hint").to_owned())?;
+    // The net drawn is for a part or settings since changed: OK waits for the one being wrapped.
+    if k.pending.is_some() {
+        return Err(tr("ui.scan_refining").into());
+    }
     k.shown.as_ref().ok_or("still wrapping")?.result.as_ref().map_err(Clone::clone)?;
     p["axis"] = json!(WRAP_AXES[k.axis.min(3)]);
     p["details"] = json!(WRAP_DETAILS[k.details.min(2)]);
@@ -1317,6 +1334,60 @@ mod tests {
         h.settle();
         assert!(h.app.session.model.state().body("FreeForm1").is_some(), "kept");
         assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanEditSurface(_))), "Edit Surface opens on it");
+    }
+
+    /// On a large scan the net is wrapped beside the window: the frame after Details changes still
+    /// draws the last net and says it is working, the design untouched; once the worker hands back,
+    /// the net and the stiffness it chose are the ones wrapped here.
+    #[test]
+    fn on_a_large_scan_the_net_is_wrapped_beside_the_window() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("tube.stl");
+        std::fs::write(&path, half_tube_stl(48)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.wrap_surface");
+        h.frames(2);
+        h.step(&json!({"click": {"world": [0.0, 20.0, 20.0]}})).unwrap();
+        h.frames(3);
+        let shown = |h: &crate::scenario::Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::ScanWrapSurface(k)) => (k.shown.clone(), k.pending.is_some(), k.clone()),
+            _ => panic!("the Wrap Surface dialog"),
+        };
+        let first = shown(&h).0.expect("wrapped");
+        let features = h.app.session.doc.features.len();
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        if let Some(Kind::ScanWrapSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.details = 0;
+        }
+        h.frames(2);
+        let (now, working, k) = shown(&h);
+        assert!(working, "wrapped beside the window");
+        assert_eq!(now.map(|s| s.key), Some(first.key.clone()), "the last net stays drawn meanwhile");
+        let inputs = h.app.dialog.as_ref().map(|d| d.inputs.clone()).unwrap();
+        assert!(wrap_commands(&h.app, &k, &inputs).is_err(), "OK waits for the net being wrapped");
+        assert_eq!(h.app.session.doc.features.len(), features, "nothing in the design changed");
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if !shown(&h).1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        let (now, working, k) = shown(&h);
+        assert!(!working, "wrapped");
+        let now = now.expect("the new net");
+        assert_ne!(now.key, first.key, "for Low details");
+        let (p, point) = wrap_params(&h.app, &k, &inputs).expect("the part");
+        let wrap = Wrap { axis: None, details: 0, arc: None, stiffness: 0.0 };
+        let (_, here, used) = free_form::wrapped_auto(&h.app.session, &p, point, wrap, None).expect("wrapped here");
+        let Ok(w) = &now.result else { panic!("wrapped: {:?}", now.result.as_ref().err()) };
+        assert_eq!(format!("{w:?}"), format!("{here:?}"), "the net wrapped on the window thread");
+        assert_eq!(k.stiffness, used, "the stiffness it chose shown");
+        assert_eq!(h.app.session.doc.features.len(), features);
     }
 
     /// Part of the half tube selected first: Wrap Surface opens on What is selected and wraps that

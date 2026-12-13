@@ -523,6 +523,39 @@ pub struct FitSurface {
     /// OK trims the surface to the area's outline.
     pub trim: bool,
     shown: Option<FitShown>,
+    /// The surface being fitted beside the window (a large scan), the last one staying drawn
+    /// meanwhile.
+    pending: Option<Arc<crate::scan_job::Job<FitKey, FitMade>>>,
+}
+
+/// What a fit was for: the point (or the selection's stamp), the reach, the control points asked
+/// for, the smoothing, the tolerance and the design's revision.
+type FitKey = ([u64; 3], u64, Option<usize>, u64, u64, u64);
+
+/// A fit and the area it fitted to, as dots to mark on the scan; or why not.
+type FitMade = Result<(solidcraft_engine::cmd::scan::SurfacePreview, Arc<Vec<u8>>), String>;
+
+/// What Fit Surface fits on `s`: the surface round `point` on `body` within `reach` (or, with no
+/// point, to what is selected), and the area as dots in `rgb`.
+fn fitted(
+    s: &solidcraft_engine::Session,
+    picked: Option<(&str, Vec3, f64)>,
+    asked: Option<usize>,
+    smoothing: f64,
+    within: f64,
+    rgb: [u8; 3],
+) -> FitMade {
+    let preview = match picked {
+        None => solidcraft_engine::cmd::scan::surface_preview_selected(s, asked, smoothing, within),
+        Some((body, point, reach)) => solidcraft_engine::cmd::scan::surface_preview(s, Some(body), point, reach, asked, smoothing, within),
+    };
+    preview.map_err(|e| e.to_string()).map(|found| {
+        let mut dots = Vec::with_capacity(found.marked.len() * crate::scan_dots::DOT_SIZE);
+        for at in &found.marked {
+            crate::scan_dots::cloud_dot(&mut dots, &crate::scan_dots::Dot { at: *at, rgb, ..crate::scan_dots::Dot::default() });
+        }
+        (found, Arc::new(dots))
+    })
 }
 
 /// Fit Surface's area: within the radius of the point, or the whole face round it (until the
@@ -549,6 +582,7 @@ impl Default for FitSurface {
             keep_for_scan: false,
             trim: true,
             shown: None,
+            pending: None,
         }
     }
 }
@@ -569,7 +603,7 @@ impl FitSurface {
 struct FitShown {
     /// The point, the radius, the control points asked for, the smoothing, the tolerance and the
     /// design's revision fitted for.
-    key: ([u64; 3], u64, Option<usize>, u64, u64, u64),
+    key: FitKey,
     result: Result<(solidcraft_engine::cmd::scan::SurfacePreview, u64, Arc<Vec<u8>>), String>,
 }
 
@@ -581,12 +615,14 @@ fn clicked(inputs: &[crate::selection::SelInput]) -> Option<(String, Vec3)> {
     })
 }
 
-/// Fit again when the point, the settings or the design have changed.
+/// Fit again when the point, the settings or the design have changed: beside the window on a
+/// large scan, the last surface staying drawn until the new one is there.
 fn fit(app: &SolveApp, k: &mut FitSurface, inputs: &[crate::selection::SelInput]) {
     let selection = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0);
     let found = if k.area == AREA_SELECTED { selection.as_ref().map(|s| (s.scan.clone(), Vec3::ZERO)) } else { clicked(inputs) };
     let Some((body, point)) = found else {
         k.shown = None;
+        k.pending = None;
         return;
     };
     if !(k.radius > 0.0) {
@@ -604,24 +640,21 @@ fn fit(app: &SolveApp, k: &mut FitSurface, inputs: &[crate::selection::SelInput]
     };
     let key = (picked, k.reach().to_bits(), k.asked(), k.smoothing.to_bits(), k.within.to_bits(), app.session.revision);
     if k.shown.as_ref().is_some_and(|s| s.key == key) {
+        k.pending = None;
         return;
     }
-    let preview = if k.area == AREA_SELECTED {
-        solidcraft_engine::cmd::scan::surface_preview_selected(&app.session, k.asked(), k.smoothing, k.within)
-    } else {
-        solidcraft_engine::cmd::scan::surface_preview(&app.session, Some(&body), point, k.reach(), k.asked(), k.smoothing, k.within)
-    };
-    let result = preview.map_err(|e| e.to_string()).map(|found| {
-        let rgb = solidcraft_theme::Tokens::get().analysis.draft[1].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
-        let mut dots = Vec::with_capacity(found.marked.len() * crate::scan_dots::DOT_SIZE);
-        for at in &found.marked {
-            crate::scan_dots::cloud_dot(&mut dots, &crate::scan_dots::Dot { at: *at, rgb, ..crate::scan_dots::Dot::default() });
-        }
+    // The colour is read here: the theme is the window thread's.
+    let rgb = solidcraft_theme::Tokens::get().analysis.draft[1].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let (selected, reach, asked, smoothing, within) = (k.area == AREA_SELECTED, k.reach(), k.asked(), k.smoothing, k.within);
+    let work = move |s: &solidcraft_engine::Session| fitted(s, (!selected).then_some((body.as_str(), point, reach)), asked, smoothing, within, rgb);
+    let Some(made) = crate::scan_job::fetch(app, &mut k.pending, &key, work) else { return };
+    // The dots' version is counted here, on the window thread, whichever thread fitted them.
+    let result = made.map(|(found, dots)| {
         let version = FIT_VERSION.with(|v| {
             v.set(v.get() + 1);
             v.get()
         });
-        (found, version, Arc::new(dots))
+        (found, version, dots)
     });
     k.shown = Some(FitShown { key, result });
 }
@@ -721,11 +754,18 @@ pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &
     form_row(ui, tr("ui.scan_fit_trim"), |ui| crate::dialogs::check(ui, &mut k.trim));
     let hint = if k.area == AREA_SELECTED && scan.is_none() { "ui.scan_area_select_first" } else { "ui.scan_fit_hint" };
     ui_kit::text(ui, tr(hint), ui_kit::Text::Hint("scan_fit_hint"));
+    if k.pending.is_some() {
+        crate::scan_job::refining_note(ui, "scan_fit_surface_refining");
+    }
     false
 }
 
 /// What OK runs: the surface fitted round the point clicked.
 pub fn fit_commands(k: &FitSurface, inputs: &[crate::selection::SelInput]) -> Result<Vec<(String, Value)>, String> {
+    // The surface drawn is for a point or settings since changed: OK waits for the one being fitted.
+    if k.pending.is_some() {
+        return Err(tr("ui.scan_refining").into());
+    }
     let shown = k.shown.as_ref().ok_or("still fitting")?.result.as_ref().map_err(Clone::clone)?;
     let mut p = json!({
         "body": shown.0.body,
@@ -4093,6 +4133,65 @@ mod tests {
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         assert!(h.app.session.model.state().body("Surface1").is_some(), "kept");
     }
+
+    /// On a large scan Fit Surface fits beside the window: the frame after the radius changes still
+    /// draws the last surface and its marks and says it is working, the design untouched; once the
+    /// worker hands back, the surface and the area marked are the ones fitted here.
+    #[test]
+    fn on_a_large_scan_fit_surface_fits_beside_the_window() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("dome.stl");
+        std::fs::write(&path, dome_stl(40)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.fit_surface");
+        h.frames(2);
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
+        h.step(&json!({"click": {"world": [30.0, 30.0, top(30.0, 30.0)]}})).unwrap();
+        h.frames(2);
+        let shown = |h: &crate::scenario::Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::ScanFitSurface(k)) => (k.shown.clone(), k.pending.is_some(), k.clone()),
+            _ => panic!("the Fit Surface dialog"),
+        };
+        let first = shown(&h).0.expect("fitted");
+        let marks = gpu_fit_marks(&h.app).expect("the area marked").version;
+        let features = h.app.session.doc.features.len();
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.radius /= 2.0;
+        }
+        h.frames(2);
+        let (now, working, k) = shown(&h);
+        assert!(working, "fitted beside the window");
+        assert_eq!(now.map(|s| s.key), Some(first.key), "the last surface stays drawn meanwhile");
+        assert_eq!(gpu_fit_marks(&h.app).map(|m| m.version), Some(marks), "and its marks");
+        let inputs = h.app.dialog.as_ref().map(|d| d.inputs.clone()).unwrap();
+        assert!(fit_commands(&k, &inputs).is_err(), "OK waits for the surface being fitted");
+        assert_eq!(h.app.session.doc.features.len(), features, "nothing in the design changed");
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if !shown(&h).1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        let (now, working, k) = shown(&h);
+        assert!(!working, "fitted");
+        let now = now.expect("the new surface");
+        assert_ne!(now.key, first.key, "for the new radius");
+        let (body, point) = clicked(&inputs).expect("the point clicked");
+        let rgb = solidcraft_theme::Tokens::get().analysis.draft[1].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let here = fitted(&h.app.session, Some((&body, point, k.reach())), k.asked(), k.smoothing, k.within, rgb);
+        let (Ok((found, _, dots)), Ok((found_here, dots_here))) = (&now.result, &here) else { panic!("fitted: {:?}", now.result.as_ref().err()) };
+        assert_eq!(format!("{found:?}"), format!("{found_here:?}"), "the surface fitted on the window thread");
+        assert_eq!(dots, dots_here, "the area marked as there");
+        assert_ne!(gpu_fit_marks(&h.app).map(|m| m.version), Some(marks), "marked again");
+        assert_eq!(h.app.session.doc.features.len(), features);
+    }
+
     /// Edit Surface opens with a dragged point onto the scan under the pointer and the points
     /// round it following (controls audit 2026-12-10: it opened with snapping off, a dragged point
     /// lifting off the scan). Its Starts with choice puts another start in the open dialog and
