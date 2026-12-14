@@ -397,6 +397,23 @@ A file in which SolidCraft saves one design, with the `.sc` extension (`.solidcr
 - **For translators:** "file" is only for what is on disk: opening, saving, importing and
   exporting.
 
+### detail (of a scan surface)
+
+How many control points a surface fitted to a scan has each way, which sets how closely it can
+follow the scan.
+
+More detail follows the scan more closely and smooths less. Every scan fitter sets it in one
+Detail row: New Free Form as a count, Fit Surface and Fit Patches as Automatic (as many as the
+scan tolerance asks) or a count set, Wrap Surface as Low, Medium or Fine.
+
+- **In SolidCraft:** the Detail row of New Free Form, Wrap Surface, Fit Surface and Fit Patches;
+  `count` of `scan.free_form`, `controls` of `scan.fit_surface` and `scan.fit_patches`, `details`
+  of `scan.wrap_surface`.
+- **Don't use:** points, details, control points (as the row's name).
+- **Elsewhere:** surface resolution, control point count, span count.
+- **For translators:** not a detail view of a drawing, nor a level of detail of the display.
+
+
 ### deviation
 
 How far each point of a scan is from a surface or body it is compared with, shown as colour.
@@ -523,6 +540,22 @@ A connection made by alternating rectangular projections on two parts.
 - **Don't use:** dovetail joint.
 - **Elsewhere:** box joint, finger joint.
 - **For translators:** a woodworking connection, not an anatomical joint.
+
+### fit within
+
+How far what a scan or mesh tool makes (a curve, a sketch, faces) may stray from what it follows,
+set in that tool alone.
+
+Each tool that has one keeps its own: it is not the *scan tolerance*, which every tool that checks
+a result against the scan shares.
+
+- **In SolidCraft:** the Fit within row of Section to Sketch and Sections Along Curve
+  (`tolerance` of `scan.section_sketch`), Curve on Scan (`tolerance` of `scan.curve_on_scan`),
+  Curve from Selection Edge and Convert Mesh (`tolerance` of `mesh.convert`).
+- **Don't use:** tolerance, within (for this value).
+- **Elsewhere:** fitting tolerance, chord tolerance, curve tolerance.
+- **For translators:** a distance one tool keeps to; translate apart from *scan tolerance*.
+
 
 ### flexible occurrence
 
@@ -1151,6 +1184,23 @@ Merge Surfaces and Fit Patches, and edited by Edit Surface. Compare *Free Form*.
 - **Don't use:** imported surface, STEP surface (for these), scan patch.
 - **Elsewhere:** NURBS surface fitted to a mesh, surface from scan.
 - **For translators:** a surface made from a scan, not the surface of a scan.
+
+### scan tolerance
+
+How far off a scan's surface still counts as on it, kept in the design for each scan.
+
+It is set once for a scan and every tool that checks a result against the scan reads it: New Free
+Form, Edit Surface, Fit Surface, Fit Patches, Fit Shape, Flat Template, the clean tools, Deviation
+and Model vs Scan Check. A tool changes it for the scan only with Keep for this scan ticked. With
+the preference *A scan's noise sets its tolerance*, a scan with none kept starts from three times
+its noise. Compare *fit within*.
+
+- **In SolidCraft:** `scan.tolerance`; the design file's `scan_tolerances`; the Scan tolerance
+  row.
+- **Don't use:** tolerance (for any other value of a scan tool), accuracy.
+- **Elsewhere:** scan accuracy, deviation tolerance, inspection tolerance.
+- **For translators:** the scan's own value; not a dimension's tolerance and not *fit within*.
+
 
 ### section
 
