@@ -489,6 +489,17 @@ fn half_plane(s: &Session, p: &Value, cmd: &str) -> Result<Option<(Value, f64)>>
     Ok(Some((json!({"origin": at(origin), "x_dir": at(along), "y_dir": at(across)}), side)))
 }
 
+/// Sketch `sketch`'s plane where the scan is shown ([`super::with_shown`]): a sketch in a placed
+/// component is evaluated in that component's own frame, here carried to where it is placed (the
+/// frame `sketch.project` resolves the sketch's links in).
+fn shown_plane(s: &Session, state: &solidcraft_doc::ModelState, sketch: u64) -> Option<cad_values::Plane> {
+    let plane = state.sketch(sketch)?.plane;
+    match super::super::sketch_project::sketch_frame(s, &s.doc, sketch) {
+        Some((_, frame)) => solidcraft_doc::map_plane(&frame, &plane),
+        None => Some(plane),
+    }
+}
+
 pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.section_sketch";
     let asked = asked_tolerance(s, p, cmd)?;
@@ -530,7 +541,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let finish = |s: &mut Session, round: f64| if made { finish_dimensioned(s, dimensions, Some(round)) } else { Ok(Finished::default()) };
     let runs = {
         let state = s.model.state();
-        let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+        let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
         super::with_shown(s, &scan, |p, t| solidcraft_scan::section::section(&Scan::new(p, t), &plane))
             .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
     };
@@ -541,7 +552,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (runs, outline_tolerance) = if whole {
         let state = s.model.state();
-        let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+        let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
         let covered = super::with_shown(s, &scan, |p, t| {
             let scan = Scan::new(p, t);
             // As fine as the tolerance asked for; unasked, a five-hundredth of the scan's size.
@@ -576,7 +587,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let spliced = match (&between, &half) {
         (Some(between), Some((_, side))) => {
             let state = s.model.state();
-            let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+            let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
             let angle = p.get("angle").and_then(Value::as_f64).unwrap_or(0.0);
             let turns: Vec<f64> = between.iter().map(|b| (b - angle).to_radians()).collect();
             let plane = cad_values::Plane { origin: plane.origin, x: plane.x, y: plane.y * *side };
@@ -634,7 +645,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
                 None
             } else {
                 let state = s.model.state();
-                let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+                let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
                 let points = v
                     .as_array()
                     .and_then(|a| a.iter().map(crate::params::vec3).collect::<Option<Vec<_>>>())
@@ -661,7 +672,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     // about its axis: kept where it holds more of the part ([`solidcraft_scan::turned_fit`]).
     let mut refits: Vec<String> = Vec::new();
     if let Some((_, side)) = &half {
-        let plane = s.model.state().sketch(sketch).map(|ss| ss.plane);
+        let plane = shown_plane(s, &s.model.state(), sketch);
         if let Some(plane) = plane {
             for (outline, closed) in &mut outlines {
                 let again = super::with_shown(s, &scan, |p, t| {
@@ -708,7 +719,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let outside = whole
         .then(|| {
             let state = s.model.state();
-            let plane = state.sketch(sketch).map(|ss| ss.plane)?;
+            let plane = shown_plane(s, &state, sketch)?;
             let rings: Vec<Vec<cad_values::Vec2>> = outlines.iter().map(|(o, _)| ring_of(o)).collect();
             let outer = rings.first()?;
             super::with_shown(s, &scan, |p, _| {
@@ -935,7 +946,7 @@ pub fn preview(
     let cmd = "scan.section_sketch";
     let scan = mesh_name(s, &json!({ "body": body }), cmd)?;
     let state = s.model.state();
-    let plane = super::super::sketch_store::active(s).and_then(|id| state.sketch(id)).map_or(plane, |ss| ss.plane);
+    let plane = super::super::sketch_store::active(s).and_then(|id| shown_plane(s, &state, id)).unwrap_or(plane);
     let runs = super::with_shown(s, &scan, |p, t| solidcraft_scan::section::section(&Scan::new(p, t), &plane))
         .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?;
     let tolerance = tolerance.unwrap_or_else(|| cut_tolerance(s, &scan, noise_tolerance(&runs)));
