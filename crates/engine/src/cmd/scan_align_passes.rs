@@ -43,13 +43,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ScanCombineResult>)
         .params("body?: the scan the others are fused into and held where it is (default: the first selected scan, else the first); with?: [the other passes] (default: the other selected scans, else every other scan); align?: bool (default true: the passes laid on `body` first, as scan.align_all lays them; false when they already lie together); search?, overlap?: as scan.align_all; cell?: length, sharp?: bool as scan.remesh: the passes laid together and fused into `body` as one even surface (the other passes stay as they are, laid on it), the passes fused in are hidden (shown again from the browser); one undo step → body, with, aligned? (scan.align_all's reply), fused (scan.remesh's reply)"),
     CommandSpec::new("scan.align_all", "Align All Scans", crate::checked!("scan.align_all", align_all))
-        .at("SCAN", "ALIGN")
         .icon("align")
         .contract(&ALL_CONTRACT)
         .output(output_schema_for::<ScanAlignAllResult>)
         .params("bodies?: [scans, in the order they were made] (default: the selected scans, else every scan); hold?: [scans that stay] (default: the first); search?: bool (default true: a pass not yet lying on those before it is placed from wherever it lies, as Align to Scan places one); overlap?: 0.02–0.9 (default 0.1: the least share two passes must have in common to be fitted to each other): every overlapping pair fitted where they lie, then one move for each pass that agrees with all the fits (the errors shared out, not piled on the last); each pass moved kept as a Move of it, one undo step → passes [{body, held, placed, moved, searched?, feature?}], links [{a, b, overlap_before, overlap_after, rms_after, accepted, note?, disagreement?: [mm, degrees]}], rounds"),
     CommandSpec::new("scan.align_pairs", "Align by Points", crate::checked!("scan.align_pairs", align_pairs))
-        .at("SCAN", "ALIGN")
         .icon("align")
         .contract(&PAIRS_CONTRACT)
         .output(output_schema_for::<ScanAlignPairsResult>)

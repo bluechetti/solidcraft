@@ -302,6 +302,33 @@ mod tests {
         }
     }
 
+    /// Each tool is listed once (controls audit 2026-12-10, step 5, the user's choice): the ways
+    /// the Align chooser offers are reached from it and from command search, not from the ALIGN
+    /// drop-down too.
+    #[test]
+    fn the_align_drop_down_leaves_the_ways_align_offers_to_it() {
+        let specs = solidcraft_engine::command_specs();
+        let app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        let listed = crate::workspace::layout("SCAN", "ALIGN", &specs).map(|(c, _)| c.iter().map(|c| c.id).collect::<Vec<_>>());
+        assert_eq!(
+            listed.unwrap_or_default(),
+            [
+                "scan.align_datum",
+                "scan.align_scans",
+                "scan.stand_on_base",
+                "scan.combine",
+                "scan.symmetry",
+                "scan.square_to_symmetry",
+                "scan.rest_on_grid",
+                "scan.center"
+            ]
+        );
+        for (_, id) in solidcraft_engine::cmd::scan::align::ALIGN_METHODS {
+            let label = solidcraft_engine::find_command(id).map_or("", |c| c.label);
+            assert!(crate::shortcut_box::search(&app, label).iter().any(|row| row.0 == id), "search still finds {id} as {label:?}");
+        }
+    }
+
     #[test]
     fn scan_workspace_switches_through_menu_and_views_with_workspace_follows_view() {
         let mut h = crate::scenario::Harness::new();

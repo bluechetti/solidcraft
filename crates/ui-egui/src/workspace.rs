@@ -1217,13 +1217,11 @@ pub const SECTIONS: &[Section] = &[
             // world as a reverse-engineering user does it. Stand on Base (a 3D-print idea: only
             // levelled) is in the drop-down (RE-UX research 2026-12-10).
             "scan.align_datum",
+            // The ways Align offers (Align to Own Axes, Align to Scan, Align All Scans, Align by
+            // Points, Align to Model) are reached from it and from command search, not listed again
+            // here (controls audit 2026-12-10, step 5: the user's choice).
             "scan.align_scans",
             "scan.stand_on_base",
-            // The ways Align offers, each also a command of its own.
-            "scan.quick_align",
-            "scan.register",
-            "scan.align_all",
-            "scan.align_pairs",
             "scan.combine",
             "scan.symmetry",
             "scan.square_to_symmetry",

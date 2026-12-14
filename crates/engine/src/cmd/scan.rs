@@ -150,7 +150,6 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ScanPlaceResult>)
         .params("body?: mesh body (default: the selected mesh body, else the design's only one): sideways until the middle of its box is over the origin, its height kept → body, moved, feature (the Move)"),
     CommandSpec::new("scan.quick_align", "Align to Own Axes", crate::checked!("scan.quick_align", quick_align))
-        .at("SCAN", "ALIGN")
         .icon("axis")
         .contract(&QUICK_ALIGN_CONTRACT)
         .output(output_schema_for::<ScanPlaceResult>)

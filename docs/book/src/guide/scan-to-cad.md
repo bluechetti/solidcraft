@@ -56,8 +56,9 @@ noise, and **Reduce Mesh** and **Remesh** change the triangle count.
 faces you click: the base face becomes the XY plane with the part above it, the second sets X,
 the third sets Y, and their corner is the origin. Planes you fitted before move with the scan.
 **Align** offers the other ways (onto another scan, onto the CAD model, by matching points, or
-**Align to Own Axes** in one click). **Stand on Base**, **Center** and **Symmetry** (find the
-plane the part mirrors in and **Square Up** to it) are in the drop-down. **Mirror Fill**
+**Align to Own Axes** in one click); command search finds each of them by name too. **Stand on
+Base**, **Combine Scans**, **Center** and **Symmetry** (find the plane the part mirrors in and
+**Square Up** to it) are in the drop-down. **Mirror Fill**
 completes a part that was scanned from one side only.
 
 **4. Fit shapes.** **Fit Plane**, **Fit Cylinder**, **Fit Sphere**, **Fit Cone** and **Fit
