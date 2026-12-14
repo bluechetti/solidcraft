@@ -115,8 +115,8 @@ it. It is kept in the design for that scan (`scan.tolerance`, default 0.1 mm) an
 shows it. A change made there is that tool's alone, unless you tick **Keep for this scan**: then OK
 keeps it for the scan, and the next tool opens with it. **Deviation** uses it too. A tool that keeps
 a value of its own for how far what it makes may stray (Section to Sketch, Sections Along Curve,
-Curve on Scan, Curve from Selection Edge, Convert Mesh) calls it **Fit within**: that is not the
-scan tolerance.
+Curve on Scan, Curve from Selection Edge, Convert Mesh, Reduce Mesh to a distance) calls it **Fit
+within**: that is not the scan tolerance.
 
 **One Detail row, one Area row.** New Free Form, Wrap Surface, Fit Surface and Fit Patches set how
 many control points their surface has in one **Detail** row, with the count it comes to beside it

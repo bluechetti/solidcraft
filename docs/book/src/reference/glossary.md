@@ -551,7 +551,8 @@ a result against the scan shares.
 
 - **In SolidCraft:** the Fit within row of Section to Sketch and Sections Along Curve
   (`tolerance` of `scan.section_sketch`), Curve on Scan (`tolerance` of `scan.curve_on_scan`),
-  Curve from Selection Edge and Convert Mesh (`tolerance` of `mesh.convert`).
+  Curve from Selection Edge and Convert Mesh (`tolerance` of `mesh.convert`), Reduce Mesh's To a
+  distance (`within` of `scan.reduce`, which starts from a quarter of the scan tolerance).
 - **Don't use:** tolerance, within (for this value).
 - **Elsewhere:** fitting tolerance, chord tolerance, curve tolerance.
 - **For translators:** a distance one tool keeps to; translate apart from *scan tolerance*.
