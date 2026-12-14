@@ -1,0 +1,42 @@
+{
+  "en": {
+    "ui.scan_held": "Held",
+    "ui.scan_moves": "Moves",
+    "ui.scan_stays_put": "Stays put"
+  },
+  "ar": {
+    "ui.scan_held": "مثبّت",
+    "ui.scan_moves": "يتحرك",
+    "ui.scan_stays_put": "يبقى في مكانه"
+  },
+  "de": {
+    "ui.scan_held": "Fest",
+    "ui.scan_moves": "Bewegt sich",
+    "ui.scan_stays_put": "Bleibt stehen"
+  },
+  "he": {
+    "ui.scan_held": "מקובע",
+    "ui.scan_moves": "זז",
+    "ui.scan_stays_put": "נשאר במקומו"
+  },
+  "ja": {
+    "ui.scan_held": "固定",
+    "ui.scan_moves": "動かす",
+    "ui.scan_stays_put": "動かさない"
+  },
+  "ko": {
+    "ui.scan_held": "고정",
+    "ui.scan_moves": "이동",
+    "ui.scan_stays_put": "그대로 둠"
+  },
+  "vi": {
+    "ui.scan_held": "Giữ cố định",
+    "ui.scan_moves": "Di chuyển",
+    "ui.scan_stays_put": "Giữ nguyên"
+  },
+  "zh": {
+    "ui.scan_held": "固定",
+    "ui.scan_moves": "移动",
+    "ui.scan_stays_put": "保持不动"
+  }
+}

@@ -13,11 +13,13 @@ use super::types::Point3;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ScanRegisterParams {
-    /// The scan to move. Default: the selected mesh body, else, with two scans, the one inserted
+    /// The scan to move. Default: the second scan selected (the first selected stays put); with
+    /// one selected and two scans, the other; with none selected, of two scans the one inserted
     /// last.
     #[serde(default)]
     pub body: Option<String>,
-    /// The scan to lay it on. Default: the other scan, when there are two.
+    /// The scan that stays put, the one it is laid on. Default: the first scan selected, else, of
+    /// two scans, the one inserted first.
     #[serde(default)]
     pub to: Option<String>,
     /// Search the ways the scans could lie on each other (their principal axes, matched surface

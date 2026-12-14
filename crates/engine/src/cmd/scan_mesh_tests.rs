@@ -101,6 +101,35 @@ fn a_second_pass_is_laid_onto_the_first_as_a_move() {
     assert!(positions_of(&s, &second).iter().zip(&came).all(|(a, b)| a.dist(*b) < 1e-9), "undone, it lies where it came");
 }
 
+/// The first scan picked stays put and the next one picked moves onto it, as Align All Scans and
+/// Combine Scans hold the first (controls audit 2026-12-10, step 5: the user's choice; the first
+/// picked moved before). One picked of two stays put too; named, `body` and `to` are as named.
+#[test]
+fn align_to_scan_holds_the_first_scan_picked() {
+    let (positions, triangles) = part_mesh();
+    let moved = turned(&positions, Vec3::new(0.0, 0.0, 1.0), 0.05, Vec3::new(1.5, -1.0, 0.5));
+    let mut s = Session::default();
+    let older = insert(&mut s, &positions, &triangles, "held-older");
+    let newer = insert(&mut s, &moved, &triangles, "held-newer");
+    let pair = |r: &Value| (r["body"].as_str().map(str::to_owned), r["to"].as_str().map(str::to_owned));
+    // The newer picked first: it stays where it is and the older is laid on it.
+    s.selection = vec![crate::Sel::Body { name: newer.clone() }, crate::Sel::Body { name: older.clone() }];
+    let kept = positions_of(&s, &newer);
+    let reply = run(&mut s, "scan.register", json!({"search": false}));
+    assert_eq!(pair(&reply), (Some(older.clone()), Some(newer.clone())), "{reply}");
+    assert_eq!(positions_of(&s, &newer), kept, "the first picked stays put");
+    assert!(reply["rms_after"].as_f64().unwrap() < 1e-2, "{reply}");
+    run(&mut s, "edit.undo", json!({}));
+    // One picked of two: it stays put, the other moves onto it.
+    s.selection = vec![crate::Sel::Body { name: older.clone() }];
+    let reply = run(&mut s, "scan.register", json!({"search": false}));
+    assert_eq!(pair(&reply), (Some(newer.clone()), Some(older.clone())), "{reply}");
+    run(&mut s, "edit.undo", json!({}));
+    // Named, as named, whatever is picked.
+    let reply = run(&mut s, "scan.register", json!({"search": false, "body": &older, "to": &newer}));
+    assert_eq!(pair(&reply), (Some(older.clone()), Some(newer.clone())), "{reply}");
+}
+
 #[test]
 fn align_to_scan_says_which_scans_it_needs() {
     let mut s = Session::default();

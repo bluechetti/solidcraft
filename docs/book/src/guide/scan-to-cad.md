@@ -58,7 +58,10 @@ the third sets Y, and their corner is the origin. Planes you fitted before move 
 **Align** offers the other ways (onto another scan, onto the CAD model, by matching points, or
 **Align to Own Axes** in one click); command search finds each of them by name too. **Stand on
 Base**, **Combine Scans**, **Center** and **Symmetry** (find the plane the part mirrors in and
-**Square Up** to it) are in the drop-down. **Mirror Fill**
+**Square Up** to it) are in the drop-down. In **Align to Scan**, **Align All Scans** and
+**Combine Scans** the first scan you pick stays put and the others move onto it (with none picked,
+the scan inserted first); their rows say **Stays put** and **Moves**, and the view tags the one
+held **Held**. **Mirror Fill**
 completes a part that was scanned from one side only.
 
 **4. Fit shapes.** **Fit Plane**, **Fit Cylinder**, **Fit Sphere**, **Fit Cone** and **Fit
