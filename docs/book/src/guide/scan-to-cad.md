@@ -122,7 +122,9 @@ scan tolerance.
 many control points their surface has in one **Detail** row, with the count it comes to beside it
 (Wrap Surface keeps its Low, Medium and Fine). The tools that work on part of the scan choose it in
 one **Area** row: the whole piece, grown from the click, round the click or what is selected, as
-far as each tool can.
+far as each tool can. Two tools grow otherwise than by Select's region angle and name it so: Fit
+Surface's **Whole face** grows until the surface turns away, Fit Shape's **As far as the shape
+fits** while the scan is the shape within the tolerance.
 
 **One answer to "is this still faithful?"** While you work, those tools colour the scan under
 their result by its distance from it (the same colours and key as **Deviation**) and say one line:

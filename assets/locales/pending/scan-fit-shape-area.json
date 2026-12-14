@@ -1,0 +1,26 @@
+{
+  "en": {
+    "ui.scan_fit_area_shape": "As far as the shape fits"
+  },
+  "ar": {
+    "ui.scan_fit_area_shape": "بقدر ما يطابق الشكل"
+  },
+  "de": {
+    "ui.scan_fit_area_shape": "So weit die Form passt"
+  },
+  "he": {
+    "ui.scan_fit_area_shape": "כל עוד הצורה מתאימה"
+  },
+  "ja": {
+    "ui.scan_fit_area_shape": "形状が合う範囲まで"
+  },
+  "ko": {
+    "ui.scan_fit_area_shape": "형상이 맞는 데까지"
+  },
+  "vi": {
+    "ui.scan_fit_area_shape": "Đến hết phần khớp"
+  },
+  "zh": {
+    "ui.scan_fit_area_shape": "扩展到形状吻合为止"
+  }
+}
