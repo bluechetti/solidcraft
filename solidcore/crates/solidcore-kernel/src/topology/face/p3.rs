@@ -3519,6 +3519,14 @@ mod tests {
         let copy_outer = copy.face(copy_face).unwrap().loops[0];
         assert_eq!(super::compute_loop_orientation_3d(&k, &copy, copy_face, copy_outer, None).unwrap(), first);
         assert_eq!(walks() - before, 1);
+        // The body's tolerance is read by the walk's planar shortcut: another tolerance is
+        // another walk.
+        let mut wider = create_planar_faces(&mut k, &curves).unwrap();
+        crate::topology::brep::p2::set_tolerance(&k, &mut wider, 10.0 * b.tolerance(), false, false).unwrap();
+        let wider_face = wider.faces().ids().next().unwrap();
+        let wider_outer = wider.face(wider_face).unwrap().loops[0];
+        assert_eq!(super::compute_loop_orientation_3d(&k, &wider, wider_face, wider_outer, None).unwrap(), first);
+        assert_eq!(walks() - before, 2, "walked again at the other tolerance");
         // The verify mode walks each time.
         k.memoize_curve_caches = false;
         let off = walks();
