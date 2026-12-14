@@ -1207,7 +1207,7 @@ its noise. Compare *fit within*.
 The outline where a plane cuts a scan or a body, shown as a line or sketched as lines and arcs
 fitted to the cut.
 
-- **In SolidCraft:** `scan.section_sketch` (Cut to Sketch in SCAN › SKETCH), `inspect.section`
+- **In SolidCraft:** `scan.section_sketch` (Section to Sketch in SCAN › SKETCH), `inspect.section`
   (Section in the CHECK panel: a view of the cut, not a sketch).
 - **Don't use:** slice (for the cut), cross-section, profile.
 - **Elsewhere:** cross-section, slice, section to sketch.

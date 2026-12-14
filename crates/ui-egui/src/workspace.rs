@@ -1393,6 +1393,12 @@ const LEGACY_RENDER_SECTIONS: &[Section] = &[
     Section { tab: "RENDER", panel: "BATCH", promoted: 1, ids: &["render.batch"] },
 ];
 
+/// Tools whose ribbon button says the tool's own name, on two lines where it is long, not a
+/// second, shorter one (the user's choice, 2026-12-14): a name learnt from the button is the one
+/// command search, the guides and the dialog use.
+pub const FULL_NAMES_ON_RIBBON: &[&str] =
+    &["scan.align_to_model", "scan.flat_template", "scan.reconstruct", "scan.section_sketch", "scan.square_to_symmetry"];
+
 /// Compact source labels for painted big buttons only. Menus, search and tooltips
 /// retain the engine label. Route these through `tr_label`, like other UI labels.
 pub const RIBBON_LABELS: &[(&str, &str)] = &[
@@ -1493,20 +1499,15 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("pointcloud.insert", "Point Clouds"),
     ("render.scene", "Scene"),
     ("scan.align_datum", "3-2-1 Align"),
-    ("scan.align_to_model", "Align to CAD"),
     ("scan.center", "Center"),
     ("scan.complete_by_mirroring", "Mirror Fill"),
     ("scan.curve_on_scan", "Curve on Scan"),
     ("scan.deviation", "Deviation"),
-    ("scan.flat_template", "Template"),
     ("scan.free_form", "Free Form"),
-    ("scan.reconstruct", "Rebuild"),
     ("scan.register", "Align Scans"),
     ("scan.remove_floating", "Floating"),
-    ("scan.section_sketch", "Cut to Sketch"),
     ("scan.select", "Select"),
     ("scan.select_inside_curve", "Inside Curve"),
-    ("scan.square_to_symmetry", "Square Up"),
     ("scan.stand_on_base", "Stand on Base"),
     ("scan.symmetry", "Symmetry"),
     ("scan.verdict", "Model Check"),
@@ -2874,6 +2875,10 @@ mod tests {
             for command in commands.iter().take(count) {
                 // Gallery cells are icon-only; they retain full names in their tooltips.
                 if section.tab == "SKETCH" && section.panel == "CONSTRAIN" && CONSTRAINT_GALLERY.contains(&command.id) {
+                    continue;
+                }
+                if FULL_NAMES_ON_RIBBON.contains(&command.id) {
+                    assert!(!RIBBON_LABELS.iter().any(|(id, _)| *id == command.id), "{} shows its own name", command.id);
                     continue;
                 }
                 if command.label.chars().count() > 12 || command.label.split_whitespace().any(|word| word.chars().count() > 9) {

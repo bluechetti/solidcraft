@@ -70,8 +70,8 @@ struct Preview {
     dots: Arc<Vec<u8>>,
 }
 
-/// The dialogs for Stand on Base, and for Find Symmetry and Square Up (one dialog, its OK set to
-/// keep the plane or to square the scan to it).
+/// The dialogs for Stand on Base, and for Find Symmetry and Square to Symmetry (one dialog, its
+/// OK set to keep the plane or to square the scan to it).
 pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     match id {
         // Pressed again while the scan stands where it was put, the next base is offered.
@@ -237,8 +237,8 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
     })
 }
 
-/// The Symmetry dialog (Find Symmetry, Square Up): the mirror plane found is drawn as a sheet over
-/// the scan, clipped to the scan's box. With "Draw a guide" on, the next drag in the view draws a
+/// The Symmetry dialog (Find Symmetry, Square to Symmetry): the mirror plane found is drawn as a
+/// sheet over the scan, clipped to the scan's box. With "Draw a guide" on, the next drag in the view draws a
 /// line along where the plane runs (free, in the air, its ends at the depth of the scan's middle):
 /// the plane through it and the way it was seen from is searched near, as SurfaceCraft's Sketch
 /// Guide does, and the view is for turning again. OK keeps the plane or squares the scan to it.

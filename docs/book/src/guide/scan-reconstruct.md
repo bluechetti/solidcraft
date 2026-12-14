@@ -14,7 +14,7 @@ corners and four kinds of holes, and a 16 mm bar bent over at the top.
 
 **Find All** divides the whole scan into planes, cylinders, spheres, cones, tori and freeform
 regions, and colours each its own way. Press it again to take the colours away. It is what
-**Rebuild** and **Select on Scan**'s *Shape* tool read from; with *All like it* ticked, a click
+**Reconstruct** and **Select on Scan**'s *Shape* tool read from; with *All like it* ticked, a click
 on one shape selects every one like it (every hole of that size, every face facing that way). On a scan of millions of triangles it
 takes seconds to a minute, worked out beside the window.
 
@@ -55,11 +55,11 @@ A real scan is noisier:
 
 <video src="../media/scan-reconstruct/fit-cylinder-mug.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Fit Cylinder on a real, noisy scan of a mug from the YCB set: a click on its side reads its diameter and axis, and how far the scan strays from the cylinder"></video>
 
-## Rebuild
+## Reconstruct
 
-<video src="../media/scan-reconstruct/rebuild.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Rebuild on the holes plate lists an extrusion 12.00 mm deep with 8 walls and six holes (tapped, countersunk, counterbored and blind) with their diameters; OK builds them as features"></video>
+<video src="../media/scan-reconstruct/rebuild.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Reconstruct on the holes plate lists an extrusion 12.00 mm deep with 8 walls and six holes (tapped, countersunk, counterbored and blind) with their diameters; OK builds them as features"></video>
 
-**Rebuild** reads what the shapes Find All found make together, and lists the steps to build the
+**Reconstruct** reads what the shapes Find All found make together, and lists the steps to build the
 part: extrusions with their depth, turned parts, holes with their kind and size (counterbored,
 countersunk, tapped, blind), patterns of them, shells, rounds and chamfers. Untick a step to leave
 it out. OK builds them in order as editable features, each kept only if it brings the body closer
@@ -68,7 +68,7 @@ body still leaves unexplained.
 
 **Reconstruct Selection** (drop-down) reads only the part of the scan selected, such as one boss.
 
-<video src="../media/scan-reconstruct/rest.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Rebuild on the block with Then reconstruct what is still missing ticked: the extrusions and holes built, then what was left"></video>
+<video src="../media/scan-reconstruct/rest.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Reconstruct on the block with Then reconstruct what is still missing ticked: the extrusions and holes built, then what was left"></video>
 
 <video src="../media/scan-reconstruct/selection.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Select on Scan, Region, on the block's hole wall selects the whole wall; Reconstruct Selection builds that hole on its own"></video>
 

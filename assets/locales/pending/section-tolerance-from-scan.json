@@ -29,6 +29,6 @@
   },
   "vi": {
     "prefs.section_tolerance_from_scan": "Dung sai mặt cắt theo nhiễu của bản quét",
-    "prefs.section_tolerance_from_scan_note": "Mặt cắt thành phác thảo và Mặt cắt dọc đường cong bắt đầu ở ba lần nhiễu của mặt cắt (ít nhất 0,1 mm), để bản quét nhiễu không bị dò từng điểm. Tắt: 0,1 mm."
+    "prefs.section_tolerance_from_scan_note": "Phác thảo mặt cắt và Mặt cắt dọc đường cong bắt đầu ở ba lần nhiễu của mặt cắt (ít nhất 0,1 mm), để bản quét nhiễu không bị dò từng điểm. Tắt: 0,1 mm."
   }
 }

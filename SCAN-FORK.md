@@ -21,7 +21,7 @@ run next.
 
 ## Two routes
 
-- **Rebuild** (`scan.reconstruct`, with Find All): for machined, prismatic parts. Finds planes,
+- **Reconstruct** (`scan.reconstruct`, with Find All): for machined, prismatic parts. Finds planes,
   cylinders, holes and cuts, and builds an editable solid of exact faces.
 - **Wrap Scan** (`scan.wrap_scan`): for cast and organic parts. Wraps the whole scan in one network
   of patches sewn into a closed solid.

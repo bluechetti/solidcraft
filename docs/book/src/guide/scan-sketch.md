@@ -8,11 +8,11 @@ The clips on this page use scan-like copies of parts modelled in SolidCraft (a m
 twisted blade, a moulded housing), a helmet from the Smithsonian's open access collection (CC0),
 the Stanford Bunny and a scan of a van's side wall.
 
-## Cut to Sketch
+## Section to Sketch
 
-<video src="../media/scan-sketch/section.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Cut to Sketch on the block: the XY plane at mid-height cuts it, the cut drawn as one outline of lines and arcs round the slot and the hole; OK makes the sketch"></video>
+<video src="../media/scan-sketch/section.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Section to Sketch on the block: the XY plane at mid-height cuts it, the cut drawn as one outline of lines and arcs round the slot and the hole; OK makes the sketch"></video>
 
-**Cut to Sketch** cuts the scan with a plane and sketches the cut as fitted lines, arcs and
+**Section to Sketch** cuts the scan with a plane and sketches the cut as fitted lines, arcs and
 circles: the start of a part to dimension and extrude. It opens on the XY plane through the middle
 of the scan.
 

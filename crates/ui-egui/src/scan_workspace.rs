@@ -349,6 +349,47 @@ mod tests {
         assert!(crate::shortcut_box::search(&app, "Furring Strips").iter().any(|row| row.0 == "scan.furring"), "search still finds it");
     }
 
+    /// The ribbon says each of these tools' own name, not a second short one (the user's choice,
+    /// 2026-12-14): Section to Sketch was Cut to Sketch on its button, Reconstruct Rebuild, Align to
+    /// Model Align to CAD, Square to Symmetry Square Up and Flat Template Template. In every
+    /// language the button reads the command's own translated label, whole (two lines at most),
+    /// but for a word wider than the button, which the ribbon shortens as it does any such label
+    /// (German Rekonstruieren, Polish Rekonstrukcja) and the German "An Symmetrie ausrichten".
+    #[test]
+    fn the_scan_tabs_buttons_say_the_tools_own_names() {
+        let app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        let names = [
+            ("scan.section_sketch", "Section to Sketch"),
+            ("scan.reconstruct", "Reconstruct"),
+            ("scan.align_to_model", "Align to Model"),
+            ("scan.square_to_symmetry", "Square to Symmetry"),
+            ("scan.flat_template", "Flat Template"),
+        ];
+        let ctx = crate::fonts::test_context();
+        let mut cut = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter().clone();
+            for (id, name) in names {
+                let Some(c) = solidcraft_engine::find_command(id) else { panic!("{id}") };
+                assert!(crate::workspace::FULL_NAMES_ON_RIBBON.contains(&id), "{id}");
+                assert_eq!(crate::toolbar::persistent_button_name(&app, c), name, "{id}'s button");
+                for catalog in crate::i18n::LOCALES {
+                    let locale = solidcraft_ui_text::Locale::for_language(catalog.id);
+                    let label = locale.command(id, crate::toolbar::button_label(c, c.label));
+                    assert_eq!(label, locale.command(id, c.label), "{id} in {}", catalog.id);
+                    let width = crate::ribbon::button_width(&painter, label) - crate::ribbon::BUTTON_LABEL_PADDING;
+                    let lines = crate::ribbon::button_lines(&painter, label, width);
+                    let known = [("scan.reconstruct", "de"), ("scan.reconstruct", "pl"), ("scan.square_to_symmetry", "de")];
+                    if (lines.len() > 2 || lines.iter().any(|l| l.contains('…'))) && !known.contains(&(id, catalog.id)) {
+                        cut.push(format!("{id} in {}: {lines:?}", catalog.id));
+                    }
+                }
+            }
+        });
+        output.textures_delta.clear();
+        assert!(cut.is_empty(), "labels cut short: {cut:#?}");
+    }
+
     /// Tools for other work stay on their home tabs, not the Scan tab (controls audit 2026-12-10,
     /// step 5, the user's choice): Convert Mesh (Surface), Fit Curves to Mesh Section (Sketch) and
     /// Compare Bodies (Inspect). Command search still finds each.
