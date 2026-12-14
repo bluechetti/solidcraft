@@ -70,6 +70,8 @@ all, and **Rebuild** (`scan.reconstruct`) proposes the solid features they make 
 **Extrude from Scan**, **Revolve from Scan**, **Cut Hole from Scan**, **Pattern from Scan** and **Fillet All from Scan**. Each proposal is
 checked against the scan before it is kept. Find All's shapes can be picked with **Select** and
 kept by a name; a kept region can be fitted again, and an **Extrude** can run up to it.
+**Convert Mesh**, for a clean mesh of a part rather than a scan, is on the SURFACE tab's MESH
+panel.
 
 The ordinary features work on the scan too. **Extrude** can run to a fitted plane or to a kept
 region on either side; a plane fitted to a face meant to be parallel is taken as parallel (the
@@ -102,7 +104,8 @@ curve, stitched to its neighbours into a closed body and thickened without leavi
 **8. Check it.** **Deviation** colours the scan by its distance from your model.
 **Surface Check** finds folds, pinches and crossings in a surface. **Zebra** and **Curvature**
 show how smoothly neighbouring surfaces meet and where a surface bends sharply. **Section**
-cuts the model, and **Compare** sets it beside another design.
+cuts the model. **Compare Bodies**, which sets the model beside another solid, is on the INSPECT
+tab.
 
 ## The same checks and keys in every tool
 

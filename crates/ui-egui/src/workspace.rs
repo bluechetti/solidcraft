@@ -1246,7 +1246,6 @@ pub const SECTIONS: &[Section] = &[
             "scan.fit_torus",
             // Shapes fitted to the scan and to each other: on one axis, square, a distance apart.
             "scan.fit_together",
-            "mesh.convert",
             "scan.reconstruct_selection",
             "scan.reconstruct_rest",
             "scan.fillet",
@@ -1296,7 +1295,6 @@ pub const SECTIONS: &[Section] = &[
             "scan.flat_template",
             "scan.sections_along_curve",
             "scan.curve_from_selection",
-            "sketch.fit_curves_to_section",
             "scan.flatten",
             "scan.roll_onto_scan",
         ],
@@ -1328,9 +1326,12 @@ pub const SECTIONS: &[Section] = &[
             "inspect.zebra",
             "inspect.curvature_map",
             "inspect.section",
-            "inspect.compare",
         ],
     },
+    // Convert Mesh (for clean STL parts; Reconstruct is the route for scans), Fit Curves to Mesh
+    // Section (Section to Sketch does it on a scan) and Compare Bodies (solid to solid) stay on
+    // their home tabs, Surface, Sketch and Inspect, not the Scan tab (controls audit 2026-12-10,
+    // step 5: the user's choice).
 ];
 
 const LEGACY_SURFACE_CREATE: Section =

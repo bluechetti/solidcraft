@@ -349,6 +349,26 @@ mod tests {
         assert!(crate::shortcut_box::search(&app, "Furring Strips").iter().any(|row| row.0 == "scan.furring"), "search still finds it");
     }
 
+    /// Tools for other work stay on their home tabs, not the Scan tab (controls audit 2026-12-10,
+    /// step 5, the user's choice): Convert Mesh (Surface), Fit Curves to Mesh Section (Sketch) and
+    /// Compare Bodies (Inspect). Command search still finds each.
+    #[test]
+    fn fit_curves_convert_mesh_and_compare_stay_on_their_home_tabs() {
+        let specs = solidcraft_engine::command_specs();
+        let app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        for (id, home) in [("mesh.convert", "SURFACE"), ("sketch.fit_curves_to_section", "SKETCH"), ("inspect.compare", "INSPECT")] {
+            for panel in crate::workspace::panels("SCAN") {
+                let listed = crate::workspace::layout("SCAN", panel, &specs).map(|(c, _)| c.iter().any(|c| c.id == id));
+                assert_ne!(listed, Some(true), "{id} off the Scan tab's {panel}");
+            }
+            let Some(c) = solidcraft_engine::find_command(id) else { panic!("{id} stays a command") };
+            let (tab, panel) = crate::workspace::destination(c).unwrap_or_default();
+            assert_eq!(tab, home, "{id}'s home");
+            assert!(crate::workspace::layout(tab, panel, &specs).is_some_and(|(cmds, _)| cmds.iter().any(|x| x.id == id)), "{id} on {tab}/{panel}");
+            assert!(crate::shortcut_box::search(&app, c.label).iter().any(|row| row.0 == id), "search still finds {id}");
+        }
+    }
+
     #[test]
     fn scan_workspace_switches_through_menu_and_views_with_workspace_follows_view() {
         let mut h = crate::scenario::Harness::new();
