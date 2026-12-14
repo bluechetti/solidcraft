@@ -1258,7 +1258,7 @@ form_case!(loft, "solid.loft", ["Operation", "Start continuity", "End continuity
 form_case!(sweep, "solid.sweep", ["Orientation"]);
 form_case!(offset_plane, "construct.plane.offset", ["Distance"]);
 form_case!(midplane, "construct.plane.midplane", []);
-form_case!(mesh_convert, "mesh.convert", ["Method", "Tolerance"]);
+form_case!(mesh_convert, "mesh.convert", ["Method", "Fit within"]);
 form_case!(mesh_reduce, "mesh.reduce", ["Target", "Retained percentage"]);
 
 #[test]
