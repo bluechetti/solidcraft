@@ -753,6 +753,12 @@ Order (the user's "go ahead", 2026-12-08):
      and patterned round the axis (`spokes: patterned`) took 293 s but held 0.8154 / 0.8137: the
      rim's five spokes differ on the scan by about 4 points' worth, so each keeps its own
      sections (the pattern stays the editable route's form).
+   - **Wrap speed, stage 2: parked (the user, 2026-12-13: stage 1 only, every scan under 5 min on
+     the Air).** Measured and not built: a speculative parallel drain (the held reduction's
+     collapses tried K at a time, committed in pop order; ~15-20 s on the Air's pump, ~20 h);
+     closing tunnels on a first reduction instead of the full scan; the thinned path kept at the
+     normal patch cap (kept at 60,000 patches it held more of the pump, 0.9945 / 0.9895 against
+     0.9701 / 0.9625, and of the rim, but was slower and a hair worse on the bracket).
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.

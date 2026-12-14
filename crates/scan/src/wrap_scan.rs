@@ -1339,14 +1339,10 @@ const REGULAR_BUDGET: usize = 1_000;
 /// kernel's whole budget, and refuses a folded patch by name.
 fn regular_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
     let _span = solidcraft_profile::span("scan", "wrap: regular_nets");
-    const BATCH: usize = 256;
-    let batches = nets.len().div_ceil(BATCH);
-    let answers: Vec<Vec<bool>> = par::map(batches, |b| {
-        let part = nets.get(b * BATCH..((b + 1) * BATCH).min(nets.len())).unwrap_or_default();
+    in_groups(nets, |part| {
         let surfaces: Vec<solidcore_record::brep::Surface> = part.iter().map(bicubic_record).collect();
-        solidcraft_kernel::services::surface::regular_within(&surfaces, REGULAR_BUDGET).unwrap_or_else(|_| vec![true; part.len()])
-    });
-    answers.into_iter().flatten().collect()
+        solidcraft_kernel::services::surface::regular_within(&surfaces, REGULAR_BUDGET)
+    })
 }
 
 /// Two successive steps of a net's row or column of control points double back when they lean
@@ -1394,19 +1390,44 @@ const CURL: f64 = 1e-3;
 /// [`regular_nets`].
 fn uncurled_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
     let _span = solidcraft_profile::span("scan", "wrap: uncurled_nets");
-    const BATCH: usize = 256;
-    let batches = nets.len().div_ceil(BATCH);
-    let answers: Vec<Vec<bool>> = par::map(batches, |b| {
-        let part = nets.get(b * BATCH..((b + 1) * BATCH).min(nets.len())).unwrap_or_default();
+    in_groups(nets, |part| {
         let surfaces: Vec<solidcore_record::brep::Surface> = part.iter().map(bicubic_record).collect();
         let radii: Vec<f64> = part
             .iter()
             .map(|n| CURL * [(0, 3), (3, 15), (15, 12), (12, 0)].iter().map(|&(a, b)| (n[b] - n[a]).len()).fold(f64::INFINITY, f64::min))
             .collect();
-        solidcraft_kernel::services::surface::regular_to_radius_within(&surfaces, &radii, REGULAR_BUDGET).unwrap_or_else(|_| vec![true; part.len()])
-    });
-    answers.into_iter().flatten().collect()
+        solidcraft_kernel::services::surface::regular_to_radius_within(&surfaces, &radii, REGULAR_BUDGET)
+    })
 }
+
+/// Nets asked about in groups of [`NET_GROUP`]: where the kernel cannot say for one net of a
+/// group, every net of the group counts as sound (sewing asks again with the kernel's whole
+/// budget). Each group is asked in chunks of [`NET_CHUNK`] side by side, so the threads stay busy
+/// to the end (a group of 256 as one task left half of them idle at the tail of each of a fit's
+/// 46 asks, 2026-12-13); a net's answer is its own, so the answers are those of a group asked
+/// whole.
+fn in_groups<E>(nets: &[[Vec3; 16]], ask: impl Fn(&[[Vec3; 16]]) -> Result<Vec<bool>, E> + Sync + Send) -> Vec<bool> {
+    let chunks = nets.len().div_ceil(NET_CHUNK);
+    let answers: Vec<Option<Vec<bool>>> = par::map(chunks, |c| {
+        let part = nets.get(c * NET_CHUNK..((c + 1) * NET_CHUNK).min(nets.len())).unwrap_or_default();
+        ask(part).ok().filter(|a| a.len() == part.len())
+    });
+    let per_group = NET_GROUP / NET_CHUNK;
+    let mut out = Vec::with_capacity(nets.len());
+    for (g, group) in answers.chunks(per_group).enumerate() {
+        let len = nets.len().min((g + 1) * NET_GROUP) - g * NET_GROUP;
+        if group.iter().all(Option::is_some) {
+            out.extend(group.iter().flatten().flatten().copied());
+        } else {
+            out.extend(std::iter::repeat_n(true, len));
+        }
+    }
+    out
+}
+
+/// See [`in_groups`].
+const NET_GROUP: usize = 256;
+const NET_CHUNK: usize = 32;
 
 /// Whether each net is one the fit keeps as it is: regular and not curled ([`uncurled_nets`]),
 /// and taken by the kernel's check ([`checks_out`]).

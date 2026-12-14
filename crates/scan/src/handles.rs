@@ -602,15 +602,20 @@ pub fn close(scan: &Scan, settings: &Settings) -> Option<Closed> {
         scales.push(max_size);
     }
     let (mut parts, mut closed_handles, mut removed_area) = (0usize, 0usize, 0.0);
+    // The mesh's adjacency, kept from a pass that cut nothing (the mesh is as it was) for the next.
+    let mut kept_topo: Option<Topo> = None;
     for scale in scales {
         if closed_handles >= before {
             break;
         }
         let mut idle = 0;
         for pass in 0..PASSES {
-            let topo = {
-                let _s = solidcraft_profile::span("scan", "handles: topo");
-                Topo::new(positions.len(), &triangles)
+            let topo = match kept_topo.take() {
+                Some(topo) => topo,
+                None => {
+                    let _s = solidcraft_profile::span("scan", "handles: topo");
+                    Topo::new(positions.len(), &triangles)
+                }
             };
             let first = pass * positions.len() / PASSES;
             let centres = {
@@ -660,6 +665,7 @@ pub fn close(scan: &Scan, settings: &Settings) -> Option<Closed> {
                 }
             }
             idle = if cut { 0 } else { idle + 1 };
+            kept_topo = (!cut).then_some(topo);
             if idle >= 2 {
                 break;
             }
