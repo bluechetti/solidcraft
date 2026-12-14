@@ -310,6 +310,10 @@ struct Entry {
 const ARITY: usize = 4;
 /// The heap is purged of stale entries once this share of its size has come up stale.
 const PURGE_SHARE: usize = 16;
+/// Edges a held reduction plans side by side ([`Reducer::drain`]). On the water pump 64 used 92 %
+/// of the plans made (4.24 of 4.61 million) and took its held collapses 41 s to 25 s; 256 and
+/// 1,024 planned far more than they used and were no faster (2026-12-13).
+const PLAN_BATCH: usize = 64;
 
 #[derive(Clone)]
 struct Reducer<'a> {
@@ -328,12 +332,34 @@ struct Reducer<'a> {
     rim: Vec<bool>,
     locked: Vec<bool>,
     mark: Vec<u32>,
-    mark2: Vec<u32>,
     stamp: u32,
-    stamp2: u32,
     heap: Vec<Entry>,
+    /// The cheapest entry pushed since [`Self::drain`] last cleared it.
+    low_push: Option<(f64, u32, u32)>,
     alive_count: usize,
     refused: Refused,
+}
+
+/// What collapsing an edge would do ([`Reducer::plan`]).
+#[derive(Clone, Copy, Debug)]
+enum Plan {
+    Refused(Rule),
+    Collapse { p: Vec3, keep: u32, bound: Option<f64> },
+}
+
+/// The rule that refuses a collapse, as [`Refused`] counts them.
+#[derive(Clone, Copy, Debug)]
+enum Rule {
+    Faces,
+    Pinch,
+    Locked,
+    Link,
+    Turned,
+    Far,
+    Sliver,
+    Corner,
+    Needle,
+    Uncovered,
 }
 
 fn key(x: u32, y: u32) -> u64 {
@@ -410,10 +436,9 @@ impl<'a> Reducer<'a> {
             rim: vec![false; n],
             locked: held,
             mark: vec![0; n],
-            mark2: vec![0; n],
             stamp: 0,
-            stamp2: 0,
             heap: Vec::new(),
+            low_push: None,
             alive_count: count,
             refused: Refused::default(),
         }
@@ -489,6 +514,10 @@ impl<'a> Reducer<'a> {
     }
 
     fn push(&mut self, entry: Entry) {
+        let key = (entry.cost, entry.a, entry.b);
+        if self.low_push.is_none_or(|low| key < low) {
+            self.low_push = Some(key);
+        }
         self.heap.push(entry);
         let mut child = self.heap.len() - 1;
         while child > 0 {
@@ -623,34 +652,81 @@ impl<'a> Reducer<'a> {
         }
     }
 
-    /// Collapses made cheapest first until a limit stops them or none is left.
+    /// Collapses made cheapest first until a limit stops them or none is left. A held reduction
+    /// plans the next edges side by side (most of a collapse's time is asking the scan whether the
+    /// faces it leaves stay near it: a water pump's 4 million collapses asked 80 million times,
+    /// 2026-12-13), then makes them in turn, cheapest first, as one after another would: a plan is
+    /// used only while no collapse made before it in the batch has touched the edge's ends or
+    /// their neighbours (all a plan reads), and no edge that collapse costed again comes before
+    /// it; the first that fails either goes back with the rest, to be popped again in its place.
+    /// The same collapses, in the same order, whatever the threads.
     fn drain(&mut self) -> Reduced {
         let target = self.settings.target;
         let limit = if self.settings.max_error > 0.0 { self.settings.max_error * self.settings.max_error } else { f64::INFINITY };
         let (mut collapses, mut largest, mut stopped, mut stale) = (0, 0.0f64, Stopped::Done, 0usize);
-        while let Some(entry) = self.pop() {
-            if stale > self.heap.len() / PURGE_SHARE {
-                self.purge();
-                stale = 0;
+        let most = if self.held.is_some() && crate::par::threads() > 1 { PLAN_BATCH } else { 1 };
+        let mut dirty = vec![0u32; self.pos.len()];
+        let mut round = 0u32;
+        let mut batch: Vec<Entry> = Vec::with_capacity(most);
+        'drain: loop {
+            batch.clear();
+            while batch.len() < most {
+                let Some(entry) = self.pop() else { break };
+                if stale > self.heap.len() / PURGE_SHARE {
+                    self.purge();
+                    stale = 0;
+                }
+                if !self.live(&entry) {
+                    stale += 1;
+                    continue;
+                }
+                batch.push(entry);
             }
-            if target > 0 && self.alive_count <= target {
-                stopped = Stopped::Target;
+            if batch.is_empty() {
                 break;
             }
-            if !self.live(&entry) {
-                stale += 1;
-                continue;
-            }
-            // Held to the error allowed, and reported, by how far the surface moves: the penalty
-            // that keeps an open rim ranks a collapse there later but is no distance (a hundred
-            // times an edge's length squared read as one made the error ten times too large).
-            if entry.error > limit {
-                stopped = Stopped::Error;
-                break;
-            }
-            if self.collapse(entry) {
-                collapses += 1;
-                largest = largest.max(entry.error.sqrt());
+            let plans: Vec<Plan> = if batch.len() == 1 { vec![self.plan(&batch[0])] } else { crate::par::map(batch.len(), |k| self.plan(&batch[k])) };
+            round = round.wrapping_add(1);
+            self.low_push = None;
+            for k in 0..batch.len() {
+                let entry = batch[k];
+                if target > 0 && self.alive_count <= target {
+                    stopped = Stopped::Target;
+                    break 'drain;
+                }
+                let touched = dirty[entry.a as usize] == round || dirty[entry.b as usize] == round;
+                let passed = self.low_push.is_some_and(|low| low < (entry.cost, entry.a, entry.b));
+                if touched || passed {
+                    for back in &batch[k..] {
+                        self.push(*back);
+                    }
+                    break;
+                }
+                if !self.live(&entry) {
+                    stale += 1;
+                    continue;
+                }
+                if entry.error > limit {
+                    stopped = Stopped::Error;
+                    break 'drain;
+                }
+                if let Plan::Collapse { keep, .. } = plans[k] {
+                    let gone = if keep == entry.a { entry.b } else { entry.a };
+                    for v in [keep, gone] {
+                        dirty[v as usize] = round;
+                        for &t in &self.incident[v as usize] {
+                            if self.alive[t as usize] {
+                                for w in self.tris[t as usize] {
+                                    dirty[w as usize] = round;
+                                }
+                            }
+                        }
+                    }
+                }
+                if self.apply(entry, plans[k]) {
+                    collapses += 1;
+                    largest = largest.max(entry.error.sqrt());
+                }
             }
         }
         if stopped == Stopped::Done && target > 0 && self.alive_count <= target {
@@ -659,54 +735,50 @@ impl<'a> Reducer<'a> {
         self.finish(collapses, stopped, largest)
     }
 
-    /// Collapses the entry's edge if it may be.
-    fn collapse(&mut self, entry: Entry) -> bool {
+    /// What collapsing the entry's edge would do, decided against the mesh as it stands and
+    /// changing nothing: refused by a rule, or collapsed to `p` keeping `keep`, held to `bound`.
+    /// Apart from the mesh, so the next edges' plans can be made side by side (see [`Self::drain`]).
+    fn plan(&self, entry: &Entry) -> Plan {
         let (a, b) = (entry.a, entry.b);
         let (ia, ib) = (a as usize, b as usize);
         let shared = self.incident[ia].iter().filter(|&&t| self.alive[t as usize] && has(self.tris[t as usize], b)).count();
         if !(1..=2).contains(&shared) {
-            self.refused.faces += 1;
-            return false;
+            return Plan::Refused(Rule::Faces);
         }
         // Two rim points joined by an edge that is not the rim: collapsing it would pinch.
         if self.rim[ia] && self.rim[ib] && shared != 1 {
-            self.refused.pinch += 1;
-            return false;
+            return Plan::Refused(Rule::Pinch);
         }
         let Some((_, _, p, keep)) = self.candidate(a, b) else {
-            self.refused.locked += 1;
-            return false;
+            return Plan::Refused(Rule::Locked);
         };
         let gone = if keep == a { b } else { a };
         let (ik, ig) = (keep as usize, gone as usize);
         // The link condition: the two may share no neighbours but those opposite the edge.
-        self.stamp = self.stamp.wrapping_add(1);
+        let mut around_keep: Vec<u32> = Vec::new();
         for &t in &self.incident[ik] {
             if self.alive[t as usize] {
                 for other in self.tris[t as usize] {
-                    if other != keep {
-                        self.mark[other as usize] = self.stamp;
+                    if other != keep && !around_keep.contains(&other) {
+                        around_keep.push(other);
                     }
                 }
             }
         }
-        self.stamp2 = self.stamp2.wrapping_add(1);
-        let mut common = 0;
+        let mut shared_around: Vec<u32> = Vec::new();
         for &t in &self.incident[ig] {
             if !self.alive[t as usize] {
                 continue;
             }
             for other in self.tris[t as usize] {
-                let o = other as usize;
-                if other != gone && other != keep && self.mark[o] == self.stamp && self.mark2[o] != self.stamp2 {
-                    self.mark2[o] = self.stamp2;
-                    common += 1;
+                if other != gone && other != keep && around_keep.contains(&other) && !shared_around.contains(&other) {
+                    shared_around.push(other);
                 }
             }
         }
+        let common = shared_around.len();
         if common != shared {
-            self.refused.link += 1;
-            return false;
+            return Plan::Refused(Rule::Link);
         }
         // No face may turn over, or become a sliver, at the new place.
         for vertex in [ik, ig] {
@@ -724,12 +796,10 @@ impl<'a> Reducer<'a> {
                 let na = (after[1] - after[0]).cross(after[2] - after[0]);
                 let (lb, la) = (nb.len(), na.len());
                 if la == 0.0 || la <= 1e-14 * lb {
-                    self.refused.turned += 1;
-                    return false;
+                    return Plan::Refused(Rule::Turned);
                 }
                 if lb > 0.0 && (nb / lb).dot(na / la) < 0.2 {
-                    self.refused.turned += 1;
-                    return false;
+                    return Plan::Refused(Rule::Turned);
                 }
             }
         }
@@ -741,8 +811,7 @@ impl<'a> Reducer<'a> {
                 // bound): nearly all of a held reduction's time is these questions.
                 let far = |q: Vec3| !reaches(h.tree, q, bound);
                 if far(p) {
-                    self.refused.far += 1;
-                    return false;
+                    return Plan::Refused(Rule::Far);
                 }
                 let mut fan = Vec::new();
                 // The sides from the new point measured so far: each is a side of two faces.
@@ -759,20 +828,17 @@ impl<'a> Reducer<'a> {
                         // a coarse mesh of slivers lays patches no tessellation can follow.
                         let (nb, na) = ((before[1] - before[0]).cross(before[2] - before[0]), (after[1] - after[0]).cross(after[2] - after[0]));
                         if na.len() < HELD_SLIVER * nb.len() {
-                            self.refused.sliver += 1;
-                            return false;
+                            return Plan::Refused(Rule::Sliver);
                         }
                         // Nor may a fair face become one with a corner under HELD_FLOOR (a scan's own
                         // slivers may still be collapsed away): on a flat, collapses cost nothing and
                         // left fans of long needles that no flip or collapse mends afterwards.
                         if smallest_corner(&after) < HELD_FLOOR && smallest_corner(&before) >= HELD_FLOOR {
-                            self.refused.corner += 1;
-                            return false;
+                            return Plan::Refused(Rule::Corner);
                         }
                         let middle = (after[0] + after[1] + after[2]) / 3.0;
                         if far(middle) {
-                            self.refused.far += 1;
-                            return false;
+                            return Plan::Refused(Rule::Far);
                         }
                         for (&v, q) in tri.iter().zip(&after) {
                             if *q == p || sides.contains(&v) {
@@ -780,8 +846,7 @@ impl<'a> Reducer<'a> {
                             }
                             sides.push(v);
                             if far((*q + p) / 2.0) {
-                                self.refused.far += 1;
-                                return false;
+                                return Plan::Refused(Rule::Far);
                             }
                         }
                         fan.push(after);
@@ -804,25 +869,51 @@ impl<'a> Reducer<'a> {
                         continue;
                     }
                     let Some(n) = normal(t) else {
-                        self.refused.needle += 1;
-                        return false;
+                        return Plan::Refused(Rule::Needle);
                     };
                     if fan.iter().filter_map(normal).any(|m| m.dot(n) < HELD_CURVED) {
-                        self.refused.needle += 1;
-                        return false;
+                        return Plan::Refused(Rule::Needle);
                     }
                 }
                 // What the collapse takes away must stay covered: the two points it merges within
                 // the bound of the faces it leaves (d0's rule), so a thin rim is not cut off.
                 let covered = |q: Vec3| fan.iter().any(|t| solidcraft_geom::compare::closest_on_triangle(q, t[0], t[1], t[2]).dist(q) <= bound);
                 if !covered(self.pos[ia]) || !covered(self.pos[ib]) {
-                    self.refused.uncovered += 1;
-                    return false;
+                    return Plan::Refused(Rule::Uncovered);
                 }
                 Some(bound)
             }
             None => None,
         };
+        Plan::Collapse { p, keep, bound }
+    }
+
+    /// Collapses the entry's edge as `plan` says, or counts the rule that refused it: whether
+    /// it collapsed.
+    fn apply(&mut self, entry: Entry, plan: Plan) -> bool {
+        let (p, keep, bound) = match plan {
+            Plan::Collapse { p, keep, bound } => (p, keep, bound),
+            Plan::Refused(rule) => {
+                let r = &mut self.refused;
+                *match rule {
+                    Rule::Faces => &mut r.faces,
+                    Rule::Pinch => &mut r.pinch,
+                    Rule::Locked => &mut r.locked,
+                    Rule::Link => &mut r.link,
+                    Rule::Turned => &mut r.turned,
+                    Rule::Far => &mut r.far,
+                    Rule::Sliver => &mut r.sliver,
+                    Rule::Corner => &mut r.corner,
+                    Rule::Needle => &mut r.needle,
+                    Rule::Uncovered => &mut r.uncovered,
+                } += 1;
+                return false;
+            }
+        };
+        let (a, b) = (entry.a, entry.b);
+        let (ia, ib) = (a as usize, b as usize);
+        let gone = if keep == a { b } else { a };
+        let (ik, ig) = (keep as usize, gone as usize);
         // `gone` becomes `keep`, at `p`.
         for slot in 0..self.incident[ig].len() {
             let t = self.incident[ig][slot];
@@ -913,6 +1004,7 @@ impl<'a> Reducer<'a> {
             surface: from.iter().map(|&v| self.surface[v]).collect(),
             weight: from.iter().map(|&v| self.weight[v]).collect(),
             alive: vec![true; tris.len()],
+            low_push: None,
             alive_count: tris.len(),
             refused: self.refused,
             tris,
@@ -921,9 +1013,7 @@ impl<'a> Reducer<'a> {
             rim: from.iter().map(|&v| self.rim[v]).collect(),
             locked: from.iter().map(|&v| self.locked[v]).collect(),
             mark: vec![0; n],
-            mark2: vec![0; n],
             stamp: 0,
-            stamp2: 0,
             heap: Vec::new(),
         }
     }
@@ -1197,6 +1287,48 @@ mod tests {
     /// its faces and sides), comes to about as few triangles as one reduced from the scan under
     /// them, and is the same mesh each time it is asked for. Kept or not, the first reduction is
     /// the one [`reduce_held`] gives.
+    /// A held reduction made on one thread (each edge planned and collapsed in turn) and on eight
+    /// (edges planned side by side in batches, collapsed in turn): the same mesh, bit for bit, the
+    /// same collapses counted, the same refusals by rule, and so on under looser budgets after.
+    #[test]
+    fn a_held_reduction_on_one_thread_or_many_is_the_same() {
+        let n = 120u32;
+        let mut positions = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, y) = (f64::from(i) / 3.0, f64::from(j) / 3.0);
+                positions.push(Vec3::new(x, y, 0.4 * (x / 2.5).det_sin() * (y / 3.5).det_cos() + 0.01 * (x * y).det_sin()));
+            }
+        }
+        let mut triangles = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                let k = j * (n + 1) + i;
+                triangles.push([k, k + 1, k + n + 2]);
+                triangles.push([k, k + n + 2, k + n + 1]);
+            }
+        }
+        let scan = Scan::new(&positions, &triangles);
+        let tree = TriangleTree::of(&positions, &triangles);
+        let held = Settings { target: 4, max_error: 0.0, keep_rim: true };
+        let budget = vec![0.03; positions.len()];
+        let on = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("a pool").install(|| {
+                let (made, kept) = reduce_held_kept(&scan, held, &budget, &tree).expect("reduced");
+                let (looser, _) = kept.loosened(3.0);
+                (made, kept.refused(), looser)
+            })
+        };
+        let (one, many) = (on(1), on(8));
+        assert!(one.0.collapses > 10_000, "{} collapses", one.0.collapses);
+        let bits = |r: &Reduced| r.positions.iter().map(|q| [q.x.to_bits(), q.y.to_bits(), q.z.to_bits()]).collect::<Vec<_>>();
+        assert_eq!(bits(&one.0), bits(&many.0));
+        assert_eq!((&one.0.triangles, one.0.collapses, one.0.stopped), (&many.0.triangles, many.0.collapses, many.0.stopped));
+        assert_eq!(one.1, many.1, "the same refusals");
+        assert_eq!(bits(&one.2), bits(&many.2));
+        assert_eq!(one.2.triangles, many.2.triangles);
+    }
+
     #[test]
     fn a_held_reduction_goes_on_under_looser_budgets_within_them() {
         let n = 80u32;
