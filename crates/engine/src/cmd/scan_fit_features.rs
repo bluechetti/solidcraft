@@ -46,6 +46,13 @@ const MOST_STEPS: usize = 4;
 /// 80 s a try, and none kept in 167 s (2026-12-12); the bracket's tries build at most 39 rolled
 /// back and 75 for a round's radius (2026-12-13).
 const MOST_REBUILT: usize = 80;
+/// While no value has gained, a value is not tried where each try would build more than this many
+/// edges on a spline or a traced curve again ([`freeform_rebuilt`]): booleans on freeform faces
+/// are where a rebuild's time goes. A car rim's barrel builds 7,233 to 8,743 such edges again (its
+/// hub-hole cuts and patterns on the lofted spokes), 26 to 90 s a try, none kept; the bracket's
+/// tries build at most 2,258, about 1 s, several kept (2026-12-13). Half way, on a log scale,
+/// between the two.
+const MOST_FREEFORM_REBUILT: usize = 4000;
 /// A change is kept when neither side loses more than this share and the two gain at least
 /// twice it together: a sample's own scatter is about a ten-thousandth.
 const NOISE: f64 = 1e-4;
@@ -85,6 +92,26 @@ fn expression(v: f64, angle: bool) -> String {
     if angle { format!("{v} deg") } else { format!("{v} mm") }
 }
 
+/// The edges on a spline or a traced curve that building again from feature `at` makes: each
+/// feature from there that changes a solid counts every such edge of the solid it leaves. A
+/// count, read from the design as it stands, not a time.
+pub(crate) fn freeform_rebuilt(s: &Session, at: usize) -> usize {
+    let results = &s.model.results;
+    let mut edges = 0;
+    for (k, r) in results.iter().enumerate().skip(at) {
+        let before = k.checked_sub(1).and_then(|j| results.get(j));
+        for b in r.state.bodies.iter().filter(|b| !b.body.is_mesh()) {
+            if before.is_some_and(|p| p.state.bodies.iter().any(|q| q.body.same(&b.body))) {
+                continue;
+            }
+            edges += (0..b.body.edge_count())
+                .filter(|&e| matches!(b.body.edge_curve_kind(e), solidcraft_kernel::EdgeCurveKind::Spline | solidcraft_kernel::EdgeCurveKind::Other))
+                .count();
+        }
+    }
+    edges
+}
+
 /// The search over values: each stepped each way while it helps, a step kept only where both
 /// sides agree better.
 struct Search<'a> {
@@ -100,6 +127,9 @@ struct Search<'a> {
     longest: f64,
     /// The values not tried: each try would build too many features again ([`MOST_REBUILT`]).
     too_big: std::collections::BTreeSet<String>,
+    /// The values not tried while none had gained, by feature: each try would build too many
+    /// freeform edges again ([`MOST_FREEFORM_REBUILT`]), with the most it would build.
+    costly: BTreeMap<String, (usize, usize)>,
     /// Features failing before any change: a change that makes more fail is never kept.
     failing: usize,
     changed: Vec<ScanFitChange>,
@@ -115,6 +145,14 @@ impl Search<'_> {
             if s.doc.marker.unwrap_or(s.doc.features.len()).saturating_sub(t.at) > MOST_REBUILT {
                 self.too_big.insert(t.name.clone());
                 continue;
+            }
+            if self.changed.is_empty() {
+                let freeform = freeform_rebuilt(s, t.at);
+                if freeform > MOST_FREEFORM_REBUILT {
+                    let entry = self.costly.entry(t.feature.clone()).or_insert((0, 0));
+                    *entry = (entry.0 + 1, entry.1.max(freeform));
+                    continue;
+                }
             }
             let mut out_of_time = false;
             let step = if t.angle { ANGLE_STEP } else { LENGTH_STEP * self.tolerance };
@@ -333,7 +371,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
-    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, most_tries, longest: 0.0, too_big: std::collections::BTreeSet::new(), failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
+    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, most_tries, longest: 0.0, too_big: std::collections::BTreeSet::new(), costly: BTreeMap::new(), failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
     // The values before the rounds first, with the timeline rolled back to just before the first
     // round after them: a value there rebuilt the bracket's 35 rounds on every try (9 s of 11).
     // Then all of it built again and judged as a whole: kept only where both sides agree better
@@ -449,6 +487,13 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         format!("; {} value(s) not tried: each try would build more than {MOST_REBUILT} features again", search.too_big.len())
     };
+    let costly: String = search
+        .costly
+        .iter()
+        .map(|(feature, (values, edges))| {
+            format!("; {values} value(s) of {feature} not tried while none had gained: each try would build {edges} edges on a spline or traced curve again (more than {MOST_FREEFORM_REBUILT})")
+        })
+        .collect();
     let (changed, tried) = (search.changed, search.tried);
     let note = format!(
         "{} of {} values tried changed ({} tries in {:.0} s): the scan within the tolerance {:.1} % to {:.1} %, the model {:.1} % to {:.1} %",
@@ -462,6 +507,7 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         100.0 * now.model
     ) + first_pass.as_str()
         + stalled.as_str()
+        + costly.as_str()
         + rebuilt.as_str();
     serde_json::to_value(ScanFitFeaturesResult { scan: scan.clone(), body: body.clone(), before, after: now, changed, tried, seconds: started.elapsed().as_secs_f64(), note })
         .map_err(|e| EngineError::Other(e.to_string()))

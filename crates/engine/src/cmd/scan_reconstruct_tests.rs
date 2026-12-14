@@ -3025,6 +3025,24 @@ fn fit_features_searches_before_the_rounds_and_judges_the_whole() {
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{done}");
 }
 
+/// Fit Features to Scan weighs a try by the edges on a spline or traced curve it builds again: a
+/// box and a post joined (lines and circles) count none, the cross pin joined to the post last
+/// (two cylinders meeting on a traced curve) counts its own, and building from the first feature
+/// counts the same as building the pin alone.
+#[test]
+fn fit_features_counts_only_the_freeform_edges_a_try_builds_again() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 40, "height": 10, "body_name": "Pad"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 10, "height": 30, "base": [20, 20, 0], "axis": "Z", "operation": "join", "targets": ["Pad"]}));
+    let plain = s.doc.features.len();
+    assert_eq!(crate::cmd::scan::fit_features::freeform_rebuilt(&s, 0), 0, "lines and circles only");
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 40, "base": [0, 20, 22], "axis": "X", "operation": "join", "targets": ["Pad"]}));
+    let pin = crate::cmd::scan::fit_features::freeform_rebuilt(&s, plain);
+    assert!(pin > 0, "the pin meets the post on a traced curve");
+    assert_eq!(crate::cmd::scan::fit_features::freeform_rebuilt(&s, 0), pin, "the features before it add none");
+    assert_eq!(crate::cmd::scan::fit_features::freeform_rebuilt(&s, s.doc.features.len()), 0, "nothing built again");
+}
+
 /// A feature the kernel refuses is taken out of the timeline again when a scan step goes on
 /// another way: a round of 100 mm on a 10 mm box's edge is refused, and the 1 mm round tried after
 /// it is the only feature added. Refused, a feature stays in the design, failed: Stacked Extrudes from Scan left 12
