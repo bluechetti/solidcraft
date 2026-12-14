@@ -78,7 +78,6 @@ fn cut(app: &SolveApp, k: &mut SectionsAlong) {
 
 /// The dialog's rows.
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SectionsAlong) -> bool {
-    let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     let path = match &k.path {
         Some((sketch, id)) => {
             let name = app.session.doc.feature(*sketch).map_or_else(String::new, |f| f.name.clone());
@@ -91,7 +90,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SectionsAlong) -> bool {
     k.count = k.count.clamp(1, 60);
     form_row(ui, tr("ui.scan_sections_every"), |ui| check(ui, &mut k.every));
     let before = k.tolerance;
-    form_row(ui, tr("ui.scan_section_tolerance"), |ui| ui_kit::length_field(ui, &mut k.tolerance, &units, decimals.max(3)));
+    crate::scan_fidelity::fit_within_row(app, ui, &mut k.tolerance);
     // A tolerance typed is kept; until then it follows the cuts.
     if k.tolerance != before {
         k.from_scan = false;

@@ -200,6 +200,20 @@ pub(crate) fn row(app: &SolveApp, ui: &mut egui::Ui, scan: Option<&str>, local: 
     Tolerance { mm: value, keep: scan.filter(|_| keep).map(|s| (s.to_owned(), value)) }
 }
 
+/// A tool's own Fit within row: how far what the tool makes (a curve, a sketch, faces) may stray
+/// from what it follows, in mm, `decimals` at least 3. It is the tool's value alone, not the scan
+/// tolerance of [`row`] that Scan Deviation and the fitting tools check against; the label and a
+/// tooltip on it and the field say so (controls audit 2026-12-10: both were called Tolerance or
+/// Within).
+pub(crate) fn fit_within_row(app: &SolveApp, ui: &mut egui::Ui, value: &mut f64) -> egui::Response {
+    use ui_kit::BackingTooltipExt;
+    let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
+    let tip = solidcraft_ui_text::tr("ui.fit_within_tip");
+    ui_kit::with_row_label_tooltip(ui, tip, |ui| {
+        form_row(ui, solidcraft_ui_text::tr("ui.fit_within"), |ui| ui_kit::length_field(ui, value, &units, decimals.max(3)).backing_on_hover_text(tip))
+    })
+}
+
 /// What OK also runs to keep a changed tolerance for the scan.
 pub(crate) fn keep(kept: Option<&(String, f64)>) -> Option<(String, Value)> {
     kept.map(|(scan, mm)| ("scan.tolerance".to_owned(), json!({"scan": scan, "tolerance": format!("{mm} mm")})))
@@ -284,5 +298,52 @@ mod tests {
         assert!((s.mean - 0.0525).abs() < 1e-6, "{}", s.mean);
         assert!((s.within - 0.75).abs() < 1e-9, "0.3 alone is out of ±0.1: {}", s.within);
         assert!(stats(&[f32::NAN], 0.1).is_none() && stats(&[], 0.1).is_none());
+    }
+
+    /// "Tolerance" is the scan's own alone (controls audit 2026-12-10): the tools that keep a value
+    /// of their own for how far what they make may stray (Section to Sketch, Sections Along Curve,
+    /// Curve on Scan, Curve from Selection Edge, Convert Mesh) call it Fit within, and none of them
+    /// Tolerance or Within; Fit Surface's row of the scan's tolerance is Scan tolerance.
+    #[test]
+    fn a_tools_own_value_is_fit_within_and_only_the_scans_is_its_tolerance() {
+        use cad_geom::det::DetMath as _;
+        use serde_json::json;
+        let mut h = crate::scenario::Harness::new();
+        // A round tube R 10, 20 tall.
+        let mut stl = String::from("solid b\n");
+        let n = 48;
+        let ring = |k: u32, z: f64| {
+            let a = std::f64::consts::TAU * f64::from(k % n) / f64::from(n);
+            [10.0 * a.det_cos(), 10.0 * a.det_sin(), z]
+        };
+        for k in 0..n {
+            for tri in [[ring(k, 0.0), ring(k + 1, 0.0), ring(k + 1, 20.0)], [ring(k, 0.0), ring(k + 1, 20.0), ring(k, 20.0)]] {
+                stl += "facet normal 0 0 0\nouter loop\n";
+                for [x, y, z] in tri {
+                    stl += &format!("vertex {x} {y} {z}\n");
+                }
+                stl += "endloop\nendfacet\n";
+            }
+        }
+        let path = h.dir.join("tube.stl");
+        std::fs::write(&path, stl + "endsolid b\n").unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        let over: Vec<[f64; 3]> = (0..4).map(|k| [10.0, 0.0, 4.0 + 4.0 * f64::from(k)]).collect();
+        h.app.run("scan.curve_on_scan", json!({"points": over})).unwrap();
+        let rows = |h: &mut crate::scenario::Harness, id: &str| {
+            h.app.dialog = None;
+            h.frames(1);
+            h.app.start(id);
+            h.frames(3);
+            let has = |text: &str| h.widget(text).is_some();
+            (has("Fit within"), has("Tolerance") || has("Within"), has("Scan tolerance"))
+        };
+        for id in ["scan.section_sketch", "scan.sections_along_curve", "scan.curve_on_scan", "mesh.convert"] {
+            assert_eq!(rows(&mut h, id), (true, false, false), "{id}: Fit within, not Tolerance or Within");
+        }
+        h.app.dialog = None;
+        h.app.run("scan.select", json!({"region": {"point": [10, 0, 10]}})).unwrap();
+        assert_eq!(rows(&mut h, "scan.curve_from_selection"), (true, false, false), "Curve from Selection Edge");
+        assert_eq!(rows(&mut h, "scan.fit_surface"), (false, false, true), "the scan's own: Scan tolerance");
     }
 }

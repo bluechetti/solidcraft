@@ -77,7 +77,8 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         Kind::MeshConvert { tolerance, method, repair } => vec![
             Field::choice("mesh_convert_method", tr!("ui.mesh_convert.method"), method, &super::MESH_CONVERT_METHOD_LABELS)
                 .with_help(tr!("ui.mesh_convert.method_tip")),
-            Field::expr("tolerance", "Tolerance", tolerance, ""),
+            // Its own value, not the scan tolerance (controls audit 2026-12-10).
+            Field::expr("tolerance", tr!("ui.fit_within"), tolerance, "").with_help(tr!("ui.fit_within_tip")),
             Field::section("mesh_convert_options", "Options", true, vec![Field::toggle("repair", "Repair mesh first", repair)]),
         ],
         Kind::MeshReduce { mode, count, percentage } => {

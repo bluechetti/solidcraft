@@ -125,7 +125,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SectionSketch) -> bool {
         }
     }
     let before = k.tolerance;
-    form_row(ui, tr("ui.scan_section_tolerance"), |ui| ui_kit::length_field(ui, &mut k.tolerance, &units, decimals.max(3)));
+    crate::scan_fidelity::fit_within_row(app, ui, &mut k.tolerance);
     // A tolerance typed is kept; until then it follows the cut.
     if k.tolerance != before {
         k.from_scan = false;

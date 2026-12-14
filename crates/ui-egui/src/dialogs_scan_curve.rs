@@ -173,8 +173,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut CurveOnScan) -> bool {
     let count = k.picks.len().to_string();
     form_row(ui, tr("ui.scan_curve_points"), |ui| ui_kit::text(ui, &count, ui_kit::Text::Cell));
     form_row(ui, tr("ui.scan_curve_closed"), |ui| check(ui, &mut k.closed));
-    let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
-    form_row(ui, tr("ui.scan_curve_within"), |ui| ui_kit::length_field(ui, &mut k.tolerance, &units, decimals.max(3)));
+    crate::scan_fidelity::fit_within_row(app, ui, &mut k.tolerance);
     // 0 (or less) goes back to the scan's own.
     k.tolerance = if k.tolerance > 0.0 { k.tolerance.clamp(1e-4, 10.0) } else { 0.0 };
     if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_curve_undo_point"), ui_kit::Button::Enabled(!k.picks.is_empty()))).clicked() {

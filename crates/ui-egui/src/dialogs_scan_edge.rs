@@ -111,7 +111,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EdgeCurve) -> bool {
         *smooth = smooth.clamp(1e-3, 1e3);
     }
     if let Some(tolerance) = &mut k.tolerance {
-        form_row(ui, tr("ui.scan_curve_within"), |ui| ui_kit::length_field(ui, tolerance, &units, decimals.max(3)));
+        crate::scan_fidelity::fit_within_row(app, ui, tolerance);
         *tolerance = tolerance.clamp(1e-4, 10.0);
     }
     match k.shown.as_ref().map(|s| &s.result) {

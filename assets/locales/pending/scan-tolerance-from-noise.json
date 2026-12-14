@@ -1,42 +1,42 @@
 {
   "en": {
     "prefs.scan_tolerance_from_noise": "A scan's noise sets its tolerance",
-    "prefs.scan_tolerance_from_noise_note": "On: a scan with no tolerance of its own is checked against three times its noise, at least 0.1 mm, and OK keeps that for the scan. Off: 0.1 mm.",
+    "prefs.scan_tolerance_from_noise_note": "On: a scan with no tolerance of its own is checked by every tool against three times its noise, at least 0.1 mm. OK keeps a tolerance for the scan only with Keep for this scan ticked. Off: 0.1 mm.",
     "ui.scan_tolerance_noise": "Three times the scan's noise ({noise})"
   },
   "ar": {
     "prefs.scan_tolerance_from_noise": "ضجيج المسح يحدد سماحيته",
-    "prefs.scan_tolerance_from_noise_note": "تشغيل: المسح الذي ليس له سماحية خاصة يُقاس مقابل ثلاثة أضعاف ضجيجه، 0.1 مم على الأقل، ويحفظها موافق للمسح. إيقاف: 0.1 مم.",
+    "prefs.scan_tolerance_from_noise_note": "تشغيل: كل أداة تقيس المسح الذي ليس له سماحية خاصة مقابل ثلاثة أضعاف ضجيجه، 0.1 مم على الأقل. لا يحفظ موافق سماحية للمسح إلا عند تحديد «احتفظ به لهذا المسح». إيقاف: 0.1 مم.",
     "ui.scan_tolerance_noise": "ثلاثة أضعاف ضجيج المسح ({noise})"
   },
   "de": {
     "prefs.scan_tolerance_from_noise": "Das Rauschen eines Scans bestimmt seine Toleranz",
-    "prefs.scan_tolerance_from_noise_note": "Ein: Ein Scan ohne eigene Toleranz wird gegen das Dreifache seines Rauschens geprüft, mindestens 0,1 mm, und OK behält sie für den Scan. Aus: 0,1 mm.",
+    "prefs.scan_tolerance_from_noise_note": "Ein: Ein Scan ohne eigene Toleranz wird von jedem Werkzeug gegen das Dreifache seines Rauschens geprüft, mindestens 0,1 mm. OK behält eine Toleranz für den Scan nur, wenn „Für diesen Scan behalten“ angehakt ist. Aus: 0,1 mm.",
     "ui.scan_tolerance_noise": "Dreifaches Rauschen des Scans ({noise})"
   },
   "he": {
     "prefs.scan_tolerance_from_noise": "הרעש של סריקה קובע את הסבולת שלה",
-    "prefs.scan_tolerance_from_noise_note": "מופעל: סריקה ללא סבולת משלה נבדקת מול פי שלושה מהרעש שלה, לפחות 0.1 מ\"מ, ו'אישור' שומר אותה לסריקה. כבוי: 0.1 מ\"מ.",
+    "prefs.scan_tolerance_from_noise_note": "מופעל: כל כלי בודק סריקה ללא סבולת משלה מול פי שלושה מהרעש שלה, לפחות 0.1 מ\"מ. 'אישור' שומר סבולת לסריקה רק כש'שמור לסריקה זו' מסומן. כבוי: 0.1 מ\"מ.",
     "ui.scan_tolerance_noise": "פי שלושה מהרעש של הסריקה ({noise})"
   },
   "ja": {
     "prefs.scan_tolerance_from_noise": "スキャンのノイズで許容差を決める",
-    "prefs.scan_tolerance_from_noise_note": "オン: 許容差が設定されていないスキャンは、ノイズの 3 倍 (最小 0.1 mm) で判定され、OK でそのスキャンに保持されます。オフ: 0.1 mm。",
+    "prefs.scan_tolerance_from_noise_note": "オン: 許容差が設定されていないスキャンは、どのツールでもノイズの 3 倍 (最小 0.1 mm) で判定されます。OK でスキャンに許容差が保持されるのは「このスキャンに保持」がオンのときだけです。オフ: 0.1 mm。",
     "ui.scan_tolerance_noise": "スキャンのノイズの 3 倍 ({noise})"
   },
   "ko": {
     "prefs.scan_tolerance_from_noise": "스캔의 노이즈로 허용 오차 결정",
-    "prefs.scan_tolerance_from_noise_note": "켬: 허용 오차가 없는 스캔은 노이즈의 3배(최소 0.1 mm)로 확인하며, 확인을 누르면 그 스캔에 유지됩니다. 끔: 0.1 mm.",
+    "prefs.scan_tolerance_from_noise_note": "켬: 허용 오차가 없는 스캔은 모든 도구에서 노이즈의 3배(최소 0.1 mm)로 확인합니다. 확인을 누르면 '이 스캔에 유지'가 선택된 경우에만 그 스캔에 허용 오차가 유지됩니다. 끔: 0.1 mm.",
     "ui.scan_tolerance_noise": "스캔 노이즈의 3배 ({noise})"
   },
   "vi": {
     "prefs.scan_tolerance_from_noise": "Nhiễu của bản quét đặt dung sai cho nó",
-    "prefs.scan_tolerance_from_noise_note": "Bật: bản quét chưa có dung sai riêng được kiểm tra theo ba lần nhiễu của nó, tối thiểu 0,1 mm, và OK giữ giá trị đó cho bản quét. Tắt: 0,1 mm.",
+    "prefs.scan_tolerance_from_noise_note": "Bật: mọi công cụ kiểm tra bản quét chưa có dung sai riêng theo ba lần nhiễu của nó, tối thiểu 0,1 mm. OK chỉ giữ dung sai cho bản quét khi đã chọn «Giữ cho bản quét này». Tắt: 0,1 mm.",
     "ui.scan_tolerance_noise": "Ba lần nhiễu của bản quét ({noise})"
   },
   "zh": {
     "prefs.scan_tolerance_from_noise": "扫描的噪声决定其公差",
-    "prefs.scan_tolerance_from_noise_note": "开启：没有自身公差的扫描按其噪声的三倍（至少 0.1 mm）检查，确定后为该扫描保留。关闭：0.1 mm。",
+    "prefs.scan_tolerance_from_noise_note": "开启：没有自身公差的扫描在所有工具中按其噪声的三倍（至少 0.1 mm）检查。仅当勾选“为此扫描保留”时，确定才会为该扫描保留公差。关闭：0.1 mm。",
     "ui.scan_tolerance_noise": "扫描噪声的三倍（{noise}）"
   }
 }

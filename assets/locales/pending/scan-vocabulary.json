@@ -1,0 +1,34 @@
+{
+  "en": {
+    "ui.fit_within": "Fit within",
+    "ui.fit_within_tip": "How far what this tool makes may stray from the scan or mesh it follows. It is this tool's own value, not the scan tolerance."
+  },
+  "ar": {
+    "ui.fit_within": "ملاءمة ضمن",
+    "ui.fit_within_tip": "المسافة التي يجوز أن يبتعد بها ما تصنعه هذه الأداة عن المسح أو الشبكة التي يتبعها. إنها قيمة هذه الأداة وحدها، وليست تفاوت المسح."
+  },
+  "de": {
+    "ui.fit_within": "Anpassen innerhalb",
+    "ui.fit_within_tip": "Wie weit das, was dieses Werkzeug erzeugt, vom Scan oder Netz abweichen darf, dem es folgt. Ein eigener Wert dieses Werkzeugs, nicht die Scan-Toleranz."
+  },
+  "he": {
+    "ui.fit_within": "התאמה בתוך",
+    "ui.fit_within_tip": "כמה רחוק מה שהכלי הזה יוצר רשאי לסטות מהסריקה או מהרשת שהוא עוקב אחריה. זהו ערך של הכלי הזה בלבד, לא סבילות הסריקה."
+  },
+  "ja": {
+    "ui.fit_within": "フィット範囲",
+    "ui.fit_within_tip": "このツールが作るものが、沿う対象のスキャンやメッシュから離れてよい距離。このツール独自の値で、スキャン許容差ではありません。"
+  },
+  "ko": {
+    "ui.fit_within": "맞춤 범위",
+    "ui.fit_within_tip": "이 도구가 만드는 것이 따라가는 스캔이나 메시에서 벗어나도 되는 거리입니다. 스캔 공차가 아니라 이 도구만의 값입니다."
+  },
+  "vi": {
+    "ui.fit_within": "Khớp trong",
+    "ui.fit_within_tip": "Khoảng cách mà kết quả của công cụ này được phép lệch khỏi bản quét hoặc lưới mà nó bám theo. Đây là giá trị riêng của công cụ này, không phải dung sai bản quét."
+  },
+  "zh": {
+    "ui.fit_within": "拟合范围",
+    "ui.fit_within_tip": "此工具所做的结果可偏离其所沿扫描或网格的距离。这是此工具自己的值，不是扫描公差。"
+  }
+}
