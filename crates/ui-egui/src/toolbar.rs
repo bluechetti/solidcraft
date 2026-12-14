@@ -3824,7 +3824,9 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
                     if !crate::keymap::commands_for(app, &key).is_empty() {
                         ran.push(index);
                     }
-                    if crate::keymap::commands_for(app, &key).contains(&"edit.undo") && crate::tools::undo_spline_point(app) {
+                    if crate::keymap::commands_for(app, &key).contains(&"edit.undo")
+                        && (crate::tools::undo_spline_point(app) || crate::scan_line::take_back(app))
+                    {
                         continue;
                     }
                     match crate::keymap::command_for(app, &key) {
@@ -3988,6 +3990,7 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
             Key::Delete | Key::Backspace if app.prefs_window.shell.open => {}
             Key::Backspace if crate::tools::undo_spline_point(app) => {}
             Key::Backspace if crate::dialog_drag_undo::scan_backspace(app) => {}
+            Key::Backspace if crate::scan_line::take_back(app) => {}
             Key::Delete | Key::Backspace => {
                 if !crate::timeline_left::delete_selected_folders(app) {
                     crate::viewport::delete_selection(app);

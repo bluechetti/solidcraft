@@ -3,7 +3,8 @@
 //! of the plane through two dots and the view takes), labelled with its length along the surface,
 //! what the dots alone would read straight, and, when it is an arc, its radius. A stretch that
 //! could not follow the surface (across a hole) is drawn dashed in the warning colour. Pressing
-//! the button again ends it; the line changes nothing in the design.
+//! the button again ends it; the line changes nothing in the design. Undo's key and Backspace take
+//! the last dot back, and Esc ends it, as in the other scan tools.
 
 use std::cell::RefCell;
 
@@ -118,6 +119,19 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
     set(Some(measured(app, line)));
 }
 
+/// Undo's key or Backspace while the line is on: its last dot goes back and the line is measured
+/// again, as a scan dialog's last point goes back (controls audit 2026-12-10: the dots could not
+/// be taken back). False with no dot to take back: the key then works as before.
+pub(crate) fn take_back(app: &mut SolveApp) -> bool {
+    let Some(mut line) = state().filter(|l| !l.dots.is_empty()) else { return false };
+    line.dots.pop();
+    if line.dots.is_empty() {
+        line.view = None;
+    }
+    set(Some(measured(app, line)));
+    true
+}
+
 /// The line's tag: its length along the surface, straight between the dots, and its round.
 fn label(app: &SolveApp, line: &Line) -> String {
     let mut text = solidcraft_ui_text::format(
@@ -200,5 +214,41 @@ mod tests {
         assert_eq!(h.app.session.revision, revision, "nothing changes");
         h.app.start("scan.measure_line");
         assert!(!picking(&h.app), "pressed again, it ends");
+    }
+
+    /// Three dots clicked: Ctrl+Z takes the last back, Backspace the next, as in the other scan
+    /// tools, and the design's own undo is left alone (controls audit 2026-12-10: no dot could be
+    /// taken back, and Ctrl+Z undid the design under the line).
+    #[test]
+    fn undo_and_backspace_take_the_last_dot_back() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("sheet.obj");
+        let mut obj = String::new();
+        for (x, y) in [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)] {
+            obj += &format!("v {x} {y} 0\n");
+        }
+        obj += "f 1 2 3\nf 1 3 4\n";
+        std::fs::write(&path, obj).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        let (revision, features) = (h.app.session.revision, h.app.session.doc.features.len());
+        h.app.start("scan.measure_line");
+        h.frames(2);
+        for p in [[10.0, 10.0, 0.0], [30.0, 10.0, 0.0], [30.0, 30.0, 0.0]] {
+            h.step(&json!({"click": {"world": p}})).unwrap();
+            h.frames(2);
+        }
+        let dots = || state().map_or(0, |l| l.dots.len());
+        assert_eq!(dots(), 3, "{:?}", state());
+        h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+        h.frames(1);
+        assert_eq!(dots(), 2, "Ctrl+Z took the last dot back");
+        assert!(state().is_some_and(|l| l.stretches.len() == 1), "measured again over the two left");
+        h.step(&json!({"key": "Backspace"})).unwrap();
+        h.frames(1);
+        assert_eq!(dots(), 1, "Backspace took the next one back");
+        assert!(picking(&h.app), "the tool stays on");
+        assert_eq!((h.app.session.revision, h.app.session.doc.features.len()), (revision, features), "the design was not undone");
+        set(None);
     }
 }
