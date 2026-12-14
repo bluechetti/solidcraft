@@ -1948,7 +1948,7 @@
   "cmd.render_stage_ground": "レンダーの床を保存",
   "cmd.render_start": "画像をレンダリング",
   "cmd.render_status": "レンダリングの進行状況",
-  "cmd.scan.align": "スキャンを整列",
+  "cmd.scan.align": "コンポーネント内で 3-2-1 位置合わせ",
   "cmd.select.boundary": "境界を選択",
   "cmd.select.edge_loop": "エッジループを選択",
   "cmd.select_clear": "選択をクリア",

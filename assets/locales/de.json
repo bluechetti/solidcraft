@@ -1906,7 +1906,7 @@
   "cmd.render_stage_ground": "Save Render Ground",
   "cmd.render_start": "Bild rendern",
   "cmd.render_status": "Renderfortschritt",
-  "cmd.scan.align": "Scan ausrichten",
+  "cmd.scan.align": "3-2-1 in Komponente ausrichten",
   "cmd.select.boundary": "Begrenzung auswählen",
   "cmd.select.edge_loop": "Kantenschleife auswählen",
   "cmd.select_clear": "Auswahl aufheben",

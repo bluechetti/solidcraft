@@ -1948,7 +1948,7 @@
   "cmd.render_stage_ground": "حفظ أرضية التصيير",
   "cmd.render_start": "تصيير صورة",
   "cmd.render_status": "تقدّم التصيير",
-  "cmd.scan.align": "محاذاة المسح",
+  "cmd.scan.align": "محاذاة 3-2-1 في مكوّن",
   "cmd.select.boundary": "تحديد الحد",
   "cmd.select.edge_loop": "تحديد حلقة الحواف",
   "cmd.select_clear": "مسح التحديد",

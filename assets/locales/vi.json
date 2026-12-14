@@ -1948,7 +1948,7 @@
   "cmd.render_stage_ground": "Lưu mặt sàn kết xuất",
   "cmd.render_start": "Bắt đầu kết xuất hình ảnh",
   "cmd.render_status": "Tiến độ kết xuất hình ảnh",
-  "cmd.scan.align": "Căn chỉnh bản quét",
+  "cmd.scan.align": "Căn 3-2-1 trong cụm chi tiết",
   "cmd.select.boundary": "Chọn biên",
   "cmd.select.edge_loop": "Chọn vòng cạnh",
   "cmd.select_clear": "Hủy chọn tất cả",

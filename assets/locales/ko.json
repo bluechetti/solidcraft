@@ -1926,7 +1926,7 @@
   "cmd.render_stage_ground": "렌더 지면 저장",
   "cmd.render_start": "이미지 렌더링",
   "cmd.render_status": "렌더링 진행 상황",
-  "cmd.scan.align": "스캔 정렬",
+  "cmd.scan.align": "구성 요소에서 3-2-1 정렬",
   "cmd.select.boundary": "경계 선택",
   "cmd.select.edge_loop": "모서리 루프 선택",
   "cmd.select_clear": "선택 지우기",

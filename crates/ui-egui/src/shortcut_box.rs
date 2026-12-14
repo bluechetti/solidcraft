@@ -1003,11 +1003,13 @@ mod tests {
     #[test]
     fn a_renamed_tool_is_found_by_its_old_label() {
         let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
-        for (old, id) in [("Refit to Scan", "scan.refit"), ("Flatten", "scan.flatten")] {
+        for (old, id) in [("Refit to Scan", "scan.refit"), ("Flatten", "scan.flatten"), ("Align Scan", "scan.align")] {
             assert_ne!(solidcraft_engine_app::find_command(id).map(|c| c.label), Some(old), "{id} is renamed");
             assert!(ids(&search(&app, old)).contains(&id), "{old:?} finds {id}");
         }
         assert_eq!(ids(&search(&app, "Refit to Scan")).first(), Some(&"scan.refit"), "the whole old label finds it first");
+        // The Model tab's 3-2-1 alignment of a scan placed in a component (the user's choice, 2026-12-14).
+        assert_eq!(solidcraft_engine_app::find_command("scan.align").map(|c| c.label), Some("3-2-1 Align in Component"));
     }
 
     #[test]

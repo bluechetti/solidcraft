@@ -1948,7 +1948,7 @@
   "cmd.render_stage_ground": "Save Render Ground",
   "cmd.render_start": "Render Image",
   "cmd.render_status": "Render Progress",
-  "cmd.scan.align": "Align Scan",
+  "cmd.scan.align": "3-2-1 Align in Component",
   "cmd.select.boundary": "Select Boundary",
   "cmd.select.edge_loop": "Select Edge Loop",
   "cmd.select_clear": "Clear Selection",

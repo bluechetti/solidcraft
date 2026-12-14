@@ -26,7 +26,7 @@ const MAX_PLANE_POINTS: usize = 100_000;
 
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(
     "scan.align",
-    "Align Scan",
+    "3-2-1 Align in Component",
     crate::checked!("scan.align", align),
 )
 .at("SOLID", "MODIFY")

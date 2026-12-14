@@ -1948,7 +1948,7 @@
   "cmd.render_stage_ground": "שמירת קרקע ההדמיה",
   "cmd.render_start": "יצירת תמונת הדמיה",
   "cmd.render_status": "התקדמות ההדמיה",
-  "cmd.scan.align": "יישור סריקה",
+  "cmd.scan.align": "יישור 3-2-1 ברכיב",
   "cmd.select.boundary": "בחירת גבול",
   "cmd.select.edge_loop": "בחירת לולאת מקצועות",
   "cmd.select_clear": "ניקוי הבחירה",

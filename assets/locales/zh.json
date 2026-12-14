@@ -1948,7 +1948,7 @@
   "cmd.render_stage_ground": "保存渲染地面",
   "cmd.render_start": "渲染图像",
   "cmd.render_status": "渲染进度",
-  "cmd.scan.align": "对齐扫描",
+  "cmd.scan.align": "在组件中 3-2-1 对齐",
   "cmd.select.boundary": "选择边界",
   "cmd.select.edge_loop": "选择边环",
   "cmd.select_clear": "清除选择",
