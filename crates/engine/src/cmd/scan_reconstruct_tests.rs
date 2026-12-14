@@ -2379,7 +2379,8 @@ fn a_twisted_blade_is_lofted_back_with_loft_it() {
     assert!((read["loft"]["length"].as_f64().unwrap() - 100.0).abs() < 0.1, "{read}");
     // Each section as a blade's is described: the chord 60 at one end and 40 at the other (read a
     // hundredth of the way in from each: 59.8 and 40.2), turned 30° between them (29.4° between
-    // the slices), 24 % thick at mid chord, alike both sides of its chord, and no NACA section.
+    // the slices), 24 % thick at mid chord, alike both sides of its chord where it was drawn, and
+    // no NACA section.
     let stations = read["loft"]["stations"].as_array().unwrap();
     assert_eq!(stations.len(), 5, "{read}");
     let number = |k: usize, key: &str| stations[k][key].as_f64().unwrap();
@@ -2391,9 +2392,14 @@ fn a_twisted_blade_is_lofted_back_with_loft_it() {
         number(0, "twist").abs() < 1e-9 && (number(4, "twist").abs() - 29.4).abs() < 0.3 && (number(2, "twist").abs() - 14.7).abs() < 0.3,
         "{read}"
     );
+    // Between the drawn sections (stations 1 and 3) the loft itself bows and swells: the part's
+    // own section there, cut from its STL at 0.002 mm, is 24.99 % thick with a camber of 0.75 %
+    // (z 25.5) and 23.56 % thick with 0.86 % (z 74.5), where the three sections it was drawn
+    // through are 24.0 % thick with 0.14 %.
     for (k, station) in stations.iter().enumerate().take(5) {
-        assert!((number(k, "thickness_share") - 0.24).abs() < 0.005 && (number(k, "thickest_at") - 0.5).abs() < 0.05, "{read}");
-        assert!(number(k, "camber_share") < 0.003 && station.get("naca").is_none(), "{read}");
+        let (thickness, camber) = if k % 2 == 0 { (0.005, 0.003) } else { (0.012, 0.012) };
+        assert!((number(k, "thickness_share") - 0.24).abs() < thickness && (number(k, "thickest_at") - 0.5).abs() < 0.05, "station {k}: {read}");
+        assert!(number(k, "camber_share") < camber && station.get("naca").is_none(), "station {k}: {read}");
     }
     assert_eq!(build_all(&mut s), ["scan.loft_it"], "{read}");
     let v = volume(&s, &format!("{scan} Reconstructed"));
