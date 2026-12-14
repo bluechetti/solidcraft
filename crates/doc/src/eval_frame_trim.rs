@@ -295,8 +295,7 @@ struct Found {
 
 /// What a trim cuts to: a side of a member, a plane, a point or a line (its point and unit
 /// direction), or a body a member's end is coped to.
-// Fork: Body carries the scan fork's extra fields, which takes Cope past clippy's size limit.
-#[allow(clippy::large_enum_variant)]
+#[allow(clippy::large_enum_variant)] // Cope holds a whole body; a trim reads a few tools once per rebuild
 enum Tool {
     Member { at: Found, side: Option<Side> },
     Plane(Plane),

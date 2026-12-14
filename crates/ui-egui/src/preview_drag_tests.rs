@@ -500,3 +500,12 @@ fn the_extrude_dialog_shows_the_scan_line_beside_a_scan() {
     }
     assert!(h.app.preview.scan_fit.is_some(), "the Scan at New Faces line: {:?}", h.app.preview.error);
 }
+
+/// #31181: a Cell Grid value typed over another drops that one's preview, so its key is a stream
+/// key, and each value is its own setup.
+#[test]
+fn a_typed_over_cell_grid_value_is_not_waited_for() {
+    let grid = |irregularity| vec![("solid.cell_grid".into(), json!({"size":"6 mm","irregularity":irregularity}))];
+    assert!(stream_key(&grid("1"), 7, colors()).is_some());
+    assert_ne!(stream_key(&grid("1"), 7, colors()), stream_key(&grid("2"), 7, colors()));
+}

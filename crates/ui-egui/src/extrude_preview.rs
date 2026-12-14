@@ -195,6 +195,7 @@ impl StraightPreview {
             layer: None,
             joints: Vec::new(),
             plugin_view: None,
+            align_motion: None,
         }))
     }
 }

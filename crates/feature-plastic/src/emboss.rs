@@ -446,6 +446,8 @@ pub fn emboss_cylinder_at(body: &Body, at: Vec3, plane: &Plane, regions: &[Regio
     emboss_impl(body, Some(at), plane, regions, depth, false).and_then(EmbossOutcome::body)
 }
 
+// Fork: Body carries the scan fork's extra fields, which takes Body past clippy's size limit.
+#[allow(clippy::large_enum_variant)]
 enum EmbossOutcome {
     Body(Body),
     Anchor(usize, Vec3),
