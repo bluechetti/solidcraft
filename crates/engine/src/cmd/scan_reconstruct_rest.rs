@@ -719,7 +719,8 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         let percent = |x: f64| format!("{:.0}%", 100.0 * x);
         if takes && (!built || hide(s, &solid)) {
             let body = wrap_body.clone().unwrap_or_default();
-            verdict = run(s, "scan.verdict", json!({"body": scan, "model": body})).ok();
+            // The wrap's verdict, read just above: the scan and the wrap are as they were.
+            verdict = wrap_verdict.clone();
             kept = 1;
             // The rest rounds were the route's: with its model gone, so is what they left open.
             rest = None;

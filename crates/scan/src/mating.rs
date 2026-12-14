@@ -106,10 +106,15 @@ const NEAR_FACE: f64 = 12.0;
 /// the scan lies on the face round its mouth ([`in_face`]).
 pub fn holes_in(scan: &Scan, weld: &[u32], region: &[usize], point: Vec3, normal: Vec3, tolerance: f64) -> Vec<Hole> {
     let axis = crate::reconstruct::Axis { point, direction: normal };
-    let near: Vec<[u32; 3]> = (0..scan.triangle_count())
-        .filter(|&t| scan.corners(t).is_some_and(|c| c.iter().all(|p| (*p - point).dot(normal).abs() <= NEAR_FACE)))
-        .filter_map(|t| scan.triangles.get(t).copied())
-        .collect();
+    let near: Vec<[u32; 3]> = in_runs(scan.triangle_count(), |range| {
+        range
+            .filter(|&t| scan.corners(t).is_some_and(|c| c.iter().all(|p| (*p - point).dot(normal).abs() <= NEAR_FACE)))
+            .filter_map(|t| scan.triangles.get(t).copied())
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     // A hole seen through the part, put on the face: its middle where its axis crosses the plane,
     // its axis into the part.
     let on_plane = |h: &Hole| {
@@ -148,28 +153,40 @@ const ON_PLANE: f64 = 3.0;
 /// whether the scan lies on that plane round its mouth ([`ROUND_MOUTH`], [`ON_PLANE`]), within
 /// `tolerance`. One pass over the scan for them all.
 fn in_face(scan: &Scan, holes: &[Hole], point: Vec3, normal: Vec3, tolerance: f64) -> Vec<bool> {
-    let mut on = vec![false; holes.len()];
     if holes.is_empty() {
-        return on;
+        return Vec::new();
     }
     let flat = 0.262f64.det_cos();
-    for t in 0..scan.triangle_count() {
-        let Some([a, b, c]) = scan.corners(t) else { continue };
-        let m = (a + b + c) / 3.0;
-        if (m - point).dot(normal).abs() > ON_PLANE * tolerance {
-            continue;
-        }
-        let Some(n) = (b - a).cross(c - a).normalized() else { continue };
-        if n.dot(normal).abs() < flat {
-            continue;
-        }
-        for (k, h) in holes.iter().enumerate() {
-            if !on[k] && m.dist(h.middle) <= ROUND_MOUTH * h.radius {
-                on[k] = true;
+    let runs = in_runs(scan.triangle_count(), |range| {
+        let mut on = vec![false; holes.len()];
+        for t in range {
+            let Some([a, b, c]) = scan.corners(t) else { continue };
+            let m = (a + b + c) / 3.0;
+            if (m - point).dot(normal).abs() > ON_PLANE * tolerance {
+                continue;
+            }
+            let Some(n) = (b - a).cross(c - a).normalized() else { continue };
+            if n.dot(normal).abs() < flat {
+                continue;
+            }
+            for (k, h) in holes.iter().enumerate() {
+                if !on[k] && m.dist(h.middle) <= ROUND_MOUTH * h.radius {
+                    on[k] = true;
+                }
             }
         }
-    }
-    on
+        on
+    });
+    (0..holes.len()).map(|k| runs.iter().any(|on| on[k])).collect()
+}
+
+/// `f` of the triangles `0..count` in runs side by side, the runs' results in their order: the
+/// scan read once on every thread, not on one (a water pump's mating faces read its 8 million
+/// triangles a dozen times, 16 s, 2026-12-13).
+fn in_runs<R: Send>(count: usize, f: impl Fn(std::ops::Range<usize>) -> R + Sync + Send) -> Vec<R> {
+    let runs = crate::par::threads().max(1) * 4;
+    let size = count.div_ceil(runs).max(1);
+    crate::par::map(count.div_ceil(size), |r| f(r * size..((r + 1) * size).min(count)))
 }
 
 /// The round holes in the face whose region of `scan` is the triangles `region`, on the plane
@@ -229,21 +246,28 @@ pub fn face_holes(scan: &Scan, weld: &[u32], region: &[usize], point: Vec3, norm
 /// radius of it and within three radii of the mouth.
 fn wall_below(scan: &Scan, middle: Vec3, radius: f64, normal: Vec3) -> Option<Vec3> {
     let reach = 3.0 * radius;
-    (0..scan.triangle_count())
-        .filter_map(|t| {
-            let [a, b, c] = scan.corners(t)?;
-            let m = (a + b + c) / 3.0;
-            let v = m - middle;
-            let below = -v.dot(normal);
-            if !(below > 0.0 && v.len() <= reach) {
-                return None;
-            }
-            let n = (b - a).cross(c - a).normalized()?;
-            let off = ((v - normal * v.dot(normal)).len() - radius).abs();
-            (n.dot(normal).abs() <= 0.5 && off <= 0.5 * radius).then_some((m, off))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(m, _)| m)
+    // Each run's nearest (the first of as near), then the first nearest of the runs in order: the
+    // triangle one pass in order would take.
+    in_runs(scan.triangle_count(), |range| {
+        range
+            .filter_map(|t| {
+                let [a, b, c] = scan.corners(t)?;
+                let m = (a + b + c) / 3.0;
+                let v = m - middle;
+                let below = -v.dot(normal);
+                if !(below > 0.0 && v.len() <= reach) {
+                    return None;
+                }
+                let n = (b - a).cross(c - a).normalized()?;
+                let off = ((v - normal * v.dot(normal)).len() - radius).abs();
+                (n.dot(normal).abs() <= 0.5 && off <= 0.5 * radius).then_some((m, off))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    })
+    .into_iter()
+    .flatten()
+    .min_by(|a, b| a.1.total_cmp(&b.1))
+    .map(|(m, _)| m)
 }
 
 #[cfg(test)]
