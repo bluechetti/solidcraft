@@ -3279,10 +3279,13 @@ impl Body {
     }
 
     /// Keep `b` as the exact box when none is kept yet: the box SMLib's mass properties were
-    /// centred on, which is the box [`Body::exact_bounds`] measures (the same call on the same
-    /// record), so it is not measured a second time.
+    /// centred on, which is the box [`Body::exact_bounds`] measures where it asks SMLib (the same
+    /// call on the same record), so it is not measured a second time.
     pub(crate) fn remember_exact_bounds(&self, b: Aabb3) {
-        if self.is_mesh() {
+        // A moved copy whose motion keeps the axes measures its box from its source's, carried
+        // by the motion, not by SMLib: kept from here, its box would depend on whether its mass
+        // or its box was asked first (an ulp apart, a posed copy measured again).
+        if self.is_mesh() || self.record.lazy().is_some_and(|lazy| lazy.motion().is_axis_aligned()) {
             return;
         }
         let mut slot = self.bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
