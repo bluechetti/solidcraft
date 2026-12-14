@@ -1,13 +1,13 @@
 {
   "en": {
-    "cmd.scan_flatten": "Flatten",
+    "cmd.scan_flatten": "Unroll",
     "help.scan.flatten": "Unrolls part of the scan flat, keeping angles, area and edge lengths as well as it can, and sketches the outline. It says how much the pattern stretches.",
     "cmd.scan_roll_onto_scan": "Roll onto Scan",
-    "help.scan.roll_onto_scan": "Carries curves drawn on a flattened pattern back onto the scan as 3D sketch curves. Draw on the pattern Flatten made, then roll.",
+    "help.scan.roll_onto_scan": "Carries curves drawn on a flattened pattern back onto the scan as 3D sketch curves. Draw on the pattern Unroll made, then roll.",
     "ui.scan_flatten_relax": "Keep Edge Lengths",
     "ui.scan_flatten_found": "{triangles} triangles, {area} mm² · area {change} % · edges stretch {rms} % rms, {max} % most",
     "ui.scan_flatten_flipped": "{flipped} triangles turned over: the region folds too much to lie flat; take less of it.",
-    "ui.scan_flatten_hint": "Click the part of the scan to flatten."
+    "ui.scan_flatten_hint": "Click the part of the scan to unroll."
   },
   "de": {
     "cmd.scan_flatten": "Abwickeln",
@@ -40,43 +40,43 @@
     "ui.scan_flatten_hint": "펼칠 스캔 부분을 클릭하세요."
   },
   "zh": {
-    "cmd.scan_flatten": "展平",
+    "cmd.scan_flatten": "展开",
     "help.scan.flatten": "将扫描的一部分展平，尽量保持角度、面积和边长，并绘制轮廓草图。它会说明展开图的拉伸程度。",
     "cmd.scan_roll_onto_scan": "卷回扫描",
-    "help.scan.roll_onto_scan": "将展平图案上绘制的曲线作为 3D 草图曲线贴回扫描。先在“展平”生成的图案上绘制，然后卷回。",
+    "help.scan.roll_onto_scan": "将展平图案上绘制的曲线作为 3D 草图曲线贴回扫描。先在“展开”生成的图案上绘制，然后卷回。",
     "ui.scan_flatten_relax": "保持边长",
     "ui.scan_flatten_found": "{triangles} 个三角形，{area} mm² · 面积 {change} % · 边拉伸均方根 {rms} %，最大 {max} %",
     "ui.scan_flatten_flipped": "{flipped} 个三角形翻转：该区域弯曲太大无法摊平，请取小一些。",
-    "ui.scan_flatten_hint": "点击要展平的扫描部分。"
+    "ui.scan_flatten_hint": "点击要展开的扫描部分。"
   },
   "ar": {
-    "cmd.scan_flatten": "تسطيح",
+    "cmd.scan_flatten": "فرد",
     "help.scan.flatten": "يفرد جزءًا من المسح مسطحًا، محافظًا على الزوايا والمساحة وأطوال الحواف قدر الإمكان، ويرسم المخطط. ويبيّن مقدار تمدد النمط.",
     "cmd.scan_roll_onto_scan": "لفّ على المسح",
-    "help.scan.roll_onto_scan": "ينقل المنحنيات المرسومة على نمط مفرود إلى المسح كمنحنيات رسم ثلاثي الأبعاد. ارسم على النمط الذي أنشأه التسطيح، ثم لُفّ.",
+    "help.scan.roll_onto_scan": "ينقل المنحنيات المرسومة على نمط مفرود إلى المسح كمنحنيات رسم ثلاثي الأبعاد. ارسم على النمط الذي أنشأه الفرد، ثم لُفّ.",
     "ui.scan_flatten_relax": "الحفاظ على أطوال الحواف",
     "ui.scan_flatten_found": "{triangles} مثلث، {area} مم² · المساحة {change} % · تمدد الحواف {rms} % جذر متوسط المربعات، {max} % أقصى",
     "ui.scan_flatten_flipped": "انقلب {flipped} مثلث: المنطقة منحنية أكثر من أن تُسطّح؛ خذ منها أقل.",
-    "ui.scan_flatten_hint": "انقر الجزء المراد تسطيحه من المسح."
+    "ui.scan_flatten_hint": "انقر الجزء المراد فرده من المسح."
   },
   "he": {
-    "cmd.scan_flatten": "שיטוח",
+    "cmd.scan_flatten": "פרישה",
     "help.scan.flatten": "פורש חלק מהסריקה לשטוח, ושומר על זוויות, שטח ואורכי קצוות ככל האפשר, ומשרטט את קו המתאר. הוא מציין כמה התבנית נמתחת.",
     "cmd.scan_roll_onto_scan": "גלגול על הסריקה",
-    "help.scan.roll_onto_scan": "מעביר עקומות שצוירו על תבנית פרושה בחזרה לסריקה כעקומות סקיצה תלת-ממדיות. ציירו על התבנית שיצר שיטוח, ואז גלגלו.",
+    "help.scan.roll_onto_scan": "מעביר עקומות שצוירו על תבנית פרושה בחזרה לסריקה כעקומות סקיצה תלת-ממדיות. ציירו על התבנית שיצרה פרישה, ואז גלגלו.",
     "ui.scan_flatten_relax": "שמירה על אורכי קצוות",
     "ui.scan_flatten_found": "{triangles} משולשים, {area} מ״מ² · שטח {change} % · מתיחת קצוות {rms} % ממוצע ריבועי, {max} % לכל היותר",
     "ui.scan_flatten_flipped": "{flipped} משולשים התהפכו: האזור מתקפל מכדי לשכב שטוח; קחו ממנו פחות.",
-    "ui.scan_flatten_hint": "לחצו על החלק בסריקה שיש לשטח."
+    "ui.scan_flatten_hint": "לחצו על החלק בסריקה שיש לפרוש."
   },
   "vi": {
-    "cmd.scan_flatten": "Trải phẳng",
+    "cmd.scan_flatten": "Trải ra",
     "help.scan.flatten": "Trải phẳng một phần bản quét, giữ góc, diện tích và độ dài cạnh tốt nhất có thể, rồi phác đường bao. Nó cho biết mẫu bị giãn bao nhiêu.",
     "cmd.scan_roll_onto_scan": "Cuộn lên bản quét",
-    "help.scan.roll_onto_scan": "Đưa các đường vẽ trên mẫu trải phẳng trở lại bản quét thành đường phác thảo 3D. Vẽ trên mẫu do Trải phẳng tạo, rồi cuộn.",
+    "help.scan.roll_onto_scan": "Đưa các đường vẽ trên mẫu trải phẳng trở lại bản quét thành đường phác thảo 3D. Vẽ trên mẫu do Trải ra tạo, rồi cuộn.",
     "ui.scan_flatten_relax": "Giữ độ dài cạnh",
     "ui.scan_flatten_found": "{triangles} tam giác, {area} mm² · diện tích {change} % · cạnh giãn {rms} % rms, nhiều nhất {max} %",
     "ui.scan_flatten_flipped": "{flipped} tam giác bị lật: vùng này cong quá nên không trải phẳng được; hãy lấy ít hơn.",
-    "ui.scan_flatten_hint": "Nhấp vào phần bản quét cần trải phẳng."
+    "ui.scan_flatten_hint": "Nhấp vào phần bản quét cần trải ra."
   }
 }

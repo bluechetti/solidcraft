@@ -51,6 +51,8 @@ fn keywords(id: &str) -> &'static str {
     match id {
         // Labelled Refit to Scan before 2026-12 (controls audit 2026-12-10, step 5).
         "scan.refit" => "refit to scan rescan",
+        // Labelled Flatten before 2026-12.
+        "scan.flatten" => "flatten",
         "file.save_mesh" => "export stl 3mf mesh 3d print printing slicer",
         "file.export" => "export stl 3mf obj step urdf sdf gazebo mjcf mujoco mesh 3d print",
         "file.export_step" => "stp cad",

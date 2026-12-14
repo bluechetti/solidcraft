@@ -57,12 +57,13 @@ A closed curve is the cutter for **Split Mesh** (*Curve*) and the outline for **
 
 
 
-## Flatten and Roll onto Scan
+## Unroll and Roll onto Scan
 
-<video src="../media/scan-sketch/flatten.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Flatten on the housing's rounded corner, 10 mm round the click: it is laid flat with next to no stretch, and its outline is sketched beside the part"></video>
+<video src="../media/scan-sketch/flatten.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Unroll (then called Flatten) on the housing's rounded corner, 10 mm round the click: it is laid flat with next to no stretch, and its outline is sketched beside the part"></video>
 
-**Flatten** (drop-down) unrolls part of the scan flat, keeping its lengths and angles as well as it
-can, sketches its outline, and says how much the pattern stretches. A surface that curves only one
+**Unroll** (drop-down; called Flatten before, and search finds it by that name too) lays part of
+the scan flat, keeping its lengths and angles as well as it can, sketches its outline in a sketch
+named `Unrolled Pattern`, and says how much the pattern stretches. A surface that curves only one
 way (a cylinder, a cone, a bent sheet) lies flat with next to no stretch; one that curves both ways
 (a dome, a rounded corner of two rounds) cannot, and the dialog says so. Draw on the pattern, then
 **Roll onto Scan** carries what you drew back onto the scan as 3D curves.

@@ -1511,6 +1511,22 @@ The default. It mixes freely with a *Linked design*: a `.sc` may link part and a
 - **Elsewhere:** multi-body part file.
 - **For translators:** one file holds all of the design.
 
+### unroll (a scan region)
+
+To lay a curved region of a scan flat in a sketch, keeping its lengths and angles as well as they
+can be kept.
+
+Unroll sketches the region's outline in a sketch named `Unrolled Pattern`, and Roll onto Scan
+carries what is drawn on that pattern back onto the scan. It is not sheet metal's flat pattern,
+a sheet metal part laid flat by its bends.
+
+- **In SolidCraft:** `scan.flatten` (Unroll; labelled Flatten before 2026-12),
+  `scan.roll_onto_scan`; the design file's `scan_flat_patterns`. Pattern sketches made before 2026-12 are named
+  `Flat Pattern`, and still roll.
+- **Don't use:** flatten, flat pattern (for a scan region).
+- **Elsewhere:** flatten mesh, unwrap, develop a surface.
+- **For translators:** to unroll as a curved sheet is unrolled, not to undo or roll back.
+
 ### view angles
 
 The yaw, pitch and roll, in degrees, that give the direction a view looks along and how its

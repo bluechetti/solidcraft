@@ -4862,7 +4862,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::ScanAlignDatum(_) => "ALIGN TO DATUM PLANES",
         Kind::ScanFillet(_) => "FILLET FROM SCAN",
         Kind::SurfaceCheck(_) => "SURFACE CHECK",
-        Kind::ScanFlatten(_) => "FLATTEN",
+        Kind::ScanFlatten(_) => "UNROLL",
         Kind::ScanFlatTemplate(_) => "FLAT TEMPLATE",
         Kind::ScanFitPatches(_) => "FIT SURFACE",
         Kind::ScanFloating(_) => "FLOATING PIECES",

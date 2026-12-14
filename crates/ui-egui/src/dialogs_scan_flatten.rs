@@ -235,7 +235,7 @@ mod tests {
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
-        let made = h.app.session.doc.features.iter().any(|f| f.name == "Flat Pattern");
+        let made = h.app.session.doc.features.iter().any(|f| f.name == "Unrolled Pattern");
         assert!(made, "the pattern's sketch");
     }
 

@@ -39,7 +39,7 @@ pub struct ScanFlattenParams {
     /// How far the outline's lines and arcs may stray from the region's edge, in mm. Default: 0.05.
     #[serde(default)]
     pub tolerance: Option<f64>,
-    /// The sketch's name. Default: `Flat Pattern`.
+    /// The sketch's name. Default: `Unrolled Pattern`.
     #[serde(default)]
     pub name: Option<String>,
 }
@@ -86,7 +86,7 @@ pub struct ScanRollParams {
     /// The curves to roll. Default: every curve of the sketch that is not the pattern's outline.
     #[serde(default)]
     pub curves: Option<Vec<String>>,
-    /// The Flat Pattern sketch (id or name). Default: the last made in this session.
+    /// The pattern sketch Unroll made (id or name). Default: the last made in this session.
     #[serde(default)]
     pub pattern: Option<Value>,
     /// The flattening's own parameters instead, as `scan.flatten` takes them.

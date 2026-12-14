@@ -1,4 +1,4 @@
-//! Flatten and Roll onto Scan on a sheet bent round a cylinder: it unrolls to its own size, and a
+//! Unroll (`scan.flatten`) and Roll onto Scan on a sheet bent round a cylinder: it unrolls to its own size, and a
 //! line drawn across the pattern rolls back onto the bent sheet.
 
 use cad_geom::det::DetMath as _;
@@ -119,6 +119,34 @@ fn a_second_pattern_is_laid_clear_of_the_first_and_rolls_back_through_its_own_pl
     run(&mut s, "sketch.finish", json!({}));
     let r = run(&mut s, "scan.roll_onto_scan", json!({"sketch": sketch, "pattern": sketch}));
     assert_eq!((r["pieces"].as_u64(), r["off_pattern"].as_u64()), (Some(1), Some(0)), "{r}");
+}
+
+/// A new pattern's sketch is named Unrolled Pattern (Flat Pattern is sheet metal's word: controls
+/// audit 2026-12-10, step 5, the user's choice), and a pattern whose sketch is named Flat Pattern,
+/// as designs made before keep it, still rolls after the design is opened again: Roll onto Scan
+/// finds a pattern by the flattening the design keeps, not by its name.
+#[test]
+fn a_new_pattern_is_named_unrolled_and_an_old_flat_pattern_still_rolls() {
+    let mut s = Session::default();
+    let scan = bent_scan(&mut s);
+    let made = run(&mut s, "scan.flatten", json!({"body": scan, "point": [10, 15, 2], "radius": 8}));
+    let name_of = |s: &Session, r: &Value| r["sketch"].as_u64().and_then(|id| s.doc.feature(id)).map(|f| f.name.clone());
+    assert_eq!(name_of(&s, &made).as_deref(), Some("Unrolled Pattern"), "{made}");
+    let old = run(&mut s, "scan.flatten", json!({"body": scan, "point": [10, 15, 2], "radius": 8, "name": "Flat Pattern"}));
+    let sketch = old["sketch"].as_u64().unwrap();
+    assert_eq!(name_of(&s, &old).as_deref(), Some("Flat Pattern"));
+    let kept = s.doc.scan_flat_patterns.iter().find(|k| k.sketch == sketch).expect("kept with its flattening");
+    let b: [[f64; 2]; 2] = serde_json::from_value(kept.params["box"].clone()).unwrap();
+    let mid = [0.5 * (b[0][0] + b[1][0]), 0.5 * (b[0][1] + b[1][1])];
+    run(&mut s, "sketch.edit", json!({"sketch": sketch}));
+    run(&mut s, "sketch.line", json!({"points": [[mid[0] - 2.0, mid[1]], [mid[0] + 2.0, mid[1]]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    for pattern in [json!(null), json!(sketch), json!("Flat Pattern")] {
+        let r = run(&mut reopened, "scan.roll_onto_scan", json!({"sketch": sketch, "pattern": pattern}));
+        assert_eq!((r["pieces"].as_u64(), r["off_pattern"].as_u64()), (Some(1), Some(0)), "pattern {pattern}: {r}");
+        run(&mut reopened, "edit.undo", json!({}));
+    }
 }
 
 /// A radius given as a length with its unit limits the region as a number of mm does; one that is

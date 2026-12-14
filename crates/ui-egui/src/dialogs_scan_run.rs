@@ -3,7 +3,7 @@
 //! Close Surface, Make Flat, Update from Scan, Reconstruct the Rest, Roll onto Scan) open this small
 //! dialog instead of running the moment their button is pressed. It names what the tool will work
 //! on (picked already: the selected one, else the one the command would take, highlighted and
-//! changeable with a click; for Roll onto Scan, the Flat Pattern the design keeps) and shows its
+//! changeable with a click; for Roll onto Scan, the pattern Unroll made that the design keeps) and shows its
 //! few choices; OK runs it. Nothing is guessed out of sight: OK passes what is shown, so what runs
 //! is what was seen.
 //!
@@ -163,7 +163,7 @@ pub struct ScanRun {
     /// Scan to CAD: the kind of model wanted. 0: the best of the two (the plan's kind when it
     /// keeps one), 1: features to edit, 2: the closest copy (a wrap unless the features hold more).
     pub want: usize,
-    /// Roll onto Scan: the Flat Patterns the design keeps (sketch id and name), and the one chosen.
+    /// Roll onto Scan: the patterns Unroll made that the design keeps (sketch id and name), and the one chosen.
     pub patterns: Vec<(u64, String)>,
     pub pattern: usize,
     /// Remesh: which part of the scan (the whole scan unless another way is chosen; the click is
@@ -373,7 +373,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
         k.area = crate::scan_area::Area::opening_round(app, REMOVE_RADIUS);
     }
     if id == "scan.roll_onto_scan" {
-        // Each Flat Pattern whose sketch is still there; the one being edited, else the last, first chosen.
+        // Each pattern Unroll made whose sketch is still there; the one being edited, else the last, first chosen.
         k.patterns = s.doc.scan_flat_patterns.iter().filter_map(|p| s.doc.feature(p.sketch).map(|f| (p.sketch, f.name.clone()))).collect();
         k.pattern = s.active_sketch.and_then(|a| k.patterns.iter().position(|(id, _)| *id == a)).unwrap_or(k.patterns.len().saturating_sub(1));
     }
@@ -1367,7 +1367,7 @@ mod tests {
         let d = h.app.dialog.take().unwrap();
         let Kind::ScanRun(k) = &d.kind else { panic!() };
         assert!(super::commands(&h.app, k, &d.inputs).is_err(), "no surface yet: OK waits for one");
-        // No Flat Pattern in the design: Roll onto Scan says to flatten first, OK runs nothing.
+        // No unrolled pattern in the design: Roll onto Scan says to unroll first, OK runs nothing.
         h.app.start("scan.roll_onto_scan");
         let d = h.app.dialog.take().unwrap();
         let Kind::ScanRun(k) = &d.kind else { panic!() };

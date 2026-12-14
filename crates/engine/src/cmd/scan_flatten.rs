@@ -1,7 +1,8 @@
-//! Flatten and Roll onto Scan (#8615), after SurfaceCraft's Flatten and Roll onto Scan:
-//! `scan.flatten` unrolls a region of the scan onto the XY plane beside it (angles kept as well as
-//! they can be, the area kept, then relaxed toward keeping every edge's length) and sketches the
-//! pattern's outline as lines and arcs in a sketch `Flat Pattern`, saying how far the pattern is
+//! Unroll and Roll onto Scan (#8615), after SurfaceCraft's Flatten and Roll onto Scan:
+//! `scan.flatten` (Unroll; labelled Flatten before 2026-12) unrolls a region of the scan onto the
+//! XY plane beside it (angles kept as well as they can be, the area kept, then relaxed toward
+//! keeping every edge's length) and sketches the pattern's outline as lines and arcs in a sketch
+//! `Unrolled Pattern` (`Flat Pattern` before: a sheet metal word), saying how far the pattern is
 //! from the scan; `scan.roll_onto_scan` carries the curves of a sketch drawn on the pattern back
 //! onto the scan through the triangles they lie over, as 3D sketch splines in `Rolled Curves`.
 //! The same parameters flatten the same pattern again, so a design opens anywhere.
@@ -23,8 +24,10 @@ use crate::{EngineError, Result, Sel, Session};
 const FLATTEN_CONTRACT: TypedContract<ScanFlattenParams> = TypedContract::new();
 const ROLL_CONTRACT: TypedContract<ScanRollParams> = TypedContract::new();
 
-/// The sketches the pattern and the rolled curves go in.
-pub const PATTERN_NAME: &str = "Flat Pattern";
+/// The sketches the pattern and the rolled curves go in. A pattern sketch made before 2026-12 is
+/// named `Flat Pattern`; Roll onto Scan finds a pattern by the flattening the design keeps
+/// (`scan_flat_patterns`), never by its name, so those still roll.
+pub const PATTERN_NAME: &str = "Unrolled Pattern";
 pub const ROLLED_NAME: &str = "Rolled Curves";
 
 /// How far the pattern's outline may stray from the region's edge, and a rolled curve from the
@@ -36,18 +39,18 @@ const ROLL_TOLERANCE: f64 = 0.02;
 const REGION_KEYS: [&str; 5] = ["body", "point", "radius", "triangles", "relax"];
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("scan.flatten", "Flatten", crate::checked!("scan.flatten", flatten_scan))
+    CommandSpec::new("scan.flatten", "Unroll", crate::checked!("scan.flatten", flatten_scan))
         .at("SCAN", "SKETCH")
         .icon("flat")
         .contract(&FLATTEN_CONTRACT)
         .output(output_schema_for::<ScanFlattenResult>)
-        .params("body?: the scan (default: the picked, selected or only one); point?: [x,y,z] on it (default: what is selected on the scan, else the point picked; the region is the piece of the scan there, or on a piece that wraps round, a closed part, the side of it facing the click); radius?: length (the region only as far as this round the point); grow?: true | degrees (instead of radius: the face at the point, as far as it faces within 30° or that angle of the way it faces there); triangles?: [indices of the scan's triangles] (the region, instead of point and radius); saved?: a kept selection (Keep Selection) whose triangles are the region; relax?: bool (default true: relaxed toward keeping each edge's length after the angle-keeping map); tolerance?: length (default 0.05 mm: how far the outline's lines and arcs may stray from the region's edge); name?: the sketch's (default `Flat Pattern`): the region unrolled onto the XY plane beside the scan, its outline sketched, one undo step; a region that closes round on itself is refused (cut it with Split Mesh) → body, sketch, triangles, loops, lines, arcs, circles, area, flat_area, worst_area, strain_rms, strain_max, flipped, relaxed, settled, shift"),
+        .params("body?: the scan (default: the picked, selected or only one); point?: [x,y,z] on it (default: what is selected on the scan, else the point picked; the region is the piece of the scan there, or on a piece that wraps round, a closed part, the side of it facing the click); radius?: length (the region only as far as this round the point); grow?: true | degrees (instead of radius: the face at the point, as far as it faces within 30° or that angle of the way it faces there); triangles?: [indices of the scan's triangles] (the region, instead of point and radius); saved?: a kept selection (Keep Selection) whose triangles are the region; relax?: bool (default true: relaxed toward keeping each edge's length after the angle-keeping map); tolerance?: length (default 0.05 mm: how far the outline's lines and arcs may stray from the region's edge); name?: the sketch's (default `Unrolled Pattern`; `Flat Pattern` before 2026-12): the region unrolled onto the XY plane beside the scan, its outline sketched, one undo step; a region that closes round on itself is refused (cut it with Split Mesh) → body, sketch, triangles, loops, lines, arcs, circles, area, flat_area, worst_area, strain_rms, strain_max, flipped, relaxed, settled, shift"),
     CommandSpec::new("scan.roll_onto_scan", "Roll onto Scan", crate::checked!("scan.roll_onto_scan", roll_onto_scan))
         .at("SCAN", "SKETCH")
         .icon("spline")
         .contract(&ROLL_CONTRACT)
         .output(output_schema_for::<ScanRollResult>)
-        .params("sketch?: the sketch drawn on the pattern (default: the one being edited, else the pattern sketch itself); curves?: [ids] (default: every curve of the sketch drawn that is not the pattern's outline); pattern?: the Flat Pattern sketch (id or name; default: the one being edited when it is one, else the last the design keeps; the design keeps each with the flattening that made it) or the flattening's own parameters (body, point, radius, triangles, relax, as scan.flatten takes them); tolerance?: length (default 0.02 mm): each curve's points lifted onto the scan through the pattern's triangles they lie over, kept as 3D sketch splines in `Rolled Curves` (one undo step); a curve leaving the pattern is cut where it leaves → curves, sketch, pieces, points, off_pattern"),
+        .params("sketch?: the sketch drawn on the pattern (default: the one being edited, else the pattern sketch itself); curves?: [ids] (default: every curve of the sketch drawn that is not the pattern's outline); pattern?: the pattern sketch Unroll made (`Unrolled Pattern`, or `Flat Pattern` before 2026-12; id or name; default: the one being edited when it is one, else the last the design keeps; the design keeps each with the flattening that made it) or the flattening's own parameters (body, point, radius, triangles, relax, as scan.flatten takes them); tolerance?: length (default 0.02 mm): each curve's points lifted onto the scan through the pattern's triangles they lie over, kept as 3D sketch splines in `Rolled Curves` (one undo step); a curve leaving the pattern is cut where it leaves → curves, sketch, pieces, points, off_pattern"),
 ];
 
 fn reply<T: serde::Serialize>(r: T) -> Result<Value> {
