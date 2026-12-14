@@ -99,11 +99,12 @@ pub struct ScanWrapScanResult {
 /// The checks run on a wrap's body ([`ScanWrapScanResult::checks`]).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScanWrapScanChecks {
-    /// The kernel's full validity check of the sewn body: its record's structure, its geometry
+    /// The kernel's full validity check of the body kept (read back from the wrap's STEP, healed
+    /// where its check fails, as the import does): its record's structure, its geometry
     /// against its topology within tolerance, and the kernel's own check of every face and edge.
     /// `unknown` when the kernel cannot take the body to check it.
     pub validity: String,
-    /// Why, when `validity` is not `pass`.
+    /// Why, when `validity` is not `pass`; `after heal` (and why) when the import healed the body.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub validity_detail: Option<String>,
     /// Whether patches pass through each other away from their shared sides. Always `unknown`:

@@ -4622,6 +4622,9 @@ fn wrap_scan_makes_a_closed_scan_one_solid_within_its_tolerance() {
     assert_eq!(r["checks"]["validity"], "pass", "{r}");
     assert!(r["checks"].get("validity_detail").is_none(), "{r}");
     assert_eq!(r["checks"]["self_intersection"], "unknown", "{r}");
+    // What it says is the check of the body the design keeps (read back from the wrap's STEP).
+    let kept = s.model.state().body(&surface).map(|b| b.body.clone()).expect("the wrap is kept");
+    assert!(crate::kernel::validity(&kept).ok(), "the body kept passes as the reply says");
 }
 
 /// Auto Surface fits to the scan's tolerance when given none (0.3 mm set for this scan), and the

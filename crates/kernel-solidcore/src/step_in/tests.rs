@@ -10657,6 +10657,27 @@ fn a_kept_import_comes_back_knowing_its_parts_check_and_heals() {
     assert_eq!(crate::validation::failing_check(back).unwrap(), crate::validation::failing_check(body).unwrap());
 }
 
+/// The validity check of a body an import checked takes the import's check of its record (the
+/// same check of the same record) and says just what that check run again says: on a part the
+/// check fails (the lifted block) and on one it passes (a box).
+#[test]
+fn validity_takes_the_check_an_import_ran_on_the_part() {
+    let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 12.5)).unwrap();
+    for (file, fails) in [(lifted_bezier_block(2e-3), true), (step_export(&[&block], "box").unwrap(), false)] {
+        let read = step_import(&file).unwrap();
+        let _ = read.report.checks.wait();
+        let body = &read.bodies[0].body;
+        assert!(crate::validation::known_check(body).is_some(), "the import checked the part");
+        let again = match crate::smlib_body(body).unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap() {
+            r if r.is_valid() => crate::validity::SmlibCheck::Valid,
+            r => crate::validity::SmlibCheck::Invalid(format!("SMLib check: {r}")),
+        };
+        let said = crate::validity::validity(body).smlib.expect("an SMLib verdict");
+        assert_eq!(format!("{said:?}"), format!("{again:?}"));
+        assert_eq!(matches!(said, crate::validity::SmlibCheck::Invalid(_)), fails);
+    }
+}
+
 /// What an import's check found and healed is kept with it, and comes back as the check's run,
 /// ended: the same issues, and each healed part number for number with its file faces and the
 /// faces of the body as read they came from.

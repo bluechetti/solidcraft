@@ -31,7 +31,13 @@ pub fn largest_gap(body: &Body) -> Result<Option<f64>, String> {
     solidcore_ops::record_check::largest_gap(&record).map(|g| g.map(|g| g.gap)).map_err(|e| e.to_string())
 }
 
+/// SMLib's whole check of `body`: the check already run on its record when there is one (an
+/// import's check of the part it kept, [`crate::validation::failing_check`]), which is the same
+/// check of the same record, else run here.
 fn smlib_validity(body: &Body) -> Option<SmlibCheck> {
+    if let Some(known) = crate::validation::known_check(body) {
+        return Some(if known.is_valid() { SmlibCheck::Valid } else { SmlibCheck::Invalid(format!("SMLib check: {known}")) });
+    }
     let b = match crate::smlib_body(body) {
         Ok(b) => b,
         Err(e) => {

@@ -2824,10 +2824,16 @@ pub fn with_holes_seen(scan: &Scan, mut outcome: Outcome) -> (Outcome, Option<Re
     if outcome.cancelled {
         return (outcome, None);
     }
-    let reading = read(scan, &outcome);
+    let reading = {
+        let _span = solidcraft_profile::span("scan", "holes along the axis: shapes read");
+        read(scan, &outcome)
+    };
     let Some(axis) = reading.revolve.as_ref().or(reading.partly_turned.as_ref()).map(|r| r.axis) else { return (outcome, Some(reading)) };
     let Some(along) = axis.direction.normalized() else { return (outcome, Some(reading)) };
-    let seen = crate::wheel::holes_seen(scan, &axis);
+    let seen = {
+        let _span = solidcraft_profile::span("scan", "holes along the axis: seen");
+        crate::wheel::holes_seen(scan, &axis)
+    };
     if seen.is_empty() {
         return (outcome, Some(reading));
     }
@@ -2864,6 +2870,7 @@ pub fn with_holes_seen(scan: &Scan, mut outcome: Outcome) -> (Outcome, Option<Re
     // wheel, one after another 6 s); then, in order, the ones kept and their walls grown, which
     // take triangles from each other.
     let candidates: Vec<&crate::wheel::SeenHole> = seen.iter().filter(|hole| !read_already(hole, &outcome.segments)).collect();
+    let _span_fits = solidcraft_profile::span("scan", "holes along the axis: fitted").arg("holes", candidates.len());
     let fits = crate::par::map(candidates.len(), |k| {
         let hole = candidates[k];
         let at = crate::wheel::wall_point(scan, hole, along)?;
