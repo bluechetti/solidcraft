@@ -116,16 +116,18 @@ fn tr(id: &'static str) -> &'static str {
 
 /// The Area choice, and the radius under it with Round the click. `id` names the choice's handle.
 pub fn row(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area) {
-    row_of(app, ui, id, area, &[PIECE, GROW, ROUND, SELECTED]);
+    row_of(app, ui, id, area, &[PIECE, GROW, ROUND, SELECTED], "ui.scan_area_grow");
 }
 
 /// [`row`] offering only `ways` (in the row's order), for a tool that works on those alone (Fit
-/// Surface has no whole piece): the same names, choice and radius as every other tool's.
-pub fn row_of(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area, ways: &[usize]) {
+/// Surface has no whole piece): the same choice and radius as every other tool's. `grow` names the
+/// growing way: Fit Surface's grows until the surface turns away, not by Select's region angle as
+/// the others' Grow from the click does, so it keeps its own name (Whole face).
+pub fn row_of(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area, ways: &[usize], grow: &'static str) {
     let name = |way: usize| match way {
         PIECE if area.whole => tr("ui.scan_area_whole"),
         PIECE => tr("ui.scan_area_piece"),
-        GROW => tr("ui.scan_area_grow"),
+        GROW => tr(grow),
         ROUND => tr("ui.scan_fit_area_round"),
         _ => tr("ui.scan_area_selected"),
     };

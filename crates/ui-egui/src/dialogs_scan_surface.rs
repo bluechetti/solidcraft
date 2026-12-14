@@ -559,8 +559,8 @@ fn fitted(
     })
 }
 
-/// The ways of the Area row Fit Surface offers (it has no whole piece; its Grow from the click is
-/// the whole face round the point, until the surface turns away).
+/// The ways of the Area row Fit Surface offers (it has no whole piece; its growing way, named Whole
+/// face, is the whole face round the point, until the surface turns away).
 pub const AREA_WAYS: [usize; 3] = [crate::scan_area::GROW, crate::scan_area::ROUND, crate::scan_area::SELECTED];
 
 /// Fit Surface's detail: chosen for the tolerance, or the control points set (the Detail row's ways).
@@ -712,7 +712,7 @@ pub(crate) fn own_or_set(
 pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &[crate::selection::SelInput]) -> bool {
     fit(app, k, inputs);
     crate::dialogs_scan_surface_modes::fit_layout_row(ui, 0);
-    crate::scan_area::row_of(app, ui, "scan_fit_area", &mut k.area, &AREA_WAYS);
+    crate::scan_area::row_of(app, ui, "scan_fit_area", &mut k.area, &AREA_WAYS, "ui.scan_fit_area_face");
     let scan = if k.selected() {
         solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0).map(|s| s.scan.clone())
     } else {
@@ -4153,10 +4153,11 @@ mod tests {
         assert!(h.app.session.model.state().body("Surface1").is_some(), "kept");
     }
 
-    /// Fit Surface's Area row is the one every scan tool shares (controls audit 2026-12-10): Grow
-    /// from the click, Round the click and What is selected, named as Fit Patches and Fit Shape name
-    /// them (it said Whole face for growing). OK sends what it sent: `whole_face` for growing, the
-    /// radius for round the click, neither (and no point) for what is selected.
+    /// Fit Surface's Area row is the one every scan tool shares (controls audit 2026-12-10): Whole
+    /// face, Round the click and What is selected. Its growing keeps the name Whole face, as it grows
+    /// until the surface turns away, not by Select's angle as the others' Grow from the click does.
+    /// OK sends what it sent: `whole_face` for growing, the radius for round the click, neither (and
+    /// no point) for what is selected.
     #[test]
     fn fit_surfaces_area_is_the_shared_row_and_sends_what_it_sent() {
         let mut h = crate::scenario::Harness::new();
@@ -4182,7 +4183,7 @@ mod tests {
             (p.get("whole_face").cloned(), p.get("radius").cloned(), p.get("point").is_some())
         };
         assert_eq!(sent(&mut h, crate::scan_area::GROW), (Some(json!(true)), None, true), "grown: the whole face");
-        assert!(h.widget("Grow from the click").is_some() && h.widget("Whole face").is_none(), "named as the other tools name it");
+        assert!(h.widget("Whole face").is_some() && h.widget("Grow from the click").is_none(), "its growing keeps its own name: it grows otherwise than the others' Grow from the click");
         assert_eq!(sent(&mut h, crate::scan_area::ROUND), (None, Some(json!("6 mm")), true), "round the click: the radius");
         assert!(h.widget("Round the click").is_some());
         h.app.run("scan.select", json!({"region": {"point": [30.0, 30.0, top(30.0, 30.0)]}})).unwrap();
