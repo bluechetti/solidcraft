@@ -1,7 +1,8 @@
 //! Unseen Surface (`scan.unseen`) in the view: the button paints the triangles of the scan its
-//! scanner never saw (filled, mirrored, made from sparse points) in the warning colour and says
-//! how much of the scan they are; pressing it again takes the paint away. It follows the scan:
-//! a step edited or the scan moved, it is read again.
+//! scanner never saw (filled, mirrored, made from sparse points) in the theme's unseen colour
+//! (apart from every colour of Scan Deviation's scale), names it in the view's corner key as every
+//! scan colouring is named there, and says how much of the scan they are; pressing it again takes
+//! the paint away. It follows the scan: a step edited or the scan moved, it is read again.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
@@ -64,8 +65,7 @@ fn read(app: &SolveApp, body: &str) -> (Option<Shown>, String) {
     }
     let found = read.and_then(|(_, u)| u).filter(|u| u.area > 0.0);
     let Some(found) = found else { return (None, solidcraft_ui_text::format("ui.scan_unseen_none", &[("scan", body)])) };
-    let c = solidcraft_theme::Tokens::get().warning;
-    let rgb = [c.r(), c.g(), c.b()];
+    let rgb = colour();
     let lifts = crate::scan_dots::PaintLifts::of(&mesh.positions, &mesh.triangles);
     let mut out = Vec::new();
     let unseen = mesh.triangles.iter().zip(&found.flags).filter(|(_, f)| **f).map(|(tri, _)| *tri);
@@ -81,6 +81,17 @@ fn read(app: &SolveApp, body: &str) -> (Option<Shown>, String) {
         &[("share", &format!("{:.1}", 100.0 * found.share())), ("area", &crate::prefs::show_mm(app, found.area, 0)), ("scan", body)],
     );
     (Some(Shown { body: body.to_owned(), mesh: Arc::downgrade(&mesh), triangles: Arc::new(out), version }), message)
+}
+
+/// The paint's colour, the theme's: the warning colour it had was close to Scan Deviation's orange
+/// above the tolerance (controls audit 2026-12-10).
+fn colour() -> [u8; 3] {
+    solidcraft_theme::Tokens::get().analysis.unseen.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// The paint's row in the view's corner key, while it is shown.
+pub(crate) fn legend_row(app: &SolveApp) -> Option<(egui::Color32, String, bool)> {
+    shown(app).then(|| (crate::theme::model_color(colour()), solidcraft_ui_text::tr("ui.scan_unseen_legend").to_owned(), false))
 }
 
 /// The paint, for the GPU viewport: read again when the scan it was read on is no longer the one
@@ -116,10 +127,8 @@ mod tests {
 
     use super::*;
 
-    /// A sheet with a hole filled: the button paints the patch and says so; again, it takes it away.
-    #[test]
-    fn the_button_paints_a_filled_hole_and_takes_it_away() {
-        let mut h = crate::scenario::Harness::new();
+    /// A 12 × 12 sheet with a 4 × 4 hole in it, inserted as a scan.
+    fn holed_sheet(h: &mut crate::scenario::Harness) {
         let path = h.dir.join("holed.obj");
         let mut obj = String::new();
         let n = 12;
@@ -139,6 +148,13 @@ mod tests {
         }
         std::fs::write(&path, obj).unwrap();
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+    }
+
+    /// A sheet with a hole filled: the button paints the patch and says so; again, it takes it away.
+    #[test]
+    fn the_button_paints_a_filled_hole_and_takes_it_away() {
+        let mut h = crate::scenario::Harness::new();
+        holed_sheet(&mut h);
         h.app.start("scan.unseen");
         assert!(!shown(&h.app), "as scanned: nothing to paint");
         h.app.run("scan.fill_holes", json!({})).unwrap();
@@ -156,5 +172,26 @@ mod tests {
         assert!(!shown(&h.app), "nothing painted");
         let said = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
         assert!(said.contains("Cannot tell"), "{said}");
+    }
+
+    /// The paint is named in the view's corner key, where every scan colouring is (controls audit
+    /// 2026-12-10: it had no key), in the theme's unseen colour: not the warning colour it had,
+    /// close to Scan Deviation's orange above the tolerance, and none of the scale's colours.
+    #[test]
+    fn the_paint_is_named_in_the_corner_key_in_a_colour_of_its_own() {
+        let mut h = crate::scenario::Harness::new();
+        holed_sheet(&mut h);
+        h.app.run("scan.fill_holes", json!({})).unwrap();
+        assert!(crate::viewport::analysis_legend_data(&h.app).is_none(), "nothing shown, no key");
+        h.app.start("scan.unseen");
+        assert!(shown(&h.app));
+        let (title, _, rows) = crate::viewport::analysis_legend_data(&h.app).expect("the corner key");
+        assert_eq!(title, solidcraft_ui_text::tr_label("cmd.scan_unseen"));
+        assert!(rows.iter().any(|(c, _, _)| *c == crate::theme::model_color(colour())), "its colour named: {rows:?}");
+        let warning = solidcraft_theme::Tokens::get().warning;
+        assert_ne!(colour(), [warning.r(), warning.g(), warning.b()], "not the warning colour");
+        assert!(!crate::scan_deviation::colours().contains(&colour()), "none of the deviation scale's colours");
+        h.app.start("scan.unseen");
+        assert!(crate::viewport::analysis_legend_data(&h.app).is_none(), "the key goes with the paint");
     }
 }

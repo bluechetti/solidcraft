@@ -17,6 +17,10 @@ pub struct AnalysisColors {
     /// Scan deviation: a part of the scan too far from the model to measure (where the model is
     /// missing a feature the scan has), apart from every colour of the scale and from a plain scan.
     pub deviation_unmeasured: [f32; 3],
+    /// Unseen Surface: the scan its scanner never saw (filled, mirrored, made from sparse points),
+    /// apart from every colour of the deviation scale (its orange above all: the two were close,
+    /// controls audit 2026-12-10) in every colour vision mode, as both can show at once.
+    pub unseen: [f32; 3],
     /// Stripe the negative draft and blocked faces too, so colour is not the only cue.
     pub hatch: bool,
 }
@@ -29,6 +33,7 @@ impl AnalysisColors {
         curvature: [[0.08, 0.12, 0.45], [0.53, 0.51, 0.425], [0.98, 0.90, 0.40]],
         deviation: [[0.15, 0.30, 0.85], [0.30, 0.75, 0.92], [0.20, 0.75, 0.30], [0.96, 0.82, 0.18], [0.86, 0.20, 0.18]],
         deviation_unmeasured: [0.62, 0.18, 0.66],
+        unseen: [0.0, 0.55, 0.55],
         hatch: false,
     };
 }

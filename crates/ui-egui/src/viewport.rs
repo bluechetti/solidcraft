@@ -8314,6 +8314,26 @@ fn analysis_uniform(app: &SolveApp) -> [f32; 8] {
 pub(crate) type AnalysisLegend = (&'static str, Option<String>, Vec<(Color32, String, bool)>);
 
 pub(crate) fn analysis_legend_data(app: &SolveApp) -> Option<AnalysisLegend> {
+    // Unseen Surface's paint and Measure Checks' tags show over any colouring: their rows join its
+    // key, or make one of their own, in the same corner (controls audit 2026-12-10: they had none).
+    let unseen = crate::scan_unseen::legend_row(app);
+    let checks = crate::inspection_plan::legend_rows(app);
+    let key = analysis_legend_of_colouring(app);
+    if unseen.is_none() && checks.is_empty() {
+        return key;
+    }
+    let (title, along, mut rows) = key.unwrap_or_else(|| {
+        let title = if unseen.is_some() { "cmd.scan_unseen" } else { "cmd.inspect_check_measure" };
+        (solidcraft_ui_text::tr_label(title), None, Vec::new())
+    });
+    rows.extend(unseen);
+    rows.extend(checks);
+    Some((title, along, rows))
+}
+
+/// The key of the analysis or scan colouring shown, without Unseen Surface's and Measure Checks'
+/// rows.
+fn analysis_legend_of_colouring(app: &SolveApp) -> Option<AnalysisLegend> {
     use solidcraft_viewport::AnalysisMode as A;
     let t = Tokens::get();
     let tr = solidcraft_ui_text::tr_label;

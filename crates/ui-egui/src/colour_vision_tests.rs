@@ -424,6 +424,8 @@ fn groups(t: &Tokens) -> Vec<Group> {
                 ("analysis.deviation[4]", solidcraft_theme::srgb(a.deviation[4])),
                 // The scan too far from the model to measure: apart from every stop.
                 ("analysis.deviation_unmeasured", solidcraft_theme::srgb(a.deviation_unmeasured)),
+                // What the scanner never saw (Unseen Surface), shown with the map: apart from each.
+                ("analysis.unseen", solidcraft_theme::srgb(a.unseen)),
             ],
             &[],
         ),

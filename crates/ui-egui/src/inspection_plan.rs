@@ -102,6 +102,28 @@ fn label(app: &SolveApp, c: &solidcraft_engine::cmd::inspection_plan::ShownCheck
     )
 }
 
+/// The colour of a check's tag: passed, failed or not measured.
+fn tint(pass: Option<bool>) -> egui::Color32 {
+    let t = solidcraft_theme::Tokens::get();
+    match pass {
+        Some(true) => solidcraft_theme::srgb(t.analysis.deviation[2]),
+        Some(false) => t.error,
+        None => t.text_dim,
+    }
+}
+
+/// The tags' colours in the view's corner key, as every scan colouring is named there (controls
+/// audit 2026-12-10): one row for each verdict the results hold, while they are shown.
+pub(crate) fn legend_rows(app: &SolveApp) -> Vec<(egui::Color32, String, bool)> {
+    let Some(results) = current(app) else { return Vec::new() };
+    let verdicts = [(Some(true), "ui.check_pass"), (Some(false), "ui.check_fail"), (None, "ui.check_unmeasured")];
+    verdicts
+        .into_iter()
+        .filter(|(pass, _)| results.results.iter().any(|c| c.pass == *pass))
+        .map(|(pass, id)| (tint(pass), solidcraft_ui_text::tr(id).to_owned(), false))
+        .collect()
+}
+
 /// The hint while adding, the first face of a distance, and the results' tags.
 pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewport::Proj) {
     use egui::{Stroke, vec2};
@@ -117,15 +139,10 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
         }
     }
     let Some(results) = current(app) else { return };
-    let good = solidcraft_theme::srgb(t.analysis.deviation[2]);
     let mut tags = crate::view_tags::Tags::default();
     for c in &results.results {
         let Some(at) = proj.to_screen(c.at) else { continue };
-        let tint = match c.pass {
-            Some(true) => good,
-            Some(false) => t.error,
-            None => t.text_dim,
-        };
+        let tint = tint(c.pass);
         let galley = painter.layout_no_wrap(label(app, c), font.clone(), t.text);
         let rect = tags.place(at, galley.size() + vec2(10.0, 6.0));
         painter.line_segment([at, rect.left_bottom()], Stroke::new(1.0, tint));
@@ -186,5 +203,30 @@ mod tests {
         let checks = h.app.run("inspect.check_list", json!({})).unwrap()["checks"].as_array().map_or(0, Vec::len);
         h.app.start("inspect.check_add");
         assert_eq!(checks, 1, "the block's top face, under the scan, became a check");
+    }
+
+    /// Measure Checks' tags are named in the view's corner key, where every scan colouring is
+    /// (controls audit 2026-12-10: their colours had no key): a row in each verdict's colour.
+    #[test]
+    fn the_tags_colours_are_named_in_the_corner_key() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"body_name": "Block", "operation": "new", "length": 20, "width": 20, "height": 5})).unwrap();
+        let path = h.dir.join("skin.stl");
+        let z = 5.05;
+        let stl = format!(
+            "solid s\nfacet normal 0 0 1\nouter loop\nvertex -5 -5 {z}\nvertex 25 -5 {z}\nvertex 25 25 {z}\nendloop\nendfacet\n\
+             facet normal 0 0 1\nouter loop\nvertex -5 -5 {z}\nvertex 25 25 {z}\nvertex -5 25 {z}\nendloop\nendfacet\nendsolid s\n"
+        );
+        std::fs::write(&path, stl).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("inspect.check_add", json!({"kind": "flatness", "face": {"body": "Block", "point": [10, 10, 5]}})).unwrap();
+        h.app.start("inspect.check_measure");
+        h.frames(1);
+        let results = current(&h.app).expect("measured");
+        let (_, _, rows) = crate::viewport::analysis_legend_data(&h.app).expect("the corner key");
+        assert!(!results.results.is_empty());
+        for c in &results.results {
+            assert!(rows.iter().any(|(colour, _, _)| *colour == tint(c.pass)), "{:?} named: {rows:?}", c.pass);
+        }
     }
 }
