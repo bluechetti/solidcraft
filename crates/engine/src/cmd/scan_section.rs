@@ -75,6 +75,55 @@ pub fn noise_tolerance(runs: &[solidcraft_scan::section::Run]) -> f64 {
     cut_noise(runs).map_or(TOLERANCE, |noise| (NOISE_TIMES * noise).min(MOST_SHARE * size).max(TOLERANCE))
 }
 
+/// A cut's point is on its neighbours' chord within this share of the mesh's size ([`Scan::extent`])
+/// when the facets it crosses lie in one plane: a model exported as triangles (an STL from CAD)
+/// has flat faces cut in straight runs, a scanned surface puts essentially no point there.
+const ON_CHORD: f64 = 1e-9;
+/// A cut with at least this share of its points on their neighbours' chord ([`ON_CHORD`]) is an
+/// exact model's, not a scan's. Measured over nine cuts of each (2026-12-14): CAD meshes 0.21 to
+/// 0.67 (prisms of 48, 12 and 8 sides 0.62 to 0.64, T-LESS models 0.21 to 0.67), scans 0.0000 to
+/// 0.0008 (the car rim, the water pump, the industrial part, Stanford's armadillo and dragon,
+/// GenCAD3D scans, a helmet, a limb): half way between, on a log scale.
+const EXACT_SHARE: f64 = 0.01;
+
+/// Whether `runs`, cut from a mesh of size `size`, are an exact model's (flat facets cut in straight
+/// runs, [`EXACT_SHARE`]) rather than a scan's.
+pub fn cut_is_exact(runs: &[solidcraft_scan::section::Run], size: f64) -> bool {
+    let tol = ON_CHORD * size;
+    let (mut on, mut total) = (0usize, 0usize);
+    for r in runs {
+        let n = r.points.len();
+        if n < 3 {
+            continue;
+        }
+        let inner = if r.closed { 0..n } else { 1..n - 1 };
+        for i in inner {
+            let (a, p, b) = (r.points[(i + n - 1) % n], r.points[i], r.points[(i + 1) % n]);
+            let ab = b - a;
+            let len = ab.len();
+            if len > 0.0 {
+                total += 1;
+                if ((p - a).cross(ab) / len).abs() <= tol {
+                    on += 1;
+                }
+            }
+        }
+    }
+    total > 0 && on as f64 >= EXACT_SHARE * total as f64
+}
+
+/// Whether the mesh body `body`, cut by sketch `sketch`'s plane where it is shown, is an exact
+/// model's mesh ([`cut_is_exact`]); `None` when it cannot be cut.
+pub(in crate::cmd) fn cut_of_exact_mesh(s: &Session, body: &str, sketch: u64) -> Option<bool> {
+    let state = s.model.state();
+    let plane = shown_plane(s, &state, sketch)?;
+    super::with_shown(s, body, |p, t| {
+        let scan = Scan::new(p, t);
+        let runs = solidcraft_scan::section::section(&scan, &plane);
+        cut_is_exact(&runs, scan.extent())
+    })
+}
+
 /// The tolerance a cut of `scan` is fitted at when the call gives none: the scan's own tolerance
 /// (`scan.tolerance`: the one kept for it, else the one read off its noise, as Scan Section and
 /// every other Scan tool use it), never finer than the cut's noise ([`noise_tolerance`]). A fused

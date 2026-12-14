@@ -80,7 +80,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .at("SKETCH", "REFERENCE")
         .icon("fit_section")
         .enabled(in_sketch)
-        .contract(&FIT_SECTION_CONTRACT).output(output_schema_for::<FitSectionResult>).params(concat!("body: name (a mesh or solid body): its section with the sketch plane, fitted with lines and arcs, as normal (unlinked) geometry; a mesh body (a scan) is cut as scan.section_sketch cuts it: fitted within its noise, smooth joins tangent", created_doc!())),
+        .contract(&FIT_SECTION_CONTRACT).output(output_schema_for::<FitSectionResult>).params(concat!("body: name (a mesh or solid body): its section with the sketch plane, fitted with lines and arcs, as normal (unlinked) geometry; a scan (a mesh body whose cut is not in straight runs of flat facets) is cut as scan.section_sketch cuts it: fitted within its noise, smooth joins tangent", created_doc!())),
     CommandSpec::new("sketch.break_link", "Break Link", crate::checked!("sketch.break_link", break_link)).icon("sketch_break")
         .enabled(in_sketch)
         .contract(&BREAK_LINK_CONTRACT).output(output_schema_for::<SketchBreakLinkResult>).params("link?: link id (j1) | entities?: [curve or point ids]: linked geometry becomes normal sketch geometry"),
@@ -1479,10 +1479,10 @@ fn fit_section(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("no body `{body}`")));
     }
     let id = sketch_store::active(s).ok_or_else(|| EngineError::Other("no sketch is being edited".into()))?;
-    // A mesh body (a scan, or a model that came as an STL) is cut as Section to Sketch cuts a
-    // scan: lines and arcs fitted within its noise, smooth joins tangent, not a curve for each
-    // few triangles of it.
-    if s.model.state().body(&body).is_some_and(|b| b.body.is_mesh()) {
+    // A scan is cut as Section to Sketch cuts one: lines and arcs fitted within its noise, smooth
+    // joins tangent, not a curve for each few triangles of it. A model that came as triangles (an
+    // STL from CAD: flat facets, its cut in straight runs) is cut exactly, as a solid is.
+    if s.model.state().body(&body).is_some_and(|b| b.body.is_mesh()) && super::scan::section::cut_of_exact_mesh(s, &body, id) != Some(true) {
         let ids = |s: &Session| {
             sketch_store::read(&s.doc, id).map(|sk| sk.curves.iter().map(|c| c.id.clone()).collect::<Vec<String>>()).unwrap_or_default()
         };
