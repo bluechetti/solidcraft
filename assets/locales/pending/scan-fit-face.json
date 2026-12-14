@@ -1,7 +1,6 @@
 {
   "en": {
     "ui.scan_fit_area": "Area",
-    "ui.scan_fit_area_face": "Whole face",
     "ui.scan_fit_area_round": "Round the click",
     "ui.scan_fit_detail": "Detail",
     "ui.scan_fit_detail_auto": "Automatic",
@@ -15,7 +14,6 @@
   },
   "de": {
     "ui.scan_fit_area": "Bereich",
-    "ui.scan_fit_area_face": "Ganze Fläche",
     "ui.scan_fit_area_round": "Um den Klick",
     "ui.scan_fit_detail": "Detail",
     "ui.scan_fit_detail_auto": "Automatisch",
@@ -29,7 +27,6 @@
   },
   "ja": {
     "ui.scan_fit_area": "範囲",
-    "ui.scan_fit_area_face": "面全体",
     "ui.scan_fit_area_round": "クリックの周り",
     "ui.scan_fit_detail": "詳細度",
     "ui.scan_fit_detail_auto": "自動",
@@ -43,7 +40,6 @@
   },
   "zh": {
     "ui.scan_fit_area": "区域",
-    "ui.scan_fit_area_face": "整个面",
     "ui.scan_fit_area_round": "单击点周围",
     "ui.scan_fit_detail": "细节",
     "ui.scan_fit_detail_auto": "自动",
@@ -57,7 +53,6 @@
   },
   "ko": {
     "ui.scan_fit_area": "영역",
-    "ui.scan_fit_area_face": "면 전체",
     "ui.scan_fit_area_round": "클릭한 곳 주변",
     "ui.scan_fit_detail": "세부 수준",
     "ui.scan_fit_detail_auto": "자동",
@@ -71,7 +66,6 @@
   },
   "ar": {
     "ui.scan_fit_area": "المنطقة",
-    "ui.scan_fit_area_face": "الوجه كاملًا",
     "ui.scan_fit_area_round": "حول النقرة",
     "ui.scan_fit_detail": "التفاصيل",
     "ui.scan_fit_detail_auto": "تلقائي",
@@ -85,7 +79,6 @@
   },
   "he": {
     "ui.scan_fit_area": "אזור",
-    "ui.scan_fit_area_face": "הפאה כולה",
     "ui.scan_fit_area_round": "סביב הלחיצה",
     "ui.scan_fit_detail": "פירוט",
     "ui.scan_fit_detail_auto": "אוטומטי",
@@ -99,7 +92,6 @@
   },
   "vi": {
     "ui.scan_fit_area": "Vùng",
-    "ui.scan_fit_area_face": "Cả mặt",
     "ui.scan_fit_area_round": "Quanh điểm nhấp",
     "ui.scan_fit_detail": "Độ chi tiết",
     "ui.scan_fit_detail_auto": "Tự động",

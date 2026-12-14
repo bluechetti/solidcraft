@@ -77,18 +77,8 @@ struct Carried {
 }
 
 fn carried(kind: &Kind) -> Carried {
-    use crate::dialogs_scan_surface::{AREA_FACE, AREA_ROUND, AREA_SELECTED};
-    use crate::scan_area::{GROW, ROUND, SELECTED};
     match kind {
-        Kind::ScanFitSurface(k) => {
-            let way = match k.area {
-                AREA_ROUND => ROUND,
-                AREA_FACE => GROW,
-                AREA_SELECTED => SELECTED,
-                _ => ROUND,
-            };
-            Carried { area: Some((way, k.radius)), tolerance: Some(k.tolerance) }
-        }
+        Kind::ScanFitSurface(k) => Carried { area: Some((k.area.way, k.area.radius)), tolerance: Some(k.tolerance) },
         Kind::ScanFitPatches(k) => Carried { area: Some((k.area.way, k.area.radius)), tolerance: Some(k.tolerance) },
         Kind::ScanWrapSurface(k) => Carried { area: Some((k.area.way, k.area.radius)), tolerance: None },
         _ => Carried { area: None, tolerance: None },
@@ -96,19 +86,19 @@ fn carried(kind: &Kind) -> Carried {
 }
 
 fn carry(kind: &mut Kind, c: &Carried) {
-    use crate::dialogs_scan_surface::{AREA_FACE, AREA_ROUND, AREA_SELECTED};
     use crate::scan_area::{GROW, PIECE, ROUND, SELECTED};
     let radius_ok = |r: f64| r.is_finite() && r > 0.0;
     match kind {
         Kind::ScanFitSurface(k) => {
             if let Some((way, radius)) = c.area {
-                k.area = match way {
-                    SELECTED => AREA_SELECTED,
-                    GROW | PIECE => AREA_FACE,
-                    _ => AREA_ROUND,
+                // Fit Surface has no whole piece: it grows the face round the click.
+                k.area.way = match way {
+                    SELECTED => SELECTED,
+                    GROW | PIECE => GROW,
+                    _ => ROUND,
                 };
                 if radius_ok(radius) {
-                    k.radius = radius;
+                    k.area.radius = radius;
                 }
             }
             if let Some(t) = c.tolerance {
@@ -170,7 +160,7 @@ mod tests {
         h.app.start("scan.fit_surface");
         assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanFitSurface(_))));
         if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.radius = 7.5;
+            k.area.radius = 7.5;
             k.tolerance = 0.3;
         }
         super::SWITCH.with(|s| s.set(Some(("scan.fit_patches", 2))));

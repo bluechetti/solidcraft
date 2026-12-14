@@ -485,9 +485,10 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::Se
             let radius = solidcraft_engine::cmd::scan::default_surface_radius(&app.session, None).unwrap_or(0.0);
             // Part of a scan selected first: that part is fitted.
             let selected = solidcraft_engine::cmd::scan::select::selected(&app.session).is_some_and(|k| k.count > 0);
-            let area = if selected { AREA_SELECTED } else { AREA_ROUND };
+            let way = if selected { crate::scan_area::SELECTED } else { crate::scan_area::ROUND };
+            let area = crate::scan_area::Area { way, radius, whole: false };
             Some((
-                Kind::ScanFitSurface(FitSurface { radius, area, ..FitSurface::default() }),
+                Kind::ScanFitSurface(FitSurface { area, ..FitSurface::default() }),
                 vec![crate::selection::SelInput::new("Point", crate::selection::FACES, false)],
             ))
         }
@@ -505,11 +506,11 @@ thread_local! {
 /// The Fit Surface dialog's values (the point clicked is its selection input).
 #[derive(Clone, Debug)]
 pub struct FitSurface {
-    /// [`AREA_ROUND`] (within `radius` of the point), [`AREA_FACE`] (the whole face round it) or
-    /// [`AREA_SELECTED`] (what is selected on the scan, fitted as it is).
-    pub area: usize,
-    /// The radius of the area round the point, in mm; 0 until the scan's own default is known.
-    pub radius: f64,
+    /// The Area row every scan tool shares ([`crate::scan_area`]), with the ways of [`AREA_WAYS`]:
+    /// Round the click (within its radius, in mm; 0 until the scan's own default is known), Grow
+    /// from the click (the whole face round it, until the surface turns away: `whole_face`) or What
+    /// is selected (fitted as it is).
+    pub area: crate::scan_area::Area,
     /// [`DETAIL_AUTO`] (control points chosen for the tolerance) or [`DETAIL_SET`] (`controls`).
     pub detail: usize,
     pub controls: usize,
@@ -558,11 +559,9 @@ fn fitted(
     })
 }
 
-/// Fit Surface's area: within the radius of the point, or the whole face round it (until the
-/// surface turns away).
-pub const AREA_ROUND: usize = 0;
-pub const AREA_FACE: usize = 1;
-pub const AREA_SELECTED: usize = 2;
+/// The ways of the Area row Fit Surface offers (it has no whole piece; its Grow from the click is
+/// the whole face round the point, until the surface turns away).
+pub const AREA_WAYS: [usize; 3] = [crate::scan_area::GROW, crate::scan_area::ROUND, crate::scan_area::SELECTED];
 
 /// Fit Surface's detail: chosen for the tolerance, or the control points set (the Detail row's ways).
 pub const DETAIL_AUTO: usize = crate::scan_detail::AUTO;
@@ -571,8 +570,7 @@ pub const DETAIL_SET: usize = crate::scan_detail::SET;
 impl Default for FitSurface {
     fn default() -> Self {
         FitSurface {
-            area: AREA_ROUND,
-            radius: 0.0,
+            area: crate::scan_area::Area { way: crate::scan_area::ROUND, radius: 0.0, whole: false },
             detail: DETAIL_AUTO,
             controls: 8,
             smoothing: 0.1,
@@ -595,7 +593,12 @@ impl FitSurface {
 
     /// The reach the area is grown to: the radius, or none for the whole face.
     fn reach(&self) -> f64 {
-        if self.area == AREA_FACE { f64::INFINITY } else { self.radius }
+        if self.area.way == crate::scan_area::GROW { f64::INFINITY } else { self.area.radius }
+    }
+
+    /// Whether what is selected on the scan is fitted, with no point.
+    fn selected(&self) -> bool {
+        self.area.way == crate::scan_area::SELECTED
     }
 }
 
@@ -619,21 +622,21 @@ fn clicked(inputs: &[crate::selection::SelInput]) -> Option<(String, Vec3)> {
 /// large scan, the last surface staying drawn until the new one is there.
 fn fit(app: &SolveApp, k: &mut FitSurface, inputs: &[crate::selection::SelInput]) {
     let selection = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0);
-    let found = if k.area == AREA_SELECTED { selection.as_ref().map(|s| (s.scan.clone(), Vec3::ZERO)) } else { clicked(inputs) };
+    let found = if k.selected() { selection.as_ref().map(|s| (s.scan.clone(), Vec3::ZERO)) } else { clicked(inputs) };
     let Some((body, point)) = found else {
         k.shown = None;
         k.pending = None;
         return;
     };
-    if !(k.radius > 0.0) {
-        k.radius = solidcraft_engine::cmd::scan::default_surface_radius(&app.session, Some(&body)).unwrap_or(10.0);
+    if !(k.area.radius > 0.0) {
+        k.area.radius = solidcraft_engine::cmd::scan::default_surface_radius(&app.session, Some(&body)).unwrap_or(10.0);
     }
     // Before the Tolerance row has drawn: the scan's own.
     if !(k.within > 0.0) {
         k.within = crate::scan_fidelity::effective(app, Some(&body), k.tolerance);
     }
     // What is selected stands in the key by its stamp (it is not in the revision).
-    let picked = if k.area == AREA_SELECTED {
+    let picked = if k.selected() {
         [selection.as_ref().map_or(0, |s| s.stamp), u64::MAX, u64::MAX]
     } else {
         [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()]
@@ -645,7 +648,7 @@ fn fit(app: &SolveApp, k: &mut FitSurface, inputs: &[crate::selection::SelInput]
     }
     // The colour is read here: the theme is the window thread's.
     let rgb = solidcraft_theme::Tokens::get().analysis.draft[1].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
-    let (selected, reach, asked, smoothing, within) = (k.area == AREA_SELECTED, k.reach(), k.asked(), k.smoothing, k.within);
+    let (selected, reach, asked, smoothing, within) = (k.selected(), k.reach(), k.asked(), k.smoothing, k.within);
     let work = move |s: &solidcraft_engine::Session| fitted(s, (!selected).then_some((body.as_str(), point, reach)), asked, smoothing, within, rgb);
     let Some(made) = crate::scan_job::fetch(app, &mut k.pending, &key, work) else { return };
     // The dots' version is counted here, on the window thread, whichever thread fitted them.
@@ -709,14 +712,8 @@ pub(crate) fn own_or_set(
 pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &[crate::selection::SelInput]) -> bool {
     fit(app, k, inputs);
     crate::dialogs_scan_surface_modes::fit_layout_row(ui, 0);
-    let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
-    let areas = [tr("ui.scan_fit_area_round"), tr("ui.scan_fit_area_face"), tr("ui.scan_area_selected")];
-    choice_row(ui, tr("ui.scan_fit_area"), "scan_fit_area", &mut k.area, &areas);
-    if k.area == AREA_ROUND {
-        form_row(ui, tr("ui.scan_fit_radius"), |ui| ui_kit::length_field(ui, &mut k.radius, &units, decimals));
-        k.radius = k.radius.max(0.0);
-    }
-    let scan = if k.area == AREA_SELECTED {
+    crate::scan_area::row_of(app, ui, "scan_fit_area", &mut k.area, &AREA_WAYS);
+    let scan = if k.selected() {
         solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0).map(|s| s.scan.clone())
     } else {
         clicked(inputs).map(|(body, _)| body)
@@ -747,7 +744,7 @@ pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &
         None => {}
     }
     form_row(ui, tr("ui.scan_fit_trim"), |ui| crate::dialogs::check(ui, &mut k.trim));
-    let hint = if k.area == AREA_SELECTED && scan.is_none() { "ui.scan_area_select_first" } else { "ui.scan_fit_hint" };
+    let hint = if k.selected() && scan.is_none() { "ui.scan_area_select_first" } else { "ui.scan_fit_hint" };
     ui_kit::text(ui, tr(hint), ui_kit::Text::Hint("scan_fit_hint"));
     if k.pending.is_some() {
         crate::scan_job::refining_note(ui, "scan_fit_surface_refining");
@@ -768,7 +765,7 @@ pub fn fit_commands(k: &FitSurface, inputs: &[crate::selection::SelInput]) -> Re
         "tolerance": format!("{} mm", k.within),
         "trim": k.trim,
     });
-    if k.area != AREA_SELECTED {
+    if !k.selected() {
         let (_, point) = clicked(inputs).ok_or_else(|| tr("ui.scan_fit_hint").to_owned())?;
         p["point"] = json!([point.x, point.y, point.z]);
     }
@@ -776,10 +773,10 @@ pub fn fit_commands(k: &FitSurface, inputs: &[crate::selection::SelInput]) -> Re
         p["controls"] = json!(n);
     }
     // What is selected on the scan is fitted when no point is given.
-    if k.area == AREA_FACE {
+    if k.area.way == crate::scan_area::GROW {
         p["whole_face"] = json!(true);
-    } else if k.area == AREA_ROUND {
-        p["radius"] = json!(format!("{} mm", k.radius));
+    } else if k.area.way == crate::scan_area::ROUND {
+        p["radius"] = json!(format!("{} mm", k.area.radius));
     }
     let mut out: Vec<(String, Value)> = crate::scan_fidelity::keep(k.keep_tolerance.as_ref()).into_iter().collect();
     out.push(("scan.fit_surface".into(), p));
@@ -3344,8 +3341,8 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
         if let Some(Ok((found, _, _))) = k.shown.as_ref().map(|s| &s.result) {
             draw_grid(painter, proj, &found.surface, egui::Stroke::new(1.5, t.surface_accent), true);
             // The radius as a circle round the point, square to the way the area faces.
-            if let (AREA_ROUND, Some(normal), Some((_, centre))) = (k.area, found.facing, clicked(&d.inputs)) {
-                draw_reach(painter, proj, centre, normal, k.radius, egui::Stroke::new(1.5, t.text));
+            if let (crate::scan_area::ROUND, Some(normal), Some((_, centre))) = (k.area.way, found.facing, clicked(&d.inputs)) {
+                draw_reach(painter, proj, centre, normal, k.area.radius, egui::Stroke::new(1.5, t.text));
             }
         }
         return;
@@ -4130,8 +4127,8 @@ mod tests {
         let (wide, rms) = count(&h).expect("fitted");
         assert!(rms < 0.05, "close to the dome: {rms}");
         if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            assert!(k.radius > 0.0, "the scan's own radius to start with");
-            k.radius /= 2.0;
+            assert!(k.area.radius > 0.0, "the scan's own radius to start with");
+            k.area.radius /= 2.0;
             k.detail = DETAIL_SET;
             k.controls = 4;
         }
@@ -4140,13 +4137,13 @@ mod tests {
         assert!(narrow < wide, "a smaller radius, a smaller area: {narrow} < {wide}");
         // The whole face takes no radius: the dome as far as it faces the way the click does.
         if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.area = AREA_FACE;
+            k.area.way = crate::scan_area::GROW;
         }
         h.frames(2);
         let (face, _) = count(&h).unwrap();
         assert!(face > narrow, "the whole face is more than the small round: {face} > {narrow}");
         if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.area = AREA_ROUND;
+            k.area.way = crate::scan_area::ROUND;
         }
         h.frames(2);
         assert_ne!(gpu_fit_marks(&h.app).unwrap().version, marks.version, "marked again");
@@ -4154,6 +4151,43 @@ mod tests {
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         assert!(h.app.session.model.state().body("Surface1").is_some(), "kept");
+    }
+
+    /// Fit Surface's Area row is the one every scan tool shares (controls audit 2026-12-10): Grow
+    /// from the click, Round the click and What is selected, named as Fit Patches and Fit Shape name
+    /// them (it said Whole face for growing). OK sends what it sent: `whole_face` for growing, the
+    /// radius for round the click, neither (and no point) for what is selected.
+    #[test]
+    fn fit_surfaces_area_is_the_shared_row_and_sends_what_it_sent() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("dome.stl");
+        std::fs::write(&path, dome_stl(40)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.fit_surface");
+        h.frames(2);
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
+        h.step(&json!({"click": {"world": [30.0, 30.0, top(30.0, 30.0)]}})).unwrap();
+        h.frames(2);
+        let sent = |h: &mut crate::scenario::Harness, way: usize| {
+            if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+                k.area.way = way;
+                k.area.radius = 6.0;
+            }
+            h.frames(2);
+            let d = h.app.dialog.as_ref().expect("the dialog");
+            let Kind::ScanFitSurface(k) = &d.kind else { panic!("Fit Surface") };
+            let out = fit_commands(k, &d.inputs).expect("OK runs");
+            let p = out.last().map(|(_, p)| p.clone()).expect("scan.fit_surface");
+            (p.get("whole_face").cloned(), p.get("radius").cloned(), p.get("point").is_some())
+        };
+        assert_eq!(sent(&mut h, crate::scan_area::GROW), (Some(json!(true)), None, true), "grown: the whole face");
+        assert!(h.widget("Grow from the click").is_some() && h.widget("Whole face").is_none(), "named as the other tools name it");
+        assert_eq!(sent(&mut h, crate::scan_area::ROUND), (None, Some(json!("6 mm")), true), "round the click: the radius");
+        assert!(h.widget("Round the click").is_some());
+        h.app.run("scan.select", json!({"region": {"point": [30.0, 30.0, top(30.0, 30.0)]}})).unwrap();
+        assert_eq!(sent(&mut h, crate::scan_area::SELECTED), (None, None, false), "what is selected, fitted as it is");
+        assert!(h.widget("What is selected").is_some());
     }
 
     /// On a large scan Fit Surface fits beside the window: the frame after the radius changes still
@@ -4181,7 +4215,7 @@ mod tests {
         crate::scan_job::force(true);
         let gate = crate::scan_job::hold();
         if let Some(Kind::ScanFitSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-            k.radius /= 2.0;
+            k.area.radius /= 2.0;
         }
         h.frames(2);
         let (now, working, k) = shown(&h);

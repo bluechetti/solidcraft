@@ -116,9 +116,25 @@ fn tr(id: &'static str) -> &'static str {
 
 /// The Area choice, and the radius under it with Round the click. `id` names the choice's handle.
 pub fn row(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area) {
-    let first = if area.whole { tr("ui.scan_area_whole") } else { tr("ui.scan_area_piece") };
-    let ways = [first, tr("ui.scan_area_grow"), tr("ui.scan_fit_area_round"), tr("ui.scan_area_selected")];
-    choice_row(ui, tr("ui.scan_fit_area"), id, &mut area.way, &ways);
+    row_of(app, ui, id, area, &[PIECE, GROW, ROUND, SELECTED]);
+}
+
+/// [`row`] offering only `ways` (in the row's order), for a tool that works on those alone (Fit
+/// Surface has no whole piece): the same names, choice and radius as every other tool's.
+pub fn row_of(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area, ways: &[usize]) {
+    let name = |way: usize| match way {
+        PIECE if area.whole => tr("ui.scan_area_whole"),
+        PIECE => tr("ui.scan_area_piece"),
+        GROW => tr("ui.scan_area_grow"),
+        ROUND => tr("ui.scan_fit_area_round"),
+        _ => tr("ui.scan_area_selected"),
+    };
+    let names: Vec<&str> = ways.iter().map(|w| name(*w)).collect();
+    let mut at = ways.iter().position(|w| *w == area.way).unwrap_or(0);
+    choice_row(ui, tr("ui.scan_fit_area"), id, &mut at, &names);
+    if let Some(way) = ways.get(at) {
+        area.way = *way;
+    }
     if area.way == ROUND {
         let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
         form_row(ui, tr("ui.scan_fit_radius"), |ui| ui_kit::length_field(ui, &mut area.radius, &units, decimals));
