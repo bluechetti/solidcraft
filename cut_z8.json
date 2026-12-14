@@ -1,0 +1,5 @@
+[{"command":"sketch.create","params":{"plane":{"origin":[0,0,8],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Slab"}},
+ {"command":"sketch.rectangle.two_point","params":{"p0":[-50,-50],"p1":[50,50]}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.extrude","params":{"sketch":"Slab","distance":40,"direction":"positive","operation":"cut","targets":["Wrap1"]}},
+ {"command":"inspect.measure","params":{"bodies":["Wrap1"]}}]

@@ -1,0 +1,1 @@
+[{"command": "file.insert_mesh", "params": {"path": "small.ply"}}, {"command": "scan.tolerance", "params": {"body": "small", "tolerance": 0.2}}, {"command": "scan.wrap_scan", "params": {"body": "small"}}]
