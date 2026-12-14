@@ -88,7 +88,18 @@ pub fn read(scan: &Scan, axis: &Axis, tolerance: f64) -> Option<Pattern> {
 /// not found.
 pub fn holes_through(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<Hole> {
     let Some(direction) = axis.direction.normalized() else { return Vec::new() };
-    let seen = crate::wheel::rounds_seen(scan, &Axis { point: axis.point, direction });
+    holes_seen_through(scan, &crate::wheel::rounds_seen(scan, &Axis { point: axis.point, direction }), direction, tolerance)
+}
+
+/// [`holes_through`] with each opening judged where it is ([`crate::wheel::rounds_seen_here`]),
+/// not by where the look's grid falls.
+pub fn holes_through_here(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<Hole> {
+    let Some(direction) = axis.direction.normalized() else { return Vec::new() };
+    holes_seen_through(scan, &crate::wheel::rounds_seen_here(scan, &Axis { point: axis.point, direction }), direction, tolerance)
+}
+
+/// The holes `seen` along the unit `direction`, each read off its wall within `tolerance`.
+fn holes_seen_through(scan: &Scan, seen: &[crate::wheel::SeenHole], direction: Vec3, tolerance: f64) -> Vec<Hole> {
     if seen.is_empty() {
         return Vec::new();
     }
