@@ -668,12 +668,18 @@ fn a_wheels_bolt_pattern_is_read_off_its_scan() {
 }
 
 /// The faces a flange mates by, read off its scan: a plate 80 × 60 × 8 with four bolt holes Ø 6.6
-/// through it at its corners, 10 in from each edge, and a blind hole Ø 5, 4 deep, in its top at the
-/// middle. Its top face holds five round holes: the four one size, Ø 6.6, each reading within a
-/// tenth of it, their middles on the face where they were drilled, on a circle through the
-/// rectangle's corners (the diagonal, √(60² + 40²) = 72.11 across); and the blind one, seen in the
-/// face though not through the plate, a size of its own. The bottom face holds the four. Nothing
-/// is changed.
+/// through it at its corners, 10 in from each edge, a blind hole Ø 5, 4 deep, in its top at the
+/// middle, and a hole Ø 7 through it at (40, 10) leaning 14° from the top's normal (the most a hole may lean
+/// is 15°). Its top face
+/// holds six round holes: the four one size, Ø 6.6, each reading within a tenth of it, their
+/// middles on the face where they were drilled, on a circle through the rectangle's corners (the
+/// diagonal, √(60² + 40²) = 72.11 across); the blind one, seen in the face though not through the
+/// plate, a size of its own; and the leaning one, its way through seen along the normal narrower
+/// than itself and not round (two circles 8 × tan 14° = 2.0 mm apart: a lens 0.64 of the circle
+/// round it, where a round hole fills 0.75), read by its wall: Ø 7, its middle on the face where
+/// it was drilled (within 0.2 mm), its axis the way it was drilled (within 1.5°, as a wall read off a
+/// scan gives it). The bottom face holds
+/// the four and the leaning one. Nothing is changed.
 #[test]
 fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
     let mut part = Session::default();
@@ -682,6 +688,12 @@ fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
         run(&mut part, "solid.hole", json!({"position": [x, y, 8], "diameter": 6.6, "targets": ["Flange"]}));
     }
     run(&mut part, "solid.hole", json!({"position": [40, 30, 8], "diameter": 5, "depth": 4, "targets": ["Flange"]}));
+    let lean = 14f64.to_radians();
+    run(
+        &mut part,
+        "solid.hole",
+        json!({"position": [40, 10, 8], "diameter": 7, "direction": [lean.det_sin(), 0.0, -lean.det_cos()], "targets": ["Flange"]}),
+    );
     let (mut s, scan) = scanned(&part, "Flange", 1, "flange-mating");
     let before = s.doc.clone();
     let read = run(&mut s, "scan.mating", json!({}));
@@ -689,12 +701,18 @@ fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
     let faces = read["faces"].as_array().unwrap_or_else(|| panic!("{read}"));
     let number = |v: &Value| v.as_f64().unwrap_or_else(|| panic!("{read}"));
     let top = faces.iter().find(|f| number(&f["normal"][2]) > 0.999).unwrap_or_else(|| panic!("the top face: {read}"));
-    assert_eq!(top["hole_count"], 5, "{top}");
+    assert_eq!(top["hole_count"], 6, "{top}");
     let sizes = top["sizes"].as_array().unwrap();
-    assert_eq!(sizes.len(), 2, "{top}");
+    assert_eq!(sizes.len(), 3, "{top}");
     assert!((number(&sizes[0]["diameter"]) - 5.0).abs() < 0.1 && sizes[0]["count"] == 1, "the blind hole: {top}");
     assert!((number(&sizes[1]["diameter"]) - 6.6).abs() < 0.1 && sizes[1]["count"] == 4, "the bolt holes: {top}");
     assert!(number(&sizes[1]["most_deviation"]) < 0.1, "{top}");
+    assert!((number(&sizes[2]["diameter"]) - 7.0).abs() < 0.1 && sizes[2]["count"] == 1, "the leaning hole: {top}");
+    assert!(
+        top["holes"].as_array().unwrap().iter().any(|h| (number(&h["middle"][0]) - 40.0).det_hypot(number(&h["middle"][1]) - 10.0) < 0.2
+            && number(&h["axis"][0]) * lean.det_sin() - number(&h["axis"][2]) * lean.det_cos() > 1.5f64.to_radians().det_cos()),
+        "the leaning hole at (40, 10) within 0.2 mm, its axis within 1.5° of the way it was drilled: {top}"
+    );
     for (x, y) in [(10.0, 10.0), (70.0, 10.0), (10.0, 50.0), (70.0, 50.0), (40.0, 30.0)] {
         assert!(
             top["holes"].as_array().unwrap().iter().any(|h| (number(&h["middle"][0]) - x).det_hypot(number(&h["middle"][1]) - y) < 0.1
@@ -707,7 +725,7 @@ fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
     assert!((number(&top["pattern"]["pcd"]) - 72.11).abs() < 0.1, "{top}");
     assert!(number(&top["flatness"]) < 0.01, "{top}");
     let bottom = faces.iter().find(|f| number(&f["normal"][2]) < -0.999).unwrap_or_else(|| panic!("the bottom face: {read}"));
-    assert_eq!(bottom["hole_count"], 4, "{bottom}");
+    assert_eq!(bottom["hole_count"], 5, "{bottom}");
     assert_eq!(s.doc, before, "it changes nothing");
 }
 

@@ -324,7 +324,15 @@ fn round_of(seen: &LookedThrough, axis: &Axis, cells: &[usize]) -> Option<SeenHo
 /// them, and a hole near the least size or roundness was seen from one point and not from another
 /// 0.7 mm away: a water pump's ninth bolt hole (2026-12-14). The holes, largest first, each once.
 pub fn rounds_seen_here(scan: &Scan, axis: &Axis) -> Vec<SeenHole> {
-    let Some(seen) = looked_through(scan, axis) else { return Vec::new() };
+    rounds_and_maybes_seen_here(scan, axis).0
+}
+
+/// [`rounds_seen_here`], and the openings its fine look finds but reads as not round, at least
+/// the least size, each with the circle of its area: maybe holes whose wall leans, so that their
+/// way through, seen along the axis, is narrower and not round (a water pump's bolt hole leaning
+/// 11°, its way through seen 5.3 mm across where it is 7.2, 2026-12-14). Its wall decides.
+pub fn rounds_and_maybes_seen_here(scan: &Scan, axis: &Axis) -> (Vec<SeenHole>, Vec<SeenHole>) {
+    let Some(seen) = looked_through(scan, axis) else { return (Vec::new(), Vec::new()) };
     let least_cells = std::f64::consts::FRAC_PI_4 * LEAST_HOLE_CELLS * LEAST_HOLE_CELLS;
     let least_radius = 0.5 * LEAST_HOLE_CELLS * seen.cell;
     // A round hole the grid reads is kept as it reads it; one it comes near reading is looked at
@@ -351,17 +359,22 @@ pub fn rounds_seen_here(scan: &Scan, axis: &Axis) -> Vec<SeenHole> {
         let first = round_here(scan, axis.point, seen.x, seen.y, middle, far)?;
         round_here(scan, axis.point, seen.x, seen.y, first.0, first.1)
     });
+    let mut maybes: Vec<SeenHole> = Vec::new();
     for (middle, radius, round) in looked.into_iter().flatten() {
-        if !round || radius < least_radius {
+        if radius < least_radius {
             continue;
         }
         let h = SeenHole { middle: axis.point + seen.x * middle.x + seen.y * middle.y, radius };
-        if holes.iter().all(|o| o.middle.dist(h.middle) > o.radius.max(h.radius)) {
+        let apart = |list: &[SeenHole]| list.iter().all(|o| o.middle.dist(h.middle) > o.radius.max(h.radius));
+        if round && apart(&holes) {
             holes.push(h);
+        } else if !round && apart(&holes) && apart(&maybes) {
+            maybes.push(h);
         }
     }
     holes.sort_by(|a, b| b.radius.total_cmp(&a.radius));
-    holes
+    maybes.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+    (holes, maybes)
 }
 
 /// An opening judged by [`rounds_seen_here`] from a quarter of the least size ...

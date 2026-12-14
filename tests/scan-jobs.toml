@@ -510,29 +510,29 @@ what = "the bolt holes read in the gasket face"
 step = 1
 value = "/mating/faces/0/hole_count"
 at_least = 9.0
-now = 8.0
-recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+now = 9.0
+recorded = "2026-12-14: Mating Faces reads a leaning bolt hole by its wall, and a hole near the least size on a grid of its own: all nine"
 
 [[job.check]]
 what = "the bolt holes' size, at least (Ø 6.81 - 0.1)"
 step = 1
 value = "/mating/faces/0/sizes/0/diameter"
 at_least = 6.71
-now = 6.8582
-recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+now = 6.8728
+recorded = "2026-12-14: Mating Faces reads a leaning bolt hole by its wall, and a hole near the least size on a grid of its own: all nine"
 
 [[job.check]]
 what = "the bolt holes' size, at most (Ø 6.81 + 0.1)"
 step = 1
 value = "/mating/faces/0/sizes/0/diameter"
 at_most = 6.91
-now = 6.8582
-recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+now = 6.8728
+recorded = "2026-12-14: Mating Faces reads a leaning bolt hole by its wall, and a hole near the least size on a grid of its own: all nine"
 
 [[job.check]]
 what = "the farthest a bolt hole reads from its size, mm"
 step = 1
 value = "/mating/faces/0/sizes/0/most_deviation"
 at_most = 0.2
-now = 0.171
-recorded = "2026-12-13: Mating Faces in the exact copy's reply (scan.mating); 8 of the 9 bolt holes read"
+now = 0.1564
+recorded = "2026-12-14: Mating Faces reads a leaning bolt hole by its wall, and a hole near the least size on a grid of its own: all nine"

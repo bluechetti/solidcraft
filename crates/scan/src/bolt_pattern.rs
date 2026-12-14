@@ -95,7 +95,17 @@ pub fn holes_through(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<Hole> {
 /// not by where the look's grid falls.
 pub fn holes_through_here(scan: &Scan, axis: &Axis, tolerance: f64) -> Vec<Hole> {
     let Some(direction) = axis.direction.normalized() else { return Vec::new() };
-    holes_seen_through(scan, &crate::wheel::rounds_seen_here(scan, &Axis { point: axis.point, direction }), direction, tolerance)
+    let (sure, maybe) = crate::wheel::rounds_and_maybes_seen_here(scan, &Axis { point: axis.point, direction });
+    let mut holes = holes_seen_through(scan, &sure, direction, tolerance);
+    // A way through not round where it is seen is a hole only where its wall reads as one, about
+    // that size and along the axis within [`LEAN`], as a round one's must, and as close to its
+    // circle as the tolerance.
+    for h in holes_seen_through(scan, &maybe, direction, tolerance) {
+        if h.rms <= tolerance && holes.iter().all(|o| o.middle.dist(h.middle) > o.radius.max(h.radius)) {
+            holes.push(h);
+        }
+    }
+    holes
 }
 
 /// The holes `seen` along the unit `direction`, each read off its wall within `tolerance`.
