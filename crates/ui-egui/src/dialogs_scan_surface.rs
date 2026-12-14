@@ -564,9 +564,9 @@ pub const AREA_ROUND: usize = 0;
 pub const AREA_FACE: usize = 1;
 pub const AREA_SELECTED: usize = 2;
 
-/// Fit Surface's detail: chosen for the tolerance, or the control points set.
-pub const DETAIL_AUTO: usize = 0;
-pub const DETAIL_SET: usize = 1;
+/// Fit Surface's detail: chosen for the tolerance, or the control points set (the Detail row's ways).
+pub const DETAIL_AUTO: usize = crate::scan_detail::AUTO;
+pub const DETAIL_SET: usize = crate::scan_detail::SET;
 
 impl Default for FitSurface {
     fn default() -> Self {
@@ -723,14 +723,9 @@ pub fn fit_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitSurface, inputs: &
     };
     let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance, &mut k.keep_for_scan);
     (k.within, k.keep_tolerance) = (t.mm, t.keep);
-    let details = [tr("ui.scan_fit_detail_auto"), tr("ui.scan_fit_detail_set")];
-    choice_row(ui, tr("ui.scan_fit_detail"), "scan_fit_detail", &mut k.detail, &details);
-    if k.detail == DETAIL_SET {
-        form_row(ui, tr("ui.scan_fit_controls"), |ui| ui_kit::number_field(ui, &mut k.controls, 4..=30, 0.2, ""));
-    } else if let Some(Ok((found, _, _))) = k.shown.as_ref().map(|s| &s.result) {
-        let chosen = found.controls.to_string();
-        form_row(ui, tr("ui.scan_fit_controls"), |ui| ui_kit::text(ui, &chosen, ui_kit::Text::Cell));
-    }
+    let chosen = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).map(|(found, _, _)| found.controls);
+    let detail = crate::scan_detail::Detail::AutoOrSet { way: &mut k.detail, count: &mut k.controls, range: 4..=30, chosen };
+    crate::scan_detail::row(ui, "scan_fit_detail", detail);
     more(ui, "scan_fit_more", &mut k.smoothing);
     match k.shown.as_ref().map(|s| &s.result) {
         Some(Ok((found, _, _))) => {

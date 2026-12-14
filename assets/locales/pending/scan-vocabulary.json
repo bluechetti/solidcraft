@@ -1,34 +1,42 @@
 {
   "en": {
     "ui.fit_within": "Fit within",
-    "ui.fit_within_tip": "How far what this tool makes may stray from the scan or mesh it follows. It is this tool's own value, not the scan tolerance."
+    "ui.fit_within_tip": "How far what this tool makes may stray from the scan or mesh it follows. It is this tool's own value, not the scan tolerance.",
+    "ui.scan_detail_tip": "How many control points the surface has each way: more follow the scan more closely, fewer keep it smoother."
   },
   "ar": {
     "ui.fit_within": "ملاءمة ضمن",
-    "ui.fit_within_tip": "المسافة التي يجوز أن يبتعد بها ما تصنعه هذه الأداة عن المسح أو الشبكة التي يتبعها. إنها قيمة هذه الأداة وحدها، وليست تفاوت المسح."
+    "ui.fit_within_tip": "المسافة التي يجوز أن يبتعد بها ما تصنعه هذه الأداة عن المسح أو الشبكة التي يتبعها. إنها قيمة هذه الأداة وحدها، وليست تفاوت المسح.",
+    "ui.scan_detail_tip": "عدد نقاط التحكم في السطح في كل اتجاه: المزيد يتبع المسح عن قرب أكثر، والأقل يبقيه أنعم."
   },
   "de": {
     "ui.fit_within": "Anpassen innerhalb",
-    "ui.fit_within_tip": "Wie weit das, was dieses Werkzeug erzeugt, vom Scan oder Netz abweichen darf, dem es folgt. Ein eigener Wert dieses Werkzeugs, nicht die Scan-Toleranz."
+    "ui.fit_within_tip": "Wie weit das, was dieses Werkzeug erzeugt, vom Scan oder Netz abweichen darf, dem es folgt. Ein eigener Wert dieses Werkzeugs, nicht die Scan-Toleranz.",
+    "ui.scan_detail_tip": "Wie viele Kontrollpunkte die Fläche je Richtung hat: mehr folgen dem Scan genauer, weniger halten sie glatter."
   },
   "he": {
     "ui.fit_within": "התאמה בתוך",
-    "ui.fit_within_tip": "כמה רחוק מה שהכלי הזה יוצר רשאי לסטות מהסריקה או מהרשת שהוא עוקב אחריה. זהו ערך של הכלי הזה בלבד, לא סבילות הסריקה."
+    "ui.fit_within_tip": "כמה רחוק מה שהכלי הזה יוצר רשאי לסטות מהסריקה או מהרשת שהוא עוקב אחריה. זהו ערך של הכלי הזה בלבד, לא סבילות הסריקה.",
+    "ui.scan_detail_tip": "כמה נקודות בקרה יש למשטח בכל כיוון: יותר עוקבות אחר הסריקה מקרוב יותר, פחות שומרות עליו חלק יותר."
   },
   "ja": {
     "ui.fit_within": "フィット範囲",
-    "ui.fit_within_tip": "このツールが作るものが、沿う対象のスキャンやメッシュから離れてよい距離。このツール独自の値で、スキャン許容差ではありません。"
+    "ui.fit_within_tip": "このツールが作るものが、沿う対象のスキャンやメッシュから離れてよい距離。このツール独自の値で、スキャン許容差ではありません。",
+    "ui.scan_detail_tip": "サーフェスの各方向の制御点の数。多いほどスキャンに近く沿い、少ないほど滑らかになります。"
   },
   "ko": {
     "ui.fit_within": "맞춤 범위",
-    "ui.fit_within_tip": "이 도구가 만드는 것이 따라가는 스캔이나 메시에서 벗어나도 되는 거리입니다. 스캔 공차가 아니라 이 도구만의 값입니다."
+    "ui.fit_within_tip": "이 도구가 만드는 것이 따라가는 스캔이나 메시에서 벗어나도 되는 거리입니다. 스캔 공차가 아니라 이 도구만의 값입니다.",
+    "ui.scan_detail_tip": "곡면의 방향마다 제어점 수입니다. 많을수록 스캔을 더 가깝게 따르고, 적을수록 더 매끄럽게 유지합니다."
   },
   "vi": {
     "ui.fit_within": "Khớp trong",
-    "ui.fit_within_tip": "Khoảng cách mà kết quả của công cụ này được phép lệch khỏi bản quét hoặc lưới mà nó bám theo. Đây là giá trị riêng của công cụ này, không phải dung sai bản quét."
+    "ui.fit_within_tip": "Khoảng cách mà kết quả của công cụ này được phép lệch khỏi bản quét hoặc lưới mà nó bám theo. Đây là giá trị riêng của công cụ này, không phải dung sai bản quét.",
+    "ui.scan_detail_tip": "Số điểm điều khiển của bề mặt theo mỗi chiều: nhiều hơn thì bám bản quét sát hơn, ít hơn thì giữ bề mặt mượt hơn."
   },
   "zh": {
     "ui.fit_within": "拟合范围",
-    "ui.fit_within_tip": "此工具所做的结果可偏离其所沿扫描或网格的距离。这是此工具自己的值，不是扫描公差。"
+    "ui.fit_within_tip": "此工具所做的结果可偏离其所沿扫描或网格的距离。这是此工具自己的值，不是扫描公差。",
+    "ui.scan_detail_tip": "曲面每个方向的控制点数：越多越贴近扫描，越少越平滑。"
   }
 }

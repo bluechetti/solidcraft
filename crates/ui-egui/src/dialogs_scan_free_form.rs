@@ -376,15 +376,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut NewFreeForm) -> bool {
     }
     // Follow the Scan adds points where the scan needs them: the row says how many it used.
     let used = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).map(|m| m.surface.count()[0]).filter(|n| *n > k.count);
-    form_row(ui, tr("ui.scan_free_form_points"), |ui| {
-        use ui_kit::BackingTooltipExt;
-        let field = ui_kit::number_field(ui, &mut k.count, 4..=12, 0.2, "");
-        if let Some(used) = used {
-            let why = solidcraft_ui_text::format("ui.scan_free_form_points_used", &[("count", &used.to_string())]);
-            ui_kit::text(ui, &format!("→ {used}"), ui_kit::Text::Cell).backing_on_hover_text(why);
-        }
-        field
-    });
+    crate::scan_detail::row(ui, "scan_free_form_detail", crate::scan_detail::Detail::Count { count: &mut k.count, range: 4..=12, used });
     if k.fit != 0 {
         crate::dialogs_scan_surface::colours_row(ui, &mut k.colours);
         let scan = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).and_then(|m| m.scan.clone());
@@ -778,8 +770,9 @@ pub fn wrap_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut WrapSurface, inputs:
     crate::dialogs_scan_surface_modes::shape_row(ui, 1);
     crate::scan_area::row(app, ui, "scan_wrap_area", &mut k.area);
     wrap(app, k, inputs);
-    let details = [tr("ui.scan_wrap_low"), tr("ui.scan_wrap_medium"), tr("ui.scan_wrap_fine")];
-    choice_row(ui, tr("ui.scan_wrap_details"), "scan_wrap_details", &mut k.details, &details);
+    // Low, Medium and Fine stay as they are: the net they make follows the scan (shown once made).
+    let net = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).map(|w| w.made.surface.count());
+    crate::scan_detail::row(ui, "scan_wrap_details", crate::scan_detail::Detail::Levels { level: &mut k.details, net });
     let axes = [tr("ui.scan_wrap_fitted"), "X", "Y", "Z"];
     choice_row(ui, tr("ui.scan_wrap_axis"), "scan_wrap_axis", &mut k.axis, &axes);
     form_row(ui, tr("ui.scan_wrap_arc"), |ui| ui_kit::angle_field(ui, &mut k.arc));

@@ -442,6 +442,7 @@ pub mod safe_graphics;
 pub mod save_job;
 mod scale_bar;
 pub(crate) mod scan_area;
+pub(crate) mod scan_detail;
 pub(crate) mod scan_deviation;
 pub(crate) mod scan_dots;
 pub(crate) mod scan_fidelity;

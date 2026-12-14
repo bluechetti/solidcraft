@@ -20,7 +20,7 @@ use crate::dialogs::{Kind, form_row};
 use crate::dialogs_scan_surface::{DETAIL_AUTO, DETAIL_SET};
 use crate::scan_job;
 use crate::selection::{FACES, SelInput, items};
-use crate::ui_kit::{self, choice_row};
+use crate::ui_kit;
 
 /// The layouts, in the dialog's order.
 const LAYOUTS: [&str; 3] = ["grid", "blocks", "quads"];
@@ -206,16 +206,13 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitPatches, inputs: &[Sel
         form_row(ui, tr("ui.scan_patches_columns"), |ui| ui_kit::number_field(ui, &mut k.columns, 1..=8, 0.1, ""));
     }
     look(app, k, inputs);
-    let details = [tr("ui.scan_fit_detail_auto"), tr("ui.scan_fit_detail_set")];
-    choice_row(ui, tr("ui.scan_fit_detail"), "scan_patches_detail", &mut k.detail, &details);
-    if k.detail == DETAIL_SET {
-        form_row(ui, tr("ui.scan_patches_controls"), |ui| ui_kit::number_field(ui, &mut k.controls, 4..=30, 0.2, ""));
-    } else if let Some(Ok(fit)) = k.shown.as_ref().map(|s| &s.result) {
-        // The control points chosen, shown as Set starts from them.
-        let chosen = fit.5[0].to_string();
-        k.controls = fit.5[0];
-        form_row(ui, tr("ui.scan_patches_controls"), |ui| ui_kit::text(ui, &chosen, ui_kit::Text::Cell));
+    let chosen = k.shown.as_ref().and_then(|s| s.result.as_ref().ok()).map(|fit| fit.5[0]);
+    // The control points chosen, shown as Set starts from them.
+    if let (Some(chosen), false) = (chosen, k.detail == DETAIL_SET) {
+        k.controls = chosen;
     }
+    let detail = crate::scan_detail::Detail::AutoOrSet { way: &mut k.detail, count: &mut k.controls, range: 4..=30, chosen };
+    crate::scan_detail::row(ui, "scan_patches_detail", detail);
     crate::dialogs_scan_surface::more(ui, "scan_patches_more", &mut k.smoothing);
     if k.shown.as_ref().is_some_and(|s| s.under.is_some()) {
         crate::dialogs_scan_surface::colours_row(ui, &mut k.colours);
