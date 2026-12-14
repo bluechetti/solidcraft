@@ -261,7 +261,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                     "commands": {
                         "type": "array",
                         "description": "Steps: [{\"command\": id, \"params\": {...}}, ...]",
-                        "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}, "expect": {"type": "object", "description": "As execute's"}}, "required": ["command"]},
+                        "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}, "expect": {"type": "object"}}, "required": ["command"]},
                     },
                     "path": string("Instead of `commands`: a JSON file holding the steps, an array or {\"commands\": [...]} (as \
                      `solidcraft-cli run` takes and `solidcraft-cli script` writes), read by this server within the folders the \
@@ -410,7 +410,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                         "type": "array",
                         "items": {"type": "string"},
                         "maxItems": MAX_VIEWS,
-                        "description": "Up to 6 views tiled in one picture (reply: `tiles`)"
+                        "description": "Tiled in one picture (reply: `tiles`)"
                     },
                     "path": string("Also keep the PNG at this path"),
                     "width": {"type": "integer", "description": "Render width in pixels (model renders; default 960)"},
@@ -821,7 +821,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                 json!({
                     "skill": string("Skill name, such as solidcraft-modeling"),
                     "file": {"type": "string", "description": "Document of that skill (defaults to reference.md, or SKILL.md when the skill has none)", "default": "reference.md"},
-                    "section": string("One section by heading; \"contents\" lists them (default: all)"),
+                    "section": string("Heading or \"contents\""),
                 }),
                 &["skill"],
             ),
@@ -893,7 +893,7 @@ fn inspect_design_tool(opts: Options) -> Value {
             object(
                 json!({
                     "measure": {"type": "boolean", "description": "Measure bodies (default true)"},
-                    "sketches": {"description": "Full sketch contents: true (default), false (summary), or names or ids (those in full)"},
+                    "sketches": {"description": "Full: true (default) or names/ids; false: summary"},
                     "joints": {"anyOf": [{"type": "boolean"}, {"type": "string"}], "description": JOINTS_ARG},
                     "timeline": timeline_arg(),
                     "bodies": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "boolean"}, {"type": "string"}], "description": BODIES_ARG},
@@ -966,7 +966,7 @@ fn inspect_words(params: &Value, compact: bool) -> Result<(), String> {
 }
 
 /// `inspect_design`'s `bodies` argument without compact output.
-const BODIES_ARG: &str = "true (default): every body as `measure` says; a list: those bodies; \"names\": only the body names, nothing measured; false: no bodies";
+const BODIES_ARG: &str = "true (default): every body as `measure` says; a list: those; \"names\": only the body names, nothing measured; false: no bodies";
 
 /// A tool result: content blocks plus the error flag. JSON is never pretty-printed, whatever
 /// the options: an agent pays for every byte, and the whitespace was a third of what agents read
