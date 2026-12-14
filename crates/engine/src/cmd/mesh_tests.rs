@@ -604,7 +604,9 @@ fn slabs_of_a_mount_with_a_boss_are_built() {
     let names: Vec<String> = r["bodies"].as_array().unwrap().iter().map(|b| b.as_str().unwrap().to_string()).collect();
     assert_eq!(names.len(), 10, "{r}");
     for ((id, h), name) in ids(&r["sketches"]).into_iter().zip(heights).zip(&names) {
-        let profiles = crate::cmd::sketch_store::read(&s.doc, id).map(solidcraft_sketch::find_profiles).unwrap();
+        // The sketch as solved, which the slab is extruded from: a scan's fitted section carries
+        // its tangent joins as constraints, and solving them can move it by a hair.
+        let profiles = s.model.state().sketch(id).map(|ss| solidcraft_sketch::find_profiles(&ss.sketch)).unwrap();
         let area: f64 =
             super::material_outlines(&profiles).iter().filter_map(|outer| profiles.iter().find(|p| &p.outer_curves == outer)).map(|p| p.area).sum();
         let got = body_volume(&mut s, name);
