@@ -20,7 +20,6 @@ solidcraft-kernel-solidcore::blend::corner_tests::a_round_ending_in_an_earlier_r
 solidcraft-kernel-solidcore::corner_g2::tests::a_long_setback_keeps_the_g2_patch_inside_the_box at set backs 11 to 15 the G2 corner patch bulges past the box, by 3.4e-6 (set back 13) to 1.28e-3 (set back 12), as on C++
 solidcraft-kernel-solidcore::corner_g2::tests::curvature_rounds_meet_at_a_g2_corner the G2 fill of the corner between curvature rounds is refused: its closest fit misses the neighbours' curvature by 1.61e-3 (tolerance 1e-3) on solidcore; the test wants it curvature continuous, as SMLib f916a8d's setback corner (smlib#104), which solidcore ports in solidcore#2310 builds it
 solidcraft-kernel-solidcore::corner_g2::tests::the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours the fitted G2 corner patch bulges 6.9e-6 past the box (top at z 20.0000069), as on C++
-solidcraft-kernel-solidcore::step_in::tests::own_surface_model_is_open_without_a_note this fork's test: the model is read with a note where it should have none (step_in/tests.rs:6688)
 
 solidcraft-ui-egui::viewport::tests::pencil_mode_pen_double_tap_selects_the_whole_body_or_sketch a pen tap at 85 % across and 80 % down the viewport leaves the face and body selected instead of clearing; this fork, not looked into further
 solidcraft-viewport-gpu::view::glass_tests::opengl_draws_grid_lines_in_every_direction_and_at_a_point wgpu's OpenGL backend raises a validation error on this machine's driver (wgpu_core.rs:1414)

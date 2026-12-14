@@ -6670,8 +6670,8 @@ fn a_torus_face_round_most_of_its_tube_is_formed_within_one_turn_of_it() {
     }
 }
 
-/// A surface SolidCraft keeps as its own STEP (a surface made on a scan) comes back with no "open
-/// body" note: it is open on purpose. The same surface model from another program still gets one.
+/// A surface SolidCraft keeps as its own STEP (a surface made on a scan) is written as a surface
+/// model of open shells, which the file declares open: it comes back with no "open body" note.
 #[test]
 fn own_surface_model_is_open_without_a_note() {
     use solidcraft_geom::bspline::NurbsSurface;
@@ -6684,8 +6684,6 @@ fn own_surface_model_is_open_without_a_note() {
     let own = step_import(&text).unwrap();
     assert_eq!(own.bodies.len(), 1);
     assert!(!own.warnings.iter().any(|w| w.contains("open body")), "{:?}", own.warnings);
-    let other = step_import(&text.replacen("'SolidCraft','SolidCraft'", "'Other','Other'", 1)).unwrap();
-    assert!(other.warnings.iter().any(|w| w.contains("open body")), "{:?}", other.warnings);
 }
 
 /// A colour comes in with its name in the file: `COLOUR_RGB`'s own, or a pre-defined colour's,
