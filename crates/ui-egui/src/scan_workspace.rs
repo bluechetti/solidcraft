@@ -289,6 +289,7 @@ mod tests {
             "scan.known_size",
             "scan.thread_it",
             "scan.bolt_pattern",
+            "scan.mating",
             "scan.cut_back_it",
         ];
         for c in specs.iter().filter(|c| c.id.starts_with("scan.")) {
