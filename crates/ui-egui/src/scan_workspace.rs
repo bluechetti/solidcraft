@@ -180,7 +180,7 @@ mod tests {
             "scan.edit_surface",
             "scan.section_sketch",
             "scan.curve_on_scan",
-            "scan.flat_template",
+            "sketch.create",
             "scan.deviation",
             "scan.verdict",
             "scan.align_to_model",
@@ -327,6 +327,26 @@ mod tests {
             let label = solidcraft_engine::find_command(id).map_or("", |c| c.label);
             assert!(crate::shortcut_box::search(&app, label).iter().any(|row| row.0 == id), "search still finds {id} as {label:?}");
         }
+    }
+
+    /// The van tools are not every scan's work (controls audit 2026-12-10, step 5, the user's
+    /// choice): New Sketch takes Flat Template's button, Flat Template is in the SKETCH drop-down,
+    /// and Furring Strips is on no ribbon, found by command search as Furring Proposals is.
+    #[test]
+    fn the_van_tools_leave_the_scan_sketch_buttons() {
+        let specs = solidcraft_engine::command_specs();
+        let app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        let Some((sketch, promoted)) = crate::workspace::layout("SCAN", "SKETCH", &specs) else { panic!("the SKETCH panel") };
+        let ids: Vec<&str> = sketch.iter().map(|c| c.id).collect();
+        assert_eq!(ids[..promoted], ["scan.section_sketch", "scan.curve_on_scan", "sketch.create"]);
+        assert!(ids[promoted..].contains(&"scan.flat_template"), "Flat Template in the drop-down: {ids:?}");
+        let furring = solidcraft_engine::find_command("scan.furring").expect("the command stays");
+        assert_eq!(crate::workspace::destination(furring), None, "on no ribbon");
+        for panel in crate::workspace::panels("SCAN") {
+            let listed = crate::workspace::layout("SCAN", panel, &specs).map(|(c, _)| c.iter().any(|c| c.id == "scan.furring"));
+            assert_ne!(listed, Some(true), "Furring Strips off the Scan tab's {panel}");
+        }
+        assert!(crate::shortcut_box::search(&app, "Furring Strips").iter().any(|row| row.0 == "scan.furring"), "search still finds it");
     }
 
     #[test]

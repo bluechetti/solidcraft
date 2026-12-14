@@ -72,11 +72,13 @@ way (a cylinder, a cone, a bent sheet) lies flat with next to no stretch; one th
 
 <video src="../media/scan-sketch/flat-template.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Flat Template on a van's side wall: Outline set to Whole Scan follows the wall's edge, the wall is coloured by how far it stands off the template, and OK makes the template sketch, shown with the scan hidden"></video>
 
-**Flat Template** makes a flat template of a wall: the outline laid on the wall's fitted plane,
-with a cut-out for each part standing off it. *Picked Points* takes the corners you click;
-*Whole Scan* follows the wall's own edge and closes small gaps. **Straight Panel** goes further: a
-panel cut from sheets of a given size, its seams on the wall's rows of holes, reviewed item by item,
-and exported as drawings with **Export Panel**.
+**Flat Template** (in the SKETCH drop-down) makes a flat template of a wall: the outline laid on
+the wall's fitted plane, with a cut-out for each part standing off it. *Picked Points* takes the
+corners you click; *Whole Scan* follows the wall's own edge and closes small gaps. **Straight
+Panel** goes further: a panel cut from sheets of a given size, its seams on the wall's rows of
+holes, reviewed item by item, and exported as drawings with **Export Panel**. **Furring Strips**,
+the printed strips that stand a panel off a van's wall, is found by name in command search, as
+Export Panel is.
 
 | Choice in the dialog | Meaning | Example or reason to choose it |
 | --- | --- | --- |

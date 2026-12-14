@@ -1289,14 +1289,16 @@ pub const SECTIONS: &[Section] = &[
         ids: &[
             "scan.section_sketch",
             "scan.curve_on_scan",
-            "scan.flat_template",
+            // A plain sketch takes the third button; the van tools are not every scan's work: Flat
+            // Template is in the drop-down and Furring Strips is found by command search
+            // (controls audit 2026-12-10, step 5: the user's choice).
             "sketch.create",
+            "scan.flat_template",
             "scan.sections_along_curve",
             "scan.curve_from_selection",
             "sketch.fit_curves_to_section",
             "scan.flatten",
             "scan.roll_onto_scan",
-            "scan.furring",
         ],
     },
     Section {

@@ -37,8 +37,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&CONTRACT)
         .output(output_schema_for::<ScanFurringResult>)
         .params(concat!(params!(), ": the strips worked out, the design unchanged → body, x_axis, up, normal, bands[{from, to, face_point, face_normal, lean, raised, holes_found, proud[{center, most, area, size}]}], strips[{name, start, end, length, thinnest, thickest, holes[{along, center, diameter, thickness, counterbore}], segments[{name, from, to, length, holes, volume, triangles}]}], battens[{name, start, end, length, crosses}], unsupported, segments, volume, widths[{height, width}]")),
+    // Found by command search, on no ribbon, as Furring Proposals, Panel Proposals and Export Panel
+    // are (controls audit 2026-12-10, step 5: the user's choice).
     CommandSpec::new("scan.furring", "Furring Strips", crate::checked!("scan.furring", furring_make))
-        .at("SCAN", "SKETCH")
         .icon("flat")
         .contract(&CONTRACT)
         .output(output_schema_for::<ScanFurringResult>)
