@@ -1360,6 +1360,19 @@ mod tests {
         assert_eq!(english.label("Center X"), "Center X");
     }
 
+    /// The Scan tab's Center on Origin reads Centre in English (UK) wherever it is named: its
+    /// label (menus, search, tooltip) and its ribbon button's short name.
+    #[test]
+    fn english_uk_spells_the_scan_centre_tool_centre() {
+        install();
+        let (uk, english) = (Locale::for_language("en-GB"), Locale::for_language("en"));
+        let Some(center) = solidcraft_engine_app::find_command("scan.center") else { panic!("scan.center") };
+        assert_eq!(english.command(center.id, center.label), "Center on Origin");
+        assert_eq!(uk.command(center.id, center.label), "Centre on Origin");
+        let button = crate::workspace::ribbon_button_label(center);
+        assert_eq!((english.command(center.id, button), uk.command(center.id, button)), ("Center", "Centre"));
+    }
+
     /// English is in US spelling (#9194, #13470): no message spells a word the British way,
     /// and English (UK) still reads the ones it changed in British spelling.
     #[test]
