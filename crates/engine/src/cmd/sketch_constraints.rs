@@ -248,7 +248,7 @@ fn dimension_at_once(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, sizes:
     let mut of_size: Vec<usize> = Vec::new();
     for (i, k) in sizes.iter().enumerate() {
         let Some(v) = k.value() else { continue };
-        let (unit, e) = if k.is_angle() { ("deg".into(), format!("{} deg", (v.to_degrees() * 1e6).round() / 1e6)) } else { doc.design_length(v) };
+        let (unit, e) = if k.is_angle() { ("deg".into(), format!("{} deg", (v.to_degrees() * 1e6).round() / 1e6)) } else { doc.measured_length(v) };
         let Ok(pn) = doc.new_model_param(&e, &unit) else {
             *sk = saved;
             forget(doc, &made);
