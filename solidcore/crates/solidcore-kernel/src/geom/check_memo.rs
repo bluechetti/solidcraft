@@ -246,9 +246,9 @@ const MOST_WALKS: usize = 4096;
 
 /// Not upstream: the key of the 3D walk of a face loop ([`crate::topology::face::p3`]'s
 /// `loop_orientation_3d`), the digest of all it reads: face `f`'s surface, tolerance and
-/// parameter domain ([`surface_id`]), and for each of `edgeuses` in order its sense and its
-/// edge's curve, interval and tolerance ([`edge_geometry_id`]), under the kernel's inputs
-/// ([`salt`]). The walk's answer is a function of these alone (its sample budget and passes
+/// parameter domain ([`surface_id`]), the body's tolerance (the floor of the walk's planar
+/// shortcut), and for each of `edgeuses` in order its sense and its edge's curve, interval and
+/// tolerance ([`edge_geometry_id`]), under the kernel's inputs ([`salt`]). The walk's answer is a function of these alone (its sample budget and passes
 /// are constants), so a loop met again with the same content walks to the same answer: a
 /// blend's candidate results, refused and built again with other edges, carry the same corner
 /// patch, each walked again at seconds a time (the cast bracket's rounds, 2026-12-13). `None`
@@ -264,6 +264,7 @@ pub(crate) fn loop_walk_key(
     d.tag(0x100F);
     d.hashed(&salt(k, false)?);
     d.hashed(&surface_id(b, f)?);
+    d.f64(b.tolerance());
     d.usize(edgeuses.len());
     for &eu in edgeuses {
         d.hashed(&eu1::orientation(b, eu).ok()?);
