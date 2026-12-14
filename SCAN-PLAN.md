@@ -745,6 +745,23 @@ Order (the user's "go ahead", 2026-12-08):
      read off a 0.25 mm grid at the face, about a cell narrow. **Test:**
      `cargo test -p solidcraft-engine --lib a_flanges_mating_faces`,
      `cargo test -p solidcraft-scan --lib bolt_pattern mating`, `scan_to_cad`.
+   - **A pump to edit: parked (the user, 2026-12-14).** The plan (scan-audit
+     `PLAN-2026-12-14-pump-editable.md`, B: the wrap for the casting, an exact flange, Hole features
+     sharing `bolt_hole_diameter`) stopped at its first step. Measured, the pump in its own frame:
+     the flange is no one thickness (the bolt holes' walls 8.1 to 13.7 mm deep), holes 2 and 8
+     counterbored about 4 mm (Ø about 8.2), the outline 1 mm under the gasket one closed loop of 47
+     curves (about 170 × 150 mm) with 8 bore loops and 8 bolt circles. The kernel refuses every
+     plane cut through the wrap's side walls: the flange's outline and a slab wider than the flange,
+     1, 2 and 3 mm under the gasket ("the intersection loop is left open across the cut"), 5 and
+     8 mm ("no radial sector of the edge takes the new edge use"). So the flange cannot take the
+     wrap's place, and C (fitted patches joined to exact faces) carries the same risk. Hole
+     features on the wrap alone were not taken: they leave half-freeform bores `inspect.holes`
+     does not read. Notes: scan-audit `pump-editable/MEASURE-2026-12-14.md`. **Filed upstream
+     (2026-12-14): tangency-labs/solidcraft#32736**, a generated repro (a ridged, noisy cylinder
+     wrapped into 4,558 bicubic patches, valid; a box slab cut refused at 5 of 9 heights, on
+     upstream main 71c04c695e too); its inputs on the fork's data-only branch
+     `issue-data/planecut-2026-12-14`; draft and files in scan-audit `planecut/`. The
+     `bool_repro` example was also posted on #31236. The pump to edit waits on that fix.
    - **The rim's spokes joined to the hub in one step (2026-12-13, the pump session).** Revolve
      from Scan's lofted spokes, each from its own sections, are lofted as bodies of their own and
      joined to the hub together (one Combine), not one by one into the growing body: rim-whole's
