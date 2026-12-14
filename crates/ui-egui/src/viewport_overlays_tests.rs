@@ -3784,3 +3784,28 @@ fn viewport_overlay_describes_the_anchored_status_fixture_and_render_message() {
     assert_eq!(preparing["kind"]["text"]["text"]["msg"]["id"], "starting.view");
     assert_eq!(preparing["hints"]["anchor"], json!({"viewport":"centre"}));
 }
+
+/// Compare Bodies' colours are face appearances it writes into the design, not a view colouring:
+/// while a body it coloured is shown, the corner key names them, a row for each side, in the
+/// colours Compare gave (its red and green, or the ones it was given).
+#[test]
+fn the_corner_key_names_compares_colours() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10, "body_name": "A"})).unwrap();
+    h.app.run("solid.move", json!({"bodies": ["A"], "translate": [5, 0, 0], "copy": true})).unwrap();
+    assert!(analysis_legend_data(&h.app).is_none(), "nothing coloured, no key");
+    h.app.run("inspect.compare", json!({"a": "A", "b": "A (2)", "color": true})).unwrap();
+    let (title, _, rows) = analysis_legend_data(&h.app).expect("the corner key");
+    assert_eq!(title, "Compare Bodies");
+    let rows: Vec<(Color32, String)> = rows.into_iter().map(|(c, text, _)| (c, text)).collect();
+    assert_eq!(
+        rows,
+        vec![(Color32::from_rgb(0xe0, 0x31, 0x31), "Only in a".to_owned()), (Color32::from_rgb(0x2f, 0x9e, 0x44), "Only in b".to_owned())],
+        "red where only a has material, green where only b has"
+    );
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert!(analysis_legend_data(&h.app).is_none(), "the key goes with the colours");
+    h.app.run("inspect.compare", json!({"a": "A", "b": "A (2)", "color": {"only_in_b": "#0000ff"}})).unwrap();
+    let (_, _, rows) = analysis_legend_data(&h.app).expect("the corner key");
+    assert_eq!(rows.get(1).map(|r| r.0), Some(Color32::from_rgb(0, 0, 255)), "the colour Compare was given");
+}

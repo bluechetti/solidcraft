@@ -1,0 +1,34 @@
+{
+  "en": {
+    "ui.compare_only_in_a": "Only in a",
+    "ui.compare_only_in_b": "Only in b"
+  },
+  "ar": {
+    "ui.compare_only_in_a": "فقط في a",
+    "ui.compare_only_in_b": "فقط في b"
+  },
+  "de": {
+    "ui.compare_only_in_a": "Nur in a",
+    "ui.compare_only_in_b": "Nur in b"
+  },
+  "he": {
+    "ui.compare_only_in_a": "רק ב-a",
+    "ui.compare_only_in_b": "רק ב-b"
+  },
+  "ja": {
+    "ui.compare_only_in_a": "a のみ",
+    "ui.compare_only_in_b": "b のみ"
+  },
+  "ko": {
+    "ui.compare_only_in_a": "a에만",
+    "ui.compare_only_in_b": "b에만"
+  },
+  "vi": {
+    "ui.compare_only_in_a": "Chỉ có ở a",
+    "ui.compare_only_in_b": "Chỉ có ở b"
+  },
+  "zh": {
+    "ui.compare_only_in_a": "仅在 a 中",
+    "ui.compare_only_in_b": "仅在 b 中"
+  }
+}

@@ -135,7 +135,9 @@ against it.
 
 Every scan colouring names its colours in the same key in the view's corner: Deviation, the
 tools' own colouring, Find All, **Unseen Surface** (in a colour of its own, apart from every colour
-of Deviation's scale) and **Measure Checks**' tags.
+of Deviation's scale) and **Measure Checks**' tags. The same key names Compare Bodies' red and
+green (*Only in a*, *Only in b*), face colours it writes into the design, while a body it coloured
+is shown.
 
 **Clicks snap.** A click on a scan in New Free Form, Curve on Scan, Flat Template and Fit
 Patches lands on the nearest corner, edge or crease of the scan, or point of a curve already drawn
