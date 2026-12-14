@@ -977,11 +977,14 @@ pub fn reduce_commands(app: &SolveApp, k: &Reduce, inputs: &[crate::selection::S
     Ok(vec![("scan.reduce".into(), p)])
 }
 
-/// The clean tools that add a Scan Clean step, or write the scan back with `in_place`.
+/// The clean tools that add a Scan Clean step (Clean Up one for each tool it runs), or write the
+/// scan back with `in_place`.
 pub(crate) fn is_clean_step(id: &str) -> bool {
     matches!(
         id,
-        "scan.remove_floating"
+        "scan.clean_up"
+            | "scan.remove_markers"
+            | "scan.remove_floating"
             | "scan.fill_holes"
             | "scan.reduce"
             | "scan.repair"
@@ -1060,6 +1063,40 @@ mod tests {
         let state = h.app.session.model.state();
         let (positions, _) = state.bodies.iter().find(|b| b.body.is_mesh()).and_then(|b| b.body.triangle_mesh()).unwrap();
         assert!(positions.iter().all(|p| p.x <= 30.0), "the speck is gone");
+    }
+
+    /// Clean Up's OK honours the preference to clean scans in place, as the tools it runs do on
+    /// their own: off (the default) taking the speck off adds a step; on, the scan is written
+    /// back into its Insert Mesh with no step (controls audit 2026-12-10: Clean Up added steps
+    /// either way).
+    #[test]
+    fn clean_up_cleans_in_place_with_the_preference() {
+        for on in [false, true] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.preferences.scan_clean_in_place = on;
+            let path = h.dir.join("specked.stl");
+            let stl =
+                format!("solid s\n{}{}endsolid s\n", box_facets([0.0; 3], [30.0, 20.0, 10.0], 12), box_facets([50.0, 0.0, 0.0], [51.0, 1.0, 1.0], 1));
+            std::fs::write(&path, stl).unwrap();
+            h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+            let features = h.app.session.doc.features.len();
+            h.app.start("scan.clean_up");
+            h.settle();
+            h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+            for _ in 0..500 {
+                h.settle();
+                if h.app.dialog.is_none() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(h.app.dialog.is_none(), "in place {on}: {:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+            let state = h.app.session.model.state();
+            let (positions, _) = state.bodies.iter().find(|b| b.body.is_mesh()).and_then(|b| b.body.triangle_mesh()).unwrap();
+            assert!(positions.iter().all(|p| p.x <= 30.0), "in place {on}: the speck is gone");
+            let added = h.app.session.doc.features.len() - features;
+            assert_eq!(added, usize::from(!on), "in place {on}: a step for the speck only with the preference off");
+        }
     }
 
     /// A click on the speck keeps it: nothing is left to take off; a click on the block marks

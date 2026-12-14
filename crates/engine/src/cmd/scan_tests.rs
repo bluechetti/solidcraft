@@ -1716,8 +1716,8 @@ fn remove_floating_takes_the_speck_off_where_the_scan_lies() {
 }
 
 /// A plate with a hole and a speck beside it: Clean Up takes the speck off and closes the hole,
-/// each its own step; Repair has nothing to do and says so; one undo takes it all back. Fill
-/// Holes given a point by the plate's rim caps the rim instead of the hole.
+/// each its own step (with `in_place`, none); Repair has nothing to do and says so; one undo
+/// takes it all back. Fill Holes given a point by the plate's rim caps the rim instead of the hole.
 #[test]
 fn clean_up_runs_the_tools_each_as_a_step() {
     let mut triangles = Vec::new();
@@ -1744,6 +1744,12 @@ fn clean_up_runs_the_tools_each_as_a_step() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc.features.len(), features, "one undo step");
     assert!(s.execute("scan.clean_up", &json!({"repair": false, "floating": false, "holes": false})).is_err());
+    // With `in_place` each tool writes the scan back into its Insert Mesh: no step, one undo.
+    run(&mut s, "scan.clean_up", json!({"in_place": true}));
+    assert_eq!(s.doc.features.len(), features, "in place: no step");
+    assert!(bounds(&s, &body).1.x <= 20.0 + STL, "in place: the speck is gone");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(bounds(&s, &body).1.x > 40.0, "in place: one undo brings the speck back");
 
     // A point on the rim's corner: the rim is capped, the hole left.
     let (mut s, _) = session_with_triangles("cap-rim", &plate);

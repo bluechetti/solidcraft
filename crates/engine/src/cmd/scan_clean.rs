@@ -546,7 +546,8 @@ pub(super) fn repair(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Clean Up: Repair, Remove Floating, Fill Holes and, when asked, Reduce, each kept as its own
-/// step; a tool with nothing to do is left out with the reason.
+/// step (with `in_place` each written back into the Insert Mesh); a tool with nothing to do is
+/// left out with the reason.
 pub(super) fn clean_up(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.clean_up";
     let name = mesh_name(s, p, cmd)?;
@@ -570,6 +571,12 @@ pub(super) fn clean_up(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if plan.is_empty() {
         return Err(bad(cmd, "choose at least one step"));
+    }
+    // With `in_place` each tool writes the scan back too, so no step is added.
+    if in_place(p) {
+        for (_, params) in &mut plan {
+            params["in_place"] = json!(true);
+        }
     }
     let mut steps = Vec::new();
     for (id, params) in plan {
