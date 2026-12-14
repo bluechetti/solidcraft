@@ -1,6 +1,6 @@
 //! The Scan tools that work on a whole scan or surface with nothing to click on it (Remesh,
 //! Repair Mesh, Mesh from Points, Combine Scans, Align to Scan, Align All Scans, Align to Model,
-//! Close Surface, Make Flat, Refit to Scan, Reconstruct the Rest, Roll onto Scan) open this small
+//! Close Surface, Make Flat, Update from Scan, Reconstruct the Rest, Roll onto Scan) open this small
 //! dialog instead of running the moment their button is pressed. It names what the tool will work
 //! on (picked already: the selected one, else the one the command would take, highlighted and
 //! changeable with a click; for Roll onto Scan, the Flat Pattern the design keeps) and shows its
@@ -154,7 +154,7 @@ pub struct ScanRun {
     pub align: bool,
     /// Close Surface: 0 the patches touch the faces round them, 1 they meet them smoothly.
     pub meet: usize,
-    /// Refit to Scan: the hand edits are dropped and the surface fitted afresh.
+    /// Update from Scan: the hand edits are dropped and the surface fitted afresh.
     pub discard: bool,
     /// Reconstruct the Rest: the most pieces it tries; Scan to CAD: the rounds after its steps (0: none).
     pub rounds: usize,
@@ -237,7 +237,7 @@ impl ScanRun {
             "scan.align_to_model" => "ALIGN TO MODEL",
             "scan.close_surface" => "CLOSE SURFACE",
             "scan.make_flat" => "MAKE FLAT",
-            "scan.refit" => "REFIT TO SCAN",
+            "scan.refit" => "UPDATE FROM SCAN",
             "scan.roll_onto_scan" => "ROLL ONTO SCAN",
             "scan.to_cad" => "ui.scan_to_cad_title",
             _ => "RECONSTRUCT THE REST",

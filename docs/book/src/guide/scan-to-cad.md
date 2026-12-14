@@ -145,12 +145,13 @@ wheel size the brush (Edit Surface's Smoothing Brush and Select's brush). In Edi
 key it is bound to) takes back its last change, as Undo Last Change does; with none left, it
 undoes the design.
 
-**Refit after a re-scan.** A surface made by New Free Form or by Fit Patches (from a click) keeps
+**Update after a re-scan.** A surface made by New Free Form or by Fit Patches (from a click) keeps
 its recipe in the design: the scan, the command with its parameters, and where the fit put each
-control point. **Refit to Scan** (`scan.refit`) fits it again on the scan as it is now (a new scan,
-or one moved or cleaned earlier in the timeline) and moves each point you dragged by hand the same
-way on the new fit, so a re-scan does not cost your edits. A surface reshaped so its net changed
-(a face or a row added) asks for `discard_edits`.
+control point. **Update from Scan** (`scan.refit`; called Refit to Scan before, and search finds
+it by that name too) fits it again on the scan as it is now (a new scan, or one moved or cleaned
+earlier in the timeline) and moves each point you dragged by hand the same way on the new fit, so a
+re-scan does not cost your edits. A surface reshaped so its net changed (a face or a row added)
+asks for `discard_edits`.
 
 ## Selecting part of a scan
 

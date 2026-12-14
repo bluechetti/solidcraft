@@ -45,9 +45,12 @@ pub fn score(q: &str, s: &str) -> u32 {
     300u32.saturating_sub(gaps * 20).max(10)
 }
 
-/// Words people look for a command by that its name doesn't hold (file formats, what it is for).
+/// Words people look for a command by that its name doesn't hold (file formats, what it is for,
+/// and the label it had before a rename, so the old name still finds it).
 fn keywords(id: &str) -> &'static str {
     match id {
+        // Labelled Refit to Scan before 2026-12 (controls audit 2026-12-10, step 5).
+        "scan.refit" => "refit to scan rescan",
         "file.save_mesh" => "export stl 3mf mesh 3d print printing slicer",
         "file.export" => "export stl 3mf obj step urdf sdf gazebo mjcf mujoco mesh 3d print",
         "file.export_step" => "stp cad",

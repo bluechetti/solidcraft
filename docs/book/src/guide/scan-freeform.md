@@ -2,8 +2,8 @@
 
 Where a part is no plane, cylinder or other simple shape (a blade, a handle, a moulded cover), the
 **Freeform** panel of the **Scan** tab fits smooth surfaces to the scan. Each is kept as a
-surface body with its recipe, so **Edit Surface** reshapes it and **Refit to Scan** fits it again
-on a new scan, keeping your edits.
+surface body with its recipe, so **Edit Surface** reshapes it and **Update from Scan** fits it
+again on a new scan, keeping your edits.
 
 While a Freeform tool is open the scan is coloured by how far it is from the surface: green within
 the scan tolerance, warmer or cooler where the scan is above or below it.
@@ -92,8 +92,8 @@ blade. It picks as many control points as bring the surface within the *Scan tol
   and *Other points* to *Stay put* to move it alone. (The preference *Edit Surface drags points
   onto the scan* opens it that way, as it was before.) Double-click a Free Form in the timeline to
   open it.
-- **Refit to Scan**: fits a Free Form or Fit Patches surface again on the scan as it is now,
-  keeping the points you moved by hand.
+- **Update from Scan** (called Refit to Scan before; search finds either name): fits a Free Form
+  or Fit Patches surface again on the scan as it is now, keeping the points you moved by hand.
 - **Make Flat**: puts every point of a Free Form on one plane, for a wall or panel face.
 - **Merge Surfaces** and **Close Surface**: join free forms whose sides run along each other, and
   close the openings left, into a solid.

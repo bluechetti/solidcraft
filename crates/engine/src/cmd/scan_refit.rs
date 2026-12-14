@@ -1,9 +1,9 @@
-//! Refit to Scan (`scan.refit`): a Scan Surface made by New Free Form or Fit Patches keeps a recipe
-//! (`solidcraft_doc::scan_recipe`): the scan, the command and its parameters, and where the fit put
-//! each control point. Refit runs the command again on the scan as it is now and lays on the new
-//! fit what was done by hand since (the surface's control points against that baseline), so a
-//! re-scan, or a change earlier in the timeline that moved or cleaned the scan, costs a click and
-//! not the hand work.
+//! Update from Scan (`scan.refit`, labelled Refit to Scan before 2026-12): a Scan Surface made by
+//! New Free Form or Fit Patches keeps a recipe (`solidcraft_doc::scan_recipe`): the scan, the
+//! command and its parameters, and where the fit put each control point. Update runs the command
+//! again on the scan as it is now and lays on the new fit what was done by hand since (the
+//! surface's control points against that baseline), so a re-scan, or a change earlier in the
+//! timeline that moved or cleaned the scan, costs a click and not the hand work.
 //!
 //! Three frames meet here. The recipe's places (the corners or the point clicked) and its baseline
 //! are where things were when the surface was fitted. The scan may have been moved since (Align,
@@ -29,7 +29,7 @@ use crate::{EngineError, Result, Session};
 const CONTRACT: TypedContract<ScanRefitParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("scan.refit", "Refit to Scan", crate::checked!("scan.refit", refit))
+    CommandSpec::new("scan.refit", "Update from Scan", crate::checked!("scan.refit", refit))
         .at("SCAN", "FREEFORM")
         .icon("scan_refit")
         .contract(&CONTRACT)

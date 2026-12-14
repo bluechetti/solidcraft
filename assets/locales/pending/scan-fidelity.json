@@ -1,6 +1,6 @@
 {
   "en": {
-    "cmd.scan_refit": "Refit to Scan",
+    "cmd.scan_refit": "Update from Scan",
     "cmd.scan_tolerance": "Scan Tolerance",
     "help.scan.refit": "Fits a Free Form or Fit Patches surface to the scan again, keeping what you moved by hand, so a re-scan does not cost your edits.",
     "help.scan.tolerance": "Sets how far off a scan's surface still counts as on it. Every tool that colors the scan or checks a result uses it.",
@@ -16,7 +16,7 @@
     "ui.scan_tolerance": "Scan tolerance"
   },
   "de": {
-    "cmd.scan_refit": "Am Scan neu anpassen",
+    "cmd.scan_refit": "Aus Scan aktualisieren",
     "cmd.scan_tolerance": "Scan-Toleranz",
     "help.scan.refit": "Passt eine Freiform- oder „Flächen einpassen“-Fläche erneut an den Scan an und behält, was von Hand verschoben wurde, sodass ein neuer Scan die Änderungen nicht kostet.",
     "help.scan.tolerance": "Legt fest, wie weit neben der Scanoberfläche noch als darauf gilt. Jedes Werkzeug, das den Scan einfärbt oder ein Ergebnis prüft, verwendet sie.",
@@ -32,7 +32,7 @@
     "ui.scan_tolerance": "Scan-Toleranz"
   },
   "ja": {
-    "cmd.scan_refit": "スキャンに再フィット",
+    "cmd.scan_refit": "スキャンから更新",
     "cmd.scan_tolerance": "スキャン許容差",
     "help.scan.refit": "フリーフォームやパッチ当てはめのサーフェスをスキャンに当てはめ直し、手で動かした部分は保ちます。再スキャンしても編集は失われません。",
     "help.scan.tolerance": "スキャン表面からどれだけ離れても表面上とみなすかを設定します。スキャンを色分けしたり結果を確認したりするすべてのツールが使います。",
@@ -48,7 +48,7 @@
     "ui.scan_tolerance": "スキャン許容差"
   },
   "ko": {
-    "cmd.scan_refit": "스캔에 다시 맞춤",
+    "cmd.scan_refit": "스캔에서 업데이트",
     "cmd.scan_tolerance": "스캔 공차",
     "help.scan.refit": "자유 곡면이나 패치 맞춤 곡면을 스캔에 다시 맞추면서 손으로 옮긴 부분은 유지해, 다시 스캔해도 편집이 사라지지 않습니다.",
     "help.scan.tolerance": "스캔 표면에서 얼마나 떨어져도 표면 위로 볼지 정합니다. 스캔을 색칠하거나 결과를 확인하는 모든 도구가 사용합니다.",
@@ -64,7 +64,7 @@
     "ui.scan_tolerance": "스캔 공차"
   },
   "zh": {
-    "cmd.scan_refit": "重新拟合到扫描",
+    "cmd.scan_refit": "从扫描更新",
     "cmd.scan_tolerance": "扫描公差",
     "help.scan.refit": "将自由曲面或拟合补片曲面重新拟合到扫描，保留手动移动的部分，因此重新扫描不会丢失编辑。",
     "help.scan.tolerance": "设置偏离扫描表面多远仍算在表面上。所有为扫描着色或检查结果的工具都使用它。",
@@ -80,7 +80,7 @@
     "ui.scan_tolerance": "扫描公差"
   },
   "ar": {
-    "cmd.scan_refit": "إعادة الملاءمة مع المسح",
+    "cmd.scan_refit": "تحديث من المسح",
     "cmd.scan_tolerance": "تفاوت المسح",
     "help.scan.refit": "يلائم سطح الشكل الحر أو الرقع مع المسح من جديد، محافظًا على ما حرّكته يدويًا، فلا يُضيّع إعادة المسح تعديلاتك.",
     "help.scan.tolerance": "يحدد المسافة عن سطح المسح التي ما زالت تُعد عليه. تستخدمه كل أداة تلوّن المسح أو تفحص نتيجة.",
@@ -96,7 +96,7 @@
     "ui.scan_tolerance": "تفاوت المسح"
   },
   "he": {
-    "cmd.scan_refit": "התאמה מחדש לסריקה",
+    "cmd.scan_refit": "עדכון מהסריקה",
     "cmd.scan_tolerance": "סבילות סריקה",
     "help.scan.refit": "מתאים שוב משטח צורה חופשית או טלאים לסריקה, ושומר את מה שהזזתם ביד, כך שסריקה חוזרת לא מוחקת את העריכות.",
     "help.scan.tolerance": "קובע כמה רחוק מפני הסריקה עדיין נחשב עליה. כל כלי שצובע את הסריקה או בודק תוצאה משתמש בו.",
@@ -112,7 +112,7 @@
     "ui.scan_tolerance": "סבילות סריקה"
   },
   "vi": {
-    "cmd.scan_refit": "Khớp lại với bản quét",
+    "cmd.scan_refit": "Cập nhật từ bản quét",
     "cmd.scan_tolerance": "Dung sai bản quét",
     "help.scan.refit": "Khớp lại bề mặt tự do hoặc bề mặt Khớp mảnh vào bản quét, giữ những gì bạn đã kéo tay, để quét lại không làm mất chỉnh sửa.",
     "help.scan.tolerance": "Đặt khoảng cách tới bề mặt bản quét vẫn được coi là nằm trên nó. Mọi công cụ tô màu bản quét hay kiểm tra kết quả đều dùng nó.",

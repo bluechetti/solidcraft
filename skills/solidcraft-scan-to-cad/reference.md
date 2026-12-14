@@ -128,7 +128,7 @@ The origin and axes every sketch and dimension is measured from are set here. Wh
 | `scan.complete_by_mirroring {}` | the missing half filled from its mirror image; read its `warning` |
 | `scan.flat_template {"outline":"scan"}` | a wall's outline and cut-outs as a sketch; `panel` for a straight sheet-cut panel |
 | `scan.panel_proposals {}`, `scan.panel_export {}` | the panel's numbered items, its drawings (DXF, CSV, PDF) |
-| `scan.refit {}` | a Free Form or Fit Patches surface fitted again to the scan as it is now, hand edits carried over |
+| `scan.refit {}` (Update from Scan) | a Free Form or Fit Patches surface fitted again to the scan as it is now, hand edits carried over |
 
 ## Check
 | Command | Reply |
