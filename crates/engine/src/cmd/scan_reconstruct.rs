@@ -2733,6 +2733,8 @@ fn lofted_spokes(
     let mut size = volume(s);
     let mut counts = Vec::new();
     let mut used: Vec<u64> = Vec::new();
+    // The spokes lofted as bodies of their own, joined to the hub together.
+    let mut apart: Vec<String> = Vec::new();
     for (index, spoke) in spokes.iter().enumerate() {
         let mut sections = Vec::new();
         for (k, section) in spoke.sections.iter().enumerate() {
@@ -2779,9 +2781,20 @@ fn lofted_spokes(
         }
         counts.push(sections.len());
         let name = if form == SpokesForm::Patterned { "Spoke".to_owned() } else { format!("Spoke {}", index + 1) };
+        used.extend(sections.iter().filter_map(|k| k.get("sketch").and_then(Value::as_u64)));
+        // Each spoke from its own sections is a body of its own, and the spokes are joined to the
+        // hub at the end in one step: joined one by one, each join cut the whole growing body
+        // again (a car rim's five spokes, twice over for the two root forms: 43 joins, 149 s of
+        // its 416, 2026-12-13). The spokes do not meet one another, only the hub.
+        if form == SpokesForm::Each {
+            let body = super::mesh::free_body_name(s, &format!("{solid} {name}"));
+            run(s, "solid.loft", json!({"sections": sections, "operation": "new", "body_name": body, "name": name}))
+                .map_err(|e| bad(cmd, format!("spoke {}, lofted: {e}", index + 1)))?;
+            apart.push(body);
+            continue;
+        }
         let loft = run(s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": [solid], "name": name}))
             .map_err(|e| bad(cmd, format!("spoke {}, lofted onto the hub: {e}", index + 1)))?;
-        used.extend(sections.iter().filter_map(|k| k.get("sketch").and_then(Value::as_u64)));
         size = grown(s, size, "a lofted spoke")?;
         if form == SpokesForm::Patterned {
             let name = loft.get("name").and_then(Value::as_str).unwrap_or("Spoke").to_owned();
@@ -2789,6 +2802,11 @@ fn lofted_spokes(
                 .map_err(|e| bad(cmd, format!("the lofted spoke, patterned: {e}")))?;
             size = grown(s, size, "the pattern of the lofted spoke")?;
         }
+    }
+    if !apart.is_empty() {
+        run(s, "solid.combine", json!({"target": solid, "tools": apart, "operation": "join", "name": "Spokes"}))
+            .map_err(|e| bad(cmd, format!("the lofted spokes, joined to the hub: {e}")))?;
+        size = grown(s, size, "the lofted spokes")?;
     }
     turned(s, "barrel", "Barrel", join)?;
     grown(s, size, "the barrel turned onto the spokes' ends")?;

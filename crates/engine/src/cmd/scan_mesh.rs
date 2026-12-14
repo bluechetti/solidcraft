@@ -205,7 +205,7 @@ pub(super) fn remesh_scan(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// `wanted`, or with a number after it when a body has that name.
-fn free_body_name(s: &Session, wanted: &str) -> String {
+pub(super) fn free_body_name(s: &Session, wanted: &str) -> String {
     let state = s.model.state();
     (1..).map(|i| if i == 1 { wanted.to_owned() } else { format!("{wanted} {i}") }).find(|n| state.body(n).is_none()).unwrap_or_default()
 }

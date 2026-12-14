@@ -745,6 +745,14 @@ Order (the user's "go ahead", 2026-12-08):
      read off a 0.25 mm grid at the face, about a cell narrow. **Test:**
      `cargo test -p solidcraft-engine --lib a_flanges_mating_faces`,
      `cargo test -p solidcraft-scan --lib bolt_pattern mating`, `scan_to_cad`.
+   - **The rim's spokes joined to the hub in one step (2026-12-13, the pump session).** Revolve
+     from Scan's lofted spokes, each from its own sections, are lofted as bodies of their own and
+     joined to the hub together (one Combine), not one by one into the growing body: rim-whole's
+     Revolve from Scan 512 s to 343 s on the Pro, the step's fit the same (0.8557), the verdict
+     0.8537 / 0.8500 as before (to 5e-5). *Patterns over repeated cuts, tried:* one spoke lofted
+     and patterned round the axis (`spokes: patterned`) took 293 s but held 0.8154 / 0.8137: the
+     rim's five spokes differ on the scan by about 4 points' worth, so each keeps its own
+     sections (the pattern stays the editable route's form).
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
