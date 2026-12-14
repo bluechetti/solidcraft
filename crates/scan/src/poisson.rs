@@ -765,7 +765,7 @@ fn weight(corner: usize, f: [f64; 3]) -> f64 {
 
 /// The nodes a level solves for: every node at the coarsest; at a finer one, those within [`BAND`]
 /// nodes of a cell that holds a point (sorted keys).
-fn active_nodes(samples: &[Sample], depth: u32, everywhere: bool) -> Result<Vec<u64>, PoissonError> {
+fn active_nodes(at: impl Iterator<Item = Vec3>, depth: u32, everywhere: bool) -> Result<Vec<u64>, PoissonError> {
     let n = 1i64 << depth;
     if everywhere {
         let nodes = n + 1;
@@ -780,10 +780,9 @@ fn active_nodes(samples: &[Sample], depth: u32, everywhere: bool) -> Result<Vec<
         keys.sort_unstable();
         return Ok(keys);
     }
-    let mut keys: Vec<u64> = samples
-        .iter()
-        .map(|s| {
-            let [i, j, k] = cell_of(s.at, n);
+    let mut keys: Vec<u64> = at
+        .map(|u| {
+            let [i, j, k] = cell_of(u, n);
             key(i, j, k)
         })
         .collect();
@@ -857,7 +856,14 @@ fn conjugate_gradients(system: &System<'_>, b: &[f64], x: &mut [f64], tolerance:
     let ax = system.apply(x);
     let mut r: Vec<f64> = b.iter().zip(&ax).map(|(p, q)| p - q).collect();
     let goal = tolerance * tolerance * dot(b, b).max(1e-300);
-    let precondition = |r: &[f64]| -> Vec<f64> { r.iter().zip(system.preconditioner).map(|(r, d)| if *d > 0.0 { r / d } else { *r }).collect() };
+    // Element by element on the pool: each element its own sum, so the same as on one thread. The
+    // dot products stay on one thread, added in order.
+    let precondition = |r: &[f64]| -> Vec<f64> {
+        par::map(r.len(), |i| {
+            let d = system.preconditioner[i];
+            if d > 0.0 { r[i] / d } else { r[i] }
+        })
+    };
     let mut z = precondition(&r);
     let mut p = z.clone();
     let mut rz = dot(&r, &z);
@@ -871,26 +877,23 @@ fn conjugate_gradients(system: &System<'_>, b: &[f64], x: &mut [f64], tolerance:
             break;
         }
         let alpha = rz / pap;
-        for (xi, pi) in x.iter_mut().zip(&p) {
-            *xi += alpha * pi;
-        }
-        for (ri, api) in r.iter_mut().zip(&ap) {
-            *ri -= alpha * api;
-        }
+        par::each_mut(x, |i, xi| *xi += alpha * p[i]);
+        par::each_mut(&mut r, |i, ri| *ri -= alpha * ap[i]);
         z = precondition(&r);
         let next = dot(&r, &z);
         let beta = next / rz;
         rz = next;
-        for (pi, zi) in p.iter_mut().zip(&z) {
-            *pi = zi + beta * *pi;
-        }
+        par::each_mut(&mut p, |i, pi| *pi = z[i] + beta * *pi);
     }
 }
 
 /// Solves one level from the coarser ones.
-fn solve_level(samples: &[Sample], depth: u32, everywhere: bool, coarser: &Field) -> Result<Level, PoissonError> {
+fn solve_level(samples: &[Sample], depth: u32, everywhere: bool, coarser: &Field, keys: Option<Vec<u64>>) -> Result<Level, PoissonError> {
     let n = 1i64 << depth;
-    let keys = active_nodes(samples, depth, everywhere)?;
+    let keys = match keys {
+        Some(keys) => keys,
+        None => active_nodes(samples.iter().map(|s| s.at), depth, everywhere)?,
+    };
     let count = keys.len();
     let index: HashMap<u64, u32> = keys.iter().enumerate().map(|(k, &key)| (key, k as u32)).collect();
     let mut evaluator = (!everywhere).then(|| Evaluator::new(coarser));
@@ -1288,9 +1291,27 @@ pub fn reconstruct(points: &[Vec3], normals: Option<&[Vec3]>, settings: &Setting
     let corner = (lower + upper) / 2.0 - Vec3::new(side, side, side) / 2.0;
     let cell = side / f64::from(1u32 << depth);
 
-    let (thin, stated) = thinned(&points, normals, cell / 2.0);
-    let (normals_used, areas) = estimate(&thin, stated.as_deref());
-    let spacing = typical_spacing(&points);
+    let _span = solidcraft_profile::span("scan", "poisson").arg("points", points.len()).arg("depth", depth);
+    let (thin, stated) = {
+        let _span = solidcraft_profile::span("scan", "poisson: thinned");
+        thinned(&points, normals, cell / 2.0)
+    };
+    let base = BASE_DEPTH.min(depth);
+    // The finest level's nodes first, from the points alone: a cloud too large for the depth is
+    // refused before its normals are estimated and the coarser levels solved for nothing (a car
+    // door at depth 12 spent 75 s so, 2026-12-13). The same positions as the samples' below.
+    let mut finest = {
+        let _span = solidcraft_profile::span("scan", "poisson: finest nodes");
+        Some(active_nodes(thin.iter().map(|p| (*p - corner) / side), depth, depth == base)?)
+    };
+    let (normals_used, areas) = {
+        let _span = solidcraft_profile::span("scan", "poisson: normals").arg("points", thin.len());
+        estimate(&thin, stated.as_deref())
+    };
+    let spacing = {
+        let _span = solidcraft_profile::span("scan", "poisson: spacing");
+        typical_spacing(&points)
+    };
     let samples: Vec<Sample> = thin
         .iter()
         .zip(&normals_used)
@@ -1299,10 +1320,12 @@ pub fn reconstruct(points: &[Vec3], normals: Option<&[Vec3]>, settings: &Setting
         .collect();
 
     let mut field = Field { levels: Vec::new() };
-    let base = BASE_DEPTH.min(depth);
     for level in base..=depth {
         crate::progress::stage("solving the surface", (level - base) as usize, (depth - base + 1) as usize);
-        let solved = solve_level(&samples, level, level == base, &field)?;
+        let solved = {
+            let _span = solidcraft_profile::span("scan", "poisson: level").arg("level", level);
+            solve_level(&samples, level, level == base, &field, if level == depth { finest.take() } else { None })?
+        };
         field.levels.push(solved);
     }
     let iso = {
@@ -1327,7 +1350,11 @@ pub fn reconstruct(points: &[Vec3], normals: Option<&[Vec3]>, settings: &Setting
         point_grid.within(corner + centre * side, reach + cell, |_, _| any = true);
         any
     };
-    let (unit_positions, triangles) = surface_nets(&field, iso, depth, &seeds, &|c: Vec3| !prune || near_points(c))?;
+    let (unit_positions, triangles) = {
+        let _span = solidcraft_profile::span("scan", "poisson: surface");
+        surface_nets(&field, iso, depth, &seeds, &|c: Vec3| !prune || near_points(c))?
+    };
+    let _span_trim = solidcraft_profile::span("scan", "poisson: trim");
     if triangles.is_empty() {
         return Err(PoissonError::Empty("no surface could be made through the points"));
     }
@@ -1367,7 +1394,11 @@ pub fn reconstruct(points: &[Vec3], normals: Option<&[Vec3]>, settings: &Setting
     if kept.is_empty() {
         return Err(PoissonError::Empty("the density trim left no surface: lower the trim"));
     }
-    let distances = distances(&points, &kept_positions, &kept);
+    drop(_span_trim);
+    let distances = {
+        let _span = solidcraft_profile::span("scan", "poisson: distances");
+        distances(&points, &kept_positions, &kept)
+    };
     Ok(Surface {
         positions: kept_positions,
         triangles: kept,

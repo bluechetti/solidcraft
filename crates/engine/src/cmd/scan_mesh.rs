@@ -308,11 +308,13 @@ pub(super) fn mesh_from_points(s: &mut Session, p: &Value) -> Result<Value> {
     if !(0.0..=1.0).contains(&trim) {
         return Err(bad(cmd, "`trim` is a share from 0 to 1"));
     }
+    let read = solidcraft_profile::span("scan", "mesh from points: the cloud read");
     let spacing = poisson::typical_spacing(&points);
     let thickness = poisson::layer_thickness(&points, spacing);
     let layered = thickness > poisson::LAYERED * spacing;
     // Passes lying millimetres apart, which the layer's thickness cannot see.
     let sheets = normals.as_deref().and_then(|normals| poisson::sheets_apart(&points, normals, spacing));
+    drop(read);
     let asked = p.get("depth").filter(|v| !v.is_null()).is_some();
     let depth = match p.get("depth").filter(|v| !v.is_null()) {
         Some(v) => {
