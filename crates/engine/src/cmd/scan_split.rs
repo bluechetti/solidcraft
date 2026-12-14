@@ -434,7 +434,7 @@ fn own_import(s: &Session, name: &str) -> Option<u64> {
 /// The scans a Split step being made again (`timeline.redefine`) made at the time, with Both:
 /// the other side's and the slab's, those still there.
 fn made_at_the_time(s: &Session) -> (Option<String>, Option<String>) {
-    let step = s.pattern_edit.and_then(|id| s.doc.feature(id)).map(|f| &f.kind);
+    let step = s.redefining.and_then(|id| s.doc.feature(id)).map(|f| &f.kind);
     let Some(solidcraft_doc::FeatureKind::ScanClean { step: CleanStep::Split { other, slab, .. }, .. }) = step else { return (None, None) };
     let there = |n: &Option<solidcraft_doc::BodyName>| n.as_ref().filter(|n| own_import(s, n).is_some()).map(|n| n.to_string());
     (there(other), there(slab))
@@ -543,7 +543,7 @@ fn keep_side(
     kept: &[[u32; 3]],
     cmd: &str,
 ) -> Result<u64> {
-    let redefining = s.pattern_edit.and_then(|id| s.doc.feature(id)).is_some_and(|f| matches!(f.kind, solidcraft_doc::FeatureKind::ScanClean { .. }));
+    let redefining = s.redefining.and_then(|id| s.doc.feature(id)).is_some_and(|f| matches!(f.kind, solidcraft_doc::FeatureKind::ScanClean { .. }));
     if !(redefining || super::clean::reshaped(s, &planned.body)) {
         return super::clean::replace_mesh(s, &planned.body, positions, kept, cmd);
     }

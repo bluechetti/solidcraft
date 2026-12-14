@@ -75,7 +75,7 @@ pub struct Mesh {
 impl Mesh {
     /// Every triangle is lit flat, with its own normal: the mesh has no normals, and its
     /// triangles share their corners (a mesh body's, as a scan's millions of triangles are
-    /// kept), so a corner has no normal of its own. `solidcore_tess::MeshLit` reads either kind.
+    /// kept), so a corner has no normal of its own. `solidcraft_geom::MeshLit` reads either kind.
     #[must_use]
     pub fn is_flat(&self) -> bool {
         self.normals.is_empty() && !self.triangles.is_empty()

@@ -12,8 +12,6 @@ pub use solidcore_ops::form_subdivision;
 pub use solidcore_ops::form_symmetry;
 pub use solidcore_ops::forms_view_queries;
 pub use solidcore_ops::ordered_solve;
-/// Fork: how a mesh with no normals of its own (a scan's) is lit, flat by triangle.
-pub use solidcore_tess::{MeshLit, flat_normal};
 
 /// The record's geometry evaluated (moved from solidcraft-geom, docs/design/kernel-layer.md §12 step 6).
 pub mod brep;

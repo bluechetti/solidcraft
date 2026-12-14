@@ -26,7 +26,7 @@ use cad_geom::det::DetMath as _;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 
 /// Most triangles [`levels`] simplifies (more: no levels), as many as a mesh body holds.
 pub const MAX_TRIANGLES: usize = 250_000_000;

@@ -21,7 +21,7 @@
 use crate::bspline::{HPoint, NurbsSurface, SplineError, SplineResult, find_span};
 use crate::prelude::*;
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 
 /// The most control points a deformed curve may have.
 pub const MOST_CURVE_POINTS: usize = 4096;
