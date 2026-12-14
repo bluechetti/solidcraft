@@ -164,16 +164,43 @@ fn cut(scan: &Scan, weld: &[u32], plane: &Plane) -> Vec<(Run, (u64, u64))> {
     let mut at: HashMap<u64, Vec3> = HashMap::new();
     let mut segments: Vec<(u64, u64, usize)> = Vec::new();
     let mut on: HashMap<u64, Vec<usize>> = HashMap::new();
-    for t in 0..scan.triangle_count() {
-        if scan.corners(t).is_none() {
-            continue;
+    // The triangles the plane crosses and the two edges it crosses on each, found in runs side by
+    // side and taken in the triangles' order: a water pump's Reconstruct cut its 8 million
+    // triangles one after another for every slice, most of its 14 s (2026-12-13).
+    let count = scan.triangle_count();
+    let runs = crate::par::threads().max(1) * 4;
+    let size = count.div_ceil(runs).max(1);
+    let crossing_triangles: Vec<(usize, [(u32, u32); 2])> = crate::par::map(count.div_ceil(size), |r| {
+        let mut found = Vec::new();
+        for t in r * size..((r + 1) * size).min(count) {
+            if scan.corners(t).is_none() {
+                continue;
+            }
+            let [a, b, c] = scan.triangles[t].map(|i| weld[i as usize]);
+            if a == b || b == c || c == a {
+                continue;
+            }
+            let above = [a, b, c].map(|v| height(v) > 0.0);
+            let mut crossed = [(0u32, 0u32); 2];
+            let mut n = 0;
+            for (k, (p, q)) in [(a, b), (b, c), (c, a)].into_iter().enumerate() {
+                if above[k] != above[(k + 1) % 3] {
+                    if n < 2 {
+                        crossed[n] = (p, q);
+                    }
+                    n += 1;
+                }
+            }
+            if n == 2 {
+                found.push((t, crossed));
+            }
         }
-        let [a, b, c] = scan.triangles[t].map(|i| weld[i as usize]);
-        if a == b || b == c || c == a {
-            continue;
-        }
-        let crossed: Vec<(u32, u32)> = [(a, b), (b, c), (c, a)].into_iter().filter(|&(p, q)| (height(p) > 0.0) != (height(q) > 0.0)).collect();
-        let [(p1, q1), (p2, q2)] = crossed[..] else { continue };
+        found
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    for (t, [(p1, q1), (p2, q2)]) in crossing_triangles {
         let (k1, k2) = (pair(p1, q1), pair(p2, q2));
         at.entry(k1).or_insert_with(|| crossing(p1.min(q1), p1.max(q1)));
         at.entry(k2).or_insert_with(|| crossing(p2.min(q2), p2.max(q2)));
@@ -738,6 +765,31 @@ mod tests {
     }
 
     /// A box cut half way up is one closed run round its four sides, in the plane's coordinates.
+    /// The noisy sphere's scan (folded triangles and three-face edges among them) cut at 21
+    /// heights on one thread and on eight: the same runs, point for point, in the same order. The
+    /// triangles a plane crosses are found side by side and taken in their own order.
+    #[test]
+    fn cuts_on_one_thread_or_many_are_the_same() {
+        let (positions, triangles) = scanned_sphere(20.0, 1.0, 0.03, 7);
+        let scan = Scan::new(&positions, &triangles);
+        let at = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("a pool").install(|| {
+                (0..21)
+                    .map(|k| {
+                        let plane = Plane::from_normal(Vec3::new(0.3, -0.2, -19.0 + 1.9 * f64::from(k)), Vec3::new(0.1, 0.2, 1.0)).expect("a plane");
+                        section(&scan, &plane)
+                            .into_iter()
+                            .map(|r| (r.closed, r.points.iter().map(|p| [p.x.to_bits(), p.y.to_bits()]).collect::<Vec<_>>()))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let (one, many) = (at(1), at(8));
+        assert!(one.iter().filter(|runs| !runs.is_empty()).count() >= 19);
+        assert_eq!(one, many);
+    }
+
     #[test]
     fn a_box_cut_across_is_one_closed_square() {
         let (positions, triangles) = fine_cuboid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0), 4);
