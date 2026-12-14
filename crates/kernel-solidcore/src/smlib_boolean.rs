@@ -149,6 +149,7 @@ mod smlib {
             }),
             _ => None,
         };
+        crate::boolean_volume::keep(r); // Fork: for the volume check (`boolean_volume`).
         let body = with_history(body, history, a, b);
         if let Some((sa, sb)) = check_operands {
             checked_decoded(&body, &[&sa, &sb], &[a, b], (op == BoolOp::Cut).then_some((a, b)))?;

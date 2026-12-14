@@ -28,6 +28,7 @@ mod blend_variable;
 mod blend_wrong_way_tests;
 pub mod body;
 mod boolean_record;
+mod boolean_volume;
 mod boundary;
 mod boundary_network;
 mod bridge;

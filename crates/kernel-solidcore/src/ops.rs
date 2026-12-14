@@ -34,11 +34,22 @@ pub fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
                 _ => None,
             });
         }
-        let r = guard("SMLib boolean", || crate::smlib_boolean::smlib_boolean(a, b, op)).map(|made| made.map(|body| crease_flips_cut(body, a, b)));
+        // Fork: nothing kept by another boolean on this thread, then SMLib's own result kept for
+        // the volume check (`boolean_volume`).
+        drop(crate::boolean_volume::take());
+        let r = guard("SMLib boolean", || crate::smlib_boolean::smlib_boolean(a, b, op));
+        let kept = crate::boolean_volume::take();
+        let r = r.map(|made| made.map(|body| crease_flips_cut(body, a, b)));
         let r = with_operand_roles(a, b, op, r)?;
-        volumes_possible(a, b, op, r.as_ref())?;
+        volumes_possible_kept(a, b, op, r.as_ref(), kept.as_ref())?;
         Ok(r)
     })
+}
+
+/// The volume check with no SMLib result kept: every volume measured in full (the tests').
+#[cfg(test)]
+pub(crate) fn volumes_possible(a: &Body, b: &Body, op: BoolOp, r: Option<&Body>) -> Result<()> {
+    volumes_possible_kept(a, b, op, r, None)
 }
 
 /// An error when the result's volume is one no boolean of `a` and `b` can have: a cut that
@@ -47,16 +58,33 @@ pub fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
 /// result passed SMLib's check with faces kept on the wrong side; a refusal is better than a
 /// wrong solid. Exact mass properties, each body's measured once (kept with the body); where a
 /// volume cannot be measured, or an operand is no positive closed solid, nothing is judged.
-pub(crate) fn volumes_possible(a: &Body, b: &Body, op: BoolOp, r: Option<&Body>) -> Result<()> {
+///
+/// Fork: the result's volume read off SMLib's own result `kept` where that decides the verdict
+/// ([`crate::boolean_volume::decides`]); the full measure where it does not.
+fn volumes_possible_kept(a: &Body, b: &Body, op: BoolOp, r: Option<&Body>, kept: Option<&solidcraft_smlib::Brep>) -> Result<()> {
     // A closed solid: every edge between two faces (a sheet's volume means nothing).
     let closed = |x: &Body| !x.is_mesh() && x.record().edges.iter().all(|e| e.uses.len() == 2);
     if !closed(a) || !closed(b) || r.is_some_and(|x| !closed(x)) {
         return Ok(());
     }
-    let volume = |x: &Body| x.volume_at(0.0).filter(|v| v.is_finite() && *v > 0.0);
-    let (Some(va), Some(vb)) = (volume(a), volume(b)) else { return Ok(()) };
+    let decided = r.and_then(|body| crate::boolean_volume::decides(a, b, op, body, kept));
+    let (va, vb, vr) = match decided {
+        Some(wrong) => {
+            if !wrong {
+                if let Some(body) = r {
+                    body.release_kernel_form();
+                }
+                return Ok(());
+            }
+            // Refused: the message gives the full measure's numbers, as before.
+            (a.volume_at(0.0), b.volume_at(0.0), r.and_then(|body| body.volume_at(0.0)))
+        }
+        None => (a.volume_at(0.0), b.volume_at(0.0), r.and_then(|body| body.volume_at(0.0))),
+    };
+    let positive = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
+    let (Some(va), Some(vb)) = (positive(va), positive(vb)) else { return Ok(()) };
     let vr = match r {
-        Some(body) => match body.volume_at(0.0).filter(|v| v.is_finite()) {
+        Some(_) => match vr.filter(|v| v.is_finite()) {
             Some(v) => v,
             None => return Ok(()),
         },
@@ -67,14 +95,7 @@ pub(crate) fn volumes_possible(a: &Body, b: &Body, op: BoolOp, r: Option<&Body>)
     if let Some(body) = r {
         body.release_kernel_form();
     }
-    // Mass properties are accurate to far better than this; the wrong results it is for are off
-    // by a large part of an operand.
-    let slack = 1e-3 * (va + vb);
-    let wrong = match op {
-        BoolOp::Cut => vr > va + slack || va - vr > vb + slack,
-        BoolOp::Union => r.is_some() && (vr < va.max(vb) - slack || vr > va + vb + slack),
-        BoolOp::Intersect => vr > va.min(vb) + slack,
-    };
+    let (_, wrong, _) = volume_bounds(va, vb, op, r.map(|_| vr));
     if wrong {
         let what = match op {
             BoolOp::Cut => "cut",
@@ -86,6 +107,21 @@ pub(crate) fn volumes_possible(a: &Body, b: &Body, op: BoolOp, r: Option<&Body>)
         )));
     }
     Ok(())
+}
+
+/// The check's slack, whether the result volume `vr` (`None`: no result, an empty one) is one no
+/// boolean `op` of volumes `va` and `vb` can have, and the bounds it is compared against.
+pub(crate) fn volume_bounds(va: f64, vb: f64, op: BoolOp, vr: Option<f64>) -> (f64, bool, Vec<f64>) {
+    // Mass properties are accurate to far better than this; the wrong results it is for are off
+    // by a large part of an operand.
+    let slack = 1e-3 * (va + vb);
+    let v = vr.unwrap_or(0.0);
+    let (wrong, bounds) = match op {
+        BoolOp::Cut => (v > va + slack || va - v > vb + slack, vec![va + slack, va - vb - slack]),
+        BoolOp::Union => (vr.is_some() && (v < va.max(vb) - slack || v > va + vb + slack), vec![va.max(vb) - slack, va + vb + slack]),
+        BoolOp::Intersect => (v > va.min(vb) + slack, vec![va.min(vb) + slack]),
+    };
+    (slack, wrong, bounds)
 }
 
 /// A boolean's result with each edge cut where its crease turns over
