@@ -262,10 +262,14 @@ mod tests {
         let under = surface_edit::covered(&scan, &made.fitted.surface, 1.0, 5_000);
         let (rms, max) = distance(&made.fitted.surface, &under);
         assert!(rms < 0.02 && max < 0.1, "on the tube: {rms} {max}");
-        // The net reaches the part's ends.
+        // The net reaches the part's ends, its v along the cylinder's axis either way: the fitted
+        // axis is a direction of the normals' spread (`fit::cylinder`, a principal axis), whose
+        // sign the fit does not choose. A last-bit change in the sines and cosines (v0.64.0's
+        // pinned libm) turned it from +Z to -Z here, the same tube, radius and fit.
         let surface = &made.fitted.surface;
         let (start, end) = (surface.eval(0.5, 0.0).unwrap(), surface.eval(0.5, 1.0).unwrap());
-        assert!(start.z.abs() < 0.5 && (end.z - 40.0).abs() < 0.5, "{start:?} {end:?}");
+        let (low, high) = (start.z.min(end.z), start.z.max(end.z));
+        assert!(low.abs() < 0.5 && (high - 40.0).abs() < 0.5, "{start:?} {end:?}");
     }
 
     /// About the world's Z the tube's cylinder is found across it; about X it is no cylinder of

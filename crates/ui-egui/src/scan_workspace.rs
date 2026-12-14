@@ -354,7 +354,8 @@ mod tests {
     /// Model Align to CAD, Square to Symmetry Square Up and Flat Template Template. In every
     /// language the button reads the command's own translated label, whole (two lines at most),
     /// but for a word wider than the button, which the ribbon shortens as it does any such label
-    /// (German Rekonstruieren, Polish Rekonstrukcja) and the German "An Symmetrie ausrichten".
+    /// (German Rekonstruieren, Polish Rekonstrukcja, Catalan Reconstrueix and Czech Rekonstrukce,
+    /// translated in v0.63.0 and v0.64.0) and the German "An Symmetrie ausrichten".
     #[test]
     fn the_scan_tabs_buttons_say_the_tools_own_names() {
         let app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
@@ -379,7 +380,13 @@ mod tests {
                     assert_eq!(label, locale.command(id, c.label), "{id} in {}", catalog.id);
                     let width = crate::ribbon::button_width(&painter, label) - crate::ribbon::BUTTON_LABEL_PADDING;
                     let lines = crate::ribbon::button_lines(&painter, label, width);
-                    let known = [("scan.reconstruct", "de"), ("scan.reconstruct", "pl"), ("scan.square_to_symmetry", "de")];
+                    let known = [
+                        ("scan.reconstruct", "ca"),
+                        ("scan.reconstruct", "cs"),
+                        ("scan.reconstruct", "de"),
+                        ("scan.reconstruct", "pl"),
+                        ("scan.square_to_symmetry", "de"),
+                    ];
                     if (lines.len() > 2 || lines.iter().any(|l| l.contains('…'))) && !known.contains(&(id, catalog.id)) {
                         cut.push(format!("{id} in {}: {lines:?}", catalog.id));
                     }

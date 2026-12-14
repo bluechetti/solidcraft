@@ -240,7 +240,7 @@ pub(crate) fn body_from_smlib_ordered(brep: &solidcraft_smlib::Brep) -> Result<(
     let body = Body::from_smlib_record_unchecked(record, fast)?;
     if report.reversed_faces > 0
         && !crate::validation::skipped()
-        && let Some(failure) = crate::validation::failing_check(&body)?.gate()?
+        && let Some(failure) = crate::validation::failing_check(&body)?.into_failure()
     {
         return Err(KernelError::Failed(format!(
             "SMLib export: SMLib's check refuses the record of the result as kept (faces turned over: {}): {failure}",

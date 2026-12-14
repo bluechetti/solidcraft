@@ -409,9 +409,8 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                     "views": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "minItems": 1,
                         "maxItems": MAX_VIEWS,
-                        "description": "Up to 6 standard or saved views as tiles of one picture; the reply's `tiles` says where each is"
+                        "description": "Up to 6 views tiled in one picture (reply: `tiles`)"
                     },
                     "path": string("Also keep the PNG at this path"),
                     "width": {"type": "integer", "description": "Render width in pixels (model renders; default 960)"},
@@ -817,12 +816,12 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
             "Read a document of SolidCraft's bundled agent skills (solidcraft-modeling, solidcraft-mechanisms, \
              solidcraft-editing, solidcraft-checking, solidcraft-reporting, solidcraft-sheetmetal, solidcraft-scan-to-cad) from the copy built into SolidCraft. \
              `file` defaults to reference.md, or SKILL.md for skills without reference.md; each skill also has SKILL.md. \
-             `section` returns one section (\"contents\" lists them). Unknown skills, files or sections are refused with the available ones.",
+             Unknown skills, files or sections are refused with the available ones.",
             object(
                 json!({
                     "skill": string("Skill name, such as solidcraft-modeling"),
                     "file": {"type": "string", "description": "Document of that skill (defaults to reference.md, or SKILL.md when the skill has none)", "default": "reference.md"},
-                    "section": string("A heading, or \"contents\" (default: all)"),
+                    "section": string("One section by heading; \"contents\" lists them (default: all)"),
                 }),
                 &["skill"],
             ),
@@ -890,7 +889,7 @@ fn inspect_design_tool(opts: Options) -> Value {
          `joints: \"summary\"` the rigid joints holding an imported assembly's contents are only counted, per component, in \
          `joint_summary`), \
          the active sketch, selection and undo depth. On a large design keep the reply small with `timeline: \"summary\"` \
-         (each feature as id, name, type, and error or warning only when it has one) or false, and `bodies: \"names\"` or false (lists of names narrow both).",
+         (each feature as id, name, type, and error or warning only when it has one) or false, and `bodies: \"names\"` or false.",
             object(
                 json!({
                     "measure": {"type": "boolean", "description": "Measure bodies (default true)"},
@@ -967,7 +966,7 @@ fn inspect_words(params: &Value, compact: bool) -> Result<(), String> {
 }
 
 /// `inspect_design`'s `bodies` argument without compact output.
-const BODIES_ARG: &str = "true (default): every body as `measure` says; a list of body names: only those; \"names\": only the body names, nothing measured; false: no bodies";
+const BODIES_ARG: &str = "true (default): every body as `measure` says; a list: those bodies; \"names\": only the body names, nothing measured; false: no bodies";
 
 /// A tool result: content blocks plus the error flag. JSON is never pretty-printed, whatever
 /// the options: an agent pays for every byte, and the whitespace was a third of what agents read
