@@ -406,6 +406,11 @@ More detail follows the scan more closely and smooths less. Every scan fitter se
 Detail row: New Free Form as a count, Fit Surface and Fit Patches as Automatic (as many as the
 scan tolerance asks) or a count set, Wrap Surface as Low, Medium or Fine.
 
+The counts reach different heights: New Free Form's 4 to 12, as its faces are shaped by hand
+and joined into a network, where fewer points keep each face easy to drag; Fit Surface's and Fit
+Patches' 4 to 30, as they fit a region at once. More detail on a Free Form comes from more faces
+or Increase Resolution in Edit Surface, not a higher count.
+
 - **In SolidCraft:** the Detail row of New Free Form, Wrap Surface, Fit Surface and Fit Patches;
   `count` of `scan.free_form`, `controls` of `scan.fit_surface` and `scan.fit_patches`, `details`
   of `scan.wrap_surface`.
