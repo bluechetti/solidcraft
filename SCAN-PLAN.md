@@ -759,6 +759,31 @@ Order (the user's "go ahead", 2026-12-08):
      closing tunnels on a first reduction instead of the full scan; the thinned path kept at the
      normal patch cap (kept at 60,000 patches it held more of the pump, 0.9945 / 0.9895 against
      0.9701 / 0.9625, and of the rim, but was slower and a hair worse on the bracket).
+   - **A memo of proven B-spline coincidences: no gain, parked (2026-12-14, Air speed #8).**
+     Proofs of `certify_nurbs_full_coincidence` kept by both surfaces' content and the tolerance
+     (`Proof::BsplineCoincidence`, `proved_once`); the rim's design byte-identical. Before the
+     spokes' batched join it cut the slowest spoke join 170 s to 143 s; after it, side by side
+     under one load, nothing: `smlib_boolean_union_all` 157.3 s against 157.5 s, the hub holes'
+     extrudes 171.0 against 170.3 s, the verdict 0.8537 / 0.8498 either way. The batched join no
+     longer proves the same pairs again. Local branch `coincide-memo` (87f35fcc30), not pushed.
+     The rim's time is now the union of the batched spokes (85 s in one call) and the hub holes'
+     booleans (#15, parked).
+   - **Certified partials from the points near the parameter: parked (2026-12-14).** The
+     bracket's refused round (10 edges, r 1.08, "the geometry limits the radius to 0.1284 mm")
+     walks 4 face loops on its own fitted blend sheets (13,536 and 14,000 points, a pole), each
+     4,212 to 5,022 `certified_partials` calls. Each call read the whole net; read from the 16
+     points whose basis is not zero there (the same table to the bit), a walk takes 0.5 s for
+     4.1 to 4.9 s and the refusal 27.6 s of CPU for 48 s, upstream main, the same refusal. About
+     two thirds of a walk's calls repeat a parameter it asked before (1,400 to 1,674 distinct of
+     4,212 to 5,022, 194 to 215 within 1e-6): a second waste, not touched. Not filed upstream:
+     solidcore takes a speed-up only on a case slow for users that anyone can open, and the
+     bracket is the user's own scan. A dome tried as a public case (a 3 × 3, 140 × 96 B-spline cap
+     with its apex row collapsed, a boss rounded beside the apex,
+     `/Volumes/ProFixesBuild/runs/dome/make_dome.py`) is refused in 3.6 s and its walks ask
+     `certified_partials` nothing: the pole is on the round's own sheet, not on a face it starts
+     from. Not in the fork either (kernel divergence, and no whole-run gain on the scans). Ready
+     to resume with a public case: branch `windowed-partials-upstream` (99d2394017, on upstream
+     0c85c54157), drafts `/Volumes/ProFixesBuild/runs/determ/UPSTREAM-{ISSUE,PR}-windowed-partials.md`.
    - Step 0's rim run (`/Volumes/ProFixesBuild/runs/form/region-2026-12-08.out`): 81.4 %; of
      18.6 points out the barrel's lips and flanges hold 8.6 (5.8 of them at h -60 to -40, where
      the spokes join), the spokes 4.7, the hub 3.6, the skins 1.7.
