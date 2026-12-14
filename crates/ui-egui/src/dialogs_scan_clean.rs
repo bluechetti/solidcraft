@@ -1097,6 +1097,11 @@ mod tests {
             let added = h.app.session.doc.features.len() - features;
             assert_eq!(added, usize::from(!on), "in place {on}: a step for the speck only with the preference off");
         }
+        // The preference's note names the two that missed it before.
+        let note = solidcraft_ui_text::tr("prefs.scan_clean_in_place_note");
+        for tool in ["cmd.scan_clean_up", "cmd.scan_remove_markers"] {
+            assert!(note.contains(solidcraft_ui_text::tr(tool)), "{note}");
+        }
     }
 
     /// A click on the speck keeps it: nothing is left to take off; a click on the block marks

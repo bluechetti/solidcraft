@@ -4535,6 +4535,10 @@ mod tests {
         assert_ne!(selected, nothing, "the scan selected is painted in the selection colour with no dialog open");
 
         assert!(h.app.preferences.free_form_plain_scan, "on by default");
+        // Its words say what it covers: every scan tool that marks the scan (Fit Shape, Split,
+        // Select on Scan too), not the Free Form tools alone (controls audit 2026-12-10).
+        let words = format!("{} {}", solidcraft_ui_text::tr("prefs.free_form_plain_scan"), solidcraft_ui_text::tr("prefs.free_form_plain_scan_note"));
+        assert!(!words.to_lowercase().contains("free form") && !words.to_lowercase().contains("free-form"), "{words}");
         h.app.start("scan.edit_surface");
         h.frames(3);
         assert!(crate::dialogs_scan_free_form::plain_scan(&h.app));
