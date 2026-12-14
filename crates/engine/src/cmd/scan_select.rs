@@ -142,6 +142,20 @@ pub fn stamp(s: &Session) -> u64 {
 #[allow(clippy::type_complexity)]
 static TOPOLOGY: Mutex<Option<([usize; 4], u64, Arc<Topology>)>> = Mutex::new(None);
 
+/// The last unexplained reading ([`unexplained`]): what it was read of, and the distances and
+/// pieces it found. Holding the topology keeps it from being freed and its address taken again.
+struct Unexplained {
+    topology: Arc<Topology>,
+    tolerance: f64,
+    explained: f64,
+    positions: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
+    distances: Arc<Vec<f32>>,
+    pieces: Arc<Vec<Vec<usize>>>,
+}
+
+static UNEXPLAINED: Mutex<Option<Unexplained>> = Mutex::new(None);
+
 fn mesh_key(positions: &[Vec3], triangles: &[[u32; 3]]) -> u64 {
     let mut h = triangles_key(triangles) ^ (positions.len() as u64).rotate_left(17);
     for p in positions {
@@ -481,7 +495,7 @@ const LEAST_PIECE: usize = 50;
 /// largest first; the piece asked for (the largest
 /// by default), grown by the rings asked for, is what is selected. Nothing is selected when the
 /// solid explains the whole scan.
-fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Topology, cmd: &str) -> Result<(Vec<bool>, Vec<ScanUnexplainedPiece>, f64)> {
+fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Arc<Topology>, cmd: &str) -> Result<(Vec<bool>, Vec<ScanUnexplainedPiece>, f64)> {
     let (solid, piece, grow) = match v {
         Value::String(b) => (b.clone(), 0, 0),
         Value::Object(_) => {
@@ -502,6 +516,7 @@ fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Topology, cmd: &st
     }
     let budget = super::tolerance::budget(s, scan);
     let (tolerance, limit) = (budget.tolerance, budget.explained());
+    let _s_mesh = solidcraft_profile::span("scan", "unexplained: mesh");
     let surface = {
         let state = s.model.state();
         let model = state.body(&solid).ok_or_else(|| bad(cmd, format!("there is no body `{solid}`")))?;
@@ -513,11 +528,47 @@ fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Topology, cmd: &st
             .mesh(&solidcraft_kernel::MeshTolerance::chord(budget.chord()))
             .map_err(|e| bad(cmd, format!("`{solid}` cannot be measured against the scan: {e}")))?
     };
+    drop(_s_mesh);
     let count = topology.triangle_count();
-    let middles: Vec<Vec3> = (0..count).map(|t| topology.middle(t)).collect();
-    let distances = solidcraft_scan::deviation::measure(&middles, &surface, tolerance, f64::INFINITY).values;
-    let off = budget.unexplained(topology, &distances);
-    let pieces: Vec<Vec<usize>> = topology.pieces(&off).into_iter().filter(|p| p.len() >= LEAST_PIECE).collect();
+    // The scan's distances from the body and the pieces they leave, as last read where the scan,
+    // the body's mesh (bit for bit) and the budget are those of then: the rest rounds ask again of
+    // a body no step changed (a water pump's route asked 7 times of 3 bodies, 2026-12-14).
+    let same = |u: &Unexplained| {
+        Arc::ptr_eq(&u.topology, topology)
+            && u.tolerance.to_bits() == tolerance.to_bits()
+            && u.explained.to_bits() == limit.to_bits()
+            && u.triangles == surface.triangles
+            && u.positions.len() == surface.positions.len()
+            && u.positions
+                .iter()
+                .zip(&surface.positions)
+                .all(|(a, b)| a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.z.to_bits() == b.z.to_bits())
+    };
+    let known = UNEXPLAINED.lock().ok().and_then(|c| c.as_ref().filter(|u| same(u)).map(|u| (u.distances.clone(), u.pieces.clone())));
+    let (distances, pieces) = match known {
+        Some(known) => known,
+        None => {
+            let middles: Vec<Vec3> = (0..count).map(|t| topology.middle(t)).collect();
+            let distances = {
+                let _s = solidcraft_profile::span("scan", "unexplained: measure");
+                Arc::new(solidcraft_scan::deviation::measure(&middles, &surface, tolerance, f64::INFINITY).values)
+            };
+            let off = budget.unexplained(topology, &distances);
+            let pieces: Arc<Vec<Vec<usize>>> = Arc::new(topology.pieces(&off).into_iter().filter(|p| p.len() >= LEAST_PIECE).collect());
+            if let Ok(mut c) = UNEXPLAINED.lock() {
+                *c = Some(Unexplained {
+                    topology: topology.clone(),
+                    tolerance,
+                    explained: limit,
+                    positions: surface.positions.clone(),
+                    triangles: surface.triangles.clone(),
+                    distances: distances.clone(),
+                    pieces: pieces.clone(),
+                });
+            }
+            (distances, pieces)
+        }
+    };
     let described = pieces
         .iter()
         .enumerate()
