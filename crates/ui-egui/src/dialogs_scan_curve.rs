@@ -44,9 +44,11 @@ impl CurveOnScan {
         format!("{:?}{}", self.picks, self.closed)
     }
 
-    /// The stroke being drawn, forgotten (a copy of the values kept for Undo).
+    /// The stroke being drawn, forgotten (a copy of the values kept for Undo), and the line being
+    /// laid let go: put back, the values lay their own.
     pub(crate) fn forget_stroke(&mut self) {
         self.stroke.clear();
+        self.pending = None;
     }
 
     /// The points clicked dropped, OK not pressed yet. Whether there were any.
@@ -71,19 +73,42 @@ pub struct CurveOnScan {
     shown: Option<Shown>,
     /// The stroke being drawn, on the screen, until the button is let go.
     stroke: Vec<egui::Pos2>,
+    /// The line being laid beside the window (a large scan), the last one staying drawn meanwhile.
+    pending: Option<std::sync::Arc<crate::scan_job::Job<Key, Laid>>>,
+    /// The values the scan gave no tolerance for: nothing laid, and not tried again.
+    unlaid: Option<Key>,
 }
 
 impl Default for CurveOnScan {
     fn default() -> Self {
-        CurveOnScan { scan: None, picks: Vec::new(), closed: false, tolerance: 0.0, shown: None, stroke: Vec::new() }
+        CurveOnScan {
+            scan: None,
+            picks: Vec::new(),
+            closed: false,
+            tolerance: 0.0,
+            shown: None,
+            stroke: Vec::new(),
+            pending: None,
+            unlaid: None,
+        }
     }
 }
 
+/// What a line was laid for: the scan clicked, the points, the closing, the tolerance (0 for the
+/// scan's own) and the design's revision.
+type Key = (Option<String>, Vec<[u64; 3]>, bool, u64, u64);
+
+/// The line on the scan, the fit points, how far the curve strays and its length; or why not.
+type Line = Result<(Vec<Vec3>, Vec<Vec3>, f64, f64), String>;
+
+/// The tolerance the line was laid within (the scan's own where none was given) and the line, for
+/// two points or more; `None` when the scan gives no tolerance.
+type Laid = Option<(f64, Option<Line>)>;
+
 #[derive(Clone, Debug)]
 struct Shown {
-    key: (Vec<[u64; 3]>, bool, u64, u64),
-    /// The line on the scan, the fit points, how far the curve strays and its length; or why not.
-    result: Result<(Vec<Vec3>, Vec<Vec3>, f64, f64), String>,
+    key: Key,
+    result: Line,
 }
 
 pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::SelInput>)> {
@@ -98,29 +123,48 @@ fn bits(v: Vec3) -> [u64; 3] {
     [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]
 }
 
-/// Lay the line again when the points, the closing, the tolerance or the design have changed.
-fn lay(app: &SolveApp, k: &mut CurveOnScan) {
-    // The scan's own tolerance, once there is one scan to take it from (the selected or only one,
-    // or the one clicked).
-    if !(k.tolerance > 0.0)
-        && let Ok(tolerance) = engine_curve::default_tolerance(&app.session, k.scan.as_deref())
-    {
-        k.tolerance = tolerance;
+/// The line through `picks` laid on the scan in `s` within `tolerance` (the scan's own when 0: as
+/// fine as its triangles, found from the scan clicked, else the selected or only one); only the
+/// tolerance for fewer than two points.
+fn laid(s: &solidcraft_engine::Session, scan: Option<&str>, picks: &[Vec3], closed: bool, tolerance: f64) -> Laid {
+    let tolerance = if tolerance > 0.0 { tolerance } else { engine_curve::default_tolerance(s, scan).ok()? };
+    if picks.len() < 2 {
+        return Some((tolerance, None));
     }
-    let key = (k.picks.iter().map(|p| bits(*p)).collect(), k.closed, k.tolerance.to_bits(), app.session.revision);
-    if k.shown.as_ref().is_some_and(|s| s.key == key) || k.picks.len() < 2 || !(k.tolerance > 0.0) {
-        if k.picks.len() < 2 {
-            k.shown = None;
-        }
+    let line = engine_curve::preview(s, scan, picks, closed, tolerance).map_err(|e| e.to_string()).map(|(_, laid, fitted)| {
+        let length = laid.path.windows(2).map(|w| (w[1] - w[0]).len()).sum();
+        (laid.path, fitted.fit, fitted.max, length)
+    });
+    Some((tolerance, Some(line)))
+}
+
+/// Lay the line again when the points, the closing, the tolerance or the design have changed:
+/// beside the window on a large scan (the scan's own tolerance with it, the first time), the last
+/// line staying drawn until the new one is there.
+fn lay(app: &SolveApp, k: &mut CurveOnScan) {
+    let key = (k.scan.clone(), k.picks.iter().map(|p| bits(*p)).collect(), k.closed, k.tolerance.to_bits(), app.session.revision);
+    if k.picks.len() < 2 {
+        k.shown = None;
+    }
+    // Laid already, or fewer than two points with the tolerance known: nothing to lay.
+    let tolerance_known = k.tolerance > 0.0;
+    if k.shown.as_ref().is_some_and(|s| s.key == key) || (k.picks.len() < 2 && tolerance_known) || k.unlaid.as_ref() == Some(&key) {
+        k.pending = None;
         return;
     }
-    let result = engine_curve::preview(&app.session, k.scan.as_deref(), &k.picks, k.closed, k.tolerance).map_err(|e| e.to_string()).map(
-        |(_, laid, fitted)| {
-            let length = laid.path.windows(2).map(|w| (w[1] - w[0]).len()).sum();
-            (laid.path, fitted.fit, fitted.max, length)
-        },
-    );
-    k.shown = Some(Shown { key, result });
+    let (scan, picks, closed, tolerance) = (k.scan.clone(), k.picks.clone(), k.closed, k.tolerance);
+    let work = move |s: &solidcraft_engine::Session| laid(s, scan.as_deref(), &picks, closed, tolerance);
+    let Some(made) = crate::scan_job::fetch(app, &mut k.pending, &key, work) else { return };
+    let Some((tolerance, line)) = made else {
+        k.unlaid = Some(key);
+        return;
+    };
+    k.tolerance = tolerance;
+    if let Some(result) = line {
+        // Under the tolerance now filled in, so that it is not laid again.
+        let key = (k.scan.clone(), k.picks.iter().map(|p| bits(*p)).collect(), k.closed, k.tolerance.to_bits(), app.session.revision);
+        k.shown = Some(Shown { key, result });
+    }
 }
 
 /// The dialog's rows.
@@ -155,6 +199,9 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut CurveOnScan) -> bool {
         None => {}
     }
     ui_kit::text(ui, tr("ui.scan_curve_hint"), ui_kit::Text::Hint("scan_curve_hint"));
+    if k.pending.is_some() {
+        crate::scan_job::refining_note(ui, "scan_curve_refining");
+    }
     false
 }
 
@@ -162,6 +209,10 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut CurveOnScan) -> bool {
 pub fn commands(k: &CurveOnScan) -> Result<Vec<(String, Value)>, String> {
     if k.picks.len() < 2 {
         return Err(tr("ui.scan_curve_need").into());
+    }
+    // The line drawn is for points or values since changed: OK waits for the one being laid.
+    if k.pending.is_some() {
+        return Err(tr("ui.scan_refining").into());
     }
     if let Some(Err(why)) = k.shown.as_ref().map(|s| &s.result) {
         return Err(why.clone());
@@ -472,6 +523,56 @@ mod tests {
         h.frames(1);
         assert_eq!(kind(&h).picks.len(), before, "one Undo took the stroke back");
         assert!(drawing(&h.app), "the dialog stays open");
+    }
+
+    /// On a large scan the line is laid beside the window: the frame after a point is added still
+    /// draws the last line and says it is working, OK waits and the design is untouched; once the
+    /// worker hands back, the line is the one laid here.
+    #[test]
+    fn on_a_large_scan_the_line_is_laid_beside_the_window() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("tube.stl");
+        std::fs::write(&path, tube_stl(64)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.step(&json!({"view_anim": "top"})).unwrap();
+        h.app.start("scan.curve_on_scan");
+        h.frames(2);
+        for [x, y] in [[-12.0, 8.0], [0.0, 20.0], [12.0, 32.0]] {
+            let z = (400.0f64 - x * x).sqrt();
+            h.step(&json!({"click": {"world": [x, y, z]}})).unwrap();
+            h.frames(2);
+        }
+        let first = kind(&h).shown.clone().expect("the line for three points");
+        assert!(kind(&h).pending.is_none(), "a small scan is laid here");
+        let features = h.app.session.doc.features.len();
+        crate::scan_job::force(true);
+        let gate = crate::scan_job::hold();
+        if let Some(Kind::ScanCurve(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.picks.push(Vec3::new(0.0, 38.0, 20.0));
+        }
+        h.frames(2);
+        let k = kind(&h);
+        assert!(k.pending.is_some(), "laid beside the window");
+        assert_eq!(k.shown.as_ref().map(|s| &s.key), Some(&first.key), "the last line stays drawn meanwhile");
+        assert!(commands(k).is_err(), "OK waits for the line being laid");
+        assert_eq!(h.app.session.doc.features.len(), features, "nothing in the design changed");
+        gate.open();
+        for _ in 0..1000 {
+            h.frames(1);
+            if kind(&h).pending.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::scan_job::force(false);
+        let k = kind(&h);
+        assert!(k.pending.is_none(), "laid");
+        let now = k.shown.clone().expect("the new line");
+        assert_ne!(now.key, first.key, "for four points");
+        let Some((_, Some(here))) = laid(&h.app.session, k.scan.as_deref(), &k.picks, k.closed, k.tolerance) else { panic!("laid here") };
+        assert_eq!(format!("{:?}", now.result), format!("{here:?}"), "as laid on the window thread");
+        assert!(now.result.is_ok() && commands(k).is_ok());
+        assert_eq!(h.app.session.doc.features.len(), features);
     }
 
     /// A click tool turned on over Curve on Scan (Length on Scan here) takes the clicks: the curve
