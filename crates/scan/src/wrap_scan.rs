@@ -137,6 +137,20 @@ pub enum WrapError {
     /// Every round's coarse mesh had a side of more than two faces, which no patch network can be
     /// sewn along: where the first such side lies.
     Sides(Vec3),
+    /// The watch over the work asked it to stop (the app's Cancel, `control.cancel`).
+    Cancelled,
+}
+
+/// [`WrapError::Cancelled`] once the watch over this thread asks the wrap to stop: asked between
+/// its steps, each round and each try, as its reductions ask it every few hundred collapses
+/// ([`reduce::reduce_watched`]).
+fn go_on() -> Result<(), WrapError> {
+    if solidcraft_kernel::watch::cancelled() { Err(WrapError::Cancelled) } else { Ok(()) }
+}
+
+/// A reduction of the wrap's, or [`WrapError::Cancelled`] where Cancel stopped it.
+fn finished(r: reduce::Reduced) -> Result<reduce::Reduced, WrapError> {
+    if r.stopped == reduce::Stopped::Cancelled { Err(WrapError::Cancelled) } else { Ok(r) }
 }
 
 impl std::fmt::Display for WrapError {
@@ -144,6 +158,7 @@ impl std::fmt::Display for WrapError {
         match self {
             WrapError::Input(why) => write!(f, "{why}"),
             WrapError::Reduce => write!(f, "the scan could not be reduced"),
+            WrapError::Cancelled => write!(f, "cancelled"),
             WrapError::Sides(at) => write!(
                 f,
                 "the coarse mesh joined the two sides of a wall thinner than the tolerance near ({:.3}, {:.3}, {:.3}): a smaller tolerance keeps them apart",
@@ -251,6 +266,7 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
     // margin, as the tidy pass may pair a few triangles differently).
     let count = |r: &reduce::Reduced| patches_laid(&r.positions, &r.triangles);
     let (first, kept) = reduce::reduce_held_kept(scan, held, budget, tree).ok_or(WrapError::Reduce)?;
+    let first = finished(first)?;
     let wanted = count(&first);
     if wanted <= cap {
         return Ok((first, false, 1.0, wanted, reductions));
@@ -278,6 +294,7 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
     for _ in 0..FIT_TRIES {
         reductions += 1;
         let (r, state) = tightest.1.loosened(scale / tightest.0);
+        let r = finished(r)?;
         let n = count(&r);
         if n > cap && under.is_none() {
             match before.take() {
@@ -321,7 +338,7 @@ fn reduce_once(scan: &Scan, tree: &TriangleTree, budget: &[f64], cap: usize) -> 
             Some((k, r)) if count(&r) <= MOST_HELD.max(cap) => Ok((r, true, k, wanted, reductions)),
             _ => {
                 let to_cap = reduce::Settings { target: (cap / 3).max(4), max_error: 0.0, keep_rim: false };
-                Ok((reduce::reduce(scan, to_cap).ok_or(WrapError::Reduce)?, true, scale, wanted, reductions + 1))
+                Ok((finished(reduce::reduce_watched(scan, to_cap).ok_or(WrapError::Reduce)?)?, true, scale, wanted, reductions + 1))
             }
         },
     }
@@ -341,7 +358,7 @@ const EVEN_ROUNDS: usize = 6;
 /// A capped coarse mesh that is mostly slivers made fit to lay patches on, with about as many
 /// patches as it would have laid: its holes no wider than a side of its triangles (were they all alike) closed
 /// ([`even::close_small_holes`]) and its triangles made even ([`even::even`]). How many holes
-/// were closed; `None` where the mesh is left as it is.
+/// were closed; `None` where the mesh is left as it is. Cancel stops it between its tries.
 ///
 /// A reduction cut to the most patches keeps what costs most to lose, so on a scan of many small
 /// holes and features it is rings of slivers round the holes and crumples round the features
@@ -350,7 +367,7 @@ const EVEN_ROUNDS: usize = 6;
 /// the mesher cannot follow them. Even triangles of the same number, with the holes the
 /// triangles cannot go round closed: 66 % of that scan within the tolerance, not 58; half the
 /// patches that turn past a right angle.
-fn evened(r: &mut reduce::Reduced, under: &Under) -> Option<usize> {
+fn evened(r: &mut reduce::Reduced, under: &Under) -> Result<Option<usize>, WrapError> {
     let _span = solidcraft_profile::span("scan", "wrap: evened");
     let had = patches_laid(&r.positions, &r.triangles);
     // Only a reduction that is mostly slivers: one of well-shaped triangles lays the scan as
@@ -359,7 +376,7 @@ fn evened(r: &mut reduce::Reduced, under: &Under) -> Option<usize> {
     let corners = |t: &[u32; 3]| Some([*r.positions.get(t[0] as usize)?, *r.positions.get(t[1] as usize)?, *r.positions.get(t[2] as usize)?]);
     let slivers = r.triangles.iter().filter(|t| corners(t).is_none_or(|c| smallest_angle(c) < SLIVER)).count();
     if (slivers as f64) < SLIVERS * r.triangles.len() as f64 {
-        return None;
+        return Ok(None);
     }
     let whole: f64 = r
         .triangles
@@ -368,7 +385,7 @@ fn evened(r: &mut reduce::Reduced, under: &Under) -> Option<usize> {
         .map(|[a, b, c]| (b - a).cross(c - a).len() / 2.0)
         .sum();
     if r.triangles.is_empty() || !(whole > 0.0) {
-        return None;
+        return Ok(None);
     }
     // The side of the triangles were they all alike and equal-sided.
     let side = (whole / r.triangles.len() as f64 * 4.0 / 3f64.sqrt()).sqrt();
@@ -383,6 +400,7 @@ fn evened(r: &mut reduce::Reduced, under: &Under) -> Option<usize> {
     let (positions, triangles) = (r.positions.clone(), r.triangles.clone());
     let mut most = r.triangles.len();
     for _ in 0..EVEN_TRIES {
+        go_on()?;
         (r.positions, r.triangles) = (positions.clone(), triangles.clone());
         crate::even::even(&mut r.positions, &mut r.triangles, 0.0, most, EVEN_ROUNDS, &project, &facing);
         let laid = patches_laid(&r.positions, &r.triangles);
@@ -392,7 +410,7 @@ fn evened(r: &mut reduce::Reduced, under: &Under) -> Option<usize> {
         }
         most = ((most as f64) * (had as f64) * 0.97 / (laid.max(1) as f64)) as usize;
     }
-    Some(closed)
+    Ok(Some(closed))
 }
 
 fn patches_laid(positions: &[Vec3], triangles: &[[u32; 3]]) -> usize {
@@ -1154,7 +1172,28 @@ fn solve_network(
 /// point at its foot on its patch (rounds of parameter correction); each net held smooth by its
 /// bending. `None` when it cannot be solved. Laid from `nets` (as [`layout`] fitted them), which it
 /// starts from and is held lightly to.
-fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: &[usize], tolerance: f64) -> Option<Vec<[Vec3; 16]>> {
+/// Cancel stops it between its rounds.
+fn refit(
+    scan: &Scan,
+    quads: &[([u32; 4], Vec3)],
+    nets: &[[Vec3; 16]],
+    sampled: &[usize],
+    tolerance: f64,
+) -> Result<Option<Vec<[Vec3; 16]>>, WrapError> {
+    let mut cancelled = false;
+    let fitted = refit_rounds(scan, quads, nets, sampled, tolerance, &mut cancelled);
+    if cancelled { Err(WrapError::Cancelled) } else { Ok(fitted) }
+}
+
+/// [`refit`], `cancelled` set where Cancel stopped it.
+fn refit_rounds(
+    scan: &Scan,
+    quads: &[([u32; 4], Vec3)],
+    nets: &[[Vec3; 16]],
+    sampled: &[usize],
+    tolerance: f64,
+    cancelled: &mut bool,
+) -> Option<Vec<[Vec3; 16]>> {
     let _span = solidcraft_profile::span("scan", "wrap: refit");
     let mut answers = NetAnswers::default();
     if quads.len() != nets.len() || nets.is_empty() {
@@ -1192,6 +1231,10 @@ fn refit(scan: &Scan, quads: &[([u32; 4], Vec3)], nets: &[[Vec3; 16]], sampled: 
     let mut stiff = vec![1.0f64; nets.len()];
     let mut data = Vec::new();
     for round in 0..REFIT_ROUNDS + STIFFER_TRIES {
+        if go_on().is_err() {
+            *cancelled = true;
+            return None;
+        }
         if round < REFIT_ROUNDS {
             data = feet(scan, &current, sampled, REFIT_REACH * tolerance);
         } else {
@@ -2549,7 +2592,11 @@ pub fn thinned(scan: &Scan, settings: &Settings) -> Option<Thinned> {
     if scan.triangle_count() < THIN_OVER * most / 3 {
         return None;
     }
-    let r = reduce::reduce(scan, reduce::Settings { target: 0, max_error: tol, keep_rim: true })?;
+    // Stopped by Cancel, it is none: the caller asks the watch before going on.
+    let r = reduce::reduce_watched(scan, reduce::Settings { target: 0, max_error: tol, keep_rim: true })?;
+    if r.stopped == reduce::Stopped::Cancelled {
+        return None;
+    }
     let wanted = patches_laid(&r.positions, &r.triangles);
     (wanted > THIN_OVER * most).then_some(Thinned { positions: r.positions, triangles: r.triangles, wanted })
 }
@@ -2659,6 +2706,8 @@ fn wrap_core(
     let mut joined: Option<Vec3> = None;
     let mut reductions = 0;
     for round in 1..=ROUNDS {
+        go_on()?;
+        crate::progress::stage("Auto Surface: reducing the scan, round", round - 1, ROUNDS);
         let (mut r, capped, scale, wanted, made) = reduce_once(scan, &tree, &budget, cap)?;
         reductions += made;
         if r.triangles.is_empty() {
@@ -2673,7 +2722,10 @@ fn wrap_core(
         }
         // The coarse mesh tidied, its patches laid and fitted: the patches, the scan's distances
         // from them, and the triangles left unfair; or where a side has more than two faces.
-        let lay = |r: &mut reduce::Reduced| -> Result<(Vec<NurbsSurface>, Vec<f64>, Spread, usize), Vec3> {
+        // `Err(None)`: cancelled.
+        let lay = |r: &mut reduce::Reduced| -> Result<(Vec<NurbsSurface>, Vec<f64>, Spread, usize), Option<Vec3>> {
+            let laying = || go_on().map_err(|_| None);
+            crate::progress::stage("Auto Surface: tidying the coarse mesh", round - 1, ROUNDS);
             // A capped mesh lies off the scan by the scaled budgets: its tidying is held to them too,
             // or every repair of a sliver would look like leaving the scan and none would be made.
             tidy(&mut r.positions, &mut r.triangles, &under, tol * scale.max(1.0), false);
@@ -2684,24 +2736,30 @@ fn wrap_core(
             // Every patch the layout will lay given fair corners, held to the scaled budgets.
             // Its splits held to the most patches: none where the coarse mesh already lays as many.
             let room = cap.saturating_sub(patches_laid(&r.positions, &r.triangles)) / 3;
+            laying()?;
             let unfair = fair_corners(&mut r.positions, &mut r.triangles, &under, tol * scale.max(1.0), room);
             // Last, the few triangles still degenerate, whatever holds their vertices.
             crate::even::without_degenerate(&mut r.positions, &mut r.triangles, &|p| under.normal(p));
             // A side of more than two faces can't be sewn.
             if let Some(at) = overfull_side(&r.positions, &r.triangles) {
-                return Err(at);
+                return Err(Some(at));
             }
             // Specks the reduction left apart from the part, smaller across than a few tolerances,
             // are no part of it: laid, each is a closed blob of patches the sew takes as a void
             // inside the part, and the kernel's check refuses the body (a water pump's wrap,
             // two of six patches 0.2 mm across, 2026-12-12).
             without_specks(&r.positions, &mut r.triangles, SPECK_TOLERANCES * tol);
+            laying()?;
+            crate::progress::stage("Auto Surface: laying the patches", round - 1, ROUNDS);
             let (quads, nets) = layout(&under, &r.positions, &r.triangles, tol);
+            laying()?;
             let mut faces = surfaces(&nets);
             let mut d = distances(fit, &faces, &sampled);
             let mut spread = self::spread(&d, &weight, tol);
             // The whole network fitted at once, kept where it lies nearer the scan and no patch folds.
-            if let Some(fitted) = refit(fit, &quads, &nets, &sampled, tol) {
+            laying()?;
+            crate::progress::stage("Auto Surface: fitting the patches to the scan", round - 1, ROUNDS);
+            if let Some(fitted) = refit(fit, &quads, &nets, &sampled, tol).map_err(|_| None)? {
                 let refaced = surfaces(&fitted);
                 let d2 = distances(fit, &refaced, &sampled);
                 let spread2 = self::spread(&d2, &weight, tol);
@@ -2709,26 +2767,34 @@ fn wrap_core(
                     (faces, d, spread) = (refaced, d2, spread2);
                 }
             }
+            laying()?;
             Ok((faces, d, spread, unfair))
         };
         // A capped mesh still mostly slivers is laid made even as well, and that kept if it holds
         // more of the scan: even triangles lay better patches, but a reduction by error has its
         // triangles where the error is, and holds more wherever it is sound.
         let mut made_even = r.clone();
-        let also = if capped { evened(&mut made_even, &under) } else { None };
+        let also = if capped { evened(&mut made_even, &under)? } else { None };
         let mut holes_closed = closed;
         let mut laid = lay(&mut r);
-        if let Some(more) = also
-            && let Ok(even) = lay(&mut made_even)
-            && laid.as_ref().map_or(true, |own| even.2.within > own.2.within)
-        {
-            (r, laid, holes_closed) = (made_even, Ok(even), closed + more);
+        if matches!(laid, Err(None)) {
+            return Err(WrapError::Cancelled);
+        }
+        if let Some(more) = also {
+            match lay(&mut made_even) {
+                Err(None) => return Err(WrapError::Cancelled),
+                Ok(even) if laid.as_ref().map_or(true, |own| even.2.within > own.2.within) => {
+                    (r, laid, holes_closed) = (made_even, Ok(even), closed + more);
+                }
+                _ => {}
+            }
         }
         // A round with a side of more than two faces is not kept (a later one, its budgets
         // tighter, may keep the wall's sides apart).
         let (faces, d, spread, unfair) = match laid {
             Ok(laid) => laid,
-            Err(at) => {
+            Err(None) => return Err(WrapError::Cancelled),
+            Err(Some(at)) => {
                 joined.get_or_insert(at);
                 if capped || round == ROUNDS {
                     break;
@@ -3632,5 +3698,64 @@ mod tests {
                 settings.tolerance
             );
         }
+    }
+
+    /// A watch that says stop at its `stop_at`-th ask, and counts its asks.
+    struct Asks {
+        asked: std::sync::atomic::AtomicUsize,
+        stop_at: usize,
+    }
+
+    impl solidcraft_kernel::watch::Watch for Asks {
+        fn cancelled(&self) -> bool {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 >= self.stop_at
+        }
+        fn progress(&self, _: &'static str, _: usize, _: usize) {}
+    }
+
+    impl Asks {
+        fn asked(&self) -> usize {
+            self.asked.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    /// Cancel ends a wrap wherever it comes, at the ask that says so (in a reduction, between the
+    /// steps of a round), as `Cancelled`; never told, the wrap is the one made unwatched, and it
+    /// says its steps as it goes (scan audit #46).
+    #[test]
+    fn a_cancelled_wrap_stops_at_once_and_an_uncancelled_one_is_the_same() {
+        use solidcraft_kernel::watch::watching;
+        let (p, t) = sphere(20.0, 60, 120);
+        let scan = Scan::new(&p, &t);
+        let settings = Settings { tolerance: 0.1, ..Settings::default() };
+        let plain = wrap(&scan, &settings).expect("wrap");
+        let asks = |stop_at: usize| std::sync::Arc::new(Asks { asked: Default::default(), stop_at });
+        let never = asks(usize::MAX);
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hook: crate::progress::Hook = {
+            let heard = heard.clone();
+            std::sync::Arc::new(move |stage, _, _| heard.lock().unwrap().push(stage))
+        };
+        let watched = crate::progress::reporting(hook, || watching(never.clone(), || wrap(&scan, &settings))).expect("wrap");
+        let nets = |w: &Wrap| w.faces.iter().flat_map(|f| net_of_bits(f)).collect::<Vec<u64>>();
+        assert_eq!(nets(&watched), nets(&plain), "the same patches");
+        assert_eq!((&watched.coarse, &watched.scan_to_patches), (&plain.coarse, &plain.scan_to_patches));
+        let heard = heard.lock().unwrap();
+        for step in ["Auto Surface: reducing the scan, round", "reducing the scan, triangles collapsed", "Auto Surface: laying the patches"] {
+            assert!(heard.contains(&step), "{step} said: {:?}", heard.iter().collect::<std::collections::BTreeSet<_>>());
+        }
+        let all = never.asked();
+        assert!(all > 4, "asked {all} times");
+        // Told at its first ask, half way and at its last: it stops at that ask, cancelled.
+        for stop_at in [1, all / 2, all] {
+            let told = asks(stop_at);
+            let w = watching(told.clone(), || wrap(&scan, &settings));
+            assert_eq!(w.err(), Some(WrapError::Cancelled), "told at ask {stop_at} of {all}");
+            assert_eq!(told.asked(), stop_at, "no ask after the one that said stop");
+        }
+    }
+
+    fn net_of_bits(f: &NurbsSurface) -> Vec<u64> {
+        crate::surface_edit::points(f).iter().flat_map(|q| [q.x.to_bits(), q.y.to_bits(), q.z.to_bits()]).collect()
     }
 }

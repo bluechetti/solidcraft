@@ -61,6 +61,12 @@ fn patch_face(net: &[cad_values::Vec3; 16]) -> solidcraft_kernel::FaceSpec {
     }
 }
 
+/// [`EngineError::Cancelled`] once the watch over this command (the app's Cancel,
+/// `control.cancel`) asks it to stop: asked between its steps, as the wrap asks it inside its own.
+fn go_on(cmd: &str) -> Result<()> {
+    if solidcraft_kernel::watch::cancelled() { Err(EngineError::Cancelled(cmd.to_owned())) } else { Ok(()) }
+}
+
 /// Most patches allowed, and the fewest a cap may ask for.
 const MOST_PATCHES: u64 = 60_000;
 const FEWEST_PATCHES: u64 = 300;
@@ -133,9 +139,17 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
     // or its reduction they are closed on.
     let edge = Some(handles::median_edge(scan.positions, scan.triangles));
     let close = |of: &solidcraft_scan::Scan| {
-        if close_tunnels { handles::close(of, &handles::Settings { max_size: tunnel_size, tolerance, edge }) } else { None }
+        if close_tunnels {
+            solidcraft_scan::progress::stage("Auto Surface: closing the scan's small tunnels", 0, 1);
+            handles::close(of, &handles::Settings { max_size: tunnel_size, tolerance, edge })
+        } else {
+            None
+        }
     };
-    let unwrapped = |e| bad(cmd, format!("the scan could not be wrapped: {e}"));
+    let unwrapped = |e| match e {
+        wrap_scan::WrapError::Cancelled => EngineError::Cancelled(cmd.to_owned()),
+        e => bad(cmd, format!("the scan could not be wrapped: {e}")),
+    };
     let mut regions: Vec<wrap_planes::PlaneRegion> = Vec::new();
     let mut closed = None;
     let mut wrapped = None;
@@ -146,18 +160,25 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
     // no longer work through every triangle to lay 30,000 patches. Where Find All's shapes are
     // known already, they are the scan's own and are used as they are.
     let known = if with_planes { super::reconstruct::shapes_known(s, &on.body) } else { None };
-    if known.is_none()
-        && let Some(thin) = wrap_scan::thinned(&scan, &settings)
-    {
+    let thin = if known.is_none() {
+        solidcraft_scan::progress::stage("Auto Surface: whether the scan is first thinned", 0, 1);
+        wrap_scan::thinned(&scan, &settings)
+    } else {
+        None
+    };
+    go_on(cmd)?;
+    if let Some(thin) = thin {
         let found = if with_planes {
             plane_regions(&super::reconstruct::shapes_on(s, &on.body, &solidcraft_scan::Scan::new(&thin.positions, &thin.triangles), cmd)?)
         } else {
             Vec::new()
         };
+        go_on(cmd)?;
         let reduced = solidcraft_scan::Scan::new(&thin.positions, &thin.triangles);
         let snapped = (!found.is_empty()).then(|| wrap_planes::snapped(&reduced, &found, tolerance));
         let reduced = snapped.as_deref().map_or(reduced, |positions| solidcraft_scan::Scan::new(positions, &thin.triangles));
         let c = close(&reduced);
+        go_on(cmd)?;
         let c_scan = c.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
         if let Some(w) = wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), &scan, &out_of_reach, thin.wanted).map_err(unwrapped)? {
             (wrapped, closed, regions) = (Some(w), c, found);
@@ -169,16 +190,18 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
             if with_planes {
                 regions = plane_regions(&super::reconstruct::shapes(s, &json!({"body": on.body}), cmd, false)?.outcome);
             }
+            go_on(cmd)?;
             let snapped = (!regions.is_empty()).then(|| wrap_planes::snapped(&scan, &regions, tolerance));
             let snapped_scan = snapped.as_deref().map(|positions| solidcraft_scan::Scan::new(positions, scan.triangles));
             let base = snapped_scan.as_ref().unwrap_or(&scan);
             // With the shapes known, whether the scan is thinned is asked here, of the scan on its planes.
             let mut w = None;
-            if known.is_some()
-                && let Some(thin) = wrap_scan::thinned(base, &settings)
-            {
+            let thin = if known.is_some() { wrap_scan::thinned(base, &settings) } else { None };
+            go_on(cmd)?;
+            if let Some(thin) = thin {
                 let reduced = solidcraft_scan::Scan::new(&thin.positions, &thin.triangles);
                 let c = close(&reduced);
+                go_on(cmd)?;
                 let c_scan = c.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
                 if let Some(fitted) =
                     wrap_scan::wrap_fitted(c_scan.as_ref().unwrap_or(&reduced), base, &out_of_reach, thin.wanted).map_err(unwrapped)?
@@ -190,6 +213,7 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 Some(w) => w,
                 None => {
                     closed = close(base);
+                    go_on(cmd)?;
                     let closed_scan = closed.as_ref().map(|c| solidcraft_scan::Scan::new(&c.positions, &c.triangles));
                     wrap_scan::wrap_whole(closed_scan.as_ref().unwrap_or(base), &settings).map_err(unwrapped)?
                 }
@@ -199,6 +223,8 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
     if w.faces.is_empty() {
         return Err(bad(cmd, "the scan could not be wrapped: no patch could be laid"));
     }
+    go_on(cmd)?;
+    solidcraft_scan::progress::stage("Auto Surface: sewing the patches", 0, 1);
     // The patches share their sides exactly, so they are built straight into one body (each side
     // one edge, laid on its two patches by straight pcurves): no intersection, no gaps. The
     // patches on a plane are one plane face, bounded by the sides of the patches round it.
@@ -235,6 +261,8 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
     // show. Checked on the plan the view draws (display tolerance, as an import's parts are
     // checked), not on a standard export mesh: on a large scan's wrap (26,000 patches, 4 m) that
     // mesh took 1,450 s and 27 GB to say only that the wrap can be drawn.
+    go_on(cmd)?;
+    solidcraft_scan::progress::stage("Auto Surface: whether the wrap can be drawn", 0, 1);
     let _span_mesh = solidcraft_profile::span("scan", "wrap cmd: after sew");
     let unmeshed = match sewn.mesh_plan(&solidcraft_kernel::display_tolerance(sewn.size())) {
         Ok(plan) => solidcraft_kernel::api::DisplayPlan::faces_with_triangles(&plan, sewn.face_count()).iter().filter(|h| !**h).count(),
@@ -256,6 +284,8 @@ fn wrap_scan(s: &mut Session, p: &Value) -> Result<Value> {
             ),
         ));
     }
+    go_on(cmd)?;
+    solidcraft_scan::progress::stage("Auto Surface: keeping the wrap", 0, 1);
     let step = solidcraft_kernel::step_export(&[&sewn], "SolidCraft").map_err(|e| bad(cmd, format!("the sewn patches could not be kept: {e}")))?;
     // A scan has one wrap: wrapped again (more patches, another tolerance), the new wrap takes
     // the earlier one's place, in its feature and under its name, so what was built on it

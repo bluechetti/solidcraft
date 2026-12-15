@@ -148,6 +148,14 @@ pub enum FurringError {
     NoBand,
     /// An option out of range.
     Bad(&'static str),
+    /// The watch over the work asked it to stop (the app's Cancel, `control.cancel`).
+    Cancelled,
+}
+
+/// [`FurringError::Cancelled`] once the watch over this thread asks the work to stop: asked
+/// between its steps, each band and each strip.
+fn go_on() -> Result<(), FurringError> {
+    if solidcraft_kernel::watch::cancelled() { Err(FurringError::Cancelled) } else { Ok(()) }
 }
 
 impl std::fmt::Display for FurringError {
@@ -156,6 +164,7 @@ impl std::fmt::Display for FurringError {
             FurringError::NoWall => write!(f, "no wall to fur: too few scanned points, or `up` runs square to the wall"),
             FurringError::NoBand => write!(f, "no band of the wall is scanned evenly enough for a plane: give `bands`"),
             FurringError::Bad(why) => write!(f, "{why}"),
+            FurringError::Cancelled => write!(f, "cancelled"),
         }
     }
 }
@@ -611,7 +620,9 @@ pub fn plan(scan: &Scan, options: &Options) -> Result<Plan, FurringError> {
     if o.skip.len() > MOST_SKIP || o.skip.iter().flatten().any(|p| !p.is_finite()) {
         return Err(FurringError::Bad("`skip` takes up to 100 rectangles, each two points [x, y, z]"));
     }
+    crate::progress::stage("Furring Strips: reading the wall", 0, 1);
     let wall = wall(scan, o.up, o.toward, o.cell, &o.skip)?;
+    go_on()?;
     let front = &wall.front;
     let levels = row_levels(front, o.tight);
     let mut heights = if o.bands.is_empty() { found_bands(front, &levels) } else { o.bands.clone() };
@@ -619,7 +630,10 @@ pub fn plan(scan: &Scan, options: &Options) -> Result<Plan, FurringError> {
     let mut bands = Vec::new();
     let mut holes: Vec<panel::Hole> = Vec::new();
     let f = &wall.frame;
-    for [from, to] in heights.into_iter().take(MOST_BANDS) {
+    let banded = heights.len().min(MOST_BANDS);
+    for (k, [from, to]) in heights.into_iter().take(MOST_BANDS).enumerate() {
+        go_on()?;
+        crate::progress::stage("Furring Strips: the frame's holes in each band", k, banded);
         let pts: Vec<(f64, f64)> = (0..front.h)
             .filter(|&j| (from..=to).contains(&front.row_height(j)))
             .filter_map(|j| levels.get(j).copied().flatten().map(|l| (front.row_height(j), l)))
@@ -679,10 +693,17 @@ pub fn plan(scan: &Scan, options: &Options) -> Result<Plan, FurringError> {
         b.raised = raise.clamp(0.0, MOST_RAISE);
         b.level += b.raised;
     }
-    let strips: Vec<Strip> = runs.iter().map(|(a, c, on)| strip(&wall, &bands, *a, *c, on, o)).collect();
+    let mut strips: Vec<Strip> = Vec::with_capacity(runs.len());
+    for (k, (a, c, on)) in runs.iter().enumerate() {
+        go_on()?;
+        crate::progress::stage("Furring Strips: the strips", k, runs.len());
+        strips.push(strip(&wall, &bands, *a, *c, on, o));
+    }
     for b in &mut bands {
+        go_on()?;
         b.proud = proud(&wall, b);
     }
+    go_on()?;
     let (battens, unsupported) = if o.batten > 0.0 { battens(&wall, &bands, &strips, o) } else { (Vec::new(), 0) };
     Ok(Plan { wall, bands, strips, battens, unsupported, options: o.clone() })
 }
@@ -1438,5 +1459,33 @@ mod tests {
         assert!((w - (1500.0 - 12.0)).abs() < 1.0, "width {w}");
         let w = clear_width(&pa, &pb, 150.0, None).expect("width");
         assert!((w - (1500.0 - 80.0 - 12.0)).abs() < 1.0, "width {w}");
+    }
+
+    /// Cancel stops the plan at its next step, each ask the one after the last (scan audit #46),
+    /// and a watch that never says so changes nothing.
+    #[test]
+    fn a_cancelled_plan_stops_at_its_next_step() {
+        struct Asks(std::sync::atomic::AtomicUsize, usize);
+        impl solidcraft_kernel::watch::Watch for Asks {
+            fn cancelled(&self) -> bool {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 >= self.1
+            }
+            fn progress(&self, _: &'static str, _: usize, _: usize) {}
+        }
+        let (pos, tris) = ribbed();
+        let scan = Scan::new(&pos, &tris);
+        let o = Options { toward: Some(Vec3::new(1000.0, 0.0, 400.0)), lean: false, standoff: 8.0, batten: 0.0, ..Options::default() };
+        let plain = plan(&scan, &o).expect("a plan");
+        let never = std::sync::Arc::new(Asks(Default::default(), usize::MAX));
+        let watched = solidcraft_kernel::watch::watching(never.clone(), || plan(&scan, &o)).expect("a plan");
+        assert_eq!((watched.strips.len(), watched.bands.len()), (plain.strips.len(), plain.bands.len()));
+        let all = never.0.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(all > 3, "asked {all} times");
+        for stop_at in 1..=all {
+            let told = std::sync::Arc::new(Asks(Default::default(), stop_at));
+            let r = solidcraft_kernel::watch::watching(told.clone(), || plan(&scan, &o));
+            assert_eq!(r.err(), Some(FurringError::Cancelled), "told at ask {stop_at} of {all}");
+            assert_eq!(told.0.load(std::sync::atomic::Ordering::Relaxed), stop_at);
+        }
     }
 }

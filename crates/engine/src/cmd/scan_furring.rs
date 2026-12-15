@@ -101,12 +101,20 @@ struct Worked {
     result: ScanFurringResult,
 }
 
+/// Why the plan gave no strips, as the command says it: Cancel as a cancel, else a refusal.
+fn refused(cmd: &str, e: furring::FurringError, prefix: &str) -> crate::EngineError {
+    match e {
+        furring::FurringError::Cancelled => crate::EngineError::Cancelled(cmd.to_owned()),
+        e => bad(cmd, format!("{prefix}{e}")),
+    }
+}
+
 fn work(s: &Session, p: &Value, cmd: &str) -> Result<Worked> {
     let q = parse(p, cmd)?;
     let label = q.label.clone().filter(|l| !l.trim().is_empty() && l.len() <= 16 && !l.contains(['/', '\\'])).unwrap_or_else(|| "S".into());
     let o = options(&q);
     let on = mesh(s, p, cmd)?;
-    let plan = furring::plan(&on.scan(), &o).map_err(|e| bad(cmd, e.to_string()))?;
+    let plan = furring::plan(&on.scan(), &o).map_err(|e| refused(cmd, e, ""))?;
     let named = names(&plan, &label);
     let f = &plan.wall.frame;
     let on_wall = |q: cad_values::Vec2| f.origin + f.x * q.x + f.y * q.y + plan.wall.normal * plan.front(q.y);
@@ -184,7 +192,7 @@ fn work(s: &Session, p: &Value, cmd: &str) -> Result<Worked> {
         let theirs = mesh(s, &json!({ "body": other }), cmd)?;
         let mut oo = o.clone();
         oo.toward = Some(on.scan().bounds().map_or(f.origin, |(lo, hi)| (lo + hi) * 0.5));
-        let other_plan = furring::plan(&theirs.scan(), &oo).map_err(|e| bad(cmd, format!("opposite: {e}")))?;
+        let other_plan = furring::plan(&theirs.scan(), &oo).map_err(|e| refused(cmd, e, "opposite: "))?;
         let heights: Vec<f64> = match &q.heights {
             Some(h) => h.iter().copied().filter(|v| v.is_finite()).take(MOST_WIDTHS).collect(),
             None => {
