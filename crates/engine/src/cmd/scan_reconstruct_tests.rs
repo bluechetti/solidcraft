@@ -668,12 +668,18 @@ fn a_wheels_bolt_pattern_is_read_off_its_scan() {
 }
 
 /// The faces a flange mates by, read off its scan: a plate 80 × 60 × 8 with four bolt holes Ø 6.6
-/// through it at its corners, 10 in from each edge, and a blind hole Ø 5, 4 deep, in its top at the
-/// middle. Its top face holds five round holes: the four one size, Ø 6.6, each reading within a
-/// tenth of it, their middles on the face where they were drilled, on a circle through the
-/// rectangle's corners (the diagonal, √(60² + 40²) = 72.11 across); and the blind one, seen in the
-/// face though not through the plate, a size of its own. The bottom face holds the four. Nothing
-/// is changed.
+/// through it at its corners, 10 in from each edge, a blind hole Ø 5, 4 deep, in its top at the
+/// middle, and a hole Ø 7 through it at (40, 10) leaning 14° from the top's normal (the most a hole may lean
+/// is 15°). Its top face
+/// holds six round holes: the four one size, Ø 6.6, each reading within a tenth of it, their
+/// middles on the face where they were drilled, on a circle through the rectangle's corners (the
+/// diagonal, √(60² + 40²) = 72.11 across); the blind one, seen in the face though not through the
+/// plate, a size of its own; and the leaning one, its way through seen along the normal narrower
+/// than itself and not round (two circles 8 × tan 14° = 2.0 mm apart: a lens 0.64 of the circle
+/// round it, where a round hole fills 0.75), read by its wall: Ø 7, its middle on the face where
+/// it was drilled (within 0.2 mm), its axis the way it was drilled (within 1.5°, as a wall read off a
+/// scan gives it). The bottom face holds
+/// the four and the leaning one. Nothing is changed.
 #[test]
 fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
     let mut part = Session::default();
@@ -682,6 +688,12 @@ fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
         run(&mut part, "solid.hole", json!({"position": [x, y, 8], "diameter": 6.6, "targets": ["Flange"]}));
     }
     run(&mut part, "solid.hole", json!({"position": [40, 30, 8], "diameter": 5, "depth": 4, "targets": ["Flange"]}));
+    let lean = 14f64.to_radians();
+    run(
+        &mut part,
+        "solid.hole",
+        json!({"position": [40, 10, 8], "diameter": 7, "direction": [lean.det_sin(), 0.0, -lean.det_cos()], "targets": ["Flange"]}),
+    );
     let (mut s, scan) = scanned(&part, "Flange", 1, "flange-mating");
     let before = s.doc.clone();
     let read = run(&mut s, "scan.mating", json!({}));
@@ -689,12 +701,18 @@ fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
     let faces = read["faces"].as_array().unwrap_or_else(|| panic!("{read}"));
     let number = |v: &Value| v.as_f64().unwrap_or_else(|| panic!("{read}"));
     let top = faces.iter().find(|f| number(&f["normal"][2]) > 0.999).unwrap_or_else(|| panic!("the top face: {read}"));
-    assert_eq!(top["hole_count"], 5, "{top}");
+    assert_eq!(top["hole_count"], 6, "{top}");
     let sizes = top["sizes"].as_array().unwrap();
-    assert_eq!(sizes.len(), 2, "{top}");
+    assert_eq!(sizes.len(), 3, "{top}");
     assert!((number(&sizes[0]["diameter"]) - 5.0).abs() < 0.1 && sizes[0]["count"] == 1, "the blind hole: {top}");
     assert!((number(&sizes[1]["diameter"]) - 6.6).abs() < 0.1 && sizes[1]["count"] == 4, "the bolt holes: {top}");
     assert!(number(&sizes[1]["most_deviation"]) < 0.1, "{top}");
+    assert!((number(&sizes[2]["diameter"]) - 7.0).abs() < 0.1 && sizes[2]["count"] == 1, "the leaning hole: {top}");
+    assert!(
+        top["holes"].as_array().unwrap().iter().any(|h| (number(&h["middle"][0]) - 40.0).det_hypot(number(&h["middle"][1]) - 10.0) < 0.2
+            && number(&h["axis"][0]) * lean.det_sin() - number(&h["axis"][2]) * lean.det_cos() > 1.5f64.to_radians().det_cos()),
+        "the leaning hole at (40, 10) within 0.2 mm, its axis within 1.5° of the way it was drilled: {top}"
+    );
     for (x, y) in [(10.0, 10.0), (70.0, 10.0), (10.0, 50.0), (70.0, 50.0), (40.0, 30.0)] {
         assert!(
             top["holes"].as_array().unwrap().iter().any(|h| (number(&h["middle"][0]) - x).det_hypot(number(&h["middle"][1]) - y) < 0.1
@@ -707,7 +725,7 @@ fn a_flanges_mating_faces_and_their_holes_are_read_off_its_scan() {
     assert!((number(&top["pattern"]["pcd"]) - 72.11).abs() < 0.1, "{top}");
     assert!(number(&top["flatness"]) < 0.01, "{top}");
     let bottom = faces.iter().find(|f| number(&f["normal"][2]) < -0.999).unwrap_or_else(|| panic!("the bottom face: {read}"));
-    assert_eq!(bottom["hole_count"], 4, "{bottom}");
+    assert_eq!(bottom["hole_count"], 5, "{bottom}");
     assert_eq!(s.doc, before, "it changes nothing");
 }
 
@@ -2361,7 +2379,8 @@ fn a_twisted_blade_is_lofted_back_with_loft_it() {
     assert!((read["loft"]["length"].as_f64().unwrap() - 100.0).abs() < 0.1, "{read}");
     // Each section as a blade's is described: the chord 60 at one end and 40 at the other (read a
     // hundredth of the way in from each: 59.8 and 40.2), turned 30° between them (29.4° between
-    // the slices), 24 % thick at mid chord, alike both sides of its chord, and no NACA section.
+    // the slices), 24 % thick at mid chord, alike both sides of its chord where it was drawn, and
+    // no NACA section.
     let stations = read["loft"]["stations"].as_array().unwrap();
     assert_eq!(stations.len(), 5, "{read}");
     let number = |k: usize, key: &str| stations[k][key].as_f64().unwrap();
@@ -2373,9 +2392,14 @@ fn a_twisted_blade_is_lofted_back_with_loft_it() {
         number(0, "twist").abs() < 1e-9 && (number(4, "twist").abs() - 29.4).abs() < 0.3 && (number(2, "twist").abs() - 14.7).abs() < 0.3,
         "{read}"
     );
+    // Between the drawn sections (stations 1 and 3) the loft itself bows and swells: the part's
+    // own section there, cut from its STL at 0.002 mm, is 24.99 % thick with a camber of 0.75 %
+    // (z 25.5) and 23.56 % thick with 0.86 % (z 74.5), where the three sections it was drawn
+    // through are 24.0 % thick with 0.14 %.
     for (k, station) in stations.iter().enumerate().take(5) {
-        assert!((number(k, "thickness_share") - 0.24).abs() < 0.005 && (number(k, "thickest_at") - 0.5).abs() < 0.05, "{read}");
-        assert!(number(k, "camber_share") < 0.003 && station.get("naca").is_none(), "{read}");
+        let (thickness, camber) = if k % 2 == 0 { (0.005, 0.003) } else { (0.012, 0.012) };
+        assert!((number(k, "thickness_share") - 0.24).abs() < thickness && (number(k, "thickest_at") - 0.5).abs() < 0.05, "station {k}: {read}");
+        assert!(number(k, "camber_share") < camber && station.get("naca").is_none(), "station {k}: {read}");
     }
     assert_eq!(build_all(&mut s), ["scan.loft_it"], "{read}");
     let v = volume(&s, &format!("{scan} Reconstructed"));

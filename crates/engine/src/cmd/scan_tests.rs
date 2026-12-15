@@ -4784,8 +4784,9 @@ fn a_thin_slabs_wrap_has_no_place_deeper_than_it_lies_off_the_scan() {
 /// 36,000 patches, whose record (about 110 items a patch) is past the 4 million items a record read
 /// from outside may hold. The wrap is kept as STEP text and read back, and was refused when the
 /// feature was added (`portable B-rep: item budget`); its STEP file's entities now bound it. It is
-/// one solid, says its parts are checked in the background, and saved once that ends it keeps its
-/// model and opens as the same body, face for face. Heavy: about two minutes in release
+/// one solid; asked for itself, Auto Surface waits for the import's check of the body kept and says
+/// its validity in the reply (no note of a background check), and saved it keeps its model and
+/// opens as the same body, face for face. Heavy: about two minutes in release
 /// (`.config/nextest.toml`).
 #[test]
 fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
@@ -4794,7 +4795,8 @@ fn a_wrap_of_more_than_36000_patches_is_kept_saved_and_opened() {
     assert_eq!(r["solid"].as_bool(), Some(true), "{r}");
     let patches = r["patches"].as_u64().unwrap();
     assert!(patches > 36_000, "{patches} patches: past the record budget a fixed cap gave");
-    assert!(r["warning"].as_str().is_some_and(|w| w.contains("checked in the background")), "{r}");
+    assert!(matches!(r["checks"]["validity"].as_str(), Some("pass" | "fail")), "the kept body's validity is said: {r}");
+    assert!(!r["warning"].as_str().is_some_and(|w| w.contains("background")), "{r}");
     let surface = r["surface"].as_str().unwrap().to_string();
     let faces_and_volume = |s: &Session| {
         let state = s.model.state();

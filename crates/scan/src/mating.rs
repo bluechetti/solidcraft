@@ -122,9 +122,9 @@ pub fn holes_in(scan: &Scan, weld: &[u32], region: &[usize], point: Vec3, normal
         let into = if h.axis.dot(normal) > 0.0 { -h.axis } else { h.axis };
         crossing.is_finite().then_some(Hole { middle: crossing, axis: into, ..*h })
     };
-    let seen: Vec<Hole> = crate::bolt_pattern::holes_through(scan, &axis, tolerance)
+    let seen: Vec<Hole> = crate::bolt_pattern::holes_through_here(scan, &axis, tolerance)
         .iter()
-        .chain(&crate::bolt_pattern::holes_through(&Scan::new(scan.positions, &near), &axis, tolerance))
+        .chain(&crate::bolt_pattern::holes_through_here(&Scan::new(scan.positions, &near), &axis, tolerance))
         .filter_map(on_plane)
         .collect();
     let on_face = in_face(scan, &seen, point, normal, tolerance);

@@ -855,10 +855,10 @@ pub fn reduce_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Reduce, inputs: &[
     let ways = [tr("ui.scan_reduce_to_tolerance"), tr("ui.scan_reduce_to_share")];
     ui_kit::choice_row(ui, tr("ui.scan_reduce_to"), "scan_reduce_to", &mut k.to, &ways);
     if k.to == TO_TOLERANCE {
-        let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
         let start = reduce_tolerance(app, k, 0.0);
         let mut value = reduce_tolerance(app, k, k.within);
-        form_row(ui, tr("ui.scan_reduce_within"), |ui| ui_kit::length_field(ui, &mut value, &units, decimals.max(3)));
+        // The tool's own value, as every tool's Fit within is: Tolerance is the scan's alone.
+        crate::scan_fidelity::fit_within_row(app, ui, &mut value);
         if !(value.is_finite() && value > 0.0) {
             value = start;
         }
@@ -1197,9 +1197,14 @@ mod tests {
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
         h.app.start("scan.reduce");
         h.frames(2);
-        // It opens on a tolerance: a quarter of the scan's (0.1 mm for a scan with none kept),
-        // or the one typed.
-        assert!(crate::scenario::rect_of("dialog:row:Stay within").is_some(), "the tolerance");
+        // It opens on a distance to fit within: a quarter of the scan's tolerance (0.1 mm for a
+        // scan with none kept), or the one typed. It is the tool's own value, so its row is the
+        // shared Fit within, and the word tolerance is left for the scan's own.
+        assert!(crate::scenario::rect_of("dialog:row:Fit within").is_some(), "the distance");
+        for old in ["Stay within", "To a tolerance", "Tolerance"] {
+            assert!(h.widget(old).is_none(), "no {old}");
+        }
+        assert!(h.widget("To a distance").is_some(), "the way");
         assert!(crate::scenario::rect_of("dialog:row:Keep").is_none(), "no share while to a tolerance");
         let Some(d) = h.app.dialog.as_ref() else { panic!("open") };
         let Kind::ScanReduce(k) = &d.kind else { panic!("the Reduce Mesh dialog") };
@@ -1221,7 +1226,7 @@ mod tests {
             k.to = super::TO_SHARE;
         }
         h.frames(2);
-        assert!(crate::scenario::rect_of("dialog:row:Stay within").is_none(), "no tolerance while to a share");
+        assert!(crate::scenario::rect_of("dialog:row:Fit within").is_none(), "no distance while to a share");
         assert!(crate::scenario::rect_of("dialog:row:Error limit").is_some(), "the choice");
         assert!(crate::scenario::rect_of("dialog:row:Most error").is_none(), "no length while None");
         if let Some(Kind::ScanReduce(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {

@@ -652,7 +652,9 @@ made. With `color`, the faces that hold a region turn
 red where only `a` has material and green where only `b` has, on both bodies: the faces mostly
 beyond the tolerance (a small change on a large face leaves the face alone), or, for a region
 with none, the face with the largest share.
-That is one undo step; without `color` the command changes nothing.
+That is one undo step; without `color` the command changes nothing. The colours are face
+appearances named *Only in a* and *Only in b*, kept in the design; while a body they colour is
+shown, the key in the view's corner names them in the colours given.
 
 The bodies are meshed within a quarter of the tolerance. The kernel meshes no finer than a
 millionth of a body's size, so keep the tolerance at least twice that (0.02 mm for a part 10 m

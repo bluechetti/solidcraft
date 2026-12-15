@@ -1307,11 +1307,9 @@ impl Reader {
                             };
                             self.note(kind, Some(item), faces, format!("{label}: {f}"));
                         }
-                        // A surface model SolidCraft wrote is open on purpose (a surface made on a
-                        // scan, kept as its own STEP), and a declared surface is open by definition:
-                        // the note is for a solid or a closed shell whose faces do not close.
-                        let own_surface = e.name() == "SHELL_BASED_SURFACE_MODEL" && ex.originating_system.trim() == "SolidCraft";
-                        if !part.closed && part.refused.is_none() && !own_surface && !declared_open(&ex, item) {
+                        // A declared surface is open by definition; the note is for a solid or a
+                        // closed shell whose faces do not close.
+                        if !part.closed && part.refused.is_none() && !declared_open(&ex, item) {
                             self.note(IssueKind::OpenBody, Some(item), 0, format!("{label}: imported as an open body (the shell is not closed)"));
                         }
                     }

@@ -8461,12 +8461,32 @@ fn analysis_legend_of_colouring(app: &SolveApp) -> Option<AnalysisLegend> {
                 Some(rows) => (tr("Scan Deviation"), None, rows),
                 None => match crate::scan_shapes::legend(app) {
                     Some((summary, rows)) => (tr("cmd.scan_find_all"), Some(summary), rows),
-                    None => return None,
+                    None => return compare_legend(app),
                 },
             },
         },
     };
     Some((title, along, rows))
+}
+
+/// Compare Bodies' key while a body it coloured is shown: its colours are face appearances it
+/// writes into the design (named [`solidcraft_engine::cmd::COMPARE_ONLY_IN_A`] and `_B`), not a
+/// view colouring, so the key reads them from those faces, a row for each side found, in the
+/// colour each was given (red and green unless the command was given others).
+fn compare_legend(app: &SolveApp) -> Option<AnalysisLegend> {
+    let faces = &app.session.doc.appearances.faces;
+    let sides = [
+        (solidcraft_engine::cmd::COMPARE_ONLY_IN_A, "ui.compare_only_in_a"),
+        (solidcraft_engine::cmd::COMPARE_ONLY_IN_B, "ui.compare_only_in_b"),
+    ];
+    let rows: Vec<(Color32, String, bool)> = sides
+        .iter()
+        .filter_map(|(look, label)| {
+            let face = faces.iter().find(|f| f.look.name == *look && app.body_drawn(&f.body))?;
+            Some((crate::theme::model_color(face.look.color), solidcraft_ui_text::tr(*label).to_owned(), false))
+        })
+        .collect();
+    (!rows.is_empty()).then(|| (solidcraft_ui_text::tr_command("inspect.compare", "Compare Bodies"), None, rows))
 }
 
 /// The section's planes on show for the shader, and each one's hatch, kept by its id.

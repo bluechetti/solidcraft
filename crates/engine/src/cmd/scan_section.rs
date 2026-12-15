@@ -75,6 +75,55 @@ pub fn noise_tolerance(runs: &[solidcraft_scan::section::Run]) -> f64 {
     cut_noise(runs).map_or(TOLERANCE, |noise| (NOISE_TIMES * noise).min(MOST_SHARE * size).max(TOLERANCE))
 }
 
+/// A cut's point is on its neighbours' chord within this share of the mesh's size ([`Scan::extent`])
+/// when the facets it crosses lie in one plane: a model exported as triangles (an STL from CAD)
+/// has flat faces cut in straight runs, a scanned surface puts essentially no point there.
+const ON_CHORD: f64 = 1e-9;
+/// A cut with at least this share of its points on their neighbours' chord ([`ON_CHORD`]) is an
+/// exact model's, not a scan's. Measured over nine cuts of each (2026-12-14): CAD meshes 0.21 to
+/// 0.67 (prisms of 48, 12 and 8 sides 0.62 to 0.64, T-LESS models 0.21 to 0.67), scans 0.0000 to
+/// 0.0008 (the car rim, the water pump, the industrial part, Stanford's armadillo and dragon,
+/// GenCAD3D scans, a helmet, a limb): half way between, on a log scale.
+const EXACT_SHARE: f64 = 0.01;
+
+/// Whether `runs`, cut from a mesh of size `size`, are an exact model's (flat facets cut in straight
+/// runs, [`EXACT_SHARE`]) rather than a scan's.
+pub fn cut_is_exact(runs: &[solidcraft_scan::section::Run], size: f64) -> bool {
+    let tol = ON_CHORD * size;
+    let (mut on, mut total) = (0usize, 0usize);
+    for r in runs {
+        let n = r.points.len();
+        if n < 3 {
+            continue;
+        }
+        let inner = if r.closed { 0..n } else { 1..n - 1 };
+        for i in inner {
+            let (a, p, b) = (r.points[(i + n - 1) % n], r.points[i], r.points[(i + 1) % n]);
+            let ab = b - a;
+            let len = ab.len();
+            if len > 0.0 {
+                total += 1;
+                if ((p - a).cross(ab) / len).abs() <= tol {
+                    on += 1;
+                }
+            }
+        }
+    }
+    total > 0 && on as f64 >= EXACT_SHARE * total as f64
+}
+
+/// Whether the mesh body `body`, cut by sketch `sketch`'s plane where it is shown, is an exact
+/// model's mesh ([`cut_is_exact`]); `None` when it cannot be cut.
+pub(in crate::cmd) fn cut_of_exact_mesh(s: &Session, body: &str, sketch: u64) -> Option<bool> {
+    let state = s.model.state();
+    let plane = shown_plane(s, &state, sketch)?;
+    super::with_shown(s, body, |p, t| {
+        let scan = Scan::new(p, t);
+        let runs = solidcraft_scan::section::section(&scan, &plane);
+        cut_is_exact(&runs, scan.extent())
+    })
+}
+
 /// The tolerance a cut of `scan` is fitted at when the call gives none: the scan's own tolerance
 /// (`scan.tolerance`: the one kept for it, else the one read off its noise, as Scan Section and
 /// every other Scan tool use it), never finer than the cut's noise ([`noise_tolerance`]). A fused
@@ -489,6 +538,17 @@ fn half_plane(s: &Session, p: &Value, cmd: &str) -> Result<Option<(Value, f64)>>
     Ok(Some((json!({"origin": at(origin), "x_dir": at(along), "y_dir": at(across)}), side)))
 }
 
+/// Sketch `sketch`'s plane where the scan is shown ([`super::with_shown`]): a sketch in a placed
+/// component is evaluated in that component's own frame, here carried to where it is placed (the
+/// frame `sketch.project` resolves the sketch's links in).
+fn shown_plane(s: &Session, state: &solidcraft_doc::ModelState, sketch: u64) -> Option<cad_values::Plane> {
+    let plane = state.sketch(sketch)?.plane;
+    match super::super::sketch_project::sketch_frame(s, &s.doc, sketch) {
+        Some((_, frame)) => solidcraft_doc::map_plane(&frame, &plane),
+        None => Some(plane),
+    }
+}
+
 pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.section_sketch";
     let asked = asked_tolerance(s, p, cmd)?;
@@ -530,7 +590,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let finish = |s: &mut Session, round: f64| if made { finish_dimensioned(s, dimensions, Some(round)) } else { Ok(Finished::default()) };
     let runs = {
         let state = s.model.state();
-        let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+        let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
         super::with_shown(s, &scan, |p, t| solidcraft_scan::section::section(&Scan::new(p, t), &plane))
             .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?
     };
@@ -541,7 +601,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (runs, outline_tolerance) = if whole {
         let state = s.model.state();
-        let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+        let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
         let covered = super::with_shown(s, &scan, |p, t| {
             let scan = Scan::new(p, t);
             // As fine as the tolerance asked for; unasked, a five-hundredth of the scan's size.
@@ -576,7 +636,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let spliced = match (&between, &half) {
         (Some(between), Some((_, side))) => {
             let state = s.model.state();
-            let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+            let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
             let angle = p.get("angle").and_then(Value::as_f64).unwrap_or(0.0);
             let turns: Vec<f64> = between.iter().map(|b| (b - angle).to_radians()).collect();
             let plane = cad_values::Plane { origin: plane.origin, x: plane.x, y: plane.y * *side };
@@ -634,7 +694,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
                 None
             } else {
                 let state = s.model.state();
-                let plane = state.sketch(sketch).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
+                let plane = shown_plane(s, &state, sketch).ok_or_else(|| bad(cmd, "the sketch is not evaluated"))?;
                 let points = v
                     .as_array()
                     .and_then(|a| a.iter().map(crate::params::vec3).collect::<Option<Vec<_>>>())
@@ -661,7 +721,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     // about its axis: kept where it holds more of the part ([`solidcraft_scan::turned_fit`]).
     let mut refits: Vec<String> = Vec::new();
     if let Some((_, side)) = &half {
-        let plane = s.model.state().sketch(sketch).map(|ss| ss.plane);
+        let plane = shown_plane(s, &s.model.state(), sketch);
         if let Some(plane) = plane {
             for (outline, closed) in &mut outlines {
                 let again = super::with_shown(s, &scan, |p, t| {
@@ -708,7 +768,7 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let outside = whole
         .then(|| {
             let state = s.model.state();
-            let plane = state.sketch(sketch).map(|ss| ss.plane)?;
+            let plane = shown_plane(s, &state, sketch)?;
             let rings: Vec<Vec<cad_values::Vec2>> = outlines.iter().map(|(o, _)| ring_of(o)).collect();
             let outer = rings.first()?;
             super::with_shown(s, &scan, |p, _| {
@@ -935,7 +995,7 @@ pub fn preview(
     let cmd = "scan.section_sketch";
     let scan = mesh_name(s, &json!({ "body": body }), cmd)?;
     let state = s.model.state();
-    let plane = super::super::sketch_store::active(s).and_then(|id| state.sketch(id)).map_or(plane, |ss| ss.plane);
+    let plane = super::super::sketch_store::active(s).and_then(|id| shown_plane(s, &state, id)).unwrap_or(plane);
     let runs = super::with_shown(s, &scan, |p, t| solidcraft_scan::section::section(&Scan::new(p, t), &plane))
         .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?;
     let tolerance = tolerance.unwrap_or_else(|| cut_tolerance(s, &scan, noise_tolerance(&runs)));

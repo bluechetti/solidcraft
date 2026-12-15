@@ -120,9 +120,11 @@ pub fn row(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area) {
 }
 
 /// [`row`] offering only `ways` (in the row's order), for a tool that works on those alone (Fit
-/// Surface has no whole piece): the same choice and radius as every other tool's. `grow` names the
-/// growing way: Fit Surface's grows until the surface turns away, not by Select's region angle as
-/// the others' Grow from the click does, so it keeps its own name (Whole face).
+/// Surface and Fit Shape have no whole piece): the same choice and radius as every other tool's.
+/// `grow` names the growing way: Fit Surface's grows until the surface turns away and Fit Shape's
+/// as far as the scan is the shape within the tolerance, not by Select's region angle as the
+/// others' Grow from the click does, so each keeps its own name (Whole face, As far as the shape
+/// fits).
 pub fn row_of(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area, ways: &[usize], grow: &'static str) {
     let name = |way: usize| match way {
         PIECE if area.whole => tr("ui.scan_area_whole"),

@@ -45,6 +45,11 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("inspect.compare", "Com
 const ONLY_IN_A: [u8; 3] = [0xe0, 0x31, 0x31];
 const ONLY_IN_B: [u8; 3] = [0x2f, 0x9e, 0x44];
 
+/// The names of the face appearances `color` gives, where only `a` and only `b` have material: how
+/// a view tells the faces Compare coloured (the viewport's corner key names them).
+pub const ONLY_IN_A_LOOK: &str = "Only in a";
+pub const ONLY_IN_B_LOOK: &str = "Only in b";
+
 fn side_of(s: Side) -> CompareSide {
     match s {
         Side::OnlyInA => CompareSide::OnlyInA,
@@ -739,7 +744,7 @@ fn color_regions(s: &mut Session, c: &compare::Comparison, names: [&String; 2], 
     for r in c.regions.iter().rev() {
         let colour = if r.side == Side::OnlyInA { colors[0] } else { colors[1] };
         let mut look = Look::custom(colour, 1.0);
-        look.name = if r.side == Side::OnlyInA { "Only in a".into() } else { "Only in b".into() };
+        look.name = if r.side == Side::OnlyInA { ONLY_IN_A_LOOK.into() } else { ONLY_IN_B_LOOK.into() };
         for (m, f) in faces_to_color(c, r) {
             let (Some(Some((spots, face_names))), Some(name)) = (found.get(m), names.get(m)) else { continue };
             let Some(spot) = spots.get(f as usize).copied().flatten() else { continue };

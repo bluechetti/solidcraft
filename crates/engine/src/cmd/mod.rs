@@ -44,6 +44,7 @@ pub(crate) mod clearance;
 mod clipboard;
 mod clipboard_foreign;
 mod compare;
+pub use compare::{ONLY_IN_A_LOOK as COMPARE_ONLY_IN_A, ONLY_IN_B_LOOK as COMPARE_ONLY_IN_B};
 mod compare_picture;
 #[cfg(test)]
 mod compare_picture_tests;

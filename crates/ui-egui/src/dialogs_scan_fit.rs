@@ -33,11 +33,14 @@ const CLOUD_ID: u64 = u64::MAX - 22;
 pub const COMMANDS: [&str; 5] = ["scan.fit_plane", "scan.fit_cylinder", "scan.fit_sphere", "scan.fit_cone", "scan.fit_torus"];
 const SHAPES: [Shape; 5] = [Shape::Plane, Shape::Cylinder, Shape::Sphere, Shape::Cone, Shape::Torus];
 
-/// Where the shape is fitted: the region grown from the click as far as the scan is that shape,
-/// the scan round the click within a radius, or what is selected on the scan.
-pub const AREA_GROW: usize = 0;
-pub const AREA_ROUND: usize = 1;
-pub const AREA_SELECTED: usize = 2;
+/// The ways of the Area row Fit Shape offers (it has no whole piece): the region grown from the
+/// click as far as the scan is that shape within the tolerance, the scan round the click within a
+/// radius, or what is selected on the scan. Its growing is not Select's region angle, as the
+/// others' Grow from the click is, so it keeps its own name (As far as the shape fits).
+pub const AREA_WAYS: [usize; 3] = [crate::scan_area::GROW, crate::scan_area::ROUND, crate::scan_area::SELECTED];
+
+/// The radius Round the click starts at, mm.
+const RADIUS: f64 = 10.0;
 
 /// The words of the fit's refusal when the area round the click is no shape of the kind
 /// (`solidcraft_scan::fit::FitError::NoFit`).
@@ -69,10 +72,8 @@ pub struct FitShape {
     pub shape: usize,
     /// What OK keeps: [`KEEP_FACE`], [`KEEP_CONSTRUCTION`] or [`KEEP_BOTH`].
     pub keep: usize,
-    /// [`AREA_GROW`], [`AREA_ROUND`] or [`AREA_SELECTED`].
-    pub area: usize,
-    /// With [`AREA_ROUND`], how far round the click, mm.
-    pub radius: f64,
+    /// Where the shape is fitted, one of [`AREA_WAYS`], and the radius Round the click goes to.
+    pub area: crate::scan_area::Area,
     /// The tolerance changed here, mm (0: the scan's).
     pub tolerance: f64,
     /// A changed tolerance OK keeps for the scan.
@@ -157,8 +158,9 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     }
     // Part of a scan selected first, and no point: that part is fitted.
     let selected = solidcraft_engine::cmd::scan::select::selected(&app.session).is_some_and(|k| k.count > 0);
-    let area = if selected && input.items.is_empty() { AREA_SELECTED } else { AREA_GROW };
-    Some((Kind::ScanFit(FitShape { shape, area, radius: 10.0, ..FitShape::default() }), vec![input]))
+    let way = if selected && input.items.is_empty() { crate::scan_area::SELECTED } else { crate::scan_area::GROW };
+    let area = crate::scan_area::Area { way, radius: RADIUS, whole: false };
+    Some((Kind::ScanFit(FitShape { shape, area, ..FitShape::default() }), vec![input]))
 }
 
 fn is_scan(app: &SolveApp, body: &str) -> bool {
@@ -194,14 +196,15 @@ fn params(app: &SolveApp, k: &mut FitShape, inputs: &[SelInput]) -> Option<Value
 
 /// The fit asked, with nothing typed over it.
 fn asked(app: &SolveApp, k: &FitShape, inputs: &[SelInput]) -> Option<Value> {
-    let mut p = if k.area == AREA_SELECTED {
+    let mut p = if k.area.way == crate::scan_area::SELECTED {
         let sel = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0)?;
         json!({"body": sel.scan})
     } else {
         let (body, point) = picked(app, inputs)?;
         let mut p = json!({"body": body, "point": [point.x, point.y, point.z]});
-        if k.area == AREA_ROUND {
-            p["radius"] = json!(k.radius.max(1e-3));
+        // Grown from the click by the shape alone (no `grow`: that is Select's region angle).
+        if k.area.way == crate::scan_area::ROUND {
+            p["radius"] = json!(k.area.radius.max(1e-3));
         }
         p
     };
@@ -288,15 +291,8 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
     let shapes =
         [tr("ui.scan_split_plane"), tr("ui.scan_split_cylinder"), tr("ui.scan_split_sphere"), tr("ui.scan_split_cone"), tr("ui.scan_split_torus")];
     choice_row(ui, solidcraft_ui_text::tr_label("Shape"), "scan_fit_shape", &mut k.shape, &shapes);
-    let areas = [tr("ui.scan_area_grow"), tr("ui.scan_fit_area_round"), tr("ui.scan_area_selected")];
-    choice_row(ui, tr("ui.scan_fit_area"), "scan_fit_shape_area", &mut k.area, &areas);
-    if k.area == AREA_ROUND {
-        let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
-        form_row(ui, tr("ui.scan_fit_radius"), |ui| ui_kit::length_field(ui, &mut k.radius, &units, decimals));
-        k.radius = k.radius.max(0.0);
-    }
-    let selected = solidcraft_engine::cmd::scan::select::selected(&app.session).filter(|s| s.count > 0).map(|s| s.scan.clone());
-    let scan = if k.area == AREA_SELECTED { selected } else { picked(app, inputs).map(|(body, _)| body) };
+    crate::scan_area::row_of(app, ui, "scan_fit_shape_area", &mut k.area, &AREA_WAYS, "ui.scan_fit_area_shape");
+    let scan = k.area.scan(app, picked(app, inputs).as_ref().map(|(body, _)| body.as_str()));
     let t = crate::scan_fidelity::row(app, ui, scan.as_deref(), &mut k.tolerance, &mut k.keep_for_scan);
     (k.within, k.keep_tolerance) = (t.mm, t.keep);
     let keeps = [tr("ui.scan_fit_keep_face"), tr("ui.scan_fit_keep_construction"), tr("ui.scan_fit_keep_both")];
@@ -306,7 +302,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
     let row = |ui: &mut egui::Ui, label: &str, text: &str| form_row(ui, label, |ui| ui_kit::text(ui, text, ui_kit::Text::Cell));
     let label = solidcraft_ui_text::tr_label;
     match k.shown.as_ref().map(|s| &s.result) {
-        None if k.area == AREA_SELECTED => {
+        None if k.area.way == crate::scan_area::SELECTED => {
             ui_kit::text(ui, tr("ui.scan_area_select_first"), ui_kit::Text::Hint("scan_fit_click"));
         }
         None => {
@@ -317,7 +313,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
             // Grown within the tolerance, the area was too small to be a shape: on a real wall
             // that is often a tolerance below how far the scan strays off any plane, not the
             // wrong place (Scan2's wall: refused at 0.1 mm, fitted at 0.3 mm).
-            if why.contains(NOT_THAT_SHAPE) && k.area == AREA_GROW {
+            if why.contains(NOT_THAT_SHAPE) && k.area.way == crate::scan_area::GROW {
                 let more = solidcraft_ui_text::format("ui.scan_fit_raise_tolerance", &[("tolerance", &crate::prefs::show_mm(app, k.within, 1))]);
                 ui_kit::text(ui, &more, ui_kit::Text::Hint("scan_fit_raise_tolerance"));
             }
@@ -387,7 +383,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut FitShape, inputs: &[SelIn
             row(ui, tr("ui.scan_fit_worst"), &len(f.max));
             // A round taken in as it is, lying well off the shape on average: it crossed onto the
             // faces beside the one meant (a radius wider than a hole), and the shape is a guess.
-            if k.area == AREA_ROUND && f.rms > POOR_ROUND * k.within {
+            if k.area.way == crate::scan_area::ROUND && f.rms > POOR_ROUND * k.within {
                 ui_kit::text(ui, tr("ui.scan_fit_round_poor"), ui_kit::Text::Report("scan_fit_round_poor", true));
             }
             let makes = if k.keep == KEEP_CONSTRUCTION { tr(makes) } else { tr("ui.scan_fit_makes_face") };
@@ -871,7 +867,7 @@ mod tests {
         h.app.start("scan.fit_cylinder");
         h.frames(3);
         let Some(Kind::ScanFit(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the Fit dialog") };
-        assert_eq!(k.area, super::AREA_SELECTED, "a selection first: the dialog fits it");
+        assert_eq!(k.area.way, crate::scan_area::SELECTED, "a selection first: the dialog fits it");
         let Some(Ok(p)) = k.shown.as_ref().map(|s| &s.result) else { panic!("fitted: {:?}", k.shown.as_ref().map(|s| &s.result)) };
         let solidcraft_engine::cmd::scan::fitting::Shape::Cylinder { radius, .. } = p.found.fitted.shape else { panic!("a cylinder") };
         assert!((radius - 5.0).abs() < 0.1, "radius {radius}");
@@ -941,6 +937,42 @@ mod tests {
         assert!(h.app.session.model.state().body(&surface).is_some_and(|b| b.body.is_surface()), "the face is kept: {reply}");
     }
 
+    /// Fit Shape's Area row is the one every scan tool shares (controls audit 2026-12-10): As far as
+    /// the shape fits, Round the click and What is selected. Its growing keeps a name of its own,
+    /// as it grows as far as the scan is the shape, not by Select's angle as the others' Grow from
+    /// the click does. OK sends what it sent: the click alone for growing (no `grow`), the click and
+    /// the radius for round the click, the scan alone for what is selected.
+    #[test]
+    fn fit_shapes_area_is_the_shared_row_and_sends_what_it_sent() {
+        let mut h = crate::scenario::Harness::new();
+        let r = 5.0;
+        let body = tube(&mut h, r);
+        h.app.start("scan.fit_cylinder");
+        let Some(d) = h.app.dialog.as_mut() else { panic!("the Fit dialog opens") };
+        d.inputs[0].items.push(Sel::Face { body: body.clone(), index: 0, point: Vec3::new(r, 0.0, 12.0) });
+        let sent = |h: &mut crate::scenario::Harness, way: usize| {
+            if let Some(Kind::ScanFit(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+                k.area.way = way;
+            }
+            h.frames(3);
+            let Some(d) = h.app.dialog.as_ref() else { panic!("still open") };
+            let Kind::ScanFit(k) = &d.kind else { panic!("the Fit dialog") };
+            let cmds = super::commands(k, &d.inputs).unwrap();
+            let p = cmds.last().map(|c| c.1.clone()).unwrap_or_default();
+            assert_eq!(cmds.last().map(|c| c.0.as_str()), Some("scan.fit_cylinder"));
+            assert_eq!(p["body"], json!(body), "{p}");
+            (p.get("grow").cloned(), p.get("radius").cloned(), p.get("point").is_some())
+        };
+        assert_eq!(sent(&mut h, crate::scan_area::GROW), (None, None, true), "grown by the shape from the click");
+        assert!(h.widget("As far as the shape fits").is_some() && h.widget("Grow from the click").is_none(), "its growing keeps its own name");
+        assert_eq!(sent(&mut h, crate::scan_area::ROUND), (None, Some(json!(10.0)), true), "round the click: the radius");
+        assert!(h.widget("Round the click").is_some());
+        h.app.run("scan.select", json!({"body": body, "brush": {"points": [[5, 0, 12]], "radius": 3}})).unwrap();
+        assert_eq!(sent(&mut h, crate::scan_area::SELECTED), (None, None, false), "what is selected, fitted as it is");
+        assert!(h.widget("What is selected").is_some());
+        assert!(h.widget("Whole piece").is_none(), "no whole piece");
+    }
+
     /// A plane clicked on a round wall is no plane within the tolerance: besides the refusal, the
     /// dialog says a larger tolerance may take it, naming the one it tried.
     #[test]
@@ -979,9 +1011,9 @@ mod tests {
         for lang in ["en", "de", "ja", "vi", "ar"] {
             let _language = solidcraft_ui_text::scope(lang);
             h.app.preferences.language = lang.to_owned();
-            for way in 0..3 {
+            for way in super::AREA_WAYS {
                 if let Some(Kind::ScanFit(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
-                    k.area = way;
+                    k.area.way = way;
                 }
                 let frame = |app: &mut crate::SolveApp| {
                     let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
