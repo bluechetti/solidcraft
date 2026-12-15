@@ -99,11 +99,6 @@ struct Span {
     off: f64,
 }
 
-fn det3(m: &[[f64; 3]; 3]) -> f64 {
-    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-}
-
 /// The total least-squares line through `points`, and the farthest of them from it, if they run
 /// along it one after another (going back by no more than the tolerance allows).
 fn line_fit(points: &[Vec2], tolerance: f64) -> Option<(Fit, f64)> {
@@ -154,7 +149,7 @@ pub(crate) fn best_circle(points: &[Vec2], tolerance: f64) -> Option<(Vec2, f64)
             right[i] -= row[i] * d.len2();
         }
     }
-    if !(det3(&normal).abs() > 1e-18 * n.det_powi(3)) {
+    if !(cad_geom::vector::triple_product(normal[0], normal[1], normal[2]).abs() > 1e-18 * n.det_powi(3)) {
         return None;
     }
     let [d, e, f] = crate::symmetry::solve3(&normal, right)?;
