@@ -893,6 +893,20 @@ Order (the user's "go ahead", 2026-12-08):
    job can take.
 3. **The builders' tolerance on the other routes** (`scan_reconstruct.rs`, `profile.rs`,
    `chain.rs`, `scan_section.rs`); Stack It has it.
+   - **2026-12-15, branch `builders-tolerance` (255774c205c, then the guards back):** every
+     distance Extrude It, Nest, Revolve It, Shell It, Cut It, Pattern It and Chamfer It read off
+     Find All's tolerance now asks the scan's `Measures` by its question (form: 6 places, snap: 7,
+     guard: 8), through `View::shape_measures`. No number changes: form and snap are still off in
+     `OWN` (§1: form on cost the rim), and the guards stay at Find All's tolerance. **Measured, not
+     kept:** guards at the scan's tolerance broke 5 tests where it is coarser than Find All's (a
+     cut short of its face, a box's cavity not cut, the bracket's rest step refused) and on the
+     rim, where it is finer, took the rim built 0.8557 to 0.8523 and rim-automatic 0.8537 / 0.8499
+     to 0.8514 / 0.8477 (32 met, 3 short, 0 worse). Their guards cover how far Find All's shapes
+     are off, so they stay at the tolerance those shapes were read at. Reconstruct tests 475 of
+     475, clippy clean. Left: `profile.rs` (`prism_profile`, `turned_profile` take the `Outcome`
+     and read its tolerance as the form) and `chain.rs`/`scan_section.rs` still take one number;
+     switching their form question is the §1 form result again. `SOLIDCRAFT_SCAN_OWN` stays.
+     **Test:** `cargo nextest run --cargo-profile fast -p solidcraft-engine -E 'test(/scan|reconstruct|extrude_it|cut_it|nest/)'`
 4. **The wheel**, then **the bracket**, as in the table.
 5. **Wrap:** cancel first, then the other six (12-05 research §5). None built.
 6. **Speed with the same results:** ranks 40, 42, 43's slices, 44, 41, after Wrap's cancel (both
