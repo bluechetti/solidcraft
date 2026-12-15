@@ -2,7 +2,25 @@
   "en": {
     "cmd.inspect_check_update": "Take Nominal from Model"
   },
+  "ar": {
+    "cmd.inspect_check_update": "أخذ القيمة الاسمية من النموذج"
+  },
   "de": {
     "cmd.inspect_check_update": "Nennmaß aus Modell übernehmen"
+  },
+  "he": {
+    "cmd.inspect_check_update": "לקיחת הערך הנומינלי מהמודל"
+  },
+  "ja": {
+    "cmd.inspect_check_update": "公称値をモデルから取得"
+  },
+  "ko": {
+    "cmd.inspect_check_update": "모델에서 공칭값 가져오기"
+  },
+  "vi": {
+    "cmd.inspect_check_update": "Lấy giá trị danh định từ mô hình"
+  },
+  "zh": {
+    "cmd.inspect_check_update": "从模型获取公称值"
   }
 }
