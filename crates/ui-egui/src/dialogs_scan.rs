@@ -27,12 +27,11 @@ use crate::dialogs::{Kind, check, form_row};
 use crate::selection::{FACES, PLANES, SelInput};
 use crate::ui_kit::{self, choice_row};
 
-/// The marks' id among the clouds the viewport draws (the deviation map is `u64::MAX - 1`), and
-/// Symmetry's colouring by mismatch.
-const CLOUD_ID: u64 = u64::MAX - 2;
-const MISMATCH_ID: u64 = u64::MAX - 3;
+/// The marks' id among the clouds the viewport draws, and Symmetry's colouring by mismatch.
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Marks.id();
+const MISMATCH_ID: u64 = crate::scan_overlay::Overlay::Mismatch.id();
 /// What Complete by Mirroring would add, shown before OK.
-const FILL_ID: u64 = u64::MAX - 24;
+const FILL_ID: u64 = crate::scan_overlay::Overlay::Fill.id();
 
 /// A mark's size on screen, in pixels.
 const DOT_PIXELS: f32 = 3.0;
@@ -753,25 +752,6 @@ mod tests {
         h.app.start("scan.stand_on_base");
         h.frames(3);
         assert_eq!(index(&h), 0, "moved since: the steadiest again");
-    }
-
-    /// The viewport keeps each overlay cloud by its id: two scan overlays sharing one would show
-    /// each other's colours (Fit's and Clean's area marks did, and Select's and Edit Surface's).
-    #[test]
-    fn every_scan_overlay_has_its_own_cloud_id() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut seen = std::collections::BTreeMap::new();
-        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-            let path = entry.path();
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            for line in text.lines().filter(|l| l.trim_start().starts_with("const ") && l.contains("u64 = u64::MAX - ")) {
-                let n: u64 = line.rsplit("u64::MAX - ").next().unwrap().trim_end_matches(';').trim().parse().unwrap();
-                if let Some(other) = seen.insert(n, path.display().to_string()) {
-                    panic!("u64::MAX - {n} is both {other}'s and {}'s", path.display());
-                }
-            }
-        }
-        assert!(seen.len() >= 10, "{seen:?}");
     }
 
     /// An STL of boxes, each side cut into `n` × `n` squares.

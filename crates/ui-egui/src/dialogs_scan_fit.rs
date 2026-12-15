@@ -27,7 +27,7 @@ use crate::selection::{FACES, SelInput, items};
 use crate::ui_kit::{self, choice_row};
 
 /// The painted region's id among the clouds the viewport draws.
-const CLOUD_ID: u64 = u64::MAX - 22;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Fit.id();
 
 /// The commands, in the dialog's order of shapes.
 pub const COMMANDS: [&str; 5] = ["scan.fit_plane", "scan.fit_cylinder", "scan.fit_sphere", "scan.fit_cone", "scan.fit_torus"];

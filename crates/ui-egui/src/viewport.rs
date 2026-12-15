@@ -23688,10 +23688,6 @@ mod tests {
         assert_eq!(planned, [(false, 1), (true, 6)], "the sheet's plan is open, the box's is not");
     }
 
-    /// A whole highlighted body is lit from the model's own triangles, not by copying every one
-    /// of them onto the CPU (a whole assembly lit that way took most of a second a frame): from
-    /// its display plan where the model draws one, else from its vertices in the model scene's
-    /// blocks. See-through bodies keep the CPU feedback, which colours them.
     #[test]
     fn a_scans_one_face_is_lit_without_copying_it() {
         // A scan of 51 200 triangles (a scan's one face is all of it): drawn as an instance.
@@ -23739,6 +23735,10 @@ mod tests {
         assert_eq!(crate::context_menu::face_feature(app, &body, 0), Some(body.feature));
     }
 
+    /// A whole highlighted body is lit from the model's own triangles, not by copying every one
+    /// of them onto the CPU (a whole assembly lit that way took most of a second a frame): from
+    /// its display plan where the model draws one, else from its vertices in the model scene's
+    /// blocks. See-through bodies keep the CPU feedback, which colours them.
     #[test]
     fn whole_body_highlights_reuse_the_models_own_triangles() {
         let mut app = cylinder_app();

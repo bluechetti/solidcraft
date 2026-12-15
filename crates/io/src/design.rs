@@ -777,9 +777,6 @@ fn encode_mesh(mesh: &MeshData) -> Result<Vec<u8>> {
         }
         bytes.push(z as u8);
     }
-    for value in mesh.corner_normals.iter() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
     Ok(bytes)
 }
 

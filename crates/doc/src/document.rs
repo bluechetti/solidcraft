@@ -4478,7 +4478,6 @@ pub enum ExtendTo {
     EachOther,
 }
 
-/// How a fillet's size is given.
 /// How a Deform carries its body through space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -4524,6 +4523,7 @@ pub struct CageMove {
     pub by: [f64; 3],
 }
 
+/// How a fillet's size is given.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FilletStyle {

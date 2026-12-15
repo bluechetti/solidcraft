@@ -85,7 +85,7 @@ const EDGES_MOST: usize = 600_000;
 const REMOVE_RADIUS: f64 = 5.0;
 
 /// The preview's id among the clouds the viewport draws.
-const CLOUD_ID: u64 = u64::MAX - 13;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Run.id();
 
 /// Counts the previews worked out, for the renderer to upload each new one: one count for every
 /// thread, as each preview is worked out on a thread of its own (a count per thread gave every

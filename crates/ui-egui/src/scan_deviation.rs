@@ -25,7 +25,7 @@ use crate::scan_dots::{Dot, cloud_dot};
 use crate::SolveApp;
 
 /// The map's id among the clouds the viewport draws: far above any point cloud's.
-const CLOUD_ID: u64 = u64::MAX - 1;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Deviation.id();
 
 /// A dot's size on screen, in pixels: dense enough on a scan to read as a coloured surface.
 const DOT_PIXELS: f32 = 3.0;

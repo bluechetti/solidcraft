@@ -90,7 +90,7 @@ struct Under {
 }
 
 /// The colouring's id among the clouds the viewport draws.
-const SHADE_CLOUD_ID: u64 = u64::MAX - 11;
+const SHADE_CLOUD_ID: u64 = crate::scan_overlay::Overlay::Patches.id();
 
 pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     let k = FitPatches { area: crate::scan_area::Area::opening(app, false), ..FitPatches::default() };

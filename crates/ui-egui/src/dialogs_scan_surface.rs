@@ -164,7 +164,7 @@ impl EditSurfaceStart {
 pub(crate) const DEEPEST: f64 = 8.0;
 
 /// The colouring's id among the clouds the viewport draws, and a dot's size on the screen.
-const SHADE_CLOUD_ID: u64 = u64::MAX - 23;
+const SHADE_CLOUD_ID: u64 = crate::scan_overlay::Overlay::SurfaceShade.id();
 const SHADE_PIXELS: f32 = 4.0;
 
 thread_local! {
@@ -497,7 +497,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::Se
 }
 
 /// The marks' id among the clouds the viewport draws.
-const FIT_CLOUD_ID: u64 = u64::MAX - 5;
+const FIT_CLOUD_ID: u64 = crate::scan_overlay::Overlay::SurfaceFit.id();
 
 thread_local! {
     static FIT_VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

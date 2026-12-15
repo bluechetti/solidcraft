@@ -2467,7 +2467,6 @@ impl Dialog {
         }
     }
 
-    /// Does this dialog make a feature that can be previewed live?
     /// A scan tool whose OK works through the whole scan (a scan of millions of triangles takes
     /// seconds to a minute: smoothing it, filling its holes, cutting it, fitting to it): its OK
     /// is computed beside the window like a feature that previews, the dialog saying so, though
@@ -2504,6 +2503,7 @@ impl Dialog {
         )
     }
 
+    /// Does this dialog make a feature that can be previewed live?
     pub fn previews(&self) -> bool {
         match &self.kind {
             Kind::Assembly(k) => return k.previews(),

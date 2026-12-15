@@ -282,7 +282,7 @@ fn weld_mapped(point: &(impl Fn(usize) -> Vec3 + Sync), count: usize, triangles:
     let copied = AtomicBool::new(false);
     let shard_of = |p: Vec3| {
         let [x, y, z] = bits(p);
-        (x ^ y.rotate_left(21) ^ z.rotate_left(42)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 59
+        (x ^ y.rotate_left(21) ^ z.rotate_left(42)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - WELD_SHARDS.trailing_zeros())
     };
     let find = |&shard: &u64| {
         let mut seen: HashMap<[u64; 3], u32> = HashMap::new();
@@ -336,10 +336,12 @@ fn weld_mapped(point: &(impl Fn(usize) -> Vec3 + Sync), count: usize, triangles:
 /// How many threads' shares [`weld`] cuts the points into (a power of two: the top bits of the
 /// hash pick the share).
 const WELD_SHARDS: u64 = 32;
+const _: () = assert!(WELD_SHARDS.is_power_of_two());
 
 /// The top bit of a side's place in [`sorted_sides`]: set when the side runs from its lower end.
-/// The place itself, `3 * triangle + k`, stays below it (`3 * MAX_TRIANGLES < 2^31`).
+/// The place itself, `3 * triangle + k`, stays below it.
 const FROM_LOWER: u32 = 1 << 31;
+const _: () = assert!(3 * MAX_TRIANGLES < FROM_LOWER as usize);
 
 /// Every side of every triangle by its ends, lower first, with where it is (`3 * triangle + k`,
 /// side `k` running from corner `k` to the next, with [`FROM_LOWER`] when it runs from the lower

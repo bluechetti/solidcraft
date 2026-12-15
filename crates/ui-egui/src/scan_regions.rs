@@ -19,7 +19,7 @@ use crate::SolveApp;
 use crate::scan_dots::{Dot, cloud_dot};
 
 /// The regions' id among the clouds the viewport draws.
-const CLOUD_ID: u64 = u64::MAX - 8;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Regions.id();
 
 /// A dot's size on screen, in pixels.
 const DOT_PIXELS: f32 = 3.0;

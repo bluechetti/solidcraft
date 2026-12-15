@@ -354,9 +354,6 @@ fn partial_note(failures: &[String], left_out: usize) -> String {
     format!("{named}; {left_out} {features} left without a cached state, which opening this design will evaluate again")
 }
 
-/// A model's bodies, each encoded once and identical ones stored once (keyed by the SHA-256 of
-/// their encoding), in the order a cache of the whole model stores them: every body, then the part
-/// every placed copy shows.
 /// One body's encoding, or why it has none.
 enum Slice {
     Bytes(Vec<u8>),
@@ -364,6 +361,9 @@ enum Slice {
     TooLarge(usize),
 }
 
+/// A model's bodies, each encoded once and identical ones stored once (keyed by the SHA-256 of
+/// their encoding), in the order a cache of the whole model stores them: every body, then the part
+/// every placed copy shows.
 struct Encoded {
     /// Each stored body's encoding (kept apart: only what a cache keeps is copied into its payload).
     /// Empty for a body too large for the room there is ([`Slice::TooLarge`]).
