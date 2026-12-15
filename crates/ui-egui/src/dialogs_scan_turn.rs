@@ -77,10 +77,10 @@ const TURNS: [(i32, &str); 3] = [(-1, "−90°"), (1, "+90°"), (2, "180°")];
 pub fn rows(_app: &SolveApp, ui: &mut egui::Ui, k: &mut TurnScan) -> bool {
     match &k.body {
         Some(body) => {
-            ui_kit::value_row(ui, &tr!("ui.scan_turn_scan").to_string(), &crate::i18n::tr_name(body));
+            ui_kit::value_row(ui, &tr!("ui.scan_turn_scan"), &crate::i18n::tr_name(body));
         }
         None => {
-            ui_kit::text(ui, &tr!("ui.scan_turn_no_scan").to_string(), ui_kit::Text::Report("scan_turn_no_scan", true));
+            ui_kit::text(ui, &tr!("ui.scan_turn_no_scan"), ui_kit::Text::Report("scan_turn_no_scan", true));
             return false;
         }
     }
@@ -99,7 +99,7 @@ pub fn rows(_app: &SolveApp, ui: &mut egui::Ui, k: &mut TurnScan) -> bool {
             k.pending = Some((axis, q));
         }
     }
-    ui_kit::text(ui, &tr!("ui.scan_turn_hint").to_string(), ui_kit::Text::Hint("scan_turn_hint"));
+    ui_kit::text(ui, &tr!("ui.scan_turn_hint"), ui_kit::Text::Hint("scan_turn_hint"));
     false
 }
 
@@ -188,9 +188,10 @@ mod tests {
         super::tick(&mut h.app);
         assert!(turn_open(&h), "Turn Scan opens: {:?} {:?}", h.app.dialog.as_ref().map(|d| &d.kind), h.app.status);
         assert!((height(&h, &body).1 - 10.0).abs() < 1e-4, "laid flat");
-        let Some(Kind::ScanTurn(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { unreachable!() };
-        assert_eq!(k.body.as_deref(), Some(body.as_str()));
-        k.pending = Some(("x", 1));
+        if let Some(Kind::ScanTurn(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            assert_eq!(k.body.as_deref(), Some(body.as_str()));
+            k.pending = Some(("x", 1));
+        }
         super::tick(&mut h.app);
         h.settle();
         h.frames(2);

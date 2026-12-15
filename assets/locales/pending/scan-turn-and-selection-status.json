@@ -58,5 +58,35 @@
     "ui.scan_turn_no_scan": "没有可旋转的扫描。",
     "ui.scan_turn_scan": "扫描",
     "ui.scan_turn_title": "旋转扫描"
+  },
+  "ar": {
+    "cmd.scan_turn": "تدوير المسح",
+    "help.scan.turn": "يدير المسح ربع دورة في كل مرة حول X أو Y أو Z، ثم يعيده إلى الشبكة. استخدمه عندما يكون المسح الموضوع مقلوبًا.",
+    "ui.scan_selection_status": "{count} مثلثًا محددًا على {scan} · Esc للمسح",
+    "ui.scan_turn_about": "حول {axis}",
+    "ui.scan_turn_hint": "كل زر يدير المسح بدقة حول ذلك المحور المار بمنتصفه ويعيده إلى الشبكة. التراجع يلغي دورة واحدة.",
+    "ui.scan_turn_no_scan": "لا يوجد مسح لتدويره.",
+    "ui.scan_turn_scan": "المسح",
+    "ui.scan_turn_title": "تدوير المسح"
+  },
+  "he": {
+    "cmd.scan_turn": "סיבוב סריקה",
+    "help.scan.turn": "מסובב את הסריקה ברבע סיבוב בכל פעם סביב X, Y או Z, ואז מחזיר אותה אל הרשת. השתמשו בזה כשסריקה מונחת הפוכה.",
+    "ui.scan_selection_status": "{count} משולשים נבחרו על {scan} · Esc מנקה",
+    "ui.scan_turn_about": "סביב {axis}",
+    "ui.scan_turn_hint": "כל כפתור מסובב את הסריקה בדיוק סביב הציר הזה דרך מרכזה ומחזיר אותה אל הרשת. ביטול מחזיר סיבוב אחד.",
+    "ui.scan_turn_no_scan": "אין סריקה לסובב.",
+    "ui.scan_turn_scan": "סריקה",
+    "ui.scan_turn_title": "סיבוב סריקה"
+  },
+  "vi": {
+    "cmd.scan_turn": "Xoay bản quét",
+    "help.scan.turn": "Xoay bản quét mỗi lần một phần tư vòng quanh X, Y hoặc Z, rồi đặt lại lên lưới. Dùng khi bản quét đã đặt bị ngược hướng.",
+    "ui.scan_selection_status": "Đã chọn {count} tam giác trên {scan} · Esc để bỏ chọn",
+    "ui.scan_turn_about": "Quanh {axis}",
+    "ui.scan_turn_hint": "Mỗi nút xoay bản quét chính xác quanh trục đó qua tâm của nó và đặt lại lên lưới. Hoàn tác lùi lại một lần xoay.",
+    "ui.scan_turn_no_scan": "Không có bản quét nào để xoay.",
+    "ui.scan_turn_scan": "Bản quét",
+    "ui.scan_turn_title": "XOAY BẢN QUÉT"
   }
 }

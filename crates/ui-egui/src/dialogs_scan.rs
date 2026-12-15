@@ -716,7 +716,14 @@ mod tests {
 
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
-        assert!(h.app.dialog.is_none() && gpu_marks(&h.app).is_none());
+        // The marks go with Stand on Base's dialog; Turn Scan opens in its place (rank 38).
+        crate::dialogs_scan_turn::tick(&mut h.app);
+        assert!(gpu_marks(&h.app).is_none(), "the marks go with the dialog");
+        assert!(
+            matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanTurn(_))),
+            "Turn Scan follows: {:?}",
+            h.app.dialog.as_ref().map(|d| &d.kind)
+        );
         let (lo, hi) = bounds(&h);
         assert!(lo.z.abs() < 1e-4 && (hi.z - 80.0).abs() < 1e-4, "standing on its end: {lo:?} {hi:?}");
     }
