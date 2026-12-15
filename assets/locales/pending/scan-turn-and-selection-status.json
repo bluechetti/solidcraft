@@ -1,7 +1,7 @@
 {
   "en": {
     "cmd.scan_turn": "Turn Scan",
-    "help.scan.turn": "Turns the scan a quarter turn at a time about X, Y or Z, then sets it back on the grid. Use it when a laid scan is the wrong way round.",
+    "help.scan.turn": "Turns the scan a quarter turn about X, Y or Z, then sets it back on the grid. Use it when a laid scan is the wrong way round.",
     "ui.scan_selection_status": "{count} triangles selected on {scan} · Esc clears",
     "ui.scan_turn_about": "About {axis}",
     "ui.scan_turn_hint": "Each button turns the scan exactly about that axis through its middle and sets it back on the grid. Undo takes a turn back.",
@@ -21,7 +21,7 @@
   },
   "fr": {
     "cmd.scan_turn": "Tourner le scan",
-    "help.scan.turn": "Tourne le scan d'un quart de tour à la fois autour de X, Y ou Z, puis le repose sur la grille. À utiliser quand un scan posé est dans le mauvais sens.",
+    "help.scan.turn": "Tourne le scan d'un quart de tour autour de X, Y ou Z, puis le repose sur la grille. À utiliser quand un scan posé est dans le mauvais sens.",
     "ui.scan_selection_status": "{count} triangles sélectionnés sur {scan} · Échap efface",
     "ui.scan_turn_about": "Autour de {axis}",
     "ui.scan_turn_hint": "Chaque bouton tourne le scan exactement autour de cet axe passant par son milieu et le repose sur la grille. Annuler reprend un tour.",
@@ -31,7 +31,7 @@
   },
   "es": {
     "cmd.scan_turn": "Girar escaneo",
-    "help.scan.turn": "Gira el escaneo un cuarto de vuelta cada vez alrededor de X, Y o Z y lo vuelve a apoyar en la cuadrícula. Úselo cuando un escaneo colocado está al revés.",
+    "help.scan.turn": "Gira el escaneo un cuarto de vuelta alrededor de X, Y o Z y lo vuelve a apoyar en la cuadrícula. Úselo cuando un escaneo colocado está al revés.",
     "ui.scan_selection_status": "{count} triángulos seleccionados en {scan} · Esc borra",
     "ui.scan_turn_about": "Alrededor de {axis}",
     "ui.scan_turn_hint": "Cada botón gira el escaneo exactamente alrededor de ese eje por su centro y lo vuelve a apoyar en la cuadrícula. Deshacer revierte un giro.",
