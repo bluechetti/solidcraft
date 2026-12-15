@@ -469,6 +469,7 @@ pub(crate) mod scan_selection;
 pub(crate) mod scan_shapes;
 pub(crate) mod scan_snap;
 pub(crate) mod scan_triangles;
+pub(crate) mod scan_viewport;
 pub(crate) mod scan_unseen;
 pub(crate) mod scan_verdict_card;
 pub mod scan_workspace;
