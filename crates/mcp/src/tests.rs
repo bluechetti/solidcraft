@@ -6550,13 +6550,15 @@ fn what_agents_read_first_stays_small() {
     let sizes = format!(
         "instructions {instructions}, tools/list {tools}, describe scan.reconstruct {reconstruct}, solid.fillet {fillet}, scan contents {contents}"
     );
-    // About a tenth over each size on v0.48.1 (3394, 46429, 1239, 3760, 756); tools/list about a
-    // tenth over v0.54.0's 67,087 (six assistant_* tools came in v0.53, #24085). The instructions
+    // About a tenth over each size on v0.48.1 (3394, 46429, 1239, 3760, 756). tools/list follows
+    // upstream's own listing: v0.65.0's is 73,875 (v0.64.0's 73,611; its release CLI's `mcp
+    // --headless` with SOLIDCRAFT_MCP_ALL_TOOLS=1, the tools array as compact JSON), and the fork
+    // may add 400 at most (it adds 382): 73,875 + 400 = 74,275. The instructions
     // follow upstream's own text: v0.65.0's INSTRUCTIONS is 5,471 characters, as v0.64.0's (v0.62.0's
     // 4,640; it grew in v0.63.0), and the backend line about 50; the fork may add 400 at most (its
     // scan sentence is 288): 5,471 + 50 + 400 = 5,921. Re-derive from upstream's text when it changes.
     assert!(instructions <= 5_921, "{sizes}");
-    assert!(tools <= 74_000, "{sizes}");
+    assert!(tools <= 74_275, "{sizes}");
     assert!(reconstruct <= 6_000 && fillet <= 6_000, "docs only, no schemas: {sizes}");
     assert!(contents <= 1_500, "{sizes}");
 }

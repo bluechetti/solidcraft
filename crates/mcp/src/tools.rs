@@ -1747,7 +1747,8 @@ fn dispatch(b: &mut dyn Backend, name: &str, a: &Map<String, Value>) -> Result<V
             inspect_words(&params, false)?;
             joints_word(a)?;
             let mut d = b.call("document.inspect", params)?;
-            if a.get("sketches").and_then(Value::as_bool).unwrap_or(true) {
+            // (fork: the wider `sketches` lists no boolean type, so a quoted flag is read here)
+            if a.get("sketches").and_then(|v| v.as_bool().or_else(|| solidcraft_mcp_server::quoted_boolean(v))).unwrap_or(true) {
                 let ids: Vec<Value> = d["sketches"].as_array().map(|v| v.iter().map(|s| s["id"].clone()).collect()).unwrap_or_default();
                 let full: Vec<Value> = ids
                     .into_iter()
@@ -2469,9 +2470,10 @@ fn name_list(names: &[String]) -> String {
 }
 
 /// Whether `inspect_design`'s arguments name sketches or bodies (a list, or a word for the
-/// sketches), which only the compact form of the tool reads.
+/// sketches), which only the compact form of the tool reads. A quoted flag names none.
 fn names_parts(a: &Map<String, Value>) -> bool {
-    matches!(a.get("sketches"), Some(Value::Array(_) | Value::String(_))) || matches!(a.get("bodies"), Some(Value::Array(_)))
+    let named = |v: &Value| matches!(v, Value::Array(_)) || (v.is_string() && solidcraft_mcp_server::quoted_boolean(v).is_none());
+    a.get("sketches").is_some_and(named) || matches!(a.get("bodies"), Some(Value::Array(_)))
 }
 
 /// `inspect_design` with compact output: `document.inspect`, with sketch summaries unless
@@ -2533,6 +2535,8 @@ fn inspect_design_compact(b: &mut dyn Backend, a: &Map<String, Value>) -> Result
     d["sketches"] = Value::Array(sketches.clone());
     let full: Vec<Value> = match a.get("sketches") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Vec::new(),
+        Some(v) if solidcraft_mcp_server::quoted_boolean(v) == Some(false) => Vec::new(),
+        Some(v) if solidcraft_mcp_server::quoted_boolean(v) == Some(true) => sketches.iter().map(|x| x["id"].clone()).collect(),
         Some(Value::String(t)) if t == "summary" => Vec::new(),
         Some(Value::Bool(true)) => sketches.iter().map(|x| x["id"].clone()).collect(),
         Some(Value::String(t)) if t == "full" || t == "all" => sketches.iter().map(|x| x["id"].clone()).collect(),
