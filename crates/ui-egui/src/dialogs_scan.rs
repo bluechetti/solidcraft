@@ -102,7 +102,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
 
 /// The scan a Symmetry dialog starts on: the scan selected (a body, or a face of it), else the one
 /// with the most triangles.
-fn chosen_scan(app: &SolveApp) -> Option<String> {
+pub(crate) fn chosen_scan(app: &SolveApp) -> Option<String> {
     let state = app.session.model.state();
     let is_scan = |n: &str| state.body(n).is_some_and(|b| b.body.is_mesh());
     let selected = app.session.selection.iter().find_map(|s| match s {

@@ -20,6 +20,8 @@ use solidcraft_scan::place::{self, Rigid};
 pub use solidcraft_scan::plane_handle;
 use solidcraft_scan::symmetry::{self, Guide, Mirror};
 
+use crate::schema::scan::ScanTurnAxis;
+
 use super::CommandSpec;
 use crate::params::{bad, str_};
 use crate::schema::scan::{
@@ -44,6 +46,7 @@ const BASES_CONTRACT: TypedContract<ScanBasesParams> = TypedContract::new();
 const PLACE_CONTRACT: TypedContract<ScanPlaceParams> = TypedContract::new();
 const QUICK_ALIGN_CONTRACT: TypedContract<ScanQuickAlignParams> = TypedContract::new();
 const STAND_CONTRACT: TypedContract<ScanStandParams> = TypedContract::new();
+const TURN_CONTRACT: TypedContract<crate::schema::scan::ScanTurnParams> = TypedContract::new();
 const SYMMETRY_CONTRACT: TypedContract<ScanSymmetryParams> = TypedContract::new();
 const SQUARE_CONTRACT: TypedContract<ScanSquareParams> = TypedContract::new();
 const FIT_CONTRACT: TypedContract<ScanFitParams> = TypedContract::new();
@@ -137,6 +140,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&STAND_CONTRACT)
         .output(output_schema_for::<ScanPlaceResult>)
         .params("body?: mesh body (default: the selected mesh body, else the design's only one); point?: [x,y,z] on the scan (grow the flat face there and stand on it; a curved wall is refused; default: the point picked on the scan); points?: [[x,y,z],…] three or more on the scan (feet, rails, a rim: stand on the plane through them); base?: index into scan.bases; with neither, the steadiest base, or pressed again the next one → body, moved, base, base_index, base_count, feature (the Move)"),
+    CommandSpec::new("scan.turn", "Turn Scan", crate::checked!("scan.turn", turn))
+        .at("SCAN", "ALIGN")
+        .icon("orbit")
+        .contract(&TURN_CONTRACT)
+        .output(output_schema_for::<ScanPlaceResult>)
+        .params("body?: mesh body (default: the selected mesh body, else the design's only one); about: x|y|z (the world axis, through the middle of the scan's box); quarters?: whole quarter turns, right-handed, negative the other way (default 1): turned exactly, then up or down until its lowest point is on the grid, as Align to Own Axes and Stand on Base leave it → body, moved, feature (the Move)"),
     CommandSpec::new("scan.rest_on_grid", "Rest on Grid", crate::checked!("scan.rest_on_grid", rest_on_grid))
         .at("SCAN", "ALIGN")
         .icon("move")
@@ -512,6 +521,12 @@ fn mesh_name(s: &Session, p: &Value, cmd: &str) -> Result<String> {
 
 /// Move the scan by `by` as one Move feature; `None` when the move is negligible.
 fn move_by(s: &mut Session, mesh: &Mesh, by: &Rigid) -> Result<Option<Value>> {
+    move_as(s, mesh, by, false)
+}
+
+/// [`move_by`], the move handed over as its matrix when `exact` (a quarter turn's entries are 0
+/// and ±1, where an axis and an angle in degrees round them), else as an axis and an angle.
+fn move_as(s: &mut Session, mesh: &Mesh, by: &Rigid, exact: bool) -> Result<Option<Value>> {
     if !(by.translation.is_finite() && by.rotation.iter().flatten().all(|x| x.is_finite())) {
         return Err(EngineError::Other("the move came out undefined".into()));
     }
@@ -525,7 +540,14 @@ fn move_by(s: &mut Session, mesh: &Mesh, by: &Rigid) -> Result<Option<Value>> {
     };
     let t = by.translation;
     let mut p = json!({"bodies": [mesh.body], "translate": [t.x, t.y, t.z]});
-    if let Some((axis, angle)) = by.axis_angle() {
+    if exact {
+        let r = by.rotation;
+        p = json!({"bodies": [mesh.body], "matrix": [
+            [r[0][0], r[0][1], r[0][2], t.x],
+            [r[1][0], r[1][1], r[1][2], t.y],
+            [r[2][0], r[2][1], r[2][2], t.z],
+        ]});
+    } else if let Some((axis, angle)) = by.axis_angle() {
         p["axis"] = json!([axis.x, axis.y, axis.z]);
         p["angle"] = json!(format!("{:.12} deg", angle.to_degrees()));
     }
@@ -1185,6 +1207,55 @@ fn quick_align(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let by = place::square_to_face(&scan, normal).ok_or_else(|| bad(cmd, "the scan has no area to lay square to its face"))?;
     let feature = move_by(s, &mesh, &by)?;
+    place_reply(mesh.body, None, feature)
+}
+
+/// The exact turn of `quarters` quarter turns about the world axis `about`, right-handed: its
+/// entries are 0 and ±1.
+fn quarter_turn(about: ScanTurnAxis, quarters: i32) -> [[f64; 3]; 3] {
+    let (c, s) = match quarters.rem_euclid(4) {
+        0 => (1.0, 0.0),
+        1 => (0.0, 1.0),
+        2 => (-1.0, 0.0),
+        _ => (0.0, -1.0),
+    };
+    match about {
+        ScanTurnAxis::X => [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]],
+        ScanTurnAxis::Y => [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]],
+        ScanTurnAxis::Z => [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]],
+    }
+}
+
+/// Turn Scan (`scan.turn`): whole quarter turns about a world axis through the middle of the
+/// scan's box, then its lowest point onto the grid. A quarter turn takes the box onto a box, so
+/// the middle stays where it was across the grid, and four quarters give the scan back where it
+/// was.
+fn turn(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "scan.turn";
+    let about: ScanTurnAxis = serde_json::from_value(p.get("about").cloned().unwrap_or(Value::Null))
+        .map_err(|_| bad(cmd, "`about` is the axis to turn about: x, y or z"))?;
+    let quarters = match p.get("quarters").filter(|v| !v.is_null()) {
+        None => 1,
+        Some(v) => v
+            .as_i64()
+            .and_then(|q| i32::try_from(q).ok())
+            .ok_or_else(|| bad(cmd, "`quarters` is a whole number of quarter turns (negative the other way)"))?,
+    };
+    let mesh = mesh(s, p, cmd)?;
+    let (lo, hi) = mesh.scan().bounds().ok_or_else(|| bad(cmd, "the scan has no points"))?;
+    let middle = (lo + hi) / 2.0;
+    let rotation = quarter_turn(about, quarters);
+    let turned = Rigid { rotation, translation: Vec3::ZERO };
+    let mut by = Rigid { rotation, translation: middle - turned.turned(middle) };
+    // The box's corners turned: a quarter turn takes the box onto a box, so its lowest corner is
+    // the scan's lowest point.
+    let lowest = (0..8)
+        .map(|k| {
+            by.apply(Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z })).z
+        })
+        .fold(f64::INFINITY, f64::min);
+    by.translation.z -= lowest;
+    let feature = move_as(s, &mesh, &by, true)?;
     place_reply(mesh.body, None, feature)
 }
 

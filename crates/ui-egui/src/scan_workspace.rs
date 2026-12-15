@@ -191,6 +191,7 @@ mod tests {
         let built = [
             "scan.bases",
             "scan.stand_on_base",
+            "scan.turn",
             "scan.rest_on_grid",
             "scan.center",
             "scan.quick_align",
@@ -316,6 +317,7 @@ mod tests {
                 "scan.align_datum",
                 "scan.align_scans",
                 "scan.stand_on_base",
+                "scan.turn",
                 "scan.combine",
                 "scan.symmetry",
                 "scan.square_to_symmetry",

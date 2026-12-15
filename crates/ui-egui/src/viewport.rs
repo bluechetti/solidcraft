@@ -13508,6 +13508,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::dialogs_scan_verdict::tick(app);
     // Align: a way chosen opens its tool.
     crate::dialogs_scan_align_passes::tick(app);
+    // Turn Scan: opened after a placing tool started here, and its buttons' turns.
+    crate::dialogs_scan_turn::tick(app);
+    // What is selected on a scan, on the status line while it scopes the scan tools.
+    crate::scan_selection::status_tick(app);
     crate::dialogs_scan_surface_modes::tick(app);
     // Select on Scan: clicks and drags on the scan select with the dialog's tool.
     if crate::dialogs_scan_select::active(app) {

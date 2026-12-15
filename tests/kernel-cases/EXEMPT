@@ -675,6 +675,7 @@ scan.tidy_rim                      tested in crates/ui-egui/src/deferred.rs and 
 scan.to_cad                        tested in crates/ui-egui/src/dialogs.rs and crates/ui-egui/src/deferred.rs
 scan.tolerance                     tested in crates/engine/src/cmd/scan_tests.rs and crates/engine/src/cmd/scan_survey.rs
 scan.tubes_it                      tested in crates/engine/src/cmd/scan_reconstruct_tests.rs
+scan.turn                          tested in crates/ui-egui/src/dialogs_scan_turn.rs and crates/engine/src/cmd/scan_tests.rs
 scan.unseen                        tested in crates/ui-egui/src/scan_unseen.rs and crates/engine/src/cmd/scan_tests.rs
 scan.verdict                       tested in crates/ui-egui/src/dialogs.rs and crates/ui-egui/src/deferred.rs
 scan.wall_thickness                tested in crates/engine/src/cmd/scan_thickness_tests.rs

@@ -134,6 +134,7 @@ pub(crate) mod dialogs_scan_surface;
 pub(crate) mod dialogs_scan_survey;
 pub(crate) mod dialogs_scan_template;
 pub(crate) mod dialogs_scan_together;
+pub(crate) mod dialogs_scan_turn;
 pub(crate) mod dialogs_scan_verdict;
 pub mod dialogs_sdf;
 pub mod dialogs_shaft_spline;
@@ -2673,6 +2674,7 @@ impl SolveApp {
             r => r,
         };
         hole_table::forget_stale(self);
+        dialogs_scan_turn::completed(id, &r);
         if let Ok(v) = &r {
             sheet_views::command_opened(self, id, v);
             brush_3d::forget_picks(self);
@@ -4485,6 +4487,10 @@ impl SolveApp {
         }
         // A scan tool that works through the whole scan, with no dialog: beside the window.
         if deferred::computed_whole(id) {
+            // Started here, Align to Own Axes opens Turn Scan when it is done (rank 38).
+            if id == "scan.quick_align" {
+                dialogs_scan_turn::arm();
+            }
             if let Err(why) = self.run_heavy(id, json!({})) {
                 self.set_status(why, true);
             }

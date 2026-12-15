@@ -173,6 +173,49 @@ fn align_runs_the_way_named() {
     assert!(refused.contains("own_axes, to_scan, all, by_points, to_model"), "{refused}");
 }
 
+/// Turn Scan (rank 38) turns by whole quarters exactly: a quarter about X stands the laid slab on
+/// its long edge, over the same place and on the grid; four quarters about any axis, one at a
+/// time, give every point back where it was, and four in one call do nothing.
+#[test]
+fn scan_turn_by_quarters_is_exact() {
+    let (mut s, body) = session_with_a_scan("turn");
+    run(&mut s, "scan.quick_align", json!({}));
+    // A quarter about Z first: the slab stays flat, and is set on the grid exactly (Align to Own
+    // Axes leaves it within a thousandth, which a move does not take).
+    run(&mut s, "scan.turn", json!({"about": "z"}));
+    let points = |s: &Session| {
+        let state = s.model.state();
+        state.body(&body).and_then(|b| b.body.triangle_mesh()).map(|(p, _)| p.to_vec()).unwrap()
+    };
+    let laid = points(&s);
+    let (lo0, hi0) = bounds(&s, &body);
+    let turned = run(&mut s, "scan.turn", json!({"about": "x"}));
+    assert_eq!(turned["moved"], true, "{turned}");
+    let (lo, hi) = bounds(&s, &body);
+    let (size, size0) = (hi - lo, hi0 - lo0);
+    assert!((size.x - size0.x).abs() < 1e-9 && (size.y - size0.z).abs() < 1e-9 && (size.z - size0.y).abs() < 1e-9, "on its edge: {size:?}");
+    assert!(lo.z.abs() < 1e-9, "on the grid: {lo:?}");
+    let (middle, middle0) = ((lo + hi) / 2.0, (lo0 + hi0) / 2.0);
+    assert!((middle.x - middle0.x).abs() < 1e-9 && (middle.y - middle0.y).abs() < 1e-9, "over the same place: {middle:?}");
+    for _ in 0..3 {
+        run(&mut s, "scan.turn", json!({"about": "x", "quarters": 1}));
+    }
+    for (about, quarters) in [("y", 1), ("z", 1), ("Y", -1), ("z", 3)] {
+        for _ in 0..4 {
+            run(&mut s, "scan.turn", json!({"about": about, "quarters": quarters}));
+        }
+    }
+    let back = points(&s);
+    assert_eq!(back.len(), laid.len());
+    let off = back.iter().zip(&laid).map(|(a, b)| (*a - *b).len()).fold(0.0, f64::max);
+    assert!(off < 1e-9, "four quarters give it back: {off}");
+    let none = run(&mut s, "scan.turn", json!({"about": "z", "quarters": 4}));
+    assert_eq!(none["moved"], false, "{none}");
+    for bad in [json!({}), json!({"about": "w"}), json!({"about": "x", "quarters": 0.5})] {
+        assert!(s.execute("scan.turn", &bad).is_err(), "{bad} is refused");
+    }
+}
+
 /// Quick align lays the slab along X, Y and Z about the origin; rest and centre then move only
 /// what they say.
 #[test]
