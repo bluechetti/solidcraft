@@ -3141,6 +3141,44 @@ fn stack_it_builds_a_feature_for_each_loop_and_fillets_a_rounded_edge() {
     assert!((floor.z - 3.0).abs() < 0.1 && (top.z - 14.0).abs() < 0.1, "floor {} top {}: {done}", floor.z, top.z);
 }
 
+/// A plate with three pockets 5 mm deep and one 2 mm deep, and a block on top: stacked, the three
+/// alike in depth cut to one named depth, `pocket_depth`, and the shallow one keeps its own
+/// number, so editing the depth (or Fit Features to Scan) moves the three together. As three
+/// literal copies Fit Features to Scan moved one of a bracket's three pockets alone (2026-12-14).
+#[test]
+fn stack_it_names_one_depth_for_pockets_alike() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"corner": [0, 0, 0], "length": 80, "width": 50, "height": 8, "body_name": "Part"}));
+    for x in [4.0, 22.0, 40.0] {
+        run(&mut part, "solid.box", json!({"corner": [x, 6, 3], "length": 12, "width": 10, "height": 5, "operation": "cut", "targets": ["Part"]}));
+    }
+    run(&mut part, "solid.box", json!({"corner": [60, 6, 6], "length": 12, "width": 10, "height": 2, "operation": "cut", "targets": ["Part"]}));
+    run(&mut part, "solid.box", json!({"corner": [20, 28, 8], "length": 30, "width": 14, "height": 6, "operation": "join", "targets": ["Part"]}));
+    let (mut s, scan) = scanned(&part, "Part", 1, "stacked-pockets-alike");
+    let done = run(&mut s, "scan.stack_it", json!({"body": scan, "direction": [0, 0, 1]}));
+    let built = format!("{scan} Reconstructed");
+    let note = done["note"].as_str().unwrap_or_default();
+    let listed = run(&mut s, "parameters.list", json!({}));
+    let params = listed["parameters"].as_array().cloned().unwrap_or_default();
+    let named_by = |user: &str| params.iter().filter(|p| p["expression"].as_str() == Some(user)).count();
+    assert!(params.iter().any(|p| p["name"] == "pocket_depth" && p["source"] == "user"), "one named depth: {listed}\n{done}");
+    assert!(params.iter().all(|p| p["name"] != "pocket_depth_2"), "the shallow pocket keeps its own number: {listed}");
+    assert_eq!(named_by("pocket_depth"), 3, "the three deep pockets name it: {listed}");
+    assert!(note.contains("share one depth, `pocket_depth`"), "said: {note}");
+    // Made deeper by name, the three floors go down together; the shallow one stays.
+    let floor = |s: &Session, x: f64| super::entry_on_body(s, &built, Vec3::new(x, 11.0, 7.9), Vec3::new(0.0, 0.0, -1.0), 8.0).map(|p| p.z);
+    let before: Vec<f64> = [10.0, 28.0, 46.0, 66.0].iter().filter_map(|x| floor(&s, *x)).collect();
+    assert_eq!(before.len(), 4, "four floors: {before:?}");
+    let depth = params.iter().find(|p| p["name"] == "pocket_depth").and_then(|p| p["value"].as_f64()).unwrap_or_default();
+    run(&mut s, "parameters.change", json!({"name": "pocket_depth", "expression": format!("{} mm", depth + 1.0)}));
+    let after: Vec<f64> = [10.0, 28.0, 46.0, 66.0].iter().filter_map(|x| floor(&s, *x)).collect();
+    assert_eq!(after.len(), 4, "four floors after: {after:?}");
+    for i in 0..3 {
+        assert!((before[i] - after[i] - 1.0).abs() < 1e-6, "pocket {i} 1 mm deeper: {before:?} -> {after:?}");
+    }
+    assert!((before[3] - after[3]).abs() < 1e-6, "the shallow pocket stays: {before:?} -> {after:?}");
+}
+
 /// A plate with a hole, a pin standing in the hole clear of its wall (a pump's impeller seen
 /// through its opening) and a boss apart from it: cut through, Section to Sketch draws all four
 /// loops, and each became a body when the cut was extruded (2026-11-29: a disc in the adaptor

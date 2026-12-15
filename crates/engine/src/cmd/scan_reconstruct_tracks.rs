@@ -127,6 +127,7 @@ fn straight(
     measures: &solidcraft_scan::budget::Measures,
     name: &str,
     operation: &Value,
+    depth_name: Option<&str>,
 ) -> Result<Option<Built>> {
     let tolerance = measures.form;
     let runs = super::super::with_shown(s, scan, |pos, tri| solidcraft_scan::section::section(&view.scan(pos, tri), &stack.plane_at(track.middle)))
@@ -135,12 +136,14 @@ fn straight(
     let Some((outline, closed)) = super::super::section::fitted(std::slice::from_ref(run_), tolerance).into_iter().next() else { return Ok(None) };
     let (id, lines, arcs) = sketched(s, &stack.plane_at(track.middle), name, &[(outline.clone(), closed)])?;
     let (up, down) = (track.high - track.middle, track.middle - track.low);
+    // The depth below the sketch plane, as the named value it shares with pockets alike, if any.
+    let below = || depth_name.map_or_else(|| json!(down), |n| json!(n));
     // A wall that leans less than the tolerance from end to end is built square.
     let degrees = if (slope * (track.high - track.low)).abs() > tolerance { (slope.det_atan().to_degrees() * 100.0).round() / 100.0 } else { 0.0 };
     let extrude = |degrees: f64| {
         let mut ask = json!({"sketch": id, "distance": up.max(1e-6), "direction": "positive", "name": name});
         if down > 1e-6 {
-            ask["distance2"] = json!(down);
+            ask["distance2"] = below();
         }
         if degrees != 0.0 {
             ask["taper"] = json!(format!("{degrees} deg"));
@@ -154,13 +157,13 @@ fn straight(
     // refuses it only where one extrude runs both ways from it (a cast flange, 2026-12-08: ten
     // drafted loops of nineteen). The second half joins or cuts what the first did.
     let halves = |s: &mut Session| -> Result<Value> {
-        let one = |distance: f64, direction: &str, degrees: f64, name: String, operation: Value| {
+        let one = |distance: Value, direction: &str, degrees: f64, name: String, operation: Value| {
             merged(
                 json!({"sketch": id, "distance": distance, "direction": direction, "name": name, "taper": format!("{degrees} deg"), "corner": "preserve_curvature"}),
                 operation,
             )
         };
-        let first = feature_or_take_back(s, "solid.extrude", one(up.max(1e-6), "positive", degrees, name.to_owned(), operation.clone()))?;
+        let first = feature_or_take_back(s, "solid.extrude", one(json!(up.max(1e-6)), "positive", degrees, name.to_owned(), operation.clone()))?;
         let again = match operation.get("operation").and_then(Value::as_str) {
             Some("new") => first
                 .get("created_bodies")
@@ -171,7 +174,7 @@ fn straight(
         };
         let second = again
             .ok_or_else(|| crate::EngineError::Other("the first half made no body".into()))
-            .and_then(|again| feature_or_take_back(s, "solid.extrude", one(down, "negative", -degrees, format!("{name} Down"), again)));
+            .and_then(|again| feature_or_take_back(s, "solid.extrude", one(below(), "negative", -degrees, format!("{name} Down"), again)));
         if let Err(e) = second {
             if let Some(feature) = first.get("feature").and_then(Value::as_u64) {
                 let _ = run(s, "timeline.delete", json!({"feature": feature}));
@@ -304,7 +307,17 @@ fn turned_from(
     };
     let (id, lines, arcs) = sketched(s, &plane, name, &[(outline, true)])?;
     match feature_or_take_back(s, "solid.revolve", merged(json!({"sketch": id, "axis": "x", "name": name}), operation.clone())) {
-        Ok(feature) => Ok(Some(Built { sketch: id, feature, lines, arcs, outline: None, square: None, in_halves: false, refit: Some(refit), turn: Some((plane.origin, said)) })),
+        Ok(feature) => Ok(Some(Built {
+            sketch: id,
+            feature,
+            lines,
+            arcs,
+            outline: None,
+            square: None,
+            in_halves: false,
+            refit: Some(refit),
+            turn: Some((plane.origin, said)),
+        })),
         Err(_) => {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
             Ok(None)
@@ -410,13 +423,27 @@ pub(super) fn build(
     solid: &str,
 ) -> Result<Option<Tracked>> {
     let had: Vec<u64> = s.doc.features.iter().map(|f| f.id).collect();
+    let params_before = user_parameters(s);
     let give_up = |s: &mut Session| {
         let made: Vec<u64> = s.doc.features.iter().map(|f| f.id).filter(|id| !had.contains(id)).collect();
         for id in made.into_iter().rev() {
             let _ = run(s, "timeline.delete", json!({"feature": id}));
         }
+        for name in user_parameters(s).into_iter().filter(|n| !params_before.contains(n)) {
+            let _ = run(s, "parameters.delete", json!({"name": name}));
+        }
     };
     let before: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
+    // Pockets the scan reads alike in depth below their sketch plane (within the share of the
+    // tolerance a size is snapped by, as Hole from Scan's) take one named depth, so that editing
+    // it, or Fit Features to Scan, moves them together (the patterns rule: one value where the
+    // scan holds them alike). Named when the first of them is built.
+    let lowest = tracks.tracks.iter().map(|t| t.low).fold(f64::INFINITY, f64::min);
+    let highest = tracks.tracks.iter().map(|t| t.high).fold(f64::NEG_INFINITY, f64::max);
+    let through_of = |t: &Track| t.low <= lowest + stack.step || t.high >= highest - stack.step;
+    let alike = pockets_alike(tracks, &through_of, solidcraft_scan::hole_form::SNAP_SHARE * measures.form);
+    let mut depth_names: Vec<Option<String>> = vec![None; alike.depths.len()];
+    let mut sharing: Vec<Vec<String>> = vec![Vec::new(); alike.depths.len()];
     let created = |feature: &Value| -> Vec<String> {
         feature
             .get("created_bodies")
@@ -447,8 +474,7 @@ pub(super) fn build(
         run(s, "solid.combine", json!({"operation": "join", "target": solid, "tools": tools, "name": "Join from Scan"})).map(Some)
     };
     for (k, track) in tracks.tracks.iter().enumerate() {
-        let through = track.low <= tracks.tracks.iter().map(|t| t.low).fold(f64::INFINITY, f64::min) + stack.step
-            || track.high >= tracks.tracks.iter().map(|t| t.high).fold(f64::NEG_INFINITY, f64::max) - stack.step;
+        let through = through_of(track);
         let name = match (&track.form, track.hole()) {
             (Form::Turned { .. }, false) => format!("Revolve from Scan {}", k + 1),
             (Form::Turned { .. }, true) => format!("Bore from Scan {}", k + 1),
@@ -481,7 +507,20 @@ pub(super) fn build(
             json!({"operation": "join", "targets": [solid]})
         };
         let built = match &track.form {
-            Form::Straight { slope } => straight(s, view, scan, stack, track, *slope, measures, &name, &operation)?,
+            Form::Straight { slope } => {
+                let group = alike.group[k];
+                if let Some(g) = group
+                    && depth_names[g].is_none()
+                {
+                    depth_names[g] = super::user_parameter(s, "pocket_depth", alike.depths[g]);
+                }
+                let depth_name = group.and_then(|g| depth_names[g].clone());
+                let built = straight(s, view, scan, stack, track, *slope, measures, &name, &operation, depth_name.as_deref())?;
+                if let (Some(g), Some(_), true) = (group, &depth_name, built.is_some()) {
+                    sharing[g].push(name.clone());
+                }
+                built
+            }
             Form::Turned { centre, profile } => turned(s, view, scan, stack, *centre, profile, measures.form, &name, &operation)?,
         };
         let Some(built) = built else {
@@ -638,6 +677,11 @@ pub(super) fn build(
             squared.iter().map(|(name, degrees, why)| format!("{name} ({degrees}°: {why})")).collect::<Vec<_>>().join(", ")
         ));
     }
+    for ((name, value), pockets) in depth_names.iter().zip(&alike.depths).zip(&sharing) {
+        if let (Some(name), true) = (name, pockets.len() > 1) {
+            note.push_str(&format!(". {} share one depth, `{name}` ({value:.3} mm)", pockets.join(", ")));
+        }
+    }
     if !left.is_empty() {
         note.push_str(&format!(". Not built (no loop in the cut, or refused by the kernel): {}", left.join(", ")));
     }
@@ -645,6 +689,54 @@ pub(super) fn build(
         note.push_str(&format!(". Apart from the body and kept: {}", loose.join(", ")));
     }
     Ok(Some(Tracked { sketch, feature: last.get("feature").cloned().unwrap_or(Value::Null), lines, arcs, depth, note }))
+}
+
+/// Pockets grouped by their depth below the sketch plane (`middle - low`).
+struct Alike {
+    /// Each track's group, `None` for a track that is no pocket or alike with no other.
+    group: Vec<Option<usize>>,
+    /// Each group's depth: its pockets' mean.
+    depths: Vec<f64>,
+}
+
+/// The straight pockets (holes not through the part) of `tracks` whose depth below their sketch
+/// plane differs from the group's least by at most `within`, in groups of two or more.
+fn pockets_alike(tracks: &Tracks, through: &dyn Fn(&Track) -> bool, within: f64) -> Alike {
+    let mut pockets: Vec<(usize, f64)> = tracks
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| matches!(t.form, Form::Straight { .. }) && t.hole() && !through(t))
+        .map(|(k, t)| (k, t.middle - t.low))
+        .filter(|(_, d)| d.is_finite() && *d > 1e-6)
+        .collect();
+    pockets.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut alike = Alike { group: vec![None; tracks.tracks.len()], depths: Vec::new() };
+    let mut i = 0;
+    while i < pockets.len() {
+        let j = i + pockets[i..].iter().take_while(|(_, d)| *d - pockets[i].1 <= within).count();
+        if j - i > 1 {
+            let g = alike.depths.len();
+            alike.depths.push(pockets[i..j].iter().map(|(_, d)| d).sum::<f64>() / (j - i) as f64);
+            for (k, _) in &pockets[i..j] {
+                alike.group[*k] = Some(g);
+            }
+        }
+        i = j;
+    }
+    alike
+}
+
+/// The names of the design's user parameters.
+fn user_parameters(s: &mut Session) -> Vec<String> {
+    run(s, "parameters.list", json!({}))
+        .ok()
+        .and_then(|l| l.get("parameters").and_then(Value::as_array).cloned())
+        .into_iter()
+        .flatten()
+        .filter(|p| p.get("source").and_then(Value::as_str) == Some("user"))
+        .filter_map(|p| p.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect()
 }
 
 /// The ribs the scan has round the boss of track `k` (its axis crossing the stack's plane at
@@ -750,7 +842,6 @@ fn ribs(s: &mut Session, view: &View, scan: &str, stack: &Stack, k: usize, axis:
 
 /// A rib's top is carried on this far into the part at each end, mm.
 const RIB_INTO: f64 = 0.5;
-
 
 /// Where a rib's sections stand, as (out from the axis, its top along it): its top as read,
 /// carried on in past the boss's wall (of radius `at_foot` at its foot) along the way it runs
@@ -897,7 +988,7 @@ pub(super) fn hub_holes(
             // A hole whose wall is in no line (a stud hole with its seat) is its own profile,
             // turned about its own middle.
             let built = match &track.form {
-                Form::Straight { slope } => straight(s, view, scan, &stack, track, *slope, measures, name, &cut)?,
+                Form::Straight { slope } => straight(s, view, scan, &stack, track, *slope, measures, name, &cut, None)?,
                 Form::Turned { centre, profile } => turned(s, view, scan, &stack, *centre, profile, tolerance, name, &cut)?,
             };
             if let Some(built) = built {

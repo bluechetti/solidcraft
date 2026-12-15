@@ -808,7 +808,17 @@ Order (the user's "go ahead", 2026-12-08):
      extrude then builds; a round now touching its neighbours moves where the wall's draft starts);
      the fallback is capping a loop end's round at its tightest concave corner there (a ball can
      be no wider than the corner it rolls through), computed up front.
-   - **Next: one named depth for pockets the scan holds alike.** Pockets 14, 16 and 18 of the
+   - **One named depth for pockets alike: built (2026-12-15, branch `pocket-depth`, 86e30d05f8a).**
+     Stack It groups straight pockets whose depth below their sketch plane is within a quarter of
+     the tolerance (`hole_form::SNAP_SHARE`, as Hole from Scan snaps sizes) and cuts each group to
+     one user parameter, `pocket_depth`, `pocket_depth_2` ... (the group's mean), named when its
+     first pocket is built and taken out again if Stack It gives up; the note says which share it.
+     Fit Features to Scan moves it as one (`names_one`). The bracket: 4 named depths over 11 pocket
+     dimensions (3.2309 mm the one of 14, 16 and 18); bracket-editable 284 faces, 0.9371 / 0.9046
+     (recorded 0.9367 / 0.9042), rim-stacked 0.5828 (same). Targeted check only (the two Stack It
+     jobs; the Stack It and pocket tests); not yet in a batch's `xtask fast`. **Test:**
+     `cargo test -p solidcraft-engine --lib stack_it_names_one_depth_for_pockets_alike`
+   - *(Was next, the reasoning:)* **One named depth for pockets the scan holds alike.** Pockets 14, 16 and 18 of the
      bracket share the depth below their sketch plane (3.2309113584472042) as three literal
      copies. The scan holds it for 16 and 18 within 0.2 mm, and for 14 about 0.14 mm shallower
      on average (floor cuts at x 30 to 38), still within. By the patterns rule (one feature, sizes
