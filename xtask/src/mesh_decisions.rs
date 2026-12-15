@@ -90,6 +90,7 @@ pub const SKIPPED_MODULES: &[(&str, &str)] = &[
     ("crates/engine/src/slicer_files.rs", "the mesh export a 3D-printing slicer opens"),
     ("crates/engine/src/snap.rs", "the pointer's snap preview over the display mesh"),
     ("crates/engine/src/view.rs", "the viewport's meshes, edges and highlights"),
+    ("crates/kernel-solidcore/src/meshbody", "mesh bodies: their weld, shared sides and outlines"),
     ("crates/kernel-solidcore/src/meshbody.rs", "mesh bodies"),
     ("crates/kernel-solidcore/src/native/preview.rs", "a feature's preview mesh"),
     ("crates/kernel-solidcore/src/polybool.rs", "mesh bodies: booleans of a body with a closed triangle mesh"),
