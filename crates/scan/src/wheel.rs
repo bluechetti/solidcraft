@@ -4,7 +4,7 @@
 //! through it and patterned round the axis gives the spokes back.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;
@@ -670,7 +670,7 @@ pub fn window_wall(scan: &Scan, axis: &Axis, opening: &Opening) -> Option<Window
     let mut loops: Vec<(f64, Vec<Vec2>, f64)> = Vec::new();
     for i in 0..WALL_HEIGHTS {
         let z = low + (high - low) * (i as f64 + 0.5) / WALL_HEIGHTS as f64;
-        let plane = solidcore_record::Plane { origin: axis.point + direction * z, x: opening.x, y: opening.y };
+        let plane = cad_values::Plane { origin: axis.point + direction * z, x: opening.x, y: opening.y };
         let found = crate::section::section(scan, &plane)
             .into_iter()
             .filter(|run| run.closed && run.points.len() >= 8 && crate::profile::contains(&run.points, middle))
@@ -785,7 +785,7 @@ fn cells_inside(rings: &[Vec<Vec2>], x0: f64, cell: f64, w: usize, h: usize) -> 
 /// the barrel as that one place has it, with the spoke's root and any mark or patch there swept
 /// all the way round. The outline of the whole as a closed run of points, a stretch of it along
 /// the axis where the section comes down to it; else why not.
-pub fn spliced_section(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], tolerance: f64) -> Result<Vec<Vec2>, &'static str> {
+pub fn spliced_section(scan: &Scan, plane: &cad_values::Plane, turns: &[f64], tolerance: f64) -> Result<Vec<Vec2>, &'static str> {
     splice(scan, plane, turns, tolerance)?.whole()
 }
 
@@ -810,8 +810,8 @@ pub struct Splice {
 const HUB_TURNS: usize = 12;
 
 /// [`spliced_section`]'s cuts, read and laid on their grid; else why not.
-pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], tolerance: f64) -> Result<Splice, &'static str> {
-    let halves = |plane: &solidcore_record::Plane| -> Vec<Vec<Vec2>> {
+pub fn splice(scan: &Scan, plane: &cad_values::Plane, turns: &[f64], tolerance: f64) -> Result<Splice, &'static str> {
+    let halves = |plane: &cad_values::Plane| -> Vec<Vec<Vec2>> {
         let runs = crate::section::section(scan, plane);
         crate::section::half(&runs, 1.0, 2.0 * tolerance)
             .into_iter()
@@ -823,7 +823,7 @@ pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], toler
     let side = plane.x.cross(plane.y);
     let between: Vec<Vec<Vec<Vec2>>> = turns
         .iter()
-        .map(|t| halves(&solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * t.det_cos() + side * t.det_sin() }))
+        .map(|t| halves(&cad_values::Plane { origin: plane.origin, x: plane.x, y: plane.y * t.det_cos() + side * t.det_sin() }))
         .filter(|rings| !rings.is_empty())
         .collect();
     if spoke.is_empty() {
@@ -862,7 +862,7 @@ pub fn splice(scan: &Scan, plane: &solidcore_record::Plane, turns: &[f64], toler
     let mut cuts = 0usize;
     for k in 0..HUB_TURNS {
         let turn = std::f64::consts::TAU * k as f64 / HUB_TURNS as f64;
-        let turned = solidcore_record::Plane { origin: plane.origin, x: plane.x, y: plane.y * turn.det_cos() + side * turn.det_sin() };
+        let turned = cad_values::Plane { origin: plane.origin, x: plane.x, y: plane.y * turn.det_cos() + side * turn.det_sin() };
         let rings: Vec<Vec<Vec2>> = crate::section::half(&crate::section::section_welded(scan, &weld, &turned), 1.0, 2.0 * tolerance)
             .into_iter()
             .filter(|(points, closed)| *closed && points.len() >= 3)
@@ -1275,7 +1275,7 @@ mod tests {
         boxed(0.0, 90.0, 94.0, 3.0, 25.0, 35.0);
         let scan = Scan::new(&positions, &triangles);
         // Through the first spoke: X along the axis, Y out along the spoke.
-        let plane = solidcore_record::Plane { origin: Vec3::ZERO, x: Vec3::Z, y: Vec3::X };
+        let plane = cad_values::Plane { origin: Vec3::ZERO, x: Vec3::Z, y: Vec3::X };
         let turns: Vec<f64> = [40.0_f64, 45.0, 50.0, 130.0, 135.0, 140.0].iter().map(|a| a.to_radians()).collect();
         let ring = spliced_section(&scan, &plane, &turns, 1.0).expect("spliced");
         let has = |z: f64, r: f64| crate::profile::contains(&ring, Vec2::new(z, r));

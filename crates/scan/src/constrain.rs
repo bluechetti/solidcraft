@@ -12,7 +12,7 @@
 
 use cad_geom::det::DetMath as _;
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom;
 
 /// Which primitive to fit.

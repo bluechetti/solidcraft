@@ -20,7 +20,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::compare::TriangleTree;
 use solidcraft_geom::prelude::*;
 

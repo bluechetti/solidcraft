@@ -8,7 +8,7 @@ use cad_geom::det::DetMath as _;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 /// One place along an edge: the point, the edge's unit tangent, and its two faces, each as its

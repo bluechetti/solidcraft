@@ -5,7 +5,7 @@
 use cad_geom::det::DetMath as _;
 use std::collections::VecDeque;
 
-use solidcore_record::Vec2;
+use cad_values::Vec2;
 use solidcraft_geom::prelude::*;
 
 use crate::panel::{Backing, Edges, Seam, grown};
@@ -385,7 +385,7 @@ fn traced(cells: &[usize], front: &[Option<f64>], w: usize, h: usize, cell: f64,
 
 #[cfg(test)]
 mod tests {
-    use solidcore_record::{Plane, Vec3};
+    use cad_values::{Plane, Vec3};
 
     use super::*;
     use crate::Scan;

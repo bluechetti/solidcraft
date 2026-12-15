@@ -8,7 +8,7 @@
 //! one cut's few points put them.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;

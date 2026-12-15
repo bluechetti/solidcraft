@@ -10,7 +10,7 @@
 use cad_geom::det::DetMath as _;
 use std::f64::consts::TAU;
 
-use solidcore_record::Vec2;
+use cad_values::Vec2;
 use solidcraft_geom::prelude::*;
 
 /// The most of a turn one arc may sweep: the rest of a whole loop is a second arc.

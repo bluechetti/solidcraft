@@ -3,7 +3,7 @@
 //! `cargo run --example wrap_bench -p solidcraft-scan --profile fast -- scan.stl [tolerance] [max_patches]`
 #![allow(clippy::print_stderr)]
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::Scan;
 use solidcraft_scan::wrap_scan::{Settings, wrap};

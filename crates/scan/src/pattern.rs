@@ -11,7 +11,7 @@
 use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, VecDeque};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::{Dir, NurbsSurface};
 use solidcraft_geom::prelude::*;
 

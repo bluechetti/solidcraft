@@ -7,7 +7,7 @@
 use cad_geom::det::DetMath as _;
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 use crate::base::{EdgeNeighbours, edge_neighbours};
@@ -439,9 +439,9 @@ pub(crate) fn hole_by_sections_welded(scan: &Scan, weld: &[u32], at: Vec3, toler
     let circle = |axis: Vec3, from: Vec3| -> Option<(Vec3, f64, f64, Vec<usize>)> {
         let x = axis.any_perp().normalized()?;
         let y = axis.cross(x);
-        let plane = solidcore_record::Plane { origin: from, x, y };
+        let plane = cad_values::Plane { origin: from, x, y };
         let runs = crate::section::section_welded(scan, weld, &plane);
-        let origin = solidcore_record::Vec2::new(0.0, 0.0);
+        let origin = cad_values::Vec2::new(0.0, 0.0);
         let run = runs
             .iter()
             .filter(|r| r.closed && r.points.len() >= 8)
@@ -450,7 +450,7 @@ pub(crate) fn hole_by_sections_welded(scan: &Scan, weld: &[u32], at: Vec3, toler
             .min_by(|p, q| p.1.total_cmp(&q.1))?
             .0;
         let (centre, radius) = kasa(run.points.iter().map(|p| ([p.x, p.y], 1.0)))?;
-        let centre2 = solidcore_record::Vec2::new(centre[0], centre[1]);
+        let centre2 = cad_values::Vec2::new(centre[0], centre[1]);
         let rms = (run.points.iter().map(|p| (p.dist(centre2) - radius).det_powi(2)).sum::<f64>() / run.points.len() as f64).sqrt();
         (radius > 0.0 && radius < 0.5 * extent && rms.is_finite()).then(|| (from + x * centre[0] + y * centre[1], radius, rms, run.triangles.clone()))
     };

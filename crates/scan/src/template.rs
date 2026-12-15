@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;

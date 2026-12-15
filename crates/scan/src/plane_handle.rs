@@ -2,7 +2,7 @@
 //! drawn on a plane and an arrow on its normal that moves it. The app draws and drags; the points
 //! it draws are worked out here.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 /// A plane through `origin`, facing `normal` (any length but zero).

@@ -3,7 +3,7 @@
 //! otherwise "not done", with each open issue and the worst places. A route that answers `ok` leaves
 //! the judging to whoever reads it, and part of a part gets handed over as finished.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 /// What the verdict reads.

@@ -7,7 +7,7 @@
 //! A row is a line of points of one `v` index (all `u`), a column one of one `u` index. Split and
 //! Increase Resolution leave the surface exactly as it was (Boehm's knot insertion).
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::{Dir, HPoint, NurbsSurface};
 use solidcraft_geom::prelude::*;
 

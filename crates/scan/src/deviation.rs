@@ -2,7 +2,7 @@
 //! model's surface (outside positive), and what the distances add up to. The model is given as a
 //! fine mesh of its surface, wound outward, as Compare Bodies measures one.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Mesh;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 use solidcraft_geom::prelude::*;

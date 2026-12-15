@@ -7,7 +7,7 @@
 //! so a face spans openings, dents and ribs; Stiffness keeps the net from bending to the scan.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::{NurbsSurface, basis_derivatives};
 use solidcraft_geom::prelude::*;
 
