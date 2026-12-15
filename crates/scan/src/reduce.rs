@@ -34,6 +34,8 @@ pub enum Stopped {
     Error,
     /// Nothing more could be collapsed.
     Done,
+    /// The watch over the work asked it to stop ([`reduce_watched`]): the collapses made so far.
+    Cancelled,
 }
 
 impl Stopped {
@@ -42,6 +44,7 @@ impl Stopped {
             Stopped::Target => "target",
             Stopped::Error => "error",
             Stopped::Done => "no_more_collapses",
+            Stopped::Cancelled => "cancelled",
         }
     }
 }
@@ -60,6 +63,23 @@ pub struct Reduced {
 /// Reduces the scan. `None` when it has no triangles or neither limit is set.
 pub fn reduce(scan: &Scan, settings: Settings) -> Option<Reduced> {
     reduce_within(scan, settings, None)
+}
+
+/// [`reduce`] that stops at Cancel: every [`WATCH_EVERY`] steps it says how far it is
+/// ([`crate::progress::stage`]) and asks the watch over this thread
+/// ([`solidcraft_kernel::watch::cancelled`]) whether to stop, and once told to it stops there,
+/// [`Stopped::Cancelled`], with what it collapsed so far. Not stopped, it is [`reduce`], collapse
+/// for collapse.
+pub fn reduce_watched(scan: &Scan, settings: Settings) -> Option<Reduced> {
+    if scan.triangle_count() == 0 || (settings.target == 0 && !(settings.max_error > 0.0)) {
+        return None;
+    }
+    let mut r = Reducer::new(scan, settings, None, None);
+    if r.tris.is_empty() {
+        return None;
+    }
+    r.watched = true;
+    Some(r.run())
 }
 
 /// [`reduce`] within an area: the triangles `area` marks (one flag a triangle of the scan; all of
@@ -144,7 +164,8 @@ pub fn reduce_within_tolerance(scan: &Scan, settings: Settings, within: f64, are
 }
 
 /// [`reduce_held`], and the reduction kept so that it can be taken further under looser budgets
-/// ([`Kept::loosened`]) without reducing the scan again.
+/// ([`Kept::loosened`]) without reducing the scan again. Both stop at Cancel, as
+/// [`reduce_watched`] does (Auto Surface's reductions, minutes on a large scan).
 pub fn reduce_held_kept<'a>(scan: &Scan, settings: Settings, budget: &[f64], original: &'a TriangleTree) -> Option<(Reduced, Kept<'a>)> {
     if scan.triangle_count() == 0 || (settings.target == 0 && !(settings.max_error > 0.0)) {
         return None;
@@ -153,6 +174,7 @@ pub fn reduce_held_kept<'a>(scan: &Scan, settings: Settings, budget: &[f64], ori
     if r.tris.is_empty() {
         return None;
     }
+    r.watched = true;
     let reduced = r.run();
     let kept = Kept { collapses: reduced.collapses, largest_error: reduced.largest_error, reducer: r.compact() };
     Some((reduced, kept))
@@ -310,6 +332,10 @@ struct Entry {
 const ARITY: usize = 4;
 /// The heap is purged of stale entries once this share of its size has come up stale.
 const PURGE_SHARE: usize = 16;
+/// A watched reduction ([`reduce_watched`]) says how far it is and asks whether to stop once in
+/// this many steps of its drain (a step is one collapse, or a held reduction's batch of
+/// [`PLAN_BATCH`]): microseconds apart, a few milliseconds at most between asks.
+const WATCH_EVERY: u32 = 256;
 /// Edges a held reduction plans side by side ([`Reducer::drain`]). On the water pump 64 used 92 %
 /// of the plans made (4.24 of 4.61 million) and took its held collapses 41 s to 25 s; 256 and
 /// 1,024 planned far more than they used and were no faster (2026-12-13).
@@ -338,6 +364,8 @@ struct Reducer<'a> {
     low_push: Option<(f64, u32, u32)>,
     alive_count: usize,
     refused: Refused,
+    /// Whether it says how far it is and stops at Cancel ([`reduce_watched`]).
+    watched: bool,
 }
 
 /// What collapsing an edge would do ([`Reducer::plan`]).
@@ -441,6 +469,7 @@ impl<'a> Reducer<'a> {
             low_push: None,
             alive_count: count,
             refused: Refused::default(),
+            watched: false,
         }
     }
 
@@ -668,7 +697,20 @@ impl<'a> Reducer<'a> {
         let mut dirty = vec![0u32; self.pos.len()];
         let mut round = 0u32;
         let mut batch: Vec<Entry> = Vec::with_capacity(most);
+        let (start, mut steps) = (self.alive_count, 0u32);
         'drain: loop {
+            if self.watched {
+                if steps % WATCH_EVERY == 0 {
+                    // Triangles gone of those it started with: a reduction held to the scan stops
+                    // where the scan holds it, short of all of them.
+                    crate::progress::stage("reducing the scan, triangles collapsed", start - self.alive_count, start);
+                    if solidcraft_kernel::watch::cancelled() {
+                        stopped = Stopped::Cancelled;
+                        break 'drain;
+                    }
+                }
+                steps = steps.wrapping_add(1);
+            }
             batch.clear();
             while batch.len() < most {
                 let Some(entry) = self.pop() else { break };
@@ -1007,6 +1049,7 @@ impl<'a> Reducer<'a> {
             low_push: None,
             alive_count: tris.len(),
             refused: self.refused,
+            watched: self.watched,
             tris,
             incident,
             version: vec![0; n],
@@ -1376,5 +1419,98 @@ mod tests {
         // Budgets no looser: nothing is undone, and a factor under 1 is taken as 1.
         assert_eq!(kept.loosened(0.5).0, kept.loosened(1.0).0);
         assert!(kept.loosened(1.0).0.triangles.len() <= few);
+    }
+
+    /// A watch that says stop at its `stop_at`-th ask, and counts its asks.
+    struct Asks {
+        asked: std::sync::atomic::AtomicUsize,
+        stop_at: usize,
+    }
+
+    impl Asks {
+        fn new(stop_at: usize) -> std::sync::Arc<Self> {
+            std::sync::Arc::new(Asks { asked: Default::default(), stop_at })
+        }
+        fn asked(&self) -> usize {
+            self.asked.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    impl solidcraft_kernel::watch::Watch for Asks {
+        fn cancelled(&self) -> bool {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 >= self.stop_at
+        }
+        fn progress(&self, _: &'static str, _: usize, _: usize) {}
+    }
+
+    fn bumpy(n: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let mut positions = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, y) = (f64::from(i) / 3.0, f64::from(j) / 3.0);
+                positions.push(Vec3::new(x, y, 0.4 * (x / 2.5).det_sin() * (y / 3.5).det_cos() + 0.01 * (x * y).det_sin()));
+            }
+        }
+        let mut triangles = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                let k = j * (n + 1) + i;
+                triangles.push([k, k + 1, k + n + 2]);
+                triangles.push([k, k + n + 2, k + n + 1]);
+            }
+        }
+        (positions, triangles)
+    }
+
+    /// Cancel ends a watched reduction at the very ask that says so, a few hundred steps in, with
+    /// what it collapsed so far, and says how far it was; a watch that never says so changes
+    /// nothing, collapse for collapse (scan audit #46: a cancelled Auto Surface ran on unseen).
+    #[test]
+    fn a_cancel_ends_a_reduction_promptly_and_no_cancel_changes_nothing() {
+        use solidcraft_kernel::watch::watching;
+        let (positions, triangles) = bumpy(120);
+        let scan = Scan::new(&positions, &triangles);
+        let settings = Settings { target: 4, max_error: 0.0, keep_rim: true };
+        let plain = reduce(&scan, settings).expect("reduced");
+        assert!(plain.collapses > 10_000, "{} collapses", plain.collapses);
+
+        let never = Asks::new(usize::MAX);
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hook: crate::progress::Hook = {
+            let heard = heard.clone();
+            std::sync::Arc::new(move |stage, done, total| heard.lock().unwrap().push((stage, done, total)))
+        };
+        let watched = crate::progress::reporting(hook, || watching(never.clone(), || reduce_watched(&scan, settings))).expect("reduced");
+        assert_eq!(watched, plain, "watched and never cancelled, the same reduction");
+        assert!(never.asked() >= plain.collapses / WATCH_EVERY as usize, "asked {} times", never.asked());
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), never.asked(), "a stage each ask");
+        assert!(heard.iter().all(|&(stage, _, total)| stage == "reducing the scan, triangles collapsed" && total == triangles.len()));
+        assert!(heard.windows(2).all(|w| w[0].1 <= w[1].1) && heard.last().is_some_and(|h| h.1 > 0), "it goes forward");
+
+        // Told at its third ask (steps 0, 256 and 512): it stops there.
+        let third = Asks::new(3);
+        let stopped = watching(third.clone(), || reduce_watched(&scan, settings)).expect("reduced");
+        assert_eq!((stopped.stopped, third.asked()), (Stopped::Cancelled, 3));
+        assert!(stopped.collapses <= 2 * WATCH_EVERY as usize, "{} collapses after the cancel", stopped.collapses);
+        // What it collapsed so far (two triangles gone a collapse, one at the rim).
+        let gone = triangles.len() - stopped.triangles.len();
+        assert!((stopped.collapses..=2 * stopped.collapses).contains(&gone) && gone > 0, "{gone} gone in {} collapses", stopped.collapses);
+
+        // Held to the scan (Auto Surface's), and taken further, alike.
+        let tree = TriangleTree::of(&positions, &triangles);
+        let budget = vec![0.03; positions.len()];
+        let (held, kept) = reduce_held_kept(&scan, settings, &budget, &tree).expect("reduced");
+        let second = Asks::new(2);
+        let (cut, _) = watching(second.clone(), || reduce_held_kept(&scan, settings, &budget, &tree)).expect("reduced");
+        assert_eq!((cut.stopped, second.asked()), (Stopped::Cancelled, 2));
+        assert!(cut.collapses <= WATCH_EVERY as usize * PLAN_BATCH && cut.collapses < held.collapses, "{} of {}", cut.collapses, held.collapses);
+        let first = Asks::new(1);
+        let (looser, _) = watching(first.clone(), || kept.loosened(3.0));
+        assert_eq!((looser.stopped, looser.collapses - held.collapses, first.asked()), (Stopped::Cancelled, 0, 1));
+        // Unwatched (Reduce Mesh, Find All's coarse look), a reduction never asks.
+        let unasked = Asks::new(1);
+        assert_eq!(watching(unasked.clone(), || reduce(&scan, settings)).expect("reduced"), plain);
+        assert_eq!(unasked.asked(), 0);
     }
 }
