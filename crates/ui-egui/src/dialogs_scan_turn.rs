@@ -77,10 +77,10 @@ const TURNS: [(i32, &str); 3] = [(-1, "−90°"), (1, "+90°"), (2, "180°")];
 pub fn rows(_app: &SolveApp, ui: &mut egui::Ui, k: &mut TurnScan) -> bool {
     match &k.body {
         Some(body) => {
-            ui_kit::value_row(ui, &tr!("ui.scan_turn_scan"), &crate::i18n::tr_name(body));
+            ui_kit::value_row(ui, tr!("ui.scan_turn_scan"), &crate::i18n::tr_name(body));
         }
         None => {
-            ui_kit::text(ui, &tr!("ui.scan_turn_no_scan"), ui_kit::Text::Report("scan_turn_no_scan", true));
+            ui_kit::text(ui, tr!("ui.scan_turn_no_scan"), ui_kit::Text::Report("scan_turn_no_scan", true));
             return false;
         }
     }
@@ -99,7 +99,7 @@ pub fn rows(_app: &SolveApp, ui: &mut egui::Ui, k: &mut TurnScan) -> bool {
             k.pending = Some((axis, q));
         }
     }
-    ui_kit::text(ui, &tr!("ui.scan_turn_hint"), ui_kit::Text::Hint("scan_turn_hint"));
+    ui_kit::text(ui, tr!("ui.scan_turn_hint"), ui_kit::Text::Hint("scan_turn_hint"));
     false
 }
 
