@@ -908,7 +908,7 @@ Order (the user's "go ahead", 2026-12-08):
    the same numbers before (9ead28d9ccb) and after: pump-copy 0.9648 / 0.9577 (recorded 0.968 /
    0.9583, already so before), bracket-copy 0.9998 / 0.9997 (recorded 0.9998 / 0.9998), rim-copy
    0.9867 / 0.9864 (as recorded); all met. Left: the other six of §5.
-   **Test:** `cargo test -p solidcraft-scan --lib a_cancel_ends_a_reduction_promptly_and_no_cancel_changes_nothing a_cancelled_wrap_stops_at_once_and_an_uncancelled_one_is_the_same a_cancelled_plan_stops_at_its_next_step`
+   **Test:** `cargo test -p solidcraft-scan --lib -- a_cancel_ends_a_reduction_promptly_and_no_cancel_changes_nothing a_cancelled_wrap_stops_at_once_and_an_uncancelled_one_is_the_same a_cancelled_plan_stops_at_its_next_step`
 6. **Speed with the same results:** ranks 40, 42, 43's slices, 44, 41, after Wrap's cancel (both
    rewrite `Reducer::run`).
 7. **Fit Surface's `trim_in_uv`:** its own check, report only, the helmet as a job; the default
