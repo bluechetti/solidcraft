@@ -199,7 +199,8 @@ pub fn run_file_with_budget(spec: &FileRunSpec<'_>) -> FileResult {
 
     let mut child = match Command::new(prog)
         .args(args)
-        .args(["mcp", "--headless", "--structured", "--allow-any-path"])
+        // The usual tools (call_command), not script mode, which `mcp` starts in by default.
+        .args(["mcp", "--headless", "--no-scx", "--structured", "--allow-any-path"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
