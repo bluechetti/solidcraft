@@ -256,6 +256,17 @@ impl View {
         solidcraft_scan::budget::Measures::of(scanned, own())
     }
 
+    /// [`View::measures`] for a step that builds Find All's shapes (a prism, a hole, a nest):
+    /// its guards, skins and margins stay at Find All's tolerance, the one its shapes were read at.
+    /// Measured 2026-12-15: at the scan's tolerance instead, where that is coarser (the CAD meshes
+    /// of the tests) a cut stopped short of the face it opens on, a box's cavity was not cut and
+    /// the bracket's rest step was refused; where it is finer (the rim, 0.745 against 0.2) the rim
+    /// held a little less (0.8523 for 0.8557). Stack It reads its own slices and keeps
+    /// [`View::measures`].
+    fn shape_measures(&self, s: &Session) -> solidcraft_scan::budget::Measures {
+        solidcraft_scan::budget::Measures { guard: self.outcome().tolerance, ..self.measures(s) }
+    }
+
     fn outcome(&self) -> &Outcome {
         self.region.as_ref().map_or(&self.found.outcome, |r| &r.region.outcome)
     }
@@ -769,8 +780,8 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let built = built_name(&found.scan);
     let built = s.model.state().body(&built).is_some().then_some(built);
     // How each prism's outline repeats round its middle (a gear's teeth), read off its profile.
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let repeating: Vec<Option<ScanRotational>> = {
         let shown = super::shown_mesh(s, &found.scan);
         reading
@@ -1547,8 +1558,8 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     // A prism joined to the body already built meets it where the scan has them meet, exactly:
     // corners within the scan's tolerance of the body's put on it.
     let mut outlines = outlines;
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     if how == "join" {
         snap_to_body(s, &solid, &plane, &mut outlines, measures.form, !tapered);
     }
@@ -1876,8 +1887,8 @@ pub(super) fn nest(s: &mut Session, p: &Value) -> Result<Value> {
     // The part sits on the prism's low end: below the plane's origin (halfway along) when the
     // plane faces the way the prism runs.
     let seat = if plane.normal().dot(prism.direction) > 0.0 { (-half, 1.0) } else { (half, -1.0) };
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let reach = (NEST_ASTRAY * reading.size).max(4.0 * measures.guard);
     let mut allowance = given.unwrap_or(0.0);
     let mut outline = profile::roomy(base, 2.0 * asked + allowance);
@@ -2028,8 +2039,8 @@ fn nest_turned(s: &mut Session, p: &Value, view: &View) -> Result<Value> {
     }
     let level = turned_level(&held);
     let mut drawn = Drawn::default();
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let round = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let sketch = sketch_outlines(s, &plane, "Nest Part Profile", std::slice::from_ref(&outline), &level, &mut drawn, round, true)?;
     run(s, "solid.revolve", json!({"sketch": sketch, "axis": "x", "operation": "new", "body_name": part, "name": "Nest Part"}))?;
@@ -2364,8 +2375,8 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     let (plane, outline, held, closing) = profile.map_err(|e| bad(cmd, e))?;
     let level = turned_level(&held);
     let mut drawn = Drawn::default();
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let round = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let sketch = sketch_outlines(s, &plane, "Turned Profile", std::slice::from_ref(&outline), &level, &mut drawn, round, true)?;
     // One side of a skin, its thickness given: the profile without the line that closes it,
@@ -3056,8 +3067,8 @@ pub(super) fn shell_it(s: &mut Session, p: &Value) -> Result<Value> {
     let solid = built_body(s, &found.scan, p, cmd)?;
     let faces: Vec<[f64; 3]> = shell.points.iter().map(|q| at(*q)).collect();
     // Read as designed, as Extrude from Scan reads its depth: 2 mm, not the 2.000021 the scan measures.
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let thickness = solidcraft_scan::hole_form::snapped(shell.thickness, solidcraft_scan::hole_form::SNAP_SHARE * measures.snap);
     let made = run(s, "solid.shell", json!({"faces": faces, "thickness": format!("{thickness} mm"), "body": solid, "name": "Shell from Scan"}))
         .map_err(|e| super::refusal::refused_trying(cmd, "the kernel could not hollow the body to the scan's walls", &e.to_string(), SHELL_IT_FIX))?;
@@ -3336,8 +3347,8 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
     // Along the grid's axis when it is that near it, as Hole from Scan drills: a hole a few thousandths
     // of a degree off leaves the kernel ellipses it cannot convert within its tolerance.
     let inward = (hole.bottom - hole.mouth).normalized().ok_or_else(|| bad(cmd, "the hole has no depth on the scan"))?;
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let inward = solidcraft_scan::reconstruct::on_grid(square_to_entry(s, &solid, hole.mouth, inward, hole.depth(), measures.form));
     // The rest of a bore the body already has part of (a blind hole a prism's outline holds down
     // to a step, its last stretch left): cut on that bore's own axis at its own radius. Read again
@@ -3498,8 +3509,8 @@ pub(super) fn pattern_it(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("there is no `{feature_name}`: cut the hole first with Cut Hole from Scan")));
     }
     let solid = built_body(s, &found.scan, &json!({}), cmd)?;
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let layout = parallel_to_the_bore(s, &solid, hole.mouth, hole.radius, layout, measures.form);
     let pattern = repeat_feature(s, cmd, &feature_name, count, &layout)?;
     reply(ScanBuildResult {
@@ -3811,8 +3822,8 @@ pub(super) fn chamfer_it(s: &mut Session, p: &Value) -> Result<Value> {
     // other share the least of them. Read to the micron instead, a scan's noise made every edge
     // of one chamfer its own feature, and the kernel refuses an edge once the edges it ends on
     // are cut.
-    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
-    let measures = view.measures(s);
+    // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
+    let measures = view.shape_measures(s);
     let reach = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let snap = |d: f64| solidcraft_scan::hole_form::snapped(d, reach);
     let mut read: Vec<((f64, f64), [f64; 3])> = chamfers.iter().map(|c| ((snap(c.distance), snap(c.distance2)), at(c.edge))).collect();
