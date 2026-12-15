@@ -187,6 +187,40 @@ fn a_boolean_result_of_a_volume_no_boolean_can_have_is_refused() {
     possible(BoolOp::Union, Some(&both)).unwrap();
 }
 
+/// Fork: the volume check reads the result's volume off SMLib's own result where that decides its
+/// verdict, and leaves the result's measured volume to be measured as before: a boolean measures
+/// no volume of its result (its exact box is kept, as the full measure kept it), the verdicts are those of the full measure, and a chain of cuts
+/// (each result the next one's body) is judged the same way.
+#[test]
+fn the_volume_check_decides_from_the_booleans_own_result_and_measures_nothing_of_it() {
+    let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 12.0)).unwrap();
+    let tool = box_solid(Vec3::new(18.0, 13.0, -1.0), Vec3::new(22.0, 17.0, 13.0)).unwrap();
+    let crumb = box_solid(Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0)).unwrap();
+    let cut = boolean(&plate, &tool, BoolOp::Cut).unwrap().unwrap();
+    let measured = |b: &Body| b.volume.as_ref().and_then(|cell| *cell.lock().unwrap());
+    assert!(measured(&cut).is_none(), "the boolean measured its result: {:?}", measured(&cut));
+    // Its exact box was taken in the same pass, as the full measure took it.
+    let held = *cut.bounds.lock().unwrap();
+    let near = |p: Vec3, q: [f64; 3]| (p.x - q[0]).abs() < 1e-9 && (p.y - q[1]).abs() < 1e-9 && (p.z - q[2]).abs() < 1e-9;
+    assert!(held.is_some_and(|b| near(b.min, [0.0; 3]) && near(b.max, [40.0, 30.0, 12.0])), "{held:?}");
+    // The result's own SMLib form as the kept result: the right cut passes, a crumb is refused,
+    // and with nothing kept the full measure decides.
+    let (form, crumb_form) = (cut.smlib().unwrap(), crumb.smlib().unwrap());
+    let decides = |r: &Body, kept| crate::boolean_volume::decides(&plate, &tool, BoolOp::Cut, r, kept);
+    assert_eq!(decides(&cut, Some(&*form)), Some(false));
+    assert_eq!(decides(&cut, Some(&*crumb_form)), Some(true));
+    assert_eq!(decides(&cut, None), None);
+    assert!((measure(&cut).unwrap().volume - (14400.0 - 192.0)).abs() < 1e-6);
+    // A second hole cut into the first cut, and a third into that: each right, nothing measured.
+    let mut body = cut;
+    for x in [8.0, 30.0] {
+        let hole = box_solid(Vec3::new(x, 13.0, -1.0), Vec3::new(x + 4.0, 17.0, 13.0)).unwrap();
+        body = boolean(&body, &hole, BoolOp::Cut).unwrap().unwrap();
+        assert!(measured(&body).is_none());
+    }
+    assert!((measure(&body).unwrap().volume - (14400.0 - 3.0 * 192.0)).abs() < 1e-6);
+}
+
 /// Round-trip a body through STEP export and import.
 fn step_round_trip(body: &Body) -> Body {
     let text = step_export(&[body], "test").unwrap();

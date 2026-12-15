@@ -745,6 +745,23 @@ Order (the user's "go ahead", 2026-12-08):
      read off a 0.25 mm grid at the face, about a cell narrow. **Test:**
      `cargo test -p solidcraft-engine --lib a_flanges_mating_faces`,
      `cargo test -p solidcraft-scan --lib bolt_pattern mating`, `scan_to_cad`.
+   - **A pump to edit: parked (the user, 2026-12-14).** The plan (scan-audit
+     `PLAN-2026-12-14-pump-editable.md`, B: the wrap for the casting, an exact flange, Hole features
+     sharing `bolt_hole_diameter`) stopped at its first step. Measured, the pump in its own frame:
+     the flange is no one thickness (the bolt holes' walls 8.1 to 13.7 mm deep), holes 2 and 8
+     counterbored about 4 mm (Ø about 8.2), the outline 1 mm under the gasket one closed loop of 47
+     curves (about 170 × 150 mm) with 8 bore loops and 8 bolt circles. The kernel refuses every
+     plane cut through the wrap's side walls: the flange's outline and a slab wider than the flange,
+     1, 2 and 3 mm under the gasket ("the intersection loop is left open across the cut"), 5 and
+     8 mm ("no radial sector of the edge takes the new edge use"). So the flange cannot take the
+     wrap's place, and C (fitted patches joined to exact faces) carries the same risk. Hole
+     features on the wrap alone were not taken: they leave half-freeform bores `inspect.holes`
+     does not read. Notes: scan-audit `pump-editable/MEASURE-2026-12-14.md`. **Filed upstream
+     (2026-12-14): tangency-labs/solidcraft#32736**, a generated repro (a ridged, noisy cylinder
+     wrapped into 4,558 bicubic patches, valid; a box slab cut refused at 5 of 9 heights, on
+     upstream main 71c04c695e too); its inputs on the fork's data-only branch
+     `issue-data/planecut-2026-12-14`; draft and files in scan-audit `planecut/`. The
+     `bool_repro` example was also posted on #31236. The pump to edit waits on that fix.
    - **The rim's spokes joined to the hub in one step (2026-12-13, the pump session).** Revolve
      from Scan's lofted spokes, each from its own sections, are lofted as bodies of their own and
      joined to the hub together (one Combine), not one by one into the growing body: rim-whole's
@@ -768,6 +785,37 @@ Order (the user's "go ahead", 2026-12-08):
      longer proves the same pairs again. Local branch `coincide-memo` (87f35fcc30), not pushed.
      The rim's time is now the union of the batched spokes (85 s in one call) and the hub holes'
      booleans (#15, parked).
+   - **The bracket's worst feature-wide place: a pocket corner fitted too tight; corner fit parked
+     (2026-12-14).** The place (178 mm², 0.89 mm missing at [21.7, -22.4, 2.6]) is Pocket from
+     Scan 14's floor-to-wall edge, side l4 at x 22.8: the scan has a floor round of r about 2.0
+     there, the model is sharp. Stack It tried the round (r 1.97 read for the loop's floor end):
+     the loop whole and then this edge and its corner alone were refused, "the rolling ball does
+     not fit a face it rolls on" at the corner face F33:side:a3. That corner is a cone (the walls'
+     draft, 4.26°) whose radius at the floor is (6.76 + 13.94) × tan 4.26° = 1.54, smaller than
+     the ball. The scan's corner there is r 3 to 7.7 (horizontal cuts at z 8.5 to 11.5), the
+     model's 1.67 to 1.90: the outline's fit made it tight. The cause is in `chain::chain`: pieces
+     are taken longest first, so a corner's two neighbours run into it as far as the tolerance
+     lets them and leave the round its last few points; on a shallow corner (two sides turning
+     about 35°) any radius from about 1.7 to 6 holds within 0.2 mm, and the few points give a
+     tight one. *Tried, parked:* each round with a neighbour each side fitted again to touch both
+     (lines or arcs) at the radius that fits it and its neighbours best (each neighbour measured
+     only up to where the round takes over), kept where it fits better and every point is within
+     the tolerance (a 35° corner of r 5 with noise: 4.85, 7.38 before). On the corpus it was
+     worse: bracket-editable 0.9353 / 0.9008 (0.9367 / 0.9042), rim-automatic 0.8517 / 0.8479
+     (0.8537 / 0.8499), 271 faces; and clippy refuses its `f64::exp2`. Local branch
+     `corner-fit-parked` (49e894c7a5). Open: why fitting the corners to their points loses a
+     little on both parts (each refit is judged on its own corner's points, not on what the
+     extrude then builds; a round now touching its neighbours moves where the wall's draft starts);
+     the fallback is capping a loop end's round at its tightest concave corner there (a ball can
+     be no wider than the corner it rolls through), computed up front.
+   - **Next: one named depth for pockets the scan holds alike.** Pockets 14, 16 and 18 of the
+     bracket share the depth below their sketch plane (3.2309113584472042) as three literal
+     copies. The scan holds it for 16 and 18 within 0.2 mm, and for 14 about 0.14 mm shallower
+     on average (floor cuts at x 30 to 38), still within. By the patterns rule (one feature, sizes
+     snapped equal where the scan supports it) they should read one named user parameter: with
+     literals Fit Features to Scan moves pocket 14 alone and the three stop being equal. Stack It
+     writes the shared value as a parameter the pockets' extents name; Fit Features already
+     moves a named value as one (`names_one`). Its own scan-jobs gate.
    - **Certified partials from the points near the parameter: parked (2026-12-14).** The
      bracket's refused round (10 edges, r 1.08, "the geometry limits the radius to 0.1284 mm")
      walks 4 face loops on its own fitted blend sheets (13,536 and 14,000 points, a pole), each
