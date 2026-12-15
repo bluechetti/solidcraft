@@ -26,7 +26,26 @@ use std::collections::HashMap;
 
 use solidcore_record::Vec3;
 use solidcraft_geom::bspline::NurbsSurface;
+#[cfg(feature = "solidcore")]
 use solidcraft_kernel::services::corner_patches as corner;
+
+/// The kernel stub build (`cargo xtask kernel-stub`) has no corner blends: a cage with an
+/// irregular corner is refused by name ([`CageError::Corner`]).
+#[cfg(not(feature = "solidcore"))]
+mod corner {
+    const WHY: &str = "corner patches need the solidcore kernel";
+    pub struct CornerBasis;
+    pub const MIN_FACES: usize = 3;
+    pub const MAX_FACES: usize = usize::MAX;
+    pub const DEGREE: usize = 0;
+    pub const POINTS: usize = 0;
+    pub fn corner_basis(_faces: usize) -> Result<CornerBasis, &'static str> {
+        Err(WHY)
+    }
+    pub fn point_blend(_basis: &CornerBasis, _patch: usize, _point: usize) -> Result<&'static [f64], &'static str> {
+        Err(WHY)
+    }
+}
 
 /// One cubic B-spline span's Bézier points from its four control points, times six.
 const TO_BEZIER: [[f64; 4]; 4] = [[1.0, 4.0, 1.0, 0.0], [0.0, 4.0, 2.0, 0.0], [0.0, 2.0, 4.0, 0.0], [0.0, 1.0, 4.0, 1.0]];

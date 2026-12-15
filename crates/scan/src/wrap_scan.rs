@@ -42,6 +42,23 @@ use solidcraft_geom::prelude::*;
 
 use crate::{Scan, par, reduce, welded};
 
+#[cfg(feature = "solidcore")]
+use solidcraft_kernel::services::surface as kernel_surface;
+
+/// The kernel stub build (`cargo xtask kernel-stub`) has no regularity check: the kernel cannot
+/// say, so every net counts as sound, as when the kernel's budget runs out.
+#[cfg(not(feature = "solidcore"))]
+mod kernel_surface {
+    use solidcore_record::brep::Surface;
+    const WHY: &str = "the regularity check needs the solidcore kernel";
+    pub fn regular_within(_surfaces: &[Surface], _budget: usize) -> Result<Vec<bool>, &'static str> {
+        Err(WHY)
+    }
+    pub fn regular_to_radius_within(_surfaces: &[Surface], _radii: &[f64], _budget: usize) -> Result<Vec<bool>, &'static str> {
+        Err(WHY)
+    }
+}
+
 /// Rounds of reduction at most (d0's: 7).
 pub const ROUNDS: usize = 7;
 /// The first budget as a multiple of the tolerance: the patches are fitted to the scan, not to the
@@ -1384,7 +1401,7 @@ fn regular_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
     let _span = solidcraft_profile::span("scan", "wrap: regular_nets");
     in_groups(nets, |part| {
         let surfaces: Vec<solidcore_record::brep::Surface> = part.iter().map(bicubic_record).collect();
-        solidcraft_kernel::services::surface::regular_within(&surfaces, REGULAR_BUDGET)
+        kernel_surface::regular_within(&surfaces, REGULAR_BUDGET)
     })
 }
 
@@ -1439,7 +1456,7 @@ fn uncurled_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
             .iter()
             .map(|n| CURL * [(0, 3), (3, 15), (15, 12), (12, 0)].iter().map(|&(a, b)| (n[b] - n[a]).len()).fold(f64::INFINITY, f64::min))
             .collect();
-        solidcraft_kernel::services::surface::regular_to_radius_within(&surfaces, &radii, REGULAR_BUDGET)
+        kernel_surface::regular_to_radius_within(&surfaces, &radii, REGULAR_BUDGET)
     })
 }
 

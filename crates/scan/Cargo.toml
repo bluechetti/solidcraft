@@ -11,7 +11,10 @@ workspace = true
 [features]
 default = ["solidcore"]
 # solidcore, the kernel we ship (crates/kernel's `solidcore`): the scan tools call its services
-# (corner patches, the regularity check), so the workspace's dependency on this crate keeps it on.
+# (corner patches, the regularity check). The workspace takes this crate without its defaults and
+# each dependent's own `solidcore` feature turns it on, so the kernel stub build has no solidcore
+# crate in it (`cargo xtask kernel-stub`): there a cage's irregular corner is refused and every
+# wrapped net counts as regular.
 solidcore = ["solidcraft-kernel/solidcore"]
 
 [dependencies]
