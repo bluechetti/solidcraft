@@ -769,6 +769,8 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let built = built_name(&found.scan);
     let built = s.model.state().body(&built).is_some().then_some(built);
     // How each prism's outline repeats round its middle (a gear's teeth), read off its profile.
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
     let repeating: Vec<Option<ScanRotational>> = {
         let shown = super::shown_mesh(s, &found.scan);
         reading
@@ -778,7 +780,7 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 let shown = shown.as_ref()?;
                 let scan = view.scan(shown.positions.as_slice(), shown.triangles.as_slice());
                 let (plane, outlines) = profile::prism_profile(&scan, view.outcome(), reading, prism).ok()?;
-                let found = profile::rotational(&profile::ring(outlines.first()?), view.outcome().tolerance)?;
+                let found = profile::rotational(&profile::ring(outlines.first()?), measures.form)?;
                 // On the middle slice, where the profile was read (a drafted prism is sketched at its low end).
                 let on_plane = plane.origin + plane.x * found.centre.x + plane.y * found.centre.y;
                 let centre = on_plane + prism.direction * (prism.middle() - on_plane).dot(prism.direction);
@@ -1545,20 +1547,22 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     // A prism joined to the body already built meets it where the scan has them meet, exactly:
     // corners within the scan's tolerance of the body's put on it.
     let mut outlines = outlines;
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
     if how == "join" {
-        snap_to_body(s, &solid, &plane, &mut outlines, view.outcome().tolerance, !tapered);
+        snap_to_body(s, &solid, &plane, &mut outlines, measures.form, !tapered);
     }
     let mut drawn = Drawn::default();
     // Sizes within a quarter of the scan's tolerance of a round size are read as designed, as
     // Hole from Scan reads a hole's.
-    let round = solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance;
+    let round = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let depth = solidcraft_scan::hole_form::snapped(prism.depth(), round);
     let (draft, name) = (outer, format!("Extrude from Scan {}", index + 1));
     // A pocket cut as the plug read off its open walls (one end with no face: the walls stop short
     // of the body's face they open on, where the body explains the scan) runs on through that
     // face, as far as the body goes there: cut only as far as the walls were read, it left a skin
     // over the pocket.
-    let (plane, depth) = match (how == "cut" && prism.open && !tapered).then(|| out_of_body(s, &solid, prism, view.outcome().tolerance)).flatten() {
+    let (plane, depth) = match (how == "cut" && prism.open && !tapered).then(|| out_of_body(s, &solid, prism, measures.guard)).flatten() {
         Some((toward, by)) => (Plane { origin: plane.origin + toward * (0.5 * by), ..plane }, depth + by),
         None => (plane, depth),
     };
@@ -1594,7 +1598,7 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     // would leave slivers whose stray faces a later cut trips on).
     let held = |s: &Session| s.model.state().body(&solid).and_then(|b| solidcraft_kernel::measure(&b.body).ok()).map(|m| m.volume);
     let (before_join, volume_before) = (s.doc.clone(), if how == "join" { held(s) } else { None });
-    let skin = outlines.first().map_or(0.0, |o| profile::area(&o.corners).abs()) * view.outcome().tolerance;
+    let skin = outlines.first().map_or(0.0, |o| profile::area(&o.corners).abs()) * measures.guard;
     // The outlines sketched and extruded.
     let build = |s: &mut Session, outlines: &[Outline], drawn: &mut Drawn| -> Result<(u64, Value)> {
         let sketch = sketch_outlines(s, &plane, &format!("Prism Profile {}", index + 1), outlines, &|_, _, _| None, drawn, round, false)?;
@@ -1615,7 +1619,7 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     // extruded, the gap between two teeth cut through it and the cut patterned round, so that the
     // count is a number in the design; as its whole outline when the kernel refuses any of that.
     let repeat = (!tapered && how == "new" && bool_(p, "pattern").unwrap_or(true))
-        .then(|| outlines.first().and_then(|o| profile::repeated(o, view.outcome().tolerance, |r| solidcraft_scan::hole_form::snapped(r, round))))
+        .then(|| outlines.first().and_then(|o| profile::repeated(o, measures.form, |r| solidcraft_scan::hole_form::snapped(r, round))))
         .flatten();
     let mut count = None;
     let patterned = match repeat {
@@ -1640,7 +1644,7 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
                     round,
                     false,
                 )?;
-                let through = depth + 8.0 * view.outcome().tolerance;
+                let through = depth + 8.0 * measures.guard;
                 let cut = run(
                     s,
                     "solid.extrude",
@@ -1733,7 +1737,7 @@ pub(super) fn extrude_it(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // Standing where its thickness parameters say, not at a world number: see `anchor`.
     if plain {
-        anchor::anchor_prism(s, sketch, &solid, depth, view.outcome().tolerance);
+        anchor::anchor_prism(s, sketch, &solid, depth, measures.guard);
     }
     // A prism whose profile is in pieces (a cylinder head's gasket flange in two lobes) is
     // extruded into a body for each, and a prism joined to a body it does not touch (a boss the
@@ -1872,7 +1876,9 @@ pub(super) fn nest(s: &mut Session, p: &Value) -> Result<Value> {
     // The part sits on the prism's low end: below the plane's origin (halfway along) when the
     // plane faces the way the prism runs.
     let seat = if plane.normal().dot(prism.direction) > 0.0 { (-half, 1.0) } else { (half, -1.0) };
-    let reach = (NEST_ASTRAY * reading.size).max(4.0 * view.outcome().tolerance);
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
+    let reach = (NEST_ASTRAY * reading.size).max(4.0 * measures.guard);
     let mut allowance = given.unwrap_or(0.0);
     let mut outline = profile::roomy(base, 2.0 * asked + allowance);
     if given.is_none() {
@@ -1890,7 +1896,7 @@ pub(super) fn nest(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let outline = &outline;
     let offset = if allowance > 0.0 { format!("({clearance}) + {allowance} mm") } else { format!("({clearance})") };
-    let round = solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance;
+    let round = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let depth = solidcraft_scan::hole_form::snapped(prism.depth(), round);
     let held = deep * depth;
     // Both sketches on the plane of the block's top: the profile's own plane (halfway along the
@@ -2022,7 +2028,9 @@ fn nest_turned(s: &mut Session, p: &Value, view: &View) -> Result<Value> {
     }
     let level = turned_level(&held);
     let mut drawn = Drawn::default();
-    let round = solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance;
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
+    let round = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let sketch = sketch_outlines(s, &plane, "Nest Part Profile", std::slice::from_ref(&outline), &level, &mut drawn, round, true)?;
     run(s, "solid.revolve", json!({"sketch": sketch, "axis": "x", "operation": "new", "body_name": part, "name": "Nest Part"}))?;
     let faces: Vec<Value> = run(s, "model.faces", json!({"body": part}))?
@@ -2356,7 +2364,9 @@ pub(super) fn revolve_it(s: &mut Session, p: &Value) -> Result<Value> {
     let (plane, outline, held, closing) = profile.map_err(|e| bad(cmd, e))?;
     let level = turned_level(&held);
     let mut drawn = Drawn::default();
-    let round = solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance;
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
+    let round = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let sketch = sketch_outlines(s, &plane, "Turned Profile", std::slice::from_ref(&outline), &level, &mut drawn, round, true)?;
     // One side of a skin, its thickness given: the profile without the line that closes it,
     // revolved as a surface and thickened away from the scanned side. Of the two ways to thicken,
@@ -3046,7 +3056,9 @@ pub(super) fn shell_it(s: &mut Session, p: &Value) -> Result<Value> {
     let solid = built_body(s, &found.scan, p, cmd)?;
     let faces: Vec<[f64; 3]> = shell.points.iter().map(|q| at(*q)).collect();
     // Read as designed, as Extrude from Scan reads its depth: 2 mm, not the 2.000021 the scan measures.
-    let thickness = solidcraft_scan::hole_form::snapped(shell.thickness, solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance);
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
+    let thickness = solidcraft_scan::hole_form::snapped(shell.thickness, solidcraft_scan::hole_form::SNAP_SHARE * measures.snap);
     let made = run(s, "solid.shell", json!({"faces": faces, "thickness": format!("{thickness} mm"), "body": solid, "name": "Shell from Scan"}))
         .map_err(|e| super::refusal::refused_trying(cmd, "the kernel could not hollow the body to the scan's walls", &e.to_string(), SHELL_IT_FIX))?;
     reply(ScanBuildResult {
@@ -3324,7 +3336,9 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
     // Along the grid's axis when it is that near it, as Hole from Scan drills: a hole a few thousandths
     // of a degree off leaves the kernel ellipses it cannot convert within its tolerance.
     let inward = (hole.bottom - hole.mouth).normalized().ok_or_else(|| bad(cmd, "the hole has no depth on the scan"))?;
-    let inward = solidcraft_scan::reconstruct::on_grid(square_to_entry(s, &solid, hole.mouth, inward, hole.depth(), view.outcome().tolerance));
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
+    let inward = solidcraft_scan::reconstruct::on_grid(square_to_entry(s, &solid, hole.mouth, inward, hole.depth(), measures.form));
     // The rest of a bore the body already has part of (a blind hole a prism's outline holds down
     // to a step, its last stretch left): cut on that bore's own axis at its own radius. Read again
     // off the scan it came out 0.0008 mm narrower and a hair off the axis, and the kernel refused
@@ -3332,10 +3346,10 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
     // It starts where the bore's material starts along its axis (the step the bore stops at), not
     // inside the bore: there two cylinders of one radius would lie on each other, which the kernel
     // refuses as well.
-    let bore = on_bore(s, &solid, hole.mouth, inward, hole.radius, view.outcome().tolerance).and_then(|(origin, along, radius)| {
+    let bore = on_bore(s, &solid, hole.mouth, inward, hole.radius, measures.form).and_then(|(origin, along, radius)| {
         let onto = |p: Vec3| origin + along * (p - origin).dot(along);
         let (mouth, bottom) = (onto(hole.mouth), onto(hole.bottom));
-        let start = entry_on_body(s, &solid, mouth, along, (bottom - mouth).dot(along).max(0.0) + view.outcome().tolerance)?;
+        let start = entry_on_body(s, &solid, mouth, along, (bottom - mouth).dot(along).max(0.0) + measures.guard)?;
         Some((onto(start), bottom, along, radius))
     });
     let (mouth, bottom, inward, radius) = bore.unwrap_or((hole.mouth, hole.bottom, inward, hole.radius));
@@ -3353,14 +3367,14 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
         faces: vec![None; 2],
     };
     let mut drawn = Drawn::default();
-    let round = solidcraft_scan::hole_form::SNAP_SHARE * view.outcome().tolerance;
+    let round = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let sketch = sketch_outlines(s, &plane, &format!("Hole {}", index + 1), &[circle], &|_, _, _| None, &mut drawn, round, false)?;
     // The sketch's normal (x × y) points into the hole.
     // A hole read off what the body leaves unexplained is short at its ends: the wall's last
     // stretch beside each face of the body lies within the tolerance of that face and counts as
     // explained by it. So a hole whose bottom is within two tolerances of coming out of the body
     // goes through: cut to its bottom alone, it kept a skin a fraction of a millimetre thick.
-    let skin = 2.0 * view.outcome().tolerance;
+    let skin = 2.0 * measures.guard;
     let through = s
         .model
         .state()
@@ -3398,7 +3412,7 @@ pub(super) fn cut_it(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let feature = run(s, "solid.extrude", params)?;
     // Opening on the face it opens on, and through to the face it comes out of: see `anchor`.
-    anchor::anchor_cut(s, sketch, &solid, 2.0 * margin + view.outcome().tolerance, view.outcome().tolerance);
+    anchor::anchor_cut(s, sketch, &solid, 2.0 * margin + measures.guard, measures.guard);
     reply(ScanBuildResult {
         body: found.scan.clone(),
         sketch: Some(sketch),
@@ -3484,7 +3498,9 @@ pub(super) fn pattern_it(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("there is no `{feature_name}`: cut the hole first with Cut Hole from Scan")));
     }
     let solid = built_body(s, &found.scan, &json!({}), cmd)?;
-    let layout = parallel_to_the_bore(s, &solid, hole.mouth, hole.radius, layout, view.outcome().tolerance);
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
+    let layout = parallel_to_the_bore(s, &solid, hole.mouth, hole.radius, layout, measures.form);
     let pattern = repeat_feature(s, cmd, &feature_name, count, &layout)?;
     reply(ScanBuildResult {
         body: found.scan.clone(),
@@ -3795,7 +3811,9 @@ pub(super) fn chamfer_it(s: &mut Session, p: &Value) -> Result<Value> {
     // other share the least of them. Read to the micron instead, a scan's noise made every edge
     // of one chamfer its own feature, and the kernel refuses an edge once the edges it ends on
     // are cut.
-    let reach = solidcraft_scan::hole_form::SNAP_SHARE * found.outcome.tolerance;
+    // The distances this step reads the scan by, each for its own question ([`View::measures`]).
+    let measures = view.measures(s);
+    let reach = solidcraft_scan::hole_form::SNAP_SHARE * measures.snap;
     let snap = |d: f64| solidcraft_scan::hole_form::snapped(d, reach);
     let mut read: Vec<((f64, f64), [f64; 3])> = chamfers.iter().map(|c| ((snap(c.distance), snap(c.distance2)), at(c.edge))).collect();
     read.sort_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
