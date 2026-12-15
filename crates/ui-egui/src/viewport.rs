@@ -12218,32 +12218,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             images,
             clouds: crate::point_clouds::gpu_clouds(app, ui.ctx())
                 .into_iter()
-                // The selection first: painted colourings are drawn where nothing nearer is yet,
-                // so of two on the same triangles the first wins (after Find All, which Select's
-                // Shape tool needs, its colours hid the selection).
-                // A Region click's region, lit before the click: over the selection, as it is what
-                // the click changes.
-                .chain(crate::dialogs_scan_select::gpu_hover(app))
-                .chain(crate::scan_selection::gpu_cloud(app))
-                .chain(crate::dialogs_scan_run::gpu_preview(app))
-                .chain(crate::scan_deviation::gpu_cloud(app))
-                .chain(crate::scan_unseen::gpu_cloud(app))
-                .chain(crate::scan_shapes::gpu_cloud(app))
-                .chain(crate::dialogs_scan::gpu_marks(app))
-                .chain(crate::dialogs_scan::gpu_mismatch(app))
-                .chain(crate::dialogs_scan::gpu_fill(app))
-                .chain(crate::dialogs_scan_clean::gpu_marks(app))
-                .chain(crate::dialogs_scan_clean::gpu_area_marks(app))
-                .chain(crate::dialogs_scan_fit::gpu_marks(app))
-                .chain(crate::dialogs_scan_split::gpu_marks(app))
-                .chain(crate::dialogs_scan_flatten::gpu_marks(app))
-                .chain(crate::dialogs_scan_surface::gpu_fit_marks(app))
-                .chain(crate::dialogs_scan_surface::gpu_shade(app))
-                .chain(crate::dialogs_scan_free_form::gpu_shade(app))
-                .chain(crate::dialogs_scan_patches::gpu_shade(app))
-                .chain(crate::dialogs_scan_template::gpu_shade(app))
-                // Last: what a map or a tool paints wins on the triangles both paint.
-                .chain(crate::scan_regions::gpu_cloud(app))
+                // The scan tools' overlays, in the order they paint (see `scan_viewport`).
+                .chain(crate::scan_viewport::clouds(app))
                 .collect(),
             analysis: analysis_uniform(app),
             analysis_colors: crate::gpu::analysis_colors(&t.analysis),
@@ -13500,15 +13476,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_curve::stroke_end(app, &proj));
         }
     }
-    // Flat Template's straight panel: the view framed on the item being looked at.
-    crate::dialogs_scan_template::tick(app);
-    // Scan Health: a next step's button opens that tool.
-    crate::dialogs_scan_survey::tick(app);
-    crate::dialogs::discard_tick(app);
-    crate::dialogs_scan_verdict::tick(app);
-    // Align: a way chosen opens its tool.
-    crate::dialogs_scan_align_passes::tick(app);
-    crate::dialogs_scan_surface_modes::tick(app);
+    crate::scan_viewport::tick(app);
     // Select on Scan: clicks and drags on the scan select with the dialog's tool.
     if crate::dialogs_scan_select::active(app) {
         crate::dialogs_scan_select::keys(app, mods);
@@ -13674,28 +13642,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::ref_images::show(app, ui, &painter, &proj);
     crate::browser_canvas::paint_marks(app, &painter, &proj);
     crate::point_clouds::show(app, &painter, &proj);
-    crate::dialogs_scan::draw(app, &painter, &proj);
-    crate::dialogs_scan_fit::draw(app, &painter, &proj);
-    crate::dialogs_scan_surface::draw(app, &painter, &proj);
-    crate::dialogs_surface_check::draw(app, &painter, &proj);
-    crate::dialogs_scan_curve::draw(app, &painter, &proj);
-    crate::scan_snap::draw(&painter, &proj);
-    crate::dialogs_scan_free_form::draw(app, &painter, &proj);
-    crate::dialogs_scan_slice::draw(app, &painter, &proj);
-    crate::dialogs_scan_slice::handle(app, ui, &painter, &proj);
-    crate::dialogs_scan_split::draw(app, &painter, &proj);
-    crate::dialogs_scan_split::handle(app, ui, &painter, &proj);
-    crate::dialogs_scan_align_passes::draw(app, &painter, &proj);
-    crate::dialogs_scan_align_passes::draw_datum(app, &painter, &proj);
-    crate::dialogs_scan_run::draw(app, &painter, &proj);
-    crate::dialogs_scan_flatten::draw(app, &painter, &proj);
-    crate::dialogs_scan_template::draw(app, &painter, &proj);
-    crate::dialogs_scan_patches::draw(app, &painter, &proj);
-    crate::dialogs_scan_clean::draw(app, &painter, &proj);
-    crate::dialogs_scan_section::draw(app, &painter, &proj);
-    crate::dialogs_scan_sections::draw(app, &painter, &proj);
-    crate::dialogs_scan_select::draw(app, &painter, &proj, hover);
-    crate::dialogs_scan_edge::draw(app, &painter, &proj);
+    crate::scan_viewport::draw_tools(app, ui, &painter, &proj, hover);
     crate::dialogs_assembly::origins(app, &painter, &proj);
     if !crate::joint_handles::visible(app) {
         crate::dialogs_assembly::joint_glyphs(app, &painter, &proj);
@@ -13709,14 +13656,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::model_weld_symbols::draw(app, &painter, &proj);
     crate::model_gdt::show(app, &painter, &proj, hover.filter(|_| inside));
     crate::model_notes::show(app, ui, &painter, &proj, hover.filter(|_| inside));
-    crate::scan_deviation::draw(app, &painter, &proj);
-    crate::scan_regions::draw(app, &painter, &proj);
-    crate::section_scan::draw(app, &painter, &proj);
-    crate::hole_table::draw(app, &painter, &proj);
-    crate::scan_markers::draw(app, &painter, &proj);
-    crate::scan_radius::draw(app, &painter, &proj);
-    crate::scan_line::draw(app, &painter, &proj);
-    crate::inspection_plan::draw(app, &painter, &proj);
+    crate::scan_viewport::draw_maps(app, &painter, &proj);
     if !primary_down && !ui.input(|i| i.pointer.primary_pressed()) {
         crate::dim_view::clear_consumed_outside_press();
     }
@@ -23688,10 +23628,6 @@ mod tests {
         assert_eq!(planned, [(false, 1), (true, 6)], "the sheet's plan is open, the box's is not");
     }
 
-    /// A whole highlighted body is lit from the model's own triangles, not by copying every one
-    /// of them onto the CPU (a whole assembly lit that way took most of a second a frame): from
-    /// its display plan where the model draws one, else from its vertices in the model scene's
-    /// blocks. See-through bodies keep the CPU feedback, which colours them.
     #[test]
     fn a_scans_one_face_is_lit_without_copying_it() {
         // A scan of 51 200 triangles (a scan's one face is all of it): drawn as an instance.
@@ -23739,6 +23675,10 @@ mod tests {
         assert_eq!(crate::context_menu::face_feature(app, &body, 0), Some(body.feature));
     }
 
+    /// A whole highlighted body is lit from the model's own triangles, not by copying every one
+    /// of them onto the CPU (a whole assembly lit that way took most of a second a frame): from
+    /// its display plan where the model draws one, else from its vertices in the model scene's
+    /// blocks. See-through bodies keep the CPU feedback, which colours them.
     #[test]
     fn whole_body_highlights_reuse_the_models_own_triangles() {
         let mut app = cylinder_app();

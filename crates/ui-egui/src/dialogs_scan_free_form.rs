@@ -127,7 +127,7 @@ struct Shown {
 }
 
 /// The colouring's id among the clouds the viewport draws.
-const SHADE_CLOUD_ID: u64 = u64::MAX - 14;
+const SHADE_CLOUD_ID: u64 = crate::scan_overlay::Overlay::FreeForm.id();
 
 pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::SelInput>)> {
     match id {

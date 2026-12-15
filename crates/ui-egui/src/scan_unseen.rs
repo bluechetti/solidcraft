@@ -12,7 +12,7 @@ use solidcraft_viewport_gpu::view::{CloudStyle, ColorMode, GpuCloud};
 use crate::SolveApp;
 
 /// The paint's id among the clouds the viewport draws.
-const CLOUD_ID: u64 = u64::MAX - 31;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Unseen.id();
 
 #[derive(Clone)]
 struct Shown {

@@ -33,7 +33,7 @@ use crate::scan_dots::{Dot, cloud_dot};
 use crate::ui_kit;
 
 /// The marks' id among the clouds the viewport draws.
-const CLOUD_ID: u64 = u64::MAX - 4;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Clean.id();
 
 /// A mark's size on screen, in pixels.
 const DOT_PIXELS: f32 = 3.0;
@@ -710,7 +710,7 @@ pub struct AreaMarks {
 }
 
 /// The area marks' id among the clouds the viewport draws.
-const AREA_CLOUD_ID: u64 = u64::MAX - 21;
+const AREA_CLOUD_ID: u64 = crate::scan_overlay::Overlay::CleanArea.id();
 
 /// Find the area again when the design, the area or the selection has changed: on a copy of the
 /// design beside the window (growing it over a large scan takes a while). The whole scan, or an

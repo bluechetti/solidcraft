@@ -150,7 +150,7 @@ struct Under {
 }
 
 /// The colouring's id among the clouds the viewport draws, and the most points it shows.
-const SHADE_CLOUD_ID: u64 = u64::MAX - 12;
+const SHADE_CLOUD_ID: u64 = crate::scan_overlay::Overlay::Template.id();
 const SHADE_POINTS: usize = 40_000;
 /// The most of the scan's triangles the colouring paints (more and its points are dots).
 const PAINT_LIMIT: usize = crate::scan_dots::PAINT_MOST;

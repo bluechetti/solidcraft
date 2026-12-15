@@ -15,7 +15,7 @@ use crate::scan_dots::{Dot, cloud_dot};
 use crate::SolveApp;
 
 /// The selection's id among the clouds the viewport draws.
-const CLOUD_ID: u64 = u64::MAX - 7;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Selection.id();
 
 /// A dot's size on screen, in pixels.
 const DOT_PIXELS: f32 = 3.0;

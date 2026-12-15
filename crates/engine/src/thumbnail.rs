@@ -282,8 +282,6 @@ fn sketch_lines(s: &Session) -> Option<Vec<SceneLine>> {
     Some(lines)
 }
 
-/// The isometric orthographic camera that centres `points` in a picture of `size` with its
-/// margin, and the radius of what it frames. `None` with nothing to frame.
 /// `mesh` clustered to cells of a thousandth of its diagonal, for a picture of a mesh too large to
 /// draw as it is.
 fn clustered_for_picture(mesh: &Mesh) -> Arc<Mesh> {
@@ -308,6 +306,8 @@ fn clustered_for_picture(mesh: &Mesh) -> Arc<Mesh> {
     })
 }
 
+/// The isometric orthographic camera that centres `points` in a picture of `size` with its
+/// margin, and the radius of what it frames. `None` with nothing to frame.
 fn framed<I: Iterator<Item = Vec3>>(points: impl Fn() -> I, [width, height]: [usize; 2]) -> Option<(Camera, f64)> {
     let mut camera = Camera::default();
     camera.set_view(StandardView::Iso);

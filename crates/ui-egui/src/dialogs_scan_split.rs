@@ -24,7 +24,7 @@ use crate::selection::{BODIES, FACES, PLANES, PROFILES, SKETCH_LINES, SelInput, 
 use crate::ui_kit::{self, choice_row};
 
 /// The marks' id among the clouds the viewport draws.
-const CLOUD_ID: u64 = u64::MAX - 9;
+const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Split.id();
 
 /// A mark's size on screen, in pixels.
 const DOT_PIXELS: f32 = 3.0;

@@ -67,7 +67,6 @@ pub fn levels_from_indexed_facets(positions: &[Vec3], triangles: &[[u32; 3]], ta
     levels(positions, triangles, targets)
 }
 
-/// [`levels`], in pieces of about `piece` triangles on up to `workers` threads.
 /// A coarse copy of a mesh for a small picture: the vertices in each cube of side `cell` merged
 /// into one at their mean, and the triangles left with two corners in one cube dropped (vertex
 /// clustering, Rossignac and Borrel, "Multi-resolution 3D approximations for rendering complex
@@ -128,6 +127,7 @@ pub fn clustered(positions: &[Vec3], triangles: &[[u32; 3]], cell: f64) -> (Vec<
     out
 }
 
+/// [`levels`], in pieces of about `piece` triangles on up to `workers` threads.
 fn levels_in_pieces(positions: &[Vec3], triangles: &[[u32; 3]], targets: &[usize], piece: usize, workers: usize) -> Vec<Level> {
     if triangles.is_empty() || triangles.len() > MAX_TRIANGLES {
         return Vec::new();
