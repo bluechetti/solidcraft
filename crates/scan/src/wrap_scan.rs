@@ -3737,7 +3737,7 @@ mod tests {
             std::sync::Arc::new(move |stage, _, _| heard.lock().unwrap().push(stage))
         };
         let watched = crate::progress::reporting(hook, || watching(never.clone(), || wrap(&scan, &settings))).expect("wrap");
-        let nets = |w: &Wrap| w.faces.iter().flat_map(|f| net_of_bits(f)).collect::<Vec<u64>>();
+        let nets = |w: &Wrap| w.faces.iter().flat_map(net_of_bits).collect::<Vec<u64>>();
         assert_eq!(nets(&watched), nets(&plain), "the same patches");
         assert_eq!((&watched.coarse, &watched.scan_to_patches), (&plain.coarse, &plain.scan_to_patches));
         let heard = heard.lock().unwrap();
