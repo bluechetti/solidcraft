@@ -109,10 +109,13 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     set(None);
-    if action == crate::ui_kit::Action::Ok
-        && let Err(e) = app.run("scan.remove_markers", json!({"body": body, "centres": centres, "radius": radius}))
-    {
-        app.set_status(e, true);
+    if action == crate::ui_kit::Action::Ok {
+        let mut params = json!({"body": body, "centres": centres, "radius": radius});
+        // With the preference to clean scans in place, written back into the Insert Mesh.
+        crate::dialogs_scan_clean::in_place(app, "scan.remove_markers", &mut params);
+        if let Err(e) = app.run("scan.remove_markers", params) {
+            app.set_status(e, true);
+        }
     }
 }
 
@@ -199,5 +202,37 @@ mod tests {
         set(None);
         assert!(!active(&h.app), "OK ends the tool");
         assert_ne!(after, before, "the markers are taken off");
+    }
+
+    /// OK honours the preference to clean scans in place, as the other clean tools do: off (the
+    /// default) taking the markers off adds a step; on, the scan is written back into its Insert
+    /// Mesh with no step (controls audit 2026-12-10: Remove Markers added a step either way).
+    #[test]
+    fn remove_markers_cleans_in_place_with_the_preference() {
+        for on in [false, true] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.preferences.scan_clean_in_place = on;
+            let path = h.dir.join("markers.stl");
+            std::fs::write(&path, floor_with_markers_stl(&[[20.0, 20.0], [70.0, 30.0]])).unwrap();
+            let scan = h.app.run("file.insert_mesh", json!({"path": path})).unwrap()["bodies"][0].as_str().unwrap().to_owned();
+            let triangles = |h: &crate::scenario::Harness| {
+                h.app.session.model.state().body(&scan).and_then(|b| b.body.triangle_mesh().map(|(_, t)| t.len())).unwrap_or(0)
+            };
+            let (before, features) = (triangles(&h), h.app.session.doc.features.len());
+            h.step(&json!({"view_anim": "top"})).unwrap();
+            h.app.start("scan.remove_markers");
+            h.frames(2);
+            h.step(&json!({"click": {"world": [20.0, 20.0, 3.0]}})).unwrap();
+            h.frames(2);
+            assert!(matches!(state(), Some(State::Found { .. })), "in place {on}: the markers are found: {:?}", state());
+            h.frames(2);
+            let ok = crate::scenario::handle_at("dialog:ok").expect("the removal is offered");
+            h.call("ui.click", json!({"x": ok.x, "y": ok.y}));
+            h.frames(3);
+            set(None);
+            assert_ne!(triangles(&h), before, "in place {on}: the markers are taken off");
+            let added = h.app.session.doc.features.len() - features;
+            assert_eq!(added, usize::from(!on), "in place {on}: a step only with the preference off");
+        }
     }
 }

@@ -2426,6 +2426,9 @@ pub struct ScanCleanUpParams {
     /// Then reduce to this share of the triangles (above 0, below 1). Default: not reduced.
     #[serde(default)]
     pub reduce: Option<f64>,
+    /// Write each tool's result back into the scan's Insert Mesh feature instead of adding steps.
+    #[serde(default)]
+    pub in_place: Option<bool>,
 }
 
 /// One step of `scan.clean_up`.

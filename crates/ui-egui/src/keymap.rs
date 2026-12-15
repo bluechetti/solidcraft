@@ -655,8 +655,9 @@ pub fn press(app: &mut SolveApp, key: &str, repeat: bool) {
     if keeps_old_show_hide(app, key) {
         app.start("ui.toggle_visibility");
     } else if let Some(id) = command_for(app, key) {
-        // Undo while a spline is being placed takes its last point back, on any of its keys.
-        if id == "edit.undo" && crate::tools::undo_spline_point(app) {
+        // Undo while a spline is being placed takes its last point back, on any of its keys, and
+        // Length on Scan's last dot.
+        if id == "edit.undo" && (crate::tools::undo_spline_point(app) || crate::scan_line::take_back(app)) {
             return;
         }
         if matches!(id, crate::brush_3d::COMMAND | crate::brush_3d::ERASE) {

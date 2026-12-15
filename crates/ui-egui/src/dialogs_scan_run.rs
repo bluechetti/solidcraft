@@ -480,9 +480,13 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanRun, inputs: &[SelInp
         }
         _ => {}
     }
-    let switch = ui_kit::preview_row(ui, solidcraft_ui_text::tr_label("Preview"), preview, None);
-    crate::scenario::publish_handle("dialog:preview", switch.rect.center());
-    if *preview {
+    // A tool with no preview shows no switch: one that did nothing told the user nothing
+    // (controls audit 2026-12-10).
+    if has_preview(k.id) {
+        let switch = ui_kit::preview_row(ui, solidcraft_ui_text::tr_label("Preview"), preview, None);
+        crate::scenario::publish_handle("dialog:preview", switch.rect.center());
+    }
+    if *preview && has_preview(k.id) {
         place(app, k, inputs);
         placed_rows(app, ui, k);
     } else {
@@ -503,6 +507,13 @@ fn work_size(app: &SolveApp, inputs: &[SelInput]) -> usize {
         .filter_map(|n| state.body(&n).and_then(|b| b.body.kept_mesh()).map(|m| m.triangles.len()))
         .sum();
     if named > 0 { named } else { crate::scan_job::biggest_scan(app) }
+}
+
+/// Whether the tool shows what OK does before OK. Scan to CAD does not: the whole route takes
+/// seconds to minutes, worked out again on every change of choice, and with no Cancel on a
+/// preview it would keep a core busy. OK works it out, watched.
+fn has_preview(id: &str) -> bool {
+    id != "scan.to_cad"
 }
 
 /// What is run on the copy to show what OK does: the command OK runs; for Combine Scans past
@@ -526,9 +537,7 @@ fn preview_command(app: &SolveApp, k: &ScanRun, inputs: &[SelInput]) -> (Option<
             (laid(), large)
         }
         "scan.register" | "scan.align_all" | "scan.align_to_model" => (Some((id, p)), None),
-        // The whole route takes seconds to minutes: worked out again on every change of choice,
-        // and with no Cancel on a preview, it would keep a core busy. OK works it out, watched.
-        "scan.to_cad" => (None, None),
+        _ if !has_preview(&id) => (None, None),
         _ if large.is_some() => (None, large),
         _ => (Some((id, p)), None),
     }
@@ -992,6 +1001,23 @@ mod tests {
         let cmds = super::commands(&h.app, k, &d.inputs).unwrap();
         assert_eq!(cmds[0].0, "scan.repair");
         assert_eq!(cmds[0].1["body"], json!(body), "the scan shown is the one OK works on");
+    }
+
+    /// Scan to CAD has no preview (OK works the route out, watched), so its dialog shows no
+    /// Preview switch; Repair Mesh, which has one, shows it (controls audit 2026-12-10).
+    #[test]
+    fn scan_to_cad_shows_no_preview_switch() {
+        let mut h = crate::scenario::Harness::new();
+        box_scan(&mut h, "part", 0.0);
+        h.app.start("scan.repair");
+        h.frames(2);
+        assert!(crate::scenario::handle_at("dialog:preview").is_some(), "Repair Mesh shows the switch");
+        h.app.dialog = None;
+        h.app.start("scan.to_cad");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanRun(_))), "Scan to CAD's dialog is open");
+        h.frames(2);
+        assert!(crate::scenario::handle_at("dialog:ok").is_some(), "the dialog is drawn");
+        assert!(crate::scenario::handle_at("dialog:preview").is_none(), "no Preview switch that would do nothing");
     }
 
     /// Tidy Rim opens the same dialog: loose triangles off unless unticked, the rows and the
