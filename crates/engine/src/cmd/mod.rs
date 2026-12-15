@@ -58,6 +58,7 @@ mod control_net;
 pub(crate) mod delete;
 pub(crate) mod diagnostics;
 mod dogbone;
+mod drag_scope;
 mod drawing;
 mod drawing_auto_mark;
 mod drawing_balloon;
@@ -148,6 +149,7 @@ pub(crate) use face::transform_face_owner;
 pub(crate) use features::EdgeRefForm;
 pub(crate) use features::MAX_LOFT_CONNECTORS;
 pub(crate) use features::PLANE_FORMS;
+pub(crate) use features::active_ancestor_frame;
 pub(crate) use features::and_list;
 pub use features::auto_operation;
 #[cfg(test)]
@@ -163,6 +165,7 @@ pub(crate) use features::copy_sources_of;
 pub(crate) use features::edge_ref_form;
 pub(crate) use features::explicit_plane;
 pub use features::extrude_reach;
+pub(crate) use features::feature_sketch;
 pub use features::feature_to_object_target;
 pub(crate) use features::find_sketch;
 pub use features::head_counterbore;
@@ -220,6 +223,9 @@ pub use joints::drive_preview;
 pub use joints::posed_joints;
 pub use joints::reach_from;
 pub use joints::reach_preview;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use motion::drives_solved;
 pub use parameters::parameter_completions;
 pub use parts::part_length_label;
 pub use shaft_spline::SplineArc;
@@ -301,6 +307,7 @@ mod measure_shape;
 mod mesh;
 mod metadata;
 pub mod mode;
+mod model_select;
 mod model_selection;
 pub(crate) mod motion;
 mod motion_simulate;
@@ -970,6 +977,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(annotation_check::COMMANDS.iter());
     v.extend(annotation_mode::COMMANDS.iter());
     v.extend(assemble_mode::COMMANDS.iter());
+    v.extend(drag_scope::COMMANDS.iter());
     v.extend(markups::COMMANDS.iter());
     v.extend(delete::COMMANDS.iter());
     v.extend(edit::COMMANDS.iter());
@@ -989,6 +997,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(hole_table::COMMANDS.iter());
     v.extend(inspection_plan::COMMANDS.iter());
     v.extend(inspect::COMMANDS.iter());
+    v.extend(model_select::COMMANDS.iter());
     v.extend(hole_callout::COMMANDS.iter());
     v.extend(compare::COMMANDS.iter());
     v.extend(compare_picture::COMMANDS.iter());

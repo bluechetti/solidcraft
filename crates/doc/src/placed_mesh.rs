@@ -355,7 +355,6 @@ mod tests {
     use cad_values::{Plane, Vec2};
 
     use super::*;
-    use solidcraft_kernel::services::tess::EvaluateMesh as _;
 
     /// A kernel holding a box in its own form: its box, counts and triangles given as made
     /// when it was set up, its record (a solidcore box's) only if asked.
@@ -407,7 +406,7 @@ mod tests {
             ..Default::default()
         };
         let counts = (solid.face_count(), solid.edge_count());
-        Body::held(Arc::new(HeldBox { record: solid.record().clone(), mesh, bounds: [[0.0; 3], p(hi)], counts }))
+        Body::held(Arc::new(HeldBox { record: solid.try_record().unwrap().clone(), mesh, bounds: [[0.0; 3], p(hi)], counts }))
     }
 
     /// A body another kernel holds is drawn and picked as a window draws and picks a body: its
@@ -572,10 +571,10 @@ mod tests {
             let plans: Vec<_> = placed.iter().map(|p| p.display_plan_at(q).unwrap()).collect();
             assert!(source.plan.get(q.index()).unwrap().get().is_some(), "placing plans the definition, in its own cell");
             let own = source.display_plan_at(q).unwrap();
-            let local = own.evaluate_mesh();
+            let local = kernel::evaluate::plan_mesh(&own).unwrap();
             for (m, plan) in [a, b].iter().zip(&plans) {
                 assert!(!Arc::ptr_eq(plan, &own));
-                let moved = plan.evaluate_mesh();
+                let moved = kernel::evaluate::plan_mesh(plan).unwrap();
                 assert_eq!(moved.triangles, local.triangles);
                 for (p, q) in local.positions.iter().zip(&moved.positions) {
                     assert!(crate::apply_point(m, *p).dist(*q) < 1e-9, "{p:?} -> {q:?}");
