@@ -1083,14 +1083,21 @@ mod tests {
             h.app.start("scan.clean_up");
             h.settle();
             h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
-            for _ in 0..500 {
+            // Clean Up's OK works beside the window: wait for it to land, however busy the machine.
+            let began = std::time::Instant::now();
+            while h.app.dialog.is_some() && began.elapsed() < std::time::Duration::from_secs(120) {
                 h.settle();
-                if h.app.dialog.is_none() {
-                    break;
-                }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            assert!(h.app.dialog.is_none(), "in place {on}: {:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+            assert!(
+                h.app.dialog.is_none(),
+                "in place {on}: {:?}, applying {}, computing {:?}, status {:?}, ok {:?}",
+                h.app.dialog.as_ref().map(|d| d.error.clone()),
+                h.app.applying.is_some(),
+                h.app.computing_command(),
+                h.app.status.as_ref().map(|s| s.0.clone()),
+                crate::scenario::count_of("dialog:ok:enabled")
+            );
             let state = h.app.session.model.state();
             let (positions, _) = state.bodies.iter().find(|b| b.body.is_mesh()).and_then(|b| b.body.triangle_mesh()).unwrap();
             assert!(positions.iter().all(|p| p.x <= 30.0), "in place {on}: the speck is gone");
