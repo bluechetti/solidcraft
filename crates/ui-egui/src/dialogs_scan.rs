@@ -101,7 +101,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
 
 /// The scan a Symmetry dialog starts on: the scan selected (a body, or a face of it), else the one
 /// with the most triangles.
-fn chosen_scan(app: &SolveApp) -> Option<String> {
+pub(crate) fn chosen_scan(app: &SolveApp) -> Option<String> {
     let state = app.session.model.state();
     let is_scan = |n: &str| state.body(n).is_some_and(|b| b.body.is_mesh());
     let selected = app.session.selection.iter().find_map(|s| match s {
@@ -715,7 +715,14 @@ mod tests {
 
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
-        assert!(h.app.dialog.is_none() && gpu_marks(&h.app).is_none());
+        // The marks go with Stand on Base's dialog; Turn Scan opens in its place (rank 38).
+        crate::dialogs_scan_turn::tick(&mut h.app);
+        assert!(gpu_marks(&h.app).is_none(), "the marks go with the dialog");
+        assert!(
+            matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanTurn(_))),
+            "Turn Scan follows: {:?}",
+            h.app.dialog.as_ref().map(|d| &d.kind)
+        );
         let (lo, hi) = bounds(&h);
         assert!(lo.z.abs() < 1e-4 && (hi.z - 80.0).abs() < 1e-4, "standing on its end: {lo:?} {hi:?}");
     }

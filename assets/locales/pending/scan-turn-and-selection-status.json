@@ -1,0 +1,92 @@
+{
+  "en": {
+    "cmd.scan_turn": "Turn Scan",
+    "help.scan.turn": "Turns the scan a quarter turn at a time about X, Y or Z, then sets it back on the grid. Use it when a laid scan is the wrong way round.",
+    "ui.scan_selection_status": "{count} triangles selected on {scan} · Esc clears",
+    "ui.scan_turn_about": "About {axis}",
+    "ui.scan_turn_hint": "Each button turns the scan exactly about that axis through its middle and sets it back on the grid. Undo takes a turn back.",
+    "ui.scan_turn_no_scan": "There is no scan to turn.",
+    "ui.scan_turn_scan": "Scan",
+    "ui.scan_turn_title": "TURN SCAN"
+  },
+  "de": {
+    "cmd.scan_turn": "Scan drehen",
+    "help.scan.turn": "Dreht den Scan jeweils um eine Vierteldrehung um X, Y oder Z und setzt ihn wieder auf das Raster. Verwenden Sie es, wenn ein ausgerichteter Scan falsch herum liegt.",
+    "ui.scan_selection_status": "{count} Dreiecke auf {scan} ausgewählt · Esc hebt auf",
+    "ui.scan_turn_about": "Um {axis}",
+    "ui.scan_turn_hint": "Jede Schaltfläche dreht den Scan genau um diese Achse durch seine Mitte und setzt ihn wieder auf das Raster. Rückgängig nimmt eine Drehung zurück.",
+    "ui.scan_turn_no_scan": "Es gibt keinen Scan zum Drehen.",
+    "ui.scan_turn_scan": "Scan",
+    "ui.scan_turn_title": "SCAN DREHEN"
+  },
+  "fr": {
+    "cmd.scan_turn": "Tourner le scan",
+    "help.scan.turn": "Tourne le scan d'un quart de tour à la fois autour de X, Y ou Z, puis le repose sur la grille. À utiliser quand un scan posé est dans le mauvais sens.",
+    "ui.scan_selection_status": "{count} triangles sélectionnés sur {scan} · Échap efface",
+    "ui.scan_turn_about": "Autour de {axis}",
+    "ui.scan_turn_hint": "Chaque bouton tourne le scan exactement autour de cet axe passant par son milieu et le repose sur la grille. Annuler reprend un tour.",
+    "ui.scan_turn_no_scan": "Il n'y a aucun scan à tourner.",
+    "ui.scan_turn_scan": "Scan",
+    "ui.scan_turn_title": "TOURNER LE SCAN"
+  },
+  "es": {
+    "cmd.scan_turn": "Girar escaneo",
+    "help.scan.turn": "Gira el escaneo un cuarto de vuelta cada vez alrededor de X, Y o Z y lo vuelve a apoyar en la cuadrícula. Úselo cuando un escaneo colocado está al revés.",
+    "ui.scan_selection_status": "{count} triángulos seleccionados en {scan} · Esc borra",
+    "ui.scan_turn_about": "Alrededor de {axis}",
+    "ui.scan_turn_hint": "Cada botón gira el escaneo exactamente alrededor de ese eje por su centro y lo vuelve a apoyar en la cuadrícula. Deshacer revierte un giro.",
+    "ui.scan_turn_no_scan": "No hay ningún escaneo que girar.",
+    "ui.scan_turn_scan": "Escaneo",
+    "ui.scan_turn_title": "GIRAR ESCANEO"
+  },
+  "ja": {
+    "cmd.scan_turn": "スキャンを回す",
+    "help.scan.turn": "スキャンを X、Y、Z のいずれかの軸まわりに 90° ずつ回し、グリッドの上に置き直します。置いたスキャンの向きが逆のときに使います。",
+    "ui.scan_selection_status": "{scan} で {count} 個の三角形を選択中 · Esc で解除",
+    "ui.scan_turn_about": "{axis} 軸まわり",
+    "ui.scan_turn_hint": "各ボタンはスキャンを中心を通るその軸まわりに正確に回し、グリッドの上に置き直します。元に戻すで 1 回分戻せます。",
+    "ui.scan_turn_no_scan": "回すスキャンがありません。",
+    "ui.scan_turn_scan": "スキャン",
+    "ui.scan_turn_title": "スキャンを回す"
+  },
+  "zh": {
+    "cmd.scan_turn": "旋转扫描",
+    "help.scan.turn": "将扫描绕 X、Y 或 Z 轴每次旋转四分之一圈，然后重新放回网格上。用于放置后方向反了的扫描。",
+    "ui.scan_selection_status": "已在 {scan} 上选择 {count} 个三角形 · 按 Esc 清除",
+    "ui.scan_turn_about": "绕 {axis} 轴",
+    "ui.scan_turn_hint": "每个按钮将扫描绕穿过其中心的该轴精确旋转，并重新放回网格上。撤消可退回一次旋转。",
+    "ui.scan_turn_no_scan": "没有可旋转的扫描。",
+    "ui.scan_turn_scan": "扫描",
+    "ui.scan_turn_title": "旋转扫描"
+  },
+  "ar": {
+    "cmd.scan_turn": "تدوير المسح",
+    "help.scan.turn": "يدير المسح ربع دورة في كل مرة حول X أو Y أو Z، ثم يعيده إلى الشبكة. استخدمه عندما يكون المسح الموضوع مقلوبًا.",
+    "ui.scan_selection_status": "{count} مثلثًا محددًا على {scan} · Esc للمسح",
+    "ui.scan_turn_about": "حول {axis}",
+    "ui.scan_turn_hint": "كل زر يدير المسح بدقة حول ذلك المحور المار بمنتصفه ويعيده إلى الشبكة. التراجع يلغي دورة واحدة.",
+    "ui.scan_turn_no_scan": "لا يوجد مسح لتدويره.",
+    "ui.scan_turn_scan": "المسح",
+    "ui.scan_turn_title": "تدوير المسح"
+  },
+  "he": {
+    "cmd.scan_turn": "סיבוב סריקה",
+    "help.scan.turn": "מסובב את הסריקה ברבע סיבוב בכל פעם סביב X, Y או Z, ואז מחזיר אותה אל הרשת. השתמשו בזה כשסריקה מונחת הפוכה.",
+    "ui.scan_selection_status": "{count} משולשים נבחרו על {scan} · Esc מנקה",
+    "ui.scan_turn_about": "סביב {axis}",
+    "ui.scan_turn_hint": "כל כפתור מסובב את הסריקה בדיוק סביב הציר הזה דרך מרכזה ומחזיר אותה אל הרשת. ביטול מחזיר סיבוב אחד.",
+    "ui.scan_turn_no_scan": "אין סריקה לסובב.",
+    "ui.scan_turn_scan": "סריקה",
+    "ui.scan_turn_title": "סיבוב סריקה"
+  },
+  "vi": {
+    "cmd.scan_turn": "Xoay bản quét",
+    "help.scan.turn": "Xoay bản quét mỗi lần một phần tư vòng quanh X, Y hoặc Z, rồi đặt lại lên lưới. Dùng khi bản quét đã đặt bị ngược hướng.",
+    "ui.scan_selection_status": "Đã chọn {count} tam giác trên {scan} · Esc để bỏ chọn",
+    "ui.scan_turn_about": "Quanh {axis}",
+    "ui.scan_turn_hint": "Mỗi nút xoay bản quét chính xác quanh trục đó qua tâm của nó và đặt lại lên lưới. Hoàn tác lùi lại một lần xoay.",
+    "ui.scan_turn_no_scan": "Không có bản quét nào để xoay.",
+    "ui.scan_turn_scan": "Bản quét",
+    "ui.scan_turn_title": "XOAY BẢN QUÉT"
+  }
+}

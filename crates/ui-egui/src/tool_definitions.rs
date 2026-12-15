@@ -240,6 +240,7 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::ScanSurvey(_)
         | Kind::ScanVerdict(_)
         | Kind::ScanAlignChoose(_)
+        | Kind::ScanTurn(_)
         | Kind::ScanRun(_) => return None,
     })
 }

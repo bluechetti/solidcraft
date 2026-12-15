@@ -278,6 +278,7 @@ pub const DOCUMENTED: &[&str] = &[
     "scan.symmetry",
     "scan.tidy_rim",
     "scan.to_cad",
+    "scan.turn",
     "scan.unseen",
     "scan.verdict",
     "scan.wrap_scan",

@@ -907,6 +907,34 @@ mod tests {
         assert_eq!(kind(&mut h).mode, 0, "the dialog's own mode is not changed by the keys");
     }
 
+    /// Rank 25: a scan selection left behind scoped Find Symmetry unseen. While it exists the
+    /// status line says so; Esc with nothing else open clears it, and Find Symmetry then reads the
+    /// whole scan.
+    #[test]
+    fn esc_clears_the_scan_selection_and_find_symmetry_reads_the_whole_scan() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("box.stl");
+        std::fs::write(&path, box_stl(8)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        h.app.run("select.clear", json!({})).unwrap();
+        h.app.run("scan.select", json!({"brush": {"points": [[15.0, 10.0, 10.0]], "radius": 100.0}})).unwrap();
+        let selected = engine_select::selected(&h.app.session).expect("brushed");
+        h.frames(2);
+        crate::scan_selection::status_tick(&mut h.app);
+        let status = h.app.status.as_ref().map(|(s, _, _)| s.clone()).unwrap_or_default();
+        assert_eq!(status, crate::scan_selection::status_text(&selected), "the status line says what is selected");
+        assert!(status.contains(&selected.count.to_string()) && status.contains("Esc"), "{status}");
+        let scoped = h.app.run("scan.symmetry", json!({"keep": false})).unwrap();
+        assert_eq!(scoped["region"], json!(selected.count), "the selection scopes it: {scoped}");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        crate::scan_selection::status_tick(&mut h.app);
+        assert!(h.app.session.scan_selection.is_none(), "Esc cleared it");
+        assert!(h.app.status.as_ref().is_none_or(|(s, _, _)| *s != status), "and its status line: {:?}", h.app.status);
+        let whole = h.app.run("scan.symmetry", json!({"keep": false})).unwrap();
+        assert!(whole["region"].is_null(), "the whole scan: {whole}");
+    }
+
     /// Its clicks pick triangles and nothing else: the scan body is not selected by them, nor a
     /// selection cleared, so Delete afterwards leaves the scan (it deleted the whole scan).
     #[test]

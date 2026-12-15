@@ -1224,6 +1224,9 @@ pub const SECTIONS: &[Section] = &[
             // here (controls audit 2026-12-10, step 5: the user's choice).
             "scan.align_scans",
             "scan.stand_on_base",
+            // Quarter turns for a scan laid the wrong way round (rank 38); also opened after Align
+            // to Own Axes and Stand on Base when started here.
+            "scan.turn",
             "scan.combine",
             "scan.symmetry",
             "scan.square_to_symmetry",

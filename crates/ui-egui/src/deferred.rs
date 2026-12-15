@@ -268,6 +268,7 @@ pub(crate) fn computed_whole(id: &str) -> bool {
             | "scan.rest_on_grid"
             | "scan.center"
             | "scan.quick_align"
+            | "scan.turn"
             | "scan.register"
             | "scan.align_all"
             | "scan.combine"

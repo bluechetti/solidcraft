@@ -59,6 +59,34 @@ pub enum ScanSquareKind {
     FlatFace,
 }
 
+/// Turn a scan by quarter turns about a world axis through the middle of its box, exactly (a
+/// rotation of whole quarters, no rounding), then up or down until its lowest point is on the grid
+/// (Z = 0), as Align to Own Axes and Stand on Base leave it. One undo step, kept as a Move feature.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanTurnParams {
+    /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The world axis turned about: `x`, `y` or `z`.
+    pub about: ScanTurnAxis,
+    /// How many quarter turns, right-handed about the axis (negative the other way). Default 1.
+    #[serde(default)]
+    pub quarters: Option<i32>,
+}
+
+/// The world axis Turn Scan turns about.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanTurnAxis {
+    #[serde(alias = "X")]
+    X,
+    #[serde(alias = "Y")]
+    Y,
+    #[serde(alias = "Z")]
+    Z,
+}
+
 /// Stand a scan on a base: the smallest turn that puts the base face down, then the base flat on
 /// the grid (Z = 0) with its middle over the origin. One undo step, kept as a Move feature.
 #[derive(Debug, Deserialize, JsonSchema)]

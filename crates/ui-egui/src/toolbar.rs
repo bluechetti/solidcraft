@@ -3949,6 +3949,9 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
                     app.tree.picked_joints.clear();
                     app.viewport.edit_dimensions = None;
                     let _ = app.run("select.clear", json!({}));
+                    // With nothing else open, what is selected on a scan goes too: left, it went
+                    // on scoping Find Symmetry, Split and the scan tools unseen (rank 25).
+                    crate::scan_selection::clear(app);
                 }
                 // A single Esc with nothing left to cancel keeps the sketch open (#1804); a quick
                 // second press finishes it (above).
