@@ -1180,3 +1180,7 @@ a fraction of π); those are different things and only want longer names.
 - Still open from step 1's list: the Free Form / Find All overlay ids (`CLOUD_ID` is
   `u64::MAX - 8` in `scan_regions.rs`; check Free Form's after the Air's overlay work); the
   `flange/s0.02-turned-25` lock question. Everything from step 2 on is untouched.
+
+## Progress
+
+- 2026-12-15: steps 2, 4, 6 done (overlay ids in one `Overlay` enum; doc comments moved, dead loop gone; weld shift and side-place limit as compile-time asserts). Step 7 in part: `meshbody/` (weld, sides, outline) and `scan_viewport.rs` (overlays, ticks, draws). Left: the per-tool click blocks in `show_view`, and the simplifier, which upstream has since rewritten in `cad_geom` (50 M triangle cap, less memory), so moving onto it needs real-scan checks first. Branch `scan-cleanup`.
