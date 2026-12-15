@@ -1493,7 +1493,9 @@ mod tests {
         let stopped = watching(third.clone(), || reduce_watched(&scan, settings)).expect("reduced");
         assert_eq!((stopped.stopped, third.asked()), (Stopped::Cancelled, 3));
         assert!(stopped.collapses <= 2 * WATCH_EVERY as usize, "{} collapses after the cancel", stopped.collapses);
-        assert_eq!(stopped.triangles.len() + 2 * stopped.collapses, triangles.len(), "what it collapsed so far, a mesh still");
+        // What it collapsed so far (two triangles gone a collapse, one at the rim).
+        let gone = triangles.len() - stopped.triangles.len();
+        assert!((stopped.collapses..=2 * stopped.collapses).contains(&gone) && gone > 0, "{gone} gone in {} collapses", stopped.collapses);
 
         // Held to the scan (Auto Surface's), and taken further, alike.
         let tree = TriangleTree::of(&positions, &triangles);
