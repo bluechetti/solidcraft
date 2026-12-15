@@ -11,6 +11,18 @@ use solidcraft_geom::Mesh;
 use crate::body::Body;
 use crate::{KernelError, Result};
 
+// The fork's own parts of this file, kept apart so that upstream's changes here merge.
+mod outline;
+mod sides;
+mod weld;
+pub(crate) use outline::outlines;
+#[cfg(test)]
+use outline::*;
+pub(crate) use sides::{edge_count, is_closed};
+use sides::*;
+pub use weld::{weld_exact, weld_exact_with};
+use weld::*;
+
 /// Most triangles in one mesh body, and most vertices a mesh file may give one: far above any
 /// scan's (a 28-million-triangle statue takes about 10 GB to work with) and well within the
 /// `u32` indices of its triangles. What keeps the memory a file can ask for in check is the
@@ -192,21 +204,6 @@ pub fn check_mesh(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<()> {
     Ok(())
 }
 
-/// Exactly coincident vertices merged, first come first: the positions kept and every triangle's
-/// corners in them (a degenerate triangle too). A design keeps an imported mesh welded so (an STL
-/// file gives every triangle its own three corners); [`mesh_body`] merges the same way, so the
-/// body is the same either way.
-pub fn weld_exact(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<(Vec<Vec3>, Vec<[u32; 3]>)> {
-    weld(|i| positions.get(i).copied().unwrap_or(Vec3::ZERO), positions.len(), triangles)
-}
-
-/// [`weld_exact`] of `count` points read through `point` (the `i`th): for a file whose points are
-/// another type, so that no copy of every corner is made first (an STL of 92 million triangles
-/// gave 276 million corners, 6.6 GB as `Vec3`, before welding took them to 46 million).
-pub fn weld_exact_with(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u32; 3]]) -> Result<(Vec<Vec3>, Vec<[u32; 3]>)> {
-    weld(point, count, triangles)
-}
-
 /// The body of `count` points (`point(i)` the `i`th), `triangles` and, when there are any, each
 /// triangle's corner `normals`.
 fn body_from(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u32; 3]], normals: &[[Vec3; 3]]) -> Result<Body> {
@@ -255,333 +252,6 @@ fn missing_vertex() -> KernelError {
 
 fn no_triangles() -> KernelError {
     KernelError::Invalid("mesh has no triangles".into())
-}
-
-/// A vertex's coordinates bit for bit, -0 as 0: the key exactly coincident vertices share.
-fn bits(p: Vec3) -> [u64; 3] {
-    [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits(), (p.z + 0.0).to_bits()]
-}
-
-/// [`weld_exact`] of `count` points (`point(i)` the `i`th): each point's first copy kept, in
-/// order, and every triangle's corners in the points kept. The points are shared among threads
-/// by their hash, each finding the copies among its own (a scan's 14 million points took over a
-/// second in one table); a stored scan, already welded, has none, and its points are kept as
-/// they are. Each point's slot says the point it copies, then where that one is kept.
-fn weld(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u32; 3]]) -> Result<(Vec<Vec3>, Vec<[u32; 3]>)> {
-    weld_mapped(&point, count, triangles).map(|(points, triangles, _)| (points, triangles))
-}
-
-/// [`weld`], with where each point went (`None`: nothing was merged, each stays where it is).
-#[allow(clippy::type_complexity)]
-fn weld_mapped(point: &(impl Fn(usize) -> Vec3 + Sync), count: usize, triangles: &[[u32; 3]]) -> Result<(Vec<Vec3>, Vec<[u32; 3]>, Option<Vec<u32>>)> {
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-    if u32::try_from(count).is_err() {
-        return Err(KernelError::Invalid("too many vertices".into()));
-    }
-    let first: Vec<AtomicU32> = (0..count as u32).map(AtomicU32::new).collect();
-    let copied = AtomicBool::new(false);
-    let shard_of = |p: Vec3| {
-        let [x, y, z] = bits(p);
-        (x ^ y.rotate_left(21) ^ z.rotate_left(42)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - WELD_SHARDS.trailing_zeros())
-    };
-    let find = |&shard: &u64| {
-        let mut seen: HashMap<[u64; 3], u32> = HashMap::new();
-        for i in 0..count {
-            let p = point(i);
-            if shard_of(p) != shard {
-                continue;
-            }
-            let at = *seen.entry(bits(p)).or_insert(i as u32);
-            if at as usize != i {
-                if let Some(slot) = first.get(i) {
-                    slot.store(at, Relaxed);
-                }
-                copied.store(true, Relaxed);
-            }
-        }
-    };
-    let shards: Vec<u64> = (0..WELD_SHARDS).collect();
-    for (shard, done) in shards.iter().zip(crate::par::map("mesh weld", &shards, true, |s| {
-        find(s);
-        Ok(())
-    })) {
-        if done.is_err() {
-            find(shard);
-        }
-    }
-    if !copied.load(Relaxed) {
-        let n = count as u32;
-        let triangles =
-            triangles.iter().map(|t| if t.iter().all(|&i| i < n) { Ok(*t) } else { Err(missing_vertex()) }).collect::<Result<Vec<_>>>()?;
-        return Ok(((0..count).map(point).collect(), triangles, None));
-    }
-    // Each point's slot to where its first copy is kept (an earlier point's slot already says).
-    let mut kept = Vec::new();
-    for (i, slot) in first.iter().enumerate() {
-        let at = slot.load(Relaxed) as usize;
-        let place = if at == i {
-            kept.push(point(i));
-            (kept.len() - 1) as u32
-        } else {
-            first.get(at).map_or(0, |s| s.load(Relaxed))
-        };
-        slot.store(place, Relaxed);
-    }
-    let corner = |i: u32| first.get(i as usize).map(|s| s.load(Relaxed)).ok_or_else(missing_vertex);
-    let triangles = triangles.iter().map(|t| Ok([corner(t[0])?, corner(t[1])?, corner(t[2])?])).collect::<Result<Vec<_>>>()?;
-    let remap = first.iter().map(|s| s.load(Relaxed)).collect();
-    Ok((kept, triangles, Some(remap)))
-}
-
-/// How many threads' shares [`weld`] cuts the points into (a power of two: the top bits of the
-/// hash pick the share).
-const WELD_SHARDS: u64 = 32;
-const _: () = assert!(WELD_SHARDS.is_power_of_two());
-
-/// The top bit of a side's place in [`sorted_sides`]: set when the side runs from its lower end.
-/// The place itself, `3 * triangle + k`, stays below it.
-const FROM_LOWER: u32 = 1 << 31;
-const _: () = assert!(3 * MAX_TRIANGLES < FROM_LOWER as usize);
-
-/// Every side of every triangle by its ends, lower first, with where it is (`3 * triangle + k`,
-/// side `k` running from corner `k` to the next, with [`FROM_LOWER`] when it runs from the lower
-/// end); sorted, so the sides that triangles share lie next to one another. A sort of 12 bytes a
-/// side rather than a map of the triangles at each side, whose small lists took gigabytes for a
-/// 28-million-triangle scan.
-fn sorted_sides(triangles: &[[u32; 3]]) -> Vec<(u32, u32, u32)> {
-    let mut sides = Vec::with_capacity(triangles.len().saturating_mul(3));
-    for (i, t) in triangles.iter().enumerate() {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            if let Ok(at) = u32::try_from(3 * i + k)
-                && at < FROM_LOWER
-            {
-                sides.push((a.min(b), a.max(b), if a < b { at | FROM_LOWER } else { at }));
-            }
-        }
-    }
-    crate::par::sort_unstable(&mut sides);
-    sides
-}
-
-/// Wind every connected piece one way: a triangle that runs a side in the same direction as
-/// its neighbour is turned over (files with stray inverted facets). Sides shared by more than
-/// two triangles are left alone.
-fn unify_winding(m: &mut TriMesh) {
-    let n = m.triangles.len();
-    // The side across each side: the other triangle's, where exactly two triangles share it.
-    let mut across = vec![u32::MAX; n.saturating_mul(3)];
-    for group in sorted_sides(&m.triangles).chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
-        if let [(_, _, s), (_, _, r)] = group {
-            let (s, r) = (s & !FROM_LOWER, r & !FROM_LOWER);
-            if let Some(x) = across.get_mut(s as usize) {
-                *x = r;
-            }
-            if let Some(x) = across.get_mut(r as usize) {
-                *x = s;
-            }
-        }
-    }
-    // Each piece walked from its first triangle, which keeps its winding: a neighbour that runs
-    // the side they share the way the triangle it was reached from runs it is turned over. The
-    // turns are kept aside and made at the end, so `across` still names the file's sides.
-    let side = |t: &[u32; 3], k: usize| (t[k], t[(k + 1) % 3]);
-    let mut turned = vec![false; n];
-    let mut done = vec![false; n];
-    let mut piece: Vec<u32> = Vec::new();
-    for start in 0..n {
-        if done.get(start).copied().unwrap_or(true) {
-            continue;
-        }
-        if let Some(d) = done.get_mut(start) {
-            *d = true;
-        }
-        let mut stack = vec![start];
-        piece.clear();
-        while let Some(i) = stack.pop() {
-            piece.push(i as u32);
-            let (Some(t), Some(&flip)) = (m.triangles.get(i).copied(), turned.get(i)) else { continue };
-            // The sides in the order the triangle runs them as it is now.
-            let order = if flip { [2, 1, 0] } else { [0, 1, 2] };
-            for k in order {
-                let Some(&s) = across.get(3 * i + k) else { continue };
-                let (j, kj) = (s as usize / 3, s as usize % 3);
-                if s == u32::MAX || done.get(j).copied().unwrap_or(true) {
-                    continue;
-                }
-                let Some(u) = m.triangles.get(j) else { continue };
-                if let Some(d) = done.get_mut(j) {
-                    *d = true;
-                }
-                if let Some(x) = turned.get_mut(j) {
-                    *x = flip ^ (side(&t, k) == side(u, kj));
-                }
-                stack.push(j);
-            }
-        }
-        // The winding that keeps the most of the file's triangles on the piece (upstream's
-        // `orient_like_source`, v0.58.0): a cavity whose first triangle was the stray one is
-        // not turned inside out. An even split keeps the first triangle's.
-        let turns = piece.iter().filter(|&&i| turned.get(i as usize).copied().unwrap_or(false)).count();
-        if turns > piece.len() / 2 {
-            for &i in &piece {
-                if let Some(x) = turned.get_mut(i as usize) {
-                    *x = !*x;
-                }
-            }
-        }
-    }
-    for (i, (t, turn)) in m.triangles.iter_mut().zip(turned).enumerate() {
-        if turn {
-            t.swap(1, 2);
-            if let Some(n) = m.corner_normals.get_mut(i) {
-                n.swap(1, 2);
-            }
-        }
-    }
-}
-
-/// Display lines for an imported triangle mesh: open boundaries, non-manifold sides and
-/// creases of at least 30 degrees, unless the creases are a scan's noise ([`noise_creases`]).
-/// Worked out once, when the body is made ([`TriMesh::into_kept`]).
-pub(crate) fn outlines(positions: &[Vec3], triangles: &[[u32; 3]]) -> Vec<Vec<Vec3>> {
-    outlines_in(positions, triangles, OUTLINE_PIECE)
-}
-
-/// [`outlines`], the work cut into pieces of `piece` triangles or sides.
-fn outlines_in(positions: &[Vec3], triangles: &[[u32; 3]], piece: usize) -> Vec<Vec<Vec3>> {
-    let piece = piece.max(1);
-    let normal = |index: usize| {
-        let t = triangles.get(index)?;
-        let (a, b, c) = (positions.get(t[0] as usize)?, positions.get(t[1] as usize)?, positions.get(t[2] as usize)?);
-        (*b - *a).cross(*c - *a).normalized()
-    };
-    // Which triangles have an area, worked out on the pool (a scan's tens of millions).
-    let pieces: Vec<std::ops::Range<usize>> = (0..triangles.len()).step_by(piece).map(|s| s..(s + piece).min(triangles.len())).collect();
-    let flat = |r: &std::ops::Range<usize>| -> Vec<bool> { r.clone().map(|i| normal(i).is_some()).collect() };
-    let made = crate::par::map("mesh outlines", &pieces, true, |r| Ok(flat(r)));
-    let has_area: Vec<bool> = pieces.iter().zip(made).flat_map(|(r, m)| m.unwrap_or_else(|_| flat(r))).collect();
-    // One compact record per side, sorted for deterministic output, instead of a map of
-    // separately allocated adjacency lists. Mesh imports already cap the triangle count.
-    let mut sides = Vec::with_capacity(triangles.len().saturating_mul(3));
-    for ((i, t), area) in triangles.iter().enumerate().zip(&has_area) {
-        let Ok(triangle) = u32::try_from(i) else { continue };
-        if *area {
-            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                sides.push((a.min(b), a.max(b), triangle));
-            }
-        }
-    }
-    drop(has_area);
-    crate::par::sort_unstable(&mut sides);
-    let cos = 30f64.to_radians().det_cos();
-    // Each outline side, in the sorted order, and whether it is a crease: runs of whole sides
-    // tried on the pool, joined in order.
-    let mut runs: Vec<&[(u32, u32, u32)]> = Vec::new();
-    let mut rest = sides.as_slice();
-    while !rest.is_empty() {
-        let mut end = rest.len().min(piece);
-        while end < rest.len() && rest.get(end - 1).map(|s| (s.0, s.1)) == rest.get(end).map(|s| (s.0, s.1)) {
-            end += 1;
-        }
-        let (run, after) = rest.split_at(end);
-        runs.push(run);
-        rest = after;
-    }
-    let outlined = |run: &&[(u32, u32, u32)]| -> Vec<(u32, u32, bool)> {
-        let mut outline = Vec::new();
-        for side in run.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
-            let Some(&(a, b, _)) = side.first() else { continue };
-            let (visible, crease) = match side {
-                [(_, _, i), (_, _, j)] => (normal(*i as usize).zip(normal(*j as usize)).is_some_and(|(n, m)| n.dot(m) <= cos), true),
-                _ => (true, false),
-            };
-            if visible && positions.get(a as usize).is_some() && positions.get(b as usize).is_some() {
-                outline.push((a, b, crease));
-            }
-        }
-        outline
-    };
-    let made = crate::par::map("mesh outlines", &runs, true, |run| Ok(outlined(run)));
-    let outline: Vec<(u32, u32, bool)> = runs.iter().zip(made).flat_map(|(run, m)| m.unwrap_or_else(|_| outlined(run))).collect();
-    drop(sides);
-    let noise = noise_creases(positions.len(), &outline);
-    let edges: Vec<(u32, u32)> = outline.iter().filter(|s| !(noise && s.2)).map(|&(a, b, _)| (a, b)).collect();
-    straight_runs(positions, &edges)
-}
-
-/// Triangles (or sides) one task of [`outlines`] works through on the pool.
-const OUTLINE_PIECE: usize = 1 << 18;
-
-/// The least creases a mesh has before they can be taken for noise: a small mesh keeps them all.
-const NOISE_CREASES: usize = 100;
-
-/// Whether a mesh's creases are a scan's noise, not its edges: more than a tenth of them end
-/// where no other outline meets. A part's creases run on into one another, round its faces, and
-/// end at its corners or open edges (2% at most end loose in the CAD meshes measured, none in a
-/// box or a faceted cylinder); a scan's noise is short creases scattered over it (16 to 58% end
-/// loose in the scans measured), drawn as a speckle that hides its shape. `outline` is each
-/// outline side with whether it is a crease; `vertices` is the mesh's count.
-fn noise_creases(vertices: usize, outline: &[(u32, u32, bool)]) -> bool {
-    let creases = outline.iter().filter(|s| s.2).count();
-    if creases < NOISE_CREASES {
-        return false;
-    }
-    let mut meets = vec![0u8; vertices];
-    for &(a, b, _) in outline {
-        for v in [a, b] {
-            if let Some(m) = meets.get_mut(v as usize) {
-                *m = m.saturating_add(1);
-            }
-        }
-    }
-    let alone = |v: u32| meets.get(v as usize).is_some_and(|m| *m == 1);
-    let loose = outline.iter().filter(|&&(a, b, crease)| crease && (alone(a) || alone(b))).count();
-    loose * 10 > creases
-}
-
-/// The outline sides `sides` (vertex index pairs) as polylines: sides that run on straight
-/// through a vertex no other outline side meets are one line. A mesh whose straight edges are
-/// in pieces (a box exported at a grid's spacing) then has one outline per edge, as its CAD
-/// model did, and a click on it measures the whole edge.
-fn straight_runs(positions: &[Vec3], sides: &[(u32, u32)]) -> Vec<Vec<Vec3>> {
-    let mut at: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
-    for (i, &(a, b)) in sides.iter().enumerate() {
-        at.entry(a).or_default().push(i);
-        at.entry(b).or_default().push(i);
-    }
-    let point = |v: u32| positions.get(v as usize).copied().unwrap_or(Vec3::ZERO);
-    let other = |i: usize, v: u32| sides.get(i).map_or(v, |&(a, b)| if a == v { b } else { a });
-    // The side that continues `i` straight on through `v`, when `v` joins exactly two.
-    let next = |i: usize, v: u32| -> Option<usize> {
-        let [p, q] = at.get(&v)?.as_slice() else { return None };
-        let j = if *p == i { *q } else { *p };
-        let (into, out) = ((point(v) - point(other(i, v))).normalized()?, (point(other(j, v)) - point(v)).normalized()?);
-        (into.dot(out) > 1.0 - 1e-9).then_some(j)
-    };
-    let mut used = vec![false; sides.len()];
-    // Marks side `i` used; false when it already was.
-    let mut take = |i: usize| used.get_mut(i).is_some_and(|u| !std::mem::replace(u, true));
-    let mut runs = Vec::new();
-    for (i, &(a, b)) in sides.iter().enumerate() {
-        if !take(i) {
-            continue;
-        }
-        let mut run = std::collections::VecDeque::from([a, b]);
-        for (mut side, mut end, front) in [(i, b, false), (i, a, true)] {
-            while let Some(j) = next(side, end).filter(|j| take(*j)) {
-                end = other(j, end);
-                side = j;
-                if front {
-                    run.push_front(end);
-                } else {
-                    run.push_back(end);
-                }
-            }
-        }
-        runs.push(run.into_iter().map(point).collect());
-    }
-    runs
 }
 
 /// The mesh a body keeps as it is shown: itself when every vertex is a triangle's corner, else a
@@ -655,16 +325,6 @@ pub(crate) fn mesh_ray(mesh: &Mesh, o: Vec3, d: Vec3) -> Option<(f64, Vec3)> {
     let [a, b, c] = mesh.tri(mesh.triangles.get(ti)?)?;
     let n = (b - a).cross(c - a).normalized()?;
     Some((t, if !is_closed(&mesh.triangles) && n.dot(d) > 0.0 { n * -1.0 } else { n }))
-}
-
-/// Distinct undirected triangle sides.
-pub(crate) fn edge_count(triangles: &[[u32; 3]]) -> usize {
-    sorted_sides(triangles).chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).count()
-}
-
-/// Every triangle side is shared by exactly two triangles in opposite directions.
-pub(crate) fn is_closed(triangles: &[[u32; 3]]) -> bool {
-    sorted_sides(triangles).chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).all(|g| matches!(g, [(_, _, p), (_, _, q)] if (p ^ q) & FROM_LOWER != 0))
 }
 
 impl Body {
