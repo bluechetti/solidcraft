@@ -895,6 +895,20 @@ Order (the user's "go ahead", 2026-12-08):
    `chain.rs`, `scan_section.rs`); Stack It has it.
 4. **The wheel**, then **the bracket**, as in the table.
 5. **Wrap:** cancel first, then the other six (12-05 research §5). None built.
+   *2026-12-15 (Pro, branch `wrap-cancel`, b450fd2251f, 5c278ad6d68, 99b3ff1131b): the first, Cancel,
+   built, with rank 46's Pro half.* Auto Surface's reductions (`reduce::reduce_watched`, and
+   `reduce_held_kept` with its `loosened`) say how far they are and ask the watch over their
+   thread every 256 steps of the drain, stopping at `Stopped::Cancelled`; the wrap asks between its
+   rounds, tries and steps (tidy, layout, refit's rounds, the even tries) and gives
+   `WrapError::Cancelled`; `scan.wrap_scan` asks between thinning, Find All, the tunnels, sewing
+   and keeping (`EngineError::Cancelled`), and says each step; Furring Strips asks and says each
+   band and strip (`FurringError::Cancelled`). Other reductions (Reduce Mesh, Find All's coarse
+   look) never ask. Never cancelled, the same results: the tests compare collapse for collapse
+   and patch for patch, and the Air's scan jobs (profiling CLI, jobs `wc-jobs`, `wc-base`) give
+   the same numbers before (9ead28d9ccb) and after: pump-copy 0.9648 / 0.9577 (recorded 0.968 /
+   0.9583, already so before), bracket-copy 0.9998 / 0.9997 (recorded 0.9998 / 0.9998), rim-copy
+   0.9867 / 0.9864 (as recorded); all met. Left: the other six of §5.
+   **Test:** `cargo test -p solidcraft-scan --lib a_cancel_ends_a_reduction_promptly_and_no_cancel_changes_nothing a_cancelled_wrap_stops_at_once_and_an_uncancelled_one_is_the_same a_cancelled_plan_stops_at_its_next_step`
 6. **Speed with the same results:** ranks 40, 42, 43's slices, 44, 41, after Wrap's cancel (both
    rewrite `Reducer::run`).
 7. **Fit Surface's `trim_in_uv`:** its own check, report only, the helmet as a job; the default
