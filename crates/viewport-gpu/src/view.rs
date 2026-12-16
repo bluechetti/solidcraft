@@ -596,7 +596,7 @@ impl SharedTris {
     /// alone when every triangle is flat.
     pub fn new(mesh: &cad_mesh::Mesh) -> SharedTris {
         if mesh.is_flat() {
-            return SharedTris::flat_of(&mesh.positions, &mesh.triangles);
+            return SharedTris::flat_of(&mesh.positions, mesh.triangle_indices());
         }
         let corner = |i: u32| Some((mesh.positions.get(i as usize)?.to_f32(), mesh.normals.get(i as usize)?.to_f32()));
         let bits = |v: [f32; 3]| v.map(|x| (x + 0.0).to_bits());

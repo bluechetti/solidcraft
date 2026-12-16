@@ -40,6 +40,7 @@ pub mod lean_geom;
 pub mod loop_corner;
 pub mod loop_flatten;
 pub mod mass;
+pub mod mesh_lit;
 pub mod mesh_qualification;
 pub mod numbered;
 pub mod path;

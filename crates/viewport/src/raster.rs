@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use crate::vec::Vec3Ops;
+use cad_geom::mesh_lit::MeshLit as _;
 use cad_values::Vec3;
 
 use crate::Camera;
@@ -266,11 +267,7 @@ fn render_over<const DRAW: bool>(
                     continue;
                 };
                 // A mesh with no normals of its own (a scan's) is lit flat, by its triangle's.
-                let ns: [Vec3; 3] = if m.is_flat() {
-                    [(wp[1] - wp[0]).cross(wp[2] - wp[0]).normalized().unwrap_or(Vec3::Z); 3]
-                } else {
-                    t.map(|k| m.normals.get(k as usize).copied().unwrap_or(Vec3::Z))
-                };
+                let ns = m.corner_normals(t).unwrap_or([Vec3::Z; 3]);
                 // A curved surface (its normals turn across the triangle) gets a silhouette line
                 // where it turns away from the eye.
                 let curved = ns.iter().any(|n| n.dist(ns[0]) > 1e-6);

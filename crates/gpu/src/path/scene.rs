@@ -406,7 +406,7 @@ pub(super) fn flatten_with_media(scene: &ProductScene, origin: Vec3, cancel: &Ca
     let count = scene.meshes.iter().map(|m| m.mesh.triangles.len()).sum::<usize>();
     let mut triangles = reserved(count)?;
     // A flat mesh (a mesh body's) is given a corner of its own for each triangle's normal.
-    let vertex_count = scene.meshes.iter().map(|m| if m.mesh.is_flat() { m.mesh.triangles.len() * 3 } else { m.mesh.positions.len() }).sum::<usize>();
+    let vertex_count = scene.meshes.iter().map(|m| m.mesh.lit_vertex_count()).sum::<usize>();
     let mut vertices = reserved(vertex_count * 32)?;
     let mut vertex_offset = 0u32;
     let mut media_bounds = reserved::<super::media_hierarchy::Region>(solidcraft_render::job::MAX_GPU_DIELECTRICS)?;
