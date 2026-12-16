@@ -47,7 +47,19 @@ of a simplified copy. Press it again to stop.
 model and measured on the scan.
 <video src="../media/scan-check/hole-table.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Hole Table: every round hole of the model labelled with its number, size and kind"></video>
 
-**Hole Table** numbers every round hole of the shown solids with its position and size.
+**Hole Table** (MEASURE drop-down) numbers every round hole of the shown solids with its position
+and size.
+
+## Wall Thickness and Bolt Pattern
+
+Two buttons of the MEASURE panel read the scan itself, with or without a model, and change nothing:
+what they read is said in the status line.
+
+- **Wall Thickness** reads the material straight through from places all over the scan: the
+  thinnest, the median and the thickest.
+- **Bolt Pattern** reads the round holes of one size on one circle: how many, their size, the
+  circle's diameter, and how evenly they are spaced. The scan is looked through along X, Y and Z,
+  so stand it square first.
 
 ## See also
 
