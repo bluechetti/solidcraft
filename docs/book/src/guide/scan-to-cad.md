@@ -3,8 +3,8 @@
 The **SCAN** tab turns a scan (a mesh or a point cloud made by measuring a real part) into
 ordinary parametric geometry: planes and cylinders fitted to it, sketches cut from it, smooth
 surfaces drawn over it, and a check of the result against the scan. Its panels run in the order
-the work goes: INSERT, CLEAN, ALIGN, RECONSTRUCT, FREEFORM, SKETCH and CHECK. A panel shows its
-most used tools as buttons; the rest are in its drop-down.
+the work goes: INSERT, CLEAN, ALIGN, RECONSTRUCT, FREEFORM, SKETCH, MEASURE and CHECK. A panel
+shows its most used tools as buttons; the rest are in its drop-down.
 
 Each panel has a page of its own with a short clip of every tool at work:
 [Clean](scan-clean.md), [Align](scan-align.md), [Reconstruct](scan-reconstruct.md),

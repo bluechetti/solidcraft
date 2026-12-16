@@ -1,0 +1,50 @@
+{
+  "en": {
+    "ui.scan_bolt_pattern_read": "{count} holes of {hole} on a {pcd} circle; off the circle by up to {off}, spaced evenly within {even}°",
+    "ui.scan_wall_thickness_read": "wall thinnest {thinnest}, median {median}, thickest {thickest} over {places} places read",
+    "help.scan.bolt_pattern": "Reads the round holes on one circle through the scan: how many, their size, the circle's diameter and spacing. Stand the scan square first; it changes nothing.",
+    "help.scan.wall_thickness": "Reads the wall's thickness over the whole scan, square through the material from each place: the thinnest, median and thickest. It changes nothing."
+  },
+  "de": {
+    "ui.scan_bolt_pattern_read": "{count} Bohrungen mit {hole} auf einem Kreis von {pcd}; bis zu {off} neben dem Kreis, gleichmäßig verteilt auf {even}°",
+    "ui.scan_wall_thickness_read": "Wand dünnste Stelle {thinnest}, Median {median}, dickste Stelle {thickest} an {places} gemessenen Stellen",
+    "help.scan.bolt_pattern": "Liest die runden Bohrungen auf einem Kreis durch den Scan: Anzahl, Größe, Kreisdurchmesser und wie gleichmäßig sie verteilt sind. Den Scan zuerst ausrichten; nichts wird geändert.",
+    "help.scan.wall_thickness": "Liest die Wandstärke über den ganzen Scan, von jeder Stelle senkrecht durch das Material: dünnste, mittlere und dickste. Nichts wird geändert."
+  },
+  "ar": {
+    "ui.scan_bolt_pattern_read": "{count} ثقوب بقطر {hole} على دائرة قطرها {pcd}؛ بعيدة عن الدائرة حتى {off}، ومتباعدة بانتظام ضمن {even}°",
+    "ui.scan_wall_thickness_read": "الجدار: الأرق {thinnest}، الوسيط {median}، الأسمك {thickest} في {places} موضعًا مقيسًا",
+    "help.scan.bolt_pattern": "يقرأ الثقوب المستديرة على دائرة واحدة عبر المسح: عددها وقياسها وقطر الدائرة ومدى انتظام تباعدها. اضبط المسح أولًا؛ لا يغيّر شيئًا.",
+    "help.scan.wall_thickness": "يقرأ سماكة الجدار على المسح كله، عموديًا عبر المادة من كل موضع: الأرق والوسيط والأسمك. لا يغيّر شيئًا."
+  },
+  "he": {
+    "ui.scan_bolt_pattern_read": "{count} חורים בקוטר {hole} על מעגל בקוטר {pcd}; עד {off} מחוץ למעגל, מרווחים שווים בטווח {even}°",
+    "ui.scan_wall_thickness_read": "דופן: הדקה ביותר {thinnest}, חציון {median}, העבה ביותר {thickest} ב־{places} מקומות שנמדדו",
+    "help.scan.bolt_pattern": "קורא את החורים העגולים על מעגל אחד בסריקה: כמה, מה גודלם, קוטר המעגל וכמה שווים המרווחים. ישרו את הסריקה קודם; דבר אינו משתנה.",
+    "help.scan.wall_thickness": "קורא את עובי הדופן על פני כל הסריקה, בניצב דרך החומר מכל מקום: הדק ביותר, החציון והעבה ביותר. דבר אינו משתנה."
+  },
+  "ja": {
+    "ui.scan_bolt_pattern_read": "{pcd} の円上に {hole} の穴が {count} 個。円からのずれは最大 {off}、等間隔のずれは {even}° 以内",
+    "ui.scan_wall_thickness_read": "肉厚: 最小 {thinnest}、中央値 {median}、最大 {thickest}（{places} 箇所を計測）",
+    "help.scan.bolt_pattern": "スキャンを貫く同一円上の丸穴を読み取ります: 個数、径、円の直径、間隔の均等さ。先にスキャンをまっすぐ置いてください。何も変更しません。",
+    "help.scan.wall_thickness": "スキャン全体の肉厚を、各点から材料を垂直に貫いて読み取ります: 最小、中央値、最大。何も変更しません。"
+  },
+  "ko": {
+    "ui.scan_bolt_pattern_read": "{pcd} 원 위에 {hole} 구멍 {count}개; 원에서 최대 {off} 벗어남, 간격 오차 {even}° 이내",
+    "ui.scan_wall_thickness_read": "벽 두께: 최소 {thinnest}, 중앙값 {median}, 최대 {thickest} ({places}곳 측정)",
+    "help.scan.bolt_pattern": "스캔을 관통하는 한 원 위의 둥근 구멍을 읽습니다: 개수, 크기, 원의 지름, 간격의 균일함. 먼저 스캔을 바로 세우세요. 아무것도 바꾸지 않습니다.",
+    "help.scan.wall_thickness": "스캔 전체의 벽 두께를 각 위치에서 재료를 수직으로 통과해 읽습니다: 최소, 중앙값, 최대. 아무것도 바꾸지 않습니다."
+  },
+  "vi": {
+    "ui.scan_bolt_pattern_read": "{count} lỗ {hole} trên đường tròn {pcd}; lệch khỏi đường tròn tối đa {off}, cách đều trong phạm vi {even}°",
+    "ui.scan_wall_thickness_read": "thành mỏng nhất {thinnest}, trung vị {median}, dày nhất {thickest} trên {places} vị trí đã đo",
+    "help.scan.bolt_pattern": "Đọc các lỗ tròn trên một đường tròn xuyên qua bản quét: số lượng, kích thước, đường kính vòng tròn và độ đều khoảng cách. Hãy đặt bản quét ngay ngắn trước; không thay đổi gì.",
+    "help.scan.wall_thickness": "Đọc độ dày thành trên toàn bản quét, vuông góc xuyên vật liệu từ mỗi vị trí: mỏng nhất, trung vị và dày nhất. Không thay đổi gì."
+  },
+  "zh": {
+    "ui.scan_bolt_pattern_read": "{pcd} 圆上有 {count} 个 {hole} 的孔；偏离圆周最多 {off}，均布误差在 {even}° 以内",
+    "ui.scan_wall_thickness_read": "壁厚：最薄 {thinnest}，中位数 {median}，最厚 {thickest}（测量 {places} 处）",
+    "help.scan.bolt_pattern": "读取扫描上同一圆周的通孔：数量、孔径、圆周直径以及分布是否均匀。请先摆正扫描；不做任何更改。",
+    "help.scan.wall_thickness": "在整个扫描上从各处垂直穿过材料读取壁厚：最薄、中位数和最厚。不做任何更改。"
+  }
+}

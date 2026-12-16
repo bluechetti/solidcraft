@@ -78,7 +78,7 @@ body still leaves unexplained.
 
 <video src="../media/scan-reconstruct/radius.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Radius from Scan: a tap on the plate's rounded corner reads R5.00 mm, outside, 93 degrees"></video>
 
-**Radius from Scan** (drop-down) reads a round where you tap it: its radius, whether it is an
+**Radius from Scan** (in the MEASURE panel) reads a round where you tap it: its radius, whether it is an
 outside or inside round, and how far it turns. When a model edge runs along it, OK fillets that
 edge at the radius read. **Fillet from Scan** does the same for edges you pick on a model built
 with sharp edges.

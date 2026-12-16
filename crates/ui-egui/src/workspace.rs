@@ -1186,9 +1186,9 @@ pub const SECTIONS: &[Section] = &[
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
     // The Scan workspace's own tab. Scan to CAD (#8615), in the order the work goes: bring the scan
     // in and look it over, clean it, square it up, build the part from it (as features, or as free
-    // forms), sketch on it, then check the result against it. Each panel shows the two to four
-    // tools most work needs; the rest are in its drop-down. The steps Reconstruct lists (Extrude
-    // It and the rest) run from its dialog, not from buttons that guess which one is meant.
+    // forms), sketch on it, measure it, then check the result against it. Each panel shows the two
+    // to four tools most work needs; the rest are in its drop-down. The steps Reconstruct lists
+    // (Extrude It and the rest) run from its dialog, not from buttons that guess which one is meant.
     Section { tab: "SCAN", panel: "INSERT", promoted: 2, ids: &["file.insert_mesh", "scan.survey", "pointcloud.insert"] },
     Section {
         tab: "SCAN",
@@ -1259,8 +1259,6 @@ pub const SECTIONS: &[Section] = &[
             "scan.reconstruct_selection",
             "scan.reconstruct_rest",
             "scan.fillet",
-            // A round's radius read by tapping it, before or without a model.
-            "scan.radius",
             // A built model's depths, drafts and radii set again against the scan.
             "scan.fit_features",
         ],
@@ -1309,6 +1307,24 @@ pub const SECTIONS: &[Section] = &[
             "scan.roll_onto_scan",
         ],
     },
+    // Sizes read off the scan itself, with or without a model: a round, a length along the
+    // surface, the walls, a wheel's or flange's bolt pattern, the holes of a model.
+    Section {
+        tab: "SCAN",
+        panel: "MEASURE",
+        promoted: 3,
+        ids: &[
+            // A round's radius read by tapping it, before or without a model.
+            "scan.radius",
+            // The wall's thickness read over the whole scan: thinnest, median, thickest.
+            "scan.wall_thickness",
+            // The round holes on one circle: how many, their size, the circle's diameter.
+            "scan.bolt_pattern",
+            // A line of clicks along the scan, its length along the surface.
+            "scan.measure_line",
+            "inspect.hole_table",
+        ],
+    },
     Section {
         tab: "SCAN",
         panel: "CHECK",
@@ -1323,15 +1339,12 @@ pub const SECTIONS: &[Section] = &[
             "inspect.check_measure",
             // Labels places on the deviation map with their distances.
             "scan.deviation_pin",
-            // A line of clicks along the scan, its length along the surface.
-            "scan.measure_line",
             // What the scanner never saw: filled, mirrored or made from sparse points.
             "scan.unseen",
             // One HTML file of the scan, what was done to it and what was read off it.
             "scan.report",
             // The scan's own triangles drawn, to see what Reduce Mesh or Remesh made of it.
             "view.scan_triangles",
-            "inspect.hole_table",
             "inspect.surface_check",
             "inspect.zebra",
             "inspect.curvature_map",
@@ -1406,8 +1419,15 @@ const LEGACY_RENDER_SECTIONS: &[Section] = &[
 /// Tools whose ribbon button says the tool's own name, on two lines where it is long, not a
 /// second, shorter one (the user's choice, 2026-12-14): a name learnt from the button is the one
 /// command search, the guides and the dialog use.
-pub const FULL_NAMES_ON_RIBBON: &[&str] =
-    &["scan.align_to_model", "scan.flat_template", "scan.reconstruct", "scan.section_sketch", "scan.square_to_symmetry"];
+pub const FULL_NAMES_ON_RIBBON: &[&str] = &[
+    "scan.align_to_model",
+    "scan.flat_template",
+    "scan.radius",
+    "scan.reconstruct",
+    "scan.section_sketch",
+    "scan.square_to_symmetry",
+    "scan.wall_thickness",
+];
 
 /// Compact source labels for painted big buttons only. Menus, search and tooltips
 /// retain the engine label. Route these through `tr_label`, like other UI labels.
