@@ -46,6 +46,8 @@ pub struct FittedPlane {
 
 /// Fewest points a fit is made from.
 pub const LEAST_POINTS: usize = 12;
+/// Points all within this of one line (mm) hold no plane.
+const ON_A_LINE: f64 = 1e-6;
 
 /// Two directions square to `axis` (unit), square to each other.
 fn frame(axis: Vec3) -> (Vec3, Vec3) {
@@ -161,47 +163,22 @@ pub fn fit_cylinder(points: &[Vec3], c: &Cylinder, band: f64) -> Option<Circle> 
     Some(Circle { centre, radius, points: used.len(), rms })
 }
 
-/// The plane through `points` (each weighted alike), facing as `facing`; `None` for fewer than
-/// three points or points on a line.
+/// The plane through `points` (each weighted alike), facing as `facing`: solidcore's least-squares
+/// plane. `None` for fewer than three points, points on a line, or no kernel.
 fn plane(points: &[Vec3], facing: Vec3) -> Option<(Vec3, Vec3)> {
     if points.len() < 3 {
         return None;
     }
-    let n = points.len() as f64;
-    let c = points.iter().fold(Vec3::ZERO, |a, p| a + *p) / n;
-    let mut m = [[0.0f64; 3]; 3];
-    for p in points {
-        let d = *p - c;
-        let d = [d.x, d.y, d.z];
-        for i in 0..3 {
-            for j in 0..3 {
-                m[i][j] += d[i] * d[j];
-            }
-        }
-    }
-    // The smallest eigenvector, by inverse iteration from the nominal normal.
-    let mut x = facing.normalized()?;
-    let shift = 1e-9 * (m[0][0] + m[1][1] + m[2][2]).max(1e-300);
-    for (i, row) in m.iter_mut().enumerate() {
-        row[i] += shift;
-    }
-    for _ in 0..40 {
-        let y = solve3(m, [x.x, x.y, x.z])?;
-        let next = Vec3::new(y[0], y[1], y[2]).normalized()?;
-        let done = (next - x).len() < 1e-14 || (next + x).len() < 1e-14;
-        x = next;
-        if done {
-            break;
-        }
-    }
-    let x = if x.dot(facing) < 0.0 { -x } else { x };
-    Some((c, x))
+    let raw: Vec<[f64; 3]> = points.iter().map(|p| [p.x, p.y, p.z]).collect();
+    let (c, n) = solidcraft_kernel::points::best_fit_plane(&raw, ON_A_LINE).ok()??;
+    let (c, n) = (Vec3::new(c[0], c[1], c[2]), Vec3::new(n[0], n[1], n[2]));
+    Some((c, if n.dot(facing) < 0.0 { -n } else { n }))
 }
 
 /// The plane the scan holds on a flat face: the points within `band` of the nominal plane (point
 /// `at`, unit normal `normal`) that `on_face` keeps, fitted, then again without the points more
 /// than three standard deviations off it; `spread` is then the flatness.
-pub fn fit_plane(points: &[Vec3], at: Vec3, normal: Vec3, band: f64, on_face: impl Fn(Vec3) -> bool) -> Option<FittedPlane> {
+pub fn face_plane(points: &[Vec3], at: Vec3, normal: Vec3, band: f64, on_face: impl Fn(Vec3) -> bool) -> Option<FittedPlane> {
     let near: Vec<Vec3> = points.iter().copied().filter(|p| (*p - at).dot(normal).abs() <= band && on_face(*p)).collect();
     if near.len() < LEAST_POINTS {
         return None;
@@ -314,7 +291,7 @@ mod tests {
         }
         let square = |a: f64, b: f64, c: f64, d: f64| vec![Vec3::new(a, c, 0.0), Vec3::new(b, c, 0.0), Vec3::new(b, d, 0.0), Vec3::new(a, d, 0.0)];
         let loops = vec![square(0.0, 20.0, 0.0, 20.0), square(8.0, 12.0, 8.0, 12.0)];
-        let fitted = fit_plane(&pts, Vec3::ZERO, Vec3::Z, 1.0, |p| inside_outline(p, Vec3::Z, &loops, 0.0)).unwrap();
+        let fitted = face_plane(&pts, Vec3::ZERO, Vec3::Z, 1.0, |p| inside_outline(p, Vec3::Z, &loops, 0.0)).unwrap();
         assert!(fitted.normal.z > 0.999, "{fitted:?}");
         assert!(fitted.spread > 0.02 && fitted.spread < 0.045, "the bow, not the other face: {fitted:?}");
         assert!(!inside_outline(Vec3::new(10.0, 10.0, 0.0), Vec3::Z, &loops, 0.0), "in the hole");
