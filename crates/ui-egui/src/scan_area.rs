@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::SolveApp;
 use crate::dialogs::form_row;
+use crate::dialogs::tool_body::ToolBody;
+use crate::tool_form::{Field, Numeric};
 use crate::ui_kit::{self, choice_row};
 
 /// The ways, in the row's order.
@@ -99,6 +101,18 @@ impl Area {
         Some(p)
     }
 
+    /// What the Area choice offers for `ways`, each by its name, and which of them is chosen.
+    fn offered(&self, ways: &[usize], grow: &'static str) -> (Vec<&'static str>, usize) {
+        let name = |way: usize| match way {
+            PIECE if self.whole => tr!("ui.scan_area_whole"),
+            PIECE => tr!("ui.scan_area_piece"),
+            GROW => tr(grow),
+            ROUND => tr!("ui.scan_fit_area_round"),
+            _ => tr!("ui.scan_area_selected"),
+        };
+        (ways.iter().map(|w| name(*w)).collect(), ways.iter().position(|w| *w == self.way).unwrap_or(0))
+    }
+
     /// Whether the area waits for a click (every way but What is selected).
     pub fn needs_click(&self) -> bool {
         self.way != SELECTED && !self.is_whole()
@@ -126,15 +140,7 @@ pub fn row(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area) {
 /// others' Grow from the click does, so each keeps its own name (Whole face, As far as the shape
 /// fits).
 pub fn row_of(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area, ways: &[usize], grow: &'static str) {
-    let name = |way: usize| match way {
-        PIECE if area.whole => tr("ui.scan_area_whole"),
-        PIECE => tr("ui.scan_area_piece"),
-        GROW => tr(grow),
-        ROUND => tr("ui.scan_fit_area_round"),
-        _ => tr("ui.scan_area_selected"),
-    };
-    let names: Vec<&str> = ways.iter().map(|w| name(*w)).collect();
-    let mut at = ways.iter().position(|w| *w == area.way).unwrap_or(0);
+    let (names, mut at) = area.offered(ways, grow);
     choice_row(ui, tr("ui.scan_fit_area"), id, &mut at, &names);
     if let Some(way) = ways.get(at) {
         area.way = *way;
@@ -143,6 +149,31 @@ pub fn row_of(app: &SolveApp, ui: &mut egui::Ui, id: &str, area: &mut Area, ways
         let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
         form_row(ui, tr("ui.scan_fit_radius"), |ui| ui_kit::length_field(ui, &mut area.radius, &units, decimals));
         area.radius = area.radius.max(0.0);
+    }
+}
+
+/// [`row`] in a tool body: the same choice and radius, as fields.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "for the Area panels still drawn with the kit (Flatten, Wrap Surface, Fit Patches), as each is ported")
+)]
+pub fn show(app: &SolveApp, host: &mut impl ToolBody, id: &str, area: &mut Area) {
+    show_of(app, host, id, area, &[PIECE, GROW, ROUND, SELECTED], "ui.scan_area_grow");
+}
+
+/// [`row_of`] in a tool body. The radius is the field `{id}_radius`.
+#[cfg_attr(not(test), allow(dead_code, reason = "for Fit Surface and Fit Shape, as each is ported"))]
+pub fn show_of(app: &SolveApp, host: &mut impl ToolBody, id: &str, area: &mut Area, ways: &[usize], grow: &'static str) {
+    let (names, mut at) = area.offered(ways, grow);
+    host.show([Field::choice(id, tr!("ui.scan_fit_area"), &mut at, &names)]);
+    if let Some(way) = ways.get(at) {
+        area.way = *way;
+    }
+    if area.way == ROUND {
+        let radius_id = format!("{id}_radius");
+        let (units, decimals) = (app.session.doc.units.as_str(), app.preferences.length_decimals);
+        let radius = Numeric::BoundedLength(tr!("ui.scan_fit_radius"), &mut area.radius, units, decimals, 0.0..=f64::INFINITY, 0.5);
+        host.show([Field::numeric(&radius_id, radius)]);
     }
 }
 
