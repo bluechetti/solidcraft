@@ -143,7 +143,7 @@ fn a_mesh_in_pieces_comes_down_closed_within_its_error_on_any_number_of_threads(
     let (pos, tris) = sphere(50.0, 100);
     let full = tris.len();
     let targets = [full / 4, full / 16, full / 64];
-    let made = levels_in_pieces(&pos, &tris, &targets, 3_000, 4);
+    let made = levels_in_pieces(&pos, &tris, &targets, 3_000, 4, cad_geom::simplify::levels);
     assert_eq!(made.len(), 3);
     let exact = 4.0 / 3.0 * std::f64::consts::PI * 50.0f64.det_powi(3);
     let sag = 50.0 * (1.0 - (std::f64::consts::PI / 100.0).det_cos());
@@ -158,7 +158,7 @@ fn a_mesh_in_pieces_comes_down_closed_within_its_error_on_any_number_of_threads(
         }
         assert!((volume(l) - exact).abs() < exact * 0.02, "volume {} vs {exact}", volume(l));
     }
-    let alone = levels_in_pieces(&pos, &tris, &targets, 3_000, 1);
+    let alone = levels_in_pieces(&pos, &tris, &targets, 3_000, 1, cad_geom::simplify::levels);
     assert!(made.iter().zip(&alone).all(|(a, b)| a.triangles == b.triangles && a.positions == b.positions && a.error == b.error));
 }
 

@@ -105,7 +105,7 @@ fn make_levels(
             break;
         }
         previous = m.live_triangles;
-        let (mut level, seeds) = m.level();
+        let (mut level, seeds, _) = m.level();
         // Never less than a coarser level's own error.
         level.error = original
             .deviation(&level, &seeds)
@@ -113,6 +113,27 @@ fn make_levels(
         out.push(level);
     }
     out
+}
+
+/// One piece of a larger mesh simplified to `keep` (0 to 1) of its triangles, for a caller that
+/// simplifies a mesh too large for [`levels`] piece by piece. With `hold_open`, the vertices on
+/// its open sides stay where they are, so it still meets the pieces round it exactly. Returns the
+/// piece's level, with its error, and which of the level's vertices were held. `None` when
+/// nothing of it is left.
+pub fn piece(
+    positions: &[Vec3],
+    triangles: &[[u32; 3]],
+    keep: f64,
+    hold_open: bool,
+) -> Option<(Level, Vec<bool>)> {
+    let (mut m, source_vertices) =
+        Collapser::holding(positions, triangles, WeldOrder::Positions, hold_open)?;
+    let original = Surface::new(positions, source_vertices, &m.tris)?;
+    m.collapse_to((m.live_triangles as f64 * keep).ceil() as usize);
+    let (mut level, seeds, held) = m.level();
+    drop(m);
+    level.error = original.deviation(&level, &seeds);
+    Some((level, held))
 }
 
 /// The original surface, for measuring how far a level strays from it.
@@ -361,6 +382,8 @@ struct Collapser {
     around: Vec<Vec<u32>>,
     /// An original triangle at each vertex (where it came from), to start a search near it.
     seed: Vec<u32>,
+    /// Vertices held still ([`piece`]'s open sides); empty when none are.
+    locked: Vec<bool>,
     /// Lists a collapse reuses.
     scratch: Scratch,
     heap: BinaryHeap<Candidate>,
@@ -372,6 +395,16 @@ impl Collapser {
         positions: &[Vec3],
         triangles: &[[u32; 3]],
         order: WeldOrder,
+    ) -> Option<(Collapser, Vec<u32>)> {
+        Self::holding(positions, triangles, order, false)
+    }
+
+    /// [`Collapser::new`]; with `hold_open`, the vertices on its open sides held still.
+    fn holding(
+        positions: &[Vec3],
+        triangles: &[[u32; 3]],
+        order: WeldOrder,
+        hold_open: bool,
     ) -> Option<(Collapser, Vec<u32>)> {
         // Weld corners at the same position.
         let mut index = BitsMap::default();
@@ -491,7 +524,19 @@ impl Collapser {
         // Open boundaries (sides of one triangle only): a plane across each, weighted, so the
         // boundary keeps its place.
         sides.sort_unstable();
+        let mut locked = if hold_open {
+            vec![false; n]
+        } else {
+            Vec::new()
+        };
         for run in sides.chunk_by(|x, y| x.0 == y.0 && x.1 == y.1) {
+            if let &[(a, b, _)] = run {
+                for i in [a, b] {
+                    if let Some(l) = locked.get_mut(i as usize) {
+                        *l = true;
+                    }
+                }
+            }
             if let &[(a, b, t)] = run
                 && let (Some(pa), Some(pb), Some(tri)) = (
                     pos.get(a as usize),
@@ -527,6 +572,7 @@ impl Collapser {
             tris,
             around,
             seed,
+            locked,
             scratch: Scratch::default(),
             live_triangles,
         };
@@ -562,6 +608,10 @@ impl Collapser {
     }
 
     fn offer(&mut self, u: u32, v: u32) {
+        let held = |i: u32| self.locked.get(i as usize).copied().unwrap_or(false);
+        if held(u) || held(v) {
+            return;
+        }
         let Some((_, cost)) = self.target(u, v) else {
             return;
         };
@@ -737,11 +787,13 @@ impl Collapser {
         self.scratch.nu = around;
     }
 
-    /// The mesh as it is now, and an original triangle each of its vertices came from.
-    fn level(&self) -> (Level, Vec<u32>) {
+    /// The mesh as it is now, an original triangle each of its vertices came from, and which of
+    /// them are held still (empty when none are).
+    fn level(&self) -> (Level, Vec<u32>, Vec<bool>) {
         let mut index: Vec<Option<u32>> = vec![None; self.pos.len()];
         let mut out = Level::default();
         let mut seeds = Vec::new();
+        let mut held = Vec::new();
         out.triangles.reserve(self.live_triangles);
         for (t, alive) in self.tris.iter().zip(&self.tri_alive) {
             if !alive {
@@ -756,12 +808,15 @@ impl Collapser {
                     let p = self.pos.get(i as usize).copied().unwrap_or_default();
                     out.positions.push(Vec3::new(p[0], p[1], p[2]));
                     seeds.push(self.seed.get(i as usize).copied().unwrap_or(0));
+                    if !self.locked.is_empty() {
+                        held.push(self.locked.get(i as usize).copied().unwrap_or(false));
+                    }
                     u32::try_from(out.positions.len() - 1).unwrap_or(u32::MAX)
                 });
             }
             out.triangles.push(tri);
         }
-        (out, seeds)
+        (out, seeds, held)
     }
 }
 
