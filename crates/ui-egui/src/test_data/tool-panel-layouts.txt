@@ -24,7 +24,6 @@ dialogs_scan_clean.rs::clean_up_rows 7
 dialogs_scan_clean.rs::holes_rows 8
 dialogs_scan_clean.rs::reduce_rows 13
 dialogs_scan_clean.rs::rows 5
-dialogs_scan_curve.rs::rows 11
 dialogs_scan_denoise.rs::rows 19
 dialogs_scan_edge.rs::rows 8
 dialogs_scan_fillet.rs::rows 7
@@ -39,7 +38,6 @@ dialogs_scan_reconstruct.rs::rows 7
 dialogs_scan_run.rs::placed_rows 12
 dialogs_scan_run.rs::result_rows 20
 dialogs_scan_run.rs::rows 27
-dialogs_scan_section.rs::rows 8
 dialogs_scan_sections.rs::rows 10
 dialogs_scan_select.rs::cloud_rows 22
 dialogs_scan_select.rs::polygon_buttons 4

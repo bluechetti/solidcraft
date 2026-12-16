@@ -218,7 +218,6 @@ pub(crate) fn fit_within_row(app: &SolveApp, ui: &mut egui::Ui, value: &mut f64)
 
 /// [`fit_within_row`] in a tool body, as the field `fit_within`. Any number can be typed, as there:
 /// each tool keeps its own limits, and some take 0 for the scan's own.
-#[cfg_attr(not(test), allow(dead_code, reason = "for the panels still drawn with the kit, as each is ported"))]
 pub(crate) fn fit_within(app: &SolveApp, host: &mut impl ToolBody, value: &mut f64) {
     let (units, decimals) = (app.session.doc.units.as_str(), app.preferences.length_decimals);
     let any = f64::NEG_INFINITY..=f64::INFINITY;

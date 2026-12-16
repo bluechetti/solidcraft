@@ -12,8 +12,9 @@ use solidcraft_engine::cmd::scan::section::{self, Outline, Piece};
 use solidcraft_engine::geom::prelude::*;
 
 use crate::SolveApp;
-use crate::dialogs::{Kind, form_row};
-use crate::ui_kit::{self, choice_row};
+use crate::dialogs::Kind;
+use crate::dialogs::tool_body::ToolBody;
+use crate::tool_form::{Content, Field, Numeric};
 
 /// The planes the dialog offers.
 const PLANES: [&str; 3] = ["XY", "XZ", "YZ"];
@@ -112,20 +113,24 @@ fn cut(app: &SolveApp, k: &mut SectionSketch) {
 }
 
 /// The dialog's rows.
-pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SectionSketch) -> bool {
-    let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
+pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut SectionSketch) -> bool {
     if in_sketch(app) {
-        ui_kit::text(ui, tr("ui.scan_section_in_sketch"), ui_kit::Text::Note("scan_section_in_sketch"));
+        host.show([Field::content("scan_section_in_sketch", Content::Note(tr!("ui.scan_section_in_sketch")))]);
     } else {
-        choice_row(ui, tr("ui.scan_section_plane"), "scan_section_plane", &mut k.plane, &PLANES);
         let before = k.offset;
-        form_row(ui, tr("ui.scan_section_offset"), |ui| ui_kit::length_field(ui, &mut k.offset, &units, decimals));
+        let (units, decimals) = (app.session.doc.units.as_str(), app.preferences.length_decimals);
+        let any = f64::NEG_INFINITY..=f64::INFINITY;
+        let offset = Numeric::BoundedLength(tr!("ui.scan_section_offset"), &mut k.offset, units, decimals, any, 0.5);
+        host.show([
+            Field::choice("scan_section_plane", tr!("ui.scan_section_plane"), &mut k.plane, &PLANES),
+            Field::numeric("scan_section_offset", offset),
+        ]);
         if k.offset != before {
             k.offset_set = true;
         }
     }
     let before = k.tolerance;
-    crate::scan_fidelity::fit_within_row(app, ui, &mut k.tolerance);
+    crate::scan_fidelity::fit_within(app, host, &mut k.tolerance);
     // A tolerance typed is kept; until then it follows the cut.
     if k.tolerance != before {
         k.from_scan = false;
@@ -134,7 +139,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SectionSketch) -> bool {
     cut(app, k);
     match k.shown.as_ref().map(|s| &s.result) {
         Some(Ok((_, _, outlines))) if outlines.is_empty() => {
-            ui_kit::text(ui, tr("ui.scan_section_nothing"), ui_kit::Text::Report("scan_section_nothing", true));
+            host.show([Field::content("scan_section_nothing", Content::Error(tr!("ui.scan_section_nothing")))]);
         }
         Some(Ok((_, _, outlines))) => {
             let (lines, arcs, circles) = counts(outlines);
@@ -147,16 +152,16 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SectionSketch) -> bool {
                     ("circles", &circles.to_string()),
                 ],
             );
-            ui_kit::text(ui, &note, ui_kit::Text::Note("scan_section_found"));
+            host.show([Field::content("scan_section_found", Content::Note(&note))]);
         }
         Some(Err(why)) => {
-            ui_kit::text(ui, &crate::dialogs::shown_error(why), ui_kit::Text::Report("scan_section_error", true));
+            host.show([Field::content("scan_section_error", Content::Error(&crate::dialogs::shown_error(why)))]);
         }
         None => {}
     }
-    ui_kit::text(ui, tr("ui.scan_section_hint"), ui_kit::Text::Hint("scan_section_hint"));
+    host.show([Field::hint("scan_section_hint", tr!("ui.scan_section_hint"))]);
     if k.pending.is_some() {
-        crate::scan_job::refining_note(ui, "scan_section_refining");
+        crate::scan_job::refining(host, "scan_section_refining");
     }
     false
 }

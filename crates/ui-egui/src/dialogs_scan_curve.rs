@@ -15,8 +15,9 @@ use solidcraft_engine::cmd::scan::curve as engine_curve;
 use solidcraft_engine::geom::prelude::*;
 
 use crate::SolveApp;
-use crate::dialogs::{Kind, check, form_row};
-use crate::ui_kit;
+use crate::dialogs::Kind;
+use crate::dialogs::tool_body::ToolBody;
+use crate::tool_form::{Content, Field};
 
 /// How near the first point a click must be to close the curve, in pixels.
 const CLOSE: f32 = 14.0;
@@ -81,16 +82,7 @@ pub struct CurveOnScan {
 
 impl Default for CurveOnScan {
     fn default() -> Self {
-        CurveOnScan {
-            scan: None,
-            picks: Vec::new(),
-            closed: false,
-            tolerance: 0.0,
-            shown: None,
-            stroke: Vec::new(),
-            pending: None,
-            unlaid: None,
-        }
+        CurveOnScan { scan: None, picks: Vec::new(), closed: false, tolerance: 0.0, shown: None, stroke: Vec::new(), pending: None, unlaid: None }
     }
 }
 
@@ -168,15 +160,19 @@ fn lay(app: &SolveApp, k: &mut CurveOnScan) {
 }
 
 /// The dialog's rows.
-pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut CurveOnScan) -> bool {
+pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut CurveOnScan) -> bool {
     lay(app, k);
     let count = k.picks.len().to_string();
-    form_row(ui, tr("ui.scan_curve_points"), |ui| ui_kit::text(ui, &count, ui_kit::Text::Cell));
-    form_row(ui, tr("ui.scan_curve_closed"), |ui| check(ui, &mut k.closed));
-    crate::scan_fidelity::fit_within_row(app, ui, &mut k.tolerance);
+    host.show([
+        Field::value("scan_curve_points", tr!("ui.scan_curve_points"), &count),
+        Field::toggle("scan_curve_closed", tr!("ui.scan_curve_closed"), &mut k.closed),
+    ]);
+    crate::scan_fidelity::fit_within(app, host, &mut k.tolerance);
     // 0 (or less) goes back to the scan's own.
     k.tolerance = if k.tolerance > 0.0 { k.tolerance.clamp(1e-4, 10.0) } else { 0.0 };
-    if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_curve_undo_point"), ui_kit::Button::Enabled(!k.picks.is_empty()))).clicked() {
+    let mut undo = false;
+    host.show([Field::labeled_action("scan_curve_undo_point", "", tr!("ui.scan_curve_undo_point"), !k.picks.is_empty(), &mut undo)]);
+    if undo {
         k.picks.pop();
         if k.picks.len() < 3 {
             k.closed = false;
@@ -185,21 +181,23 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut CurveOnScan) -> bool {
     match k.shown.as_ref().map(|s| &s.result) {
         Some(Ok((_, fit, max, length))) => {
             let length = crate::prefs::show_mm(app, *length, 1);
-            form_row(ui, tr("ui.scan_curve_length"), |ui| ui_kit::text(ui, &length, ui_kit::Text::Cell));
             let fitted = solidcraft_ui_text::format(
                 "ui.scan_curve_fit_value",
                 &[("points", &fit.len().to_string()), ("max", &crate::prefs::show_mm(app, *max, 1))],
             );
-            form_row(ui, tr("ui.scan_curve_fit"), |ui| ui_kit::text(ui, &fitted, ui_kit::Text::Cell));
+            host.show([
+                Field::value("scan_curve_length", tr!("ui.scan_curve_length"), &length),
+                Field::value("scan_curve_fit", tr!("ui.scan_curve_fit"), &fitted),
+            ]);
         }
         Some(Err(why)) => {
-            ui_kit::text(ui, &crate::dialogs::shown_error(why), ui_kit::Text::Report("scan_curve_error", true));
+            host.show([Field::content("scan_curve_error", Content::Error(&crate::dialogs::shown_error(why)))]);
         }
         None => {}
     }
-    ui_kit::text(ui, tr("ui.scan_curve_hint"), ui_kit::Text::Hint("scan_curve_hint"));
+    host.show([Field::hint("scan_curve_hint", tr!("ui.scan_curve_hint"))]);
     if k.pending.is_some() {
-        crate::scan_job::refining_note(ui, "scan_curve_refining");
+        crate::scan_job::refining(host, "scan_curve_refining");
     }
     false
 }

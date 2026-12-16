@@ -285,7 +285,6 @@ pub(crate) fn refining_note(ui: &mut egui::Ui, id: &'static str) {
 }
 
 /// [`refining_note`] in a tool body.
-#[cfg_attr(not(test), allow(dead_code, reason = "for the panels still drawn with the kit, as each is ported"))]
 pub(crate) fn refining(host: &mut impl crate::dialogs::tool_body::ToolBody, id: &'static str) {
     host.show([crate::tool_form::Field::hint(id, tr!("ui.scan_refining"))]);
     host.request_frame_after(std::time::Duration::from_millis(100));

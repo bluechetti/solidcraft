@@ -12,7 +12,11 @@ use crate::selection::SelInput;
 /// The rows of the scan tool `kind`; nothing for any other kind. `preview` is the dialog's own
 /// Preview switch.
 pub(crate) fn rows(app: &mut SolveApp, host: &mut impl ToolBody, kind: &mut Kind, inputs: &[SelInput], preview: &mut bool) -> bool {
-    host.scan_rows(app, kind, inputs, preview)
+    match kind {
+        Kind::ScanCurve(k) => crate::dialogs_scan_curve::rows(app, host, k),
+        Kind::ScanSection(k) => crate::dialogs_scan_section::rows(app, host, k),
+        _ => host.scan_rows(app, kind, inputs, preview),
+    }
 }
 
 /// The rows of the scan tools not ported yet, drawn by the desktop host.
@@ -22,7 +26,6 @@ pub(crate) fn desktop(app: &mut SolveApp, ui: &mut egui::Ui, kind: &mut Kind, in
         Kind::ScanSymmetry(k) => crate::dialogs_scan::symmetry_rows(app, ui, k, inputs),
         Kind::ScanEditSurface(k) => crate::dialogs_scan_surface::rows(app, ui, k),
         Kind::ScanFitSurface(k) => crate::dialogs_scan_surface::fit_rows(app, ui, k, inputs),
-        Kind::ScanCurve(k) => crate::dialogs_scan_curve::rows(app, ui, k),
         Kind::ScanFreeForm(k) => crate::dialogs_scan_free_form::rows(app, ui, k),
         Kind::ScanWrapSurface(k) => crate::dialogs_scan_free_form::wrap_rows(app, ui, k, inputs),
         Kind::ScanMergeSurfaces(k) => crate::dialogs_scan_free_form::merge_rows(app, ui, k, inputs),
@@ -39,7 +42,6 @@ pub(crate) fn desktop(app: &mut SolveApp, ui: &mut egui::Ui, kind: &mut Kind, in
         Kind::ScanFit(k) => crate::dialogs_scan_fit::rows(app, ui, k, inputs),
         Kind::ScanCleanUp(k) => crate::dialogs_scan_clean::clean_up_rows(app, ui, k),
         Kind::ScanReduce(k) => crate::dialogs_scan_clean::reduce_rows(app, ui, k, inputs),
-        Kind::ScanSection(k) => crate::dialogs_scan_section::rows(app, ui, k),
         Kind::ScanSections(k) => crate::dialogs_scan_sections::rows(app, ui, k),
         Kind::ScanDenoise(k) => crate::dialogs_scan_denoise::rows(app, ui, k, inputs),
         Kind::ScanTogether(k) => crate::dialogs_scan_together::rows(app, ui, k, inputs),

@@ -9,7 +9,8 @@ use serde_json::json;
 use solidcraft_engine::Session;
 use solidcraft_ui_intent::form::{Content, Control, Element, Field, Numeric, ResultSeverity, validate};
 
-use crate::dialogs::tool_body::{Picks, ToolBody};
+use crate::dialogs::tool_body::{Picks, ToolBody, describe};
+use crate::dialogs::{Dialog, Kind};
 use crate::scan_area::{self, Area};
 use crate::scan_detail::{self, Detail};
 use crate::scan_fidelity::{self, Stats};
@@ -375,4 +376,39 @@ fn the_detail_row_keeps_its_segments_on_the_desktop() {
         });
         assert_eq!((kit, fields), (want, want), "{segment}");
     }
+}
+
+fn described(app: &mut SolveApp, kind: &str, host: &mut Host) -> Dialog {
+    app.start(kind);
+    let mut dialog = app.dialog.take().unwrap_or_else(|| panic!("{kind} opens"));
+    describe(app, &mut dialog, host);
+    dialog
+}
+
+/// Curve on Scan and Section to Sketch show their rows on a host with no desktop kit, and take its
+/// edits: the window draws from the same fields.
+#[test]
+fn the_ported_panels_describe_themselves_without_the_desktop_kit() {
+    let mut h = scenario::Harness::new();
+    let path = h.dir.join("wedge.obj");
+    std::fs::write(&path, "v 0 0 0\nv 20 0 0\nv 0 20 0\nv 0 0 20\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n").unwrap();
+    h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+
+    let mut host = Host::doing("scan_curve_closed", Do::Press);
+    let dialog = described(&mut h.app, "scan.curve_on_scan", &mut host);
+    for id in ["scan_curve_points", "scan_curve_closed", "fit_within", "scan_curve_undo_point", "scan_curve_hint"] {
+        assert!(host.has(id), "Curve on Scan shows {id}: {:?}", host.lines);
+    }
+    assert!(host.lines.iter().any(|l| l.starts_with("scan_curve_undo_point button") && l.ends_with("(off)")), "no point to remove: {:?}", host.lines);
+    let Kind::ScanCurve(k) = &dialog.kind else { panic!("Curve on Scan") };
+    assert!(k.closed);
+
+    let mut host = Host::doing("scan_section_offset", Do::Type(3.5));
+    let dialog = described(&mut h.app, "scan.section_sketch", &mut host);
+    for id in ["scan_section_plane", "scan_section_offset", "fit_within", "scan_section_found", "scan_section_hint"] {
+        assert!(host.has(id), "Section to Sketch shows {id}: {:?}", host.lines);
+    }
+    let Kind::ScanSection(k) = &dialog.kind else { panic!("Section to Sketch") };
+    assert!((k.offset - 3.5).abs() < 1e-12, "{}", k.offset);
+    assert!(k.offset_set, "an offset typed is kept: the cut no longer follows the scan's middle");
 }
