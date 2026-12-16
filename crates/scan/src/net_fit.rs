@@ -15,7 +15,7 @@
 //! form of the thin plate energy `∫ S_uu² + 2 S_uv² + S_vv²`: second differences alone charge a
 //! saddle nothing, so where no point holds the net it would be free to twist.
 
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_geom::bspline::NurbsSurface;
 use solidcraft_geom::prelude::*;
 

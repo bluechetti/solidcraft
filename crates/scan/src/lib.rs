@@ -142,7 +142,7 @@ pub mod wrap_scan;
 
 use std::collections::HashMap;
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 /// A scanned mesh as the commands hand it over. A triangle naming a missing position is skipped,
@@ -388,7 +388,7 @@ impl UnionFind {
 #[cfg(test)]
 pub(crate) mod test_meshes {
     use cad_geom::det::DetMath as _;
-    use solidcore_record::Vec3;
+    use cad_values::Vec3;
     use solidcraft_geom::prelude::*;
 
     /// A closed box from `lo` to `hi`, 12 triangles (the placing maths reads no winding).

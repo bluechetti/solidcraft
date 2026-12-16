@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 /// The indices of the corners of the convex hull of `points`, counter-clockwise, each corner the

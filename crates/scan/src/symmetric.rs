@@ -6,7 +6,7 @@
 //! places alone; a design keeps only the plane (its `free_forms`), and Symmetry turned off can
 //! keep one half ([`half_kept`]).
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::NurbsSurface;
 use solidcraft_geom::prelude::*;
 

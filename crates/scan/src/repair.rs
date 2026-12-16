@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 use crate::{Scan, welded_within};

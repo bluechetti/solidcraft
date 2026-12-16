@@ -8,7 +8,7 @@
 //! strip is fitted again, with every other face and the network's open edge held, tangent across
 //! smooth seams ([`network::moved`]).
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::{Dir, NurbsSurface};
 use solidcraft_geom::prelude::*;
 

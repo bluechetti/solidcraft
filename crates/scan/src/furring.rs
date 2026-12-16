@@ -14,7 +14,7 @@
 //! - Segments: each strip cut between its holes into pieces no longer than the printer takes.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;

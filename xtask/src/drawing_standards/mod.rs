@@ -447,7 +447,8 @@ impl McpSession {
         };
         let mut child = Command::new(prog)
             .args(args)
-            .args(["mcp", "--headless", "--structured", "--allow-any-path"])
+            // The usual tools (call_command), not script mode, which `mcp` starts in by default.
+            .args(["mcp", "--headless", "--no-scx", "--structured", "--allow-any-path"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

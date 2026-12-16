@@ -35,12 +35,29 @@
 use cad_geom::det::DetMath as _;
 use std::collections::HashMap;
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::NurbsSurface;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 use solidcraft_geom::prelude::*;
 
 use crate::{Scan, par, reduce, welded};
+
+#[cfg(feature = "solidcore")]
+use solidcraft_kernel::services::surface as kernel_surface;
+
+/// The kernel stub build (`cargo xtask kernel-stub`) has no regularity check: the kernel cannot
+/// say, so every net counts as sound, as when the kernel's budget runs out.
+#[cfg(not(feature = "solidcore"))]
+mod kernel_surface {
+    use cad_values::brep::Surface;
+    const WHY: &str = "the regularity check needs the solidcore kernel";
+    pub fn regular_within(_surfaces: &[Surface], _budget: usize) -> Result<Vec<bool>, &'static str> {
+        Err(WHY)
+    }
+    pub fn regular_to_radius_within(_surfaces: &[Surface], _radii: &[f64], _budget: usize) -> Result<Vec<bool>, &'static str> {
+        Err(WHY)
+    }
+}
 
 /// Rounds of reduction at most (d0's: 7).
 pub const ROUNDS: usize = 7;
@@ -1383,8 +1400,8 @@ const REGULAR_BUDGET: usize = 1_000;
 fn regular_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
     let _span = solidcraft_profile::span("scan", "wrap: regular_nets");
     in_groups(nets, |part| {
-        let surfaces: Vec<solidcore_record::brep::Surface> = part.iter().map(bicubic_record).collect();
-        solidcraft_kernel::services::surface::regular_within(&surfaces, REGULAR_BUDGET)
+        let surfaces: Vec<cad_values::brep::Surface> = part.iter().map(bicubic_record).collect();
+        kernel_surface::regular_within(&surfaces, REGULAR_BUDGET)
     })
 }
 
@@ -1434,12 +1451,12 @@ const CURL: f64 = 1e-3;
 fn uncurled_nets(nets: &[[Vec3; 16]]) -> Vec<bool> {
     let _span = solidcraft_profile::span("scan", "wrap: uncurled_nets");
     in_groups(nets, |part| {
-        let surfaces: Vec<solidcore_record::brep::Surface> = part.iter().map(bicubic_record).collect();
+        let surfaces: Vec<cad_values::brep::Surface> = part.iter().map(bicubic_record).collect();
         let radii: Vec<f64> = part
             .iter()
             .map(|n| CURL * [(0, 3), (3, 15), (15, 12), (12, 0)].iter().map(|&(a, b)| (n[b] - n[a]).len()).fold(f64::INFINITY, f64::min))
             .collect();
-        solidcraft_kernel::services::surface::regular_to_radius_within(&surfaces, &radii, REGULAR_BUDGET)
+        kernel_surface::regular_to_radius_within(&surfaces, &radii, REGULAR_BUDGET)
     })
 }
 
@@ -1526,10 +1543,10 @@ fn sound_nets_known(nets: &[[Vec3; 16]], answers: &mut NetAnswers) -> Vec<bool> 
 }
 
 /// A bicubic net (u fastest) as the record's surface: one Bézier patch on [0, 1]².
-fn bicubic_record(net: &[Vec3; 16]) -> solidcore_record::brep::Surface {
+fn bicubic_record(net: &[Vec3; 16]) -> cad_values::brep::Surface {
     let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let points: Vec<Vec<[f64; 3]>> = (0..4).map(|i| (0..4).map(|j| net[j * 4 + i]).map(|p| [p.x, p.y, p.z]).collect()).collect();
-    solidcore_record::brep::Surface::Spline { u_knots: knots.clone(), v_knots: knots, points }
+    cad_values::brep::Surface::Spline { u_knots: knots.clone(), v_knots: knots, points }
 }
 
 /// Where two fitted sides leave a patch corner at under [`SHARP_CORNER`] and under half the angle

@@ -10,7 +10,7 @@
 //! placement nearly as good (a part nearly its own mirror image) is said.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 use solidcraft_geom::prelude::*;
 

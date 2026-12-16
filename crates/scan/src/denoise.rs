@@ -12,7 +12,7 @@
 //! beats leaving the scan alone; between whole passes the positions are blended.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 use crate::{Scan, par, welded};

@@ -11,7 +11,7 @@
 use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, HashSet};
 
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::selection::Topology;

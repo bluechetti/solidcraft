@@ -16,7 +16,7 @@
 use cad_geom::det::DetMath as _;
 use std::collections::BTreeMap;
 
-use solidcore_record::{Plane, Vec2};
+use cad_values::{Plane, Vec2};
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;
@@ -566,7 +566,7 @@ pub fn read(scan: &Scan, stack: &Stack, measures: &Measures, within: Option<(f64
 
 #[cfg(test)]
 mod tests {
-    use solidcore_record::Vec3;
+    use cad_values::Vec3;
 
     use super::*;
 

@@ -3,7 +3,7 @@
 //! which is how a Move feature moves a body, so the engine hands it over as one.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 use crate::{Scan, surface_centre};

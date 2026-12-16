@@ -5,7 +5,7 @@
 //! laid on a grid of cells on the plane, and the outline runs round the cells covered, so no part
 //! of the scan lies outside it. Holes right through the part are outlines of their own.
 
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;

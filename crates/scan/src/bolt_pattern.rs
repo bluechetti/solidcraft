@@ -13,7 +13,7 @@
 //! The pattern is the most holes of one size whose middles lie on one circle.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 use crate::Scan;

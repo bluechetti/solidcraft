@@ -5,7 +5,7 @@
 use cad_geom::det::DetMath as _;
 use std::f64::consts::PI;
 
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::hull::{hull2, hull3};
@@ -493,14 +493,16 @@ fn outline(points: &[Vec3], normal: Vec3) -> Option<(Vec3, f64)> {
         return None;
     }
     let corners: Vec<Vec2> = hull.iter().filter_map(|&i| flat.get(i).copied()).collect();
-    let area = polygon_area(&corners);
+    let area = area_inside(&corners)?;
     let middle = hull.iter().filter_map(|&i| points.get(i).copied()).fold(Vec3::ZERO, |s, p| s + p) / hull.len() as f64;
     Some((middle, area.abs()))
 }
 
-fn polygon_area(corners: &[Vec2]) -> f64 {
-    let n = corners.len();
-    (0..n).map(|i| corners[i].cross(corners[(i + 1) % n])).sum::<f64>() / 2.0
+/// The area inside the polygon `corners`, by solidcore; `None` when the kernel refuses it (or there
+/// is none).
+fn area_inside(corners: &[Vec2]) -> Option<f64> {
+    let corners: Vec<[f64; 3]> = corners.iter().map(|p| [p.x, p.y, 0.0]).collect();
+    solidcraft_kernel::midsurface::corners_area(&corners).ok()
 }
 
 /// How far the normals of `samples` (centre, normal, area) turn across them, in radians: their
@@ -606,7 +608,7 @@ fn rest(normal: Vec3, points: &[Vec3], centroid: Vec3, tolerance: f64) -> Option
     if hull.len() < 3 {
         return None;
     }
-    let area = polygon_area(&hull);
+    let area = area_inside(&hull)?;
     if !(area > 1e-9) {
         return None;
     }

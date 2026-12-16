@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::{Scan, par, welded};
@@ -547,7 +547,7 @@ mod tests {
     use cad_geom::det::DetMath as _;
     /// A sphere of radius `r` as a UV mesh, made into a scan by `degraded` (triangles `edge` long,
     /// noise `sigma`, seed fixed): its points and triangles.
-    fn scanned_sphere(r: f64, edge: f64, sigma: f64, seed: u64) -> (Vec<solidcore_record::Vec3>, Vec<[u32; 3]>) {
+    fn scanned_sphere(r: f64, edge: f64, sigma: f64, seed: u64) -> (Vec<cad_values::Vec3>, Vec<[u32; 3]>) {
         use solidcraft_testkit::scan_degrade::{Degrade, Scan, degraded};
         let (nu, nv) = (240usize, 120usize);
         let mut points = vec![[0.0, 0.0, -r]];
@@ -573,7 +573,7 @@ mod tests {
             }
         }
         let scan = degraded(&Scan { points, triangles }, &Degrade { seed, edge, sigma, ..Degrade::default() });
-        (scan.points.iter().map(|p| solidcore_record::Vec3::new(p[0], p[1], p[2])).collect(), scan.triangles)
+        (scan.points.iter().map(|p| cad_values::Vec3::new(p[0], p[1], p[2])).collect(), scan.triangles)
     }
 
     /// A noisy scan of a sphere (1 mm triangles, σ 0.03 mm; 324 of its edges have one triangle

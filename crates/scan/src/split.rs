@@ -15,7 +15,7 @@
 use cad_geom::det::DetMath as _;
 use std::collections::{HashMap, HashSet};
 
-use solidcore_record::{Region2, Seg2, Vec2, Vec3};
+use cad_values::{Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::Mesh;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 use solidcraft_geom::prelude::*;
@@ -815,7 +815,7 @@ impl PseudoNormals {
 
 /// Points along a sketch loop, each segment by its own measure (a line its ends, an arc by its
 /// sweep, a curve by enough steps).
-fn sampled(lp: &solidcore_record::Loop2) -> Vec<Vec2> {
+fn sampled(lp: &cad_values::Loop2) -> Vec<Vec2> {
     let mut out: Vec<Vec2> = Vec::new();
     for seg in &lp.segs {
         let steps = match seg {
@@ -1058,12 +1058,12 @@ mod tests {
     #[test]
     fn a_sketch_circle_cuts_as_a_cylinder_does() {
         let (p, t) = block();
-        let region = Region2 { outer: solidcore_record::Loop2::circle(Vec2::new(20.0, 15.0), 6.0), holes: Vec::new() };
+        let region = Region2 { outer: cad_values::Loop2::circle(Vec2::new(20.0, 15.0), 6.0), holes: Vec::new() };
         let cutter = Cutter::sketch(Vec3::ZERO, Vec3::X, Vec3::Y, &[region], None, 0.0).unwrap();
         let cut = split(&Scan::new(&p, &t), cutter, 0.0, None).unwrap();
         assert_eq!(cut.runs().len(), 2);
         // Held to a slab round the top: only the top is cut.
-        let region = Region2 { outer: solidcore_record::Loop2::circle(Vec2::new(20.0, 15.0), 6.0), holes: Vec::new() };
+        let region = Region2 { outer: cad_values::Loop2::circle(Vec2::new(20.0, 15.0), 6.0), holes: Vec::new() };
         let held = Cutter::sketch(Vec3::ZERO, Vec3::X, Vec3::Y, &[region], None, 0.0).unwrap().slab(Vec3::new(0.0, 0.0, 20.0), Vec3::Z, 2.0);
         assert_eq!(split(&Scan::new(&p, &t), held, 0.0, None).unwrap().runs().len(), 1);
     }

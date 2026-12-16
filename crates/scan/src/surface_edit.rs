@@ -8,7 +8,7 @@
 //! free point's own place (so a point no scan reaches stays put) and a lighter hold on how unevenly
 //! neighbours move, and that is done three times, the places found again on each new surface.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::{HPoint, NurbsSurface, basis_derivatives};
 use solidcraft_geom::prelude::*;
 

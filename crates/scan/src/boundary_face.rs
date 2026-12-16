@@ -15,7 +15,7 @@
 
 use std::fmt;
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::{NurbsSurface, basis_derivatives};
 use solidcraft_geom::prelude::*;
 

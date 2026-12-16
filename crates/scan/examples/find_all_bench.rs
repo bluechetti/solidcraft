@@ -4,7 +4,7 @@
 //! --profile <p> -- scan.stl [profile]` (a profile inheriting `release` reads 92M triangles in
 //! about four minutes).
 #![allow(clippy::print_stderr)]
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_scan::Scan;
 
 fn peak_gb() -> f64 {

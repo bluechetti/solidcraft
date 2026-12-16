@@ -522,12 +522,12 @@ fn measure_one(points: &[Vec3], c: &Check, found: &Nominal, band: f64) -> Option
             inspect_plan::fit_cylinder(points, cyl, band).map(|f| (2.0 * f.centre[0].det_hypot(f.centre[1]), f.points))
         }
         (Nominal::Flat { point, normal, outline }, CheckKind::Flatness) => {
-            inspect_plan::fit_plane(points, *point, *normal, band, |q| inspect_plan::inside_outline(q, *normal, outline, band))
+            inspect_plan::face_plane(points, *point, *normal, band, |q| inspect_plan::inside_outline(q, *normal, outline, band))
                 .map(|f| (f.spread, f.points))
         }
         (Nominal::Pair { a, b }, CheckKind::Distance) => {
-            let fa = inspect_plan::fit_plane(points, a.0, a.1, band, |q| inspect_plan::inside_outline(q, a.1, &a.2, band))?;
-            let fb = inspect_plan::fit_plane(points, b.0, b.1, band, |q| inspect_plan::inside_outline(q, b.1, &b.2, band))?;
+            let fa = inspect_plan::face_plane(points, a.0, a.1, band, |q| inspect_plan::inside_outline(q, a.1, &a.2, band))?;
+            let fb = inspect_plan::face_plane(points, b.0, b.1, band, |q| inspect_plan::inside_outline(q, b.1, &b.2, band))?;
             Some(((fb.point - fa.point).dot(a.1).abs(), fa.points + fb.points))
         }
         (Nominal::At { point, normal }, CheckKind::Point) => inspect_plan::offset_at(points, *point, *normal, band.max(1.0), band),

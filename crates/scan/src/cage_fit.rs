@@ -17,7 +17,7 @@
 //! The scan is met at its nearest point, so the cage must start near the scan (a layout puts it
 //! there). Past an open rim of the scan the nearest point is on the rim: rims are a later step.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 
 use crate::Scan;

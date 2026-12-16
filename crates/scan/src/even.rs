@@ -13,7 +13,7 @@
 use cad_geom::det::DetMath as _;
 use std::collections::HashSet;
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 /// A side is a crease where its two triangles' normals lean less than this toward each other (a

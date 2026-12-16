@@ -9,7 +9,7 @@
 //! the nearest triangle to a place. A selection is one flag a triangle.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};
 use solidcraft_geom::prelude::*;
 

@@ -2,7 +2,7 @@
 //! place counted as one), largest first. A scan often carries specks and scraps not joined to the
 //! part (dust, a fixture, a reflection); those far smaller than the largest piece float.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 use crate::{Scan, UnionFind, welded};

@@ -7961,8 +7961,8 @@ name = "solidcraft-scan"
 version = "0.66.0"
 dependencies = [
  "cad-geom",
+ "cad-values",
  "rayon",
- "solidcore-record",
  "solidcraft-geom",
  "solidcraft-kernel",
  "solidcraft-profile",

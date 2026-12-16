@@ -13090,6 +13090,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         {
             // Edit Surface is open on it.
         } else if resp.double_clicked()
+            && !pen_select
             && !held
             && !dim_edit
             && mods.is_none()

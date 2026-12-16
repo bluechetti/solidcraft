@@ -13,7 +13,7 @@
 //! material), so a gap is never taken for a wall.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Mesh;
 use solidcraft_geom::MeshIndex;
 use solidcraft_geom::prelude::*;

@@ -5,7 +5,7 @@
 //! few stray points (the table under a part, a hand in the capture) do not pull it.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::inertia::{Tensor3, principal};
 use solidcraft_geom::prelude::*;
 

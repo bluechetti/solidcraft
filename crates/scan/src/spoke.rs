@@ -14,7 +14,7 @@
 //! on, narrowing inside the barrel's wall, so that end is buried too.
 
 use cad_geom::det::DetMath as _;
-use solidcore_record::{Plane, Vec2, Vec3};
+use cad_values::{Plane, Vec2, Vec3};
 
 use solidcraft_geom::prelude::*;
 

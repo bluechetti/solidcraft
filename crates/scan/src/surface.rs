@@ -8,7 +8,7 @@
 //! A region that wraps round (faces more than one way across its plane) cannot be one height
 //! field and is refused.
 
-use solidcore_record::{Vec2, Vec3};
+use cad_values::{Vec2, Vec3};
 use solidcraft_geom::bspline::NurbsSurface;
 use solidcraft_geom::prelude::*;
 

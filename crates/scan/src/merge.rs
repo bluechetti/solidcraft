@@ -6,7 +6,7 @@
 //! two sides are one curve. A net's own opposite sides meet too: a net wrapped the whole way round
 //! a part, open at its seam, is closed there the same way.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::bspline::{Dir, NurbsSurface};
 use solidcraft_geom::prelude::*;
 

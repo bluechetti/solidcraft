@@ -7,7 +7,7 @@
 //! Between two points the line must stay within reach of the scan: across a gap or a hole it is
 //! refused, naming the span, so a point can be clicked between.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Mesh;
 use solidcraft_geom::catmull_rom::{SPAN_SAMPLES, samples};
 use solidcraft_geom::compare::{TriangleTree, closest_on_triangle};

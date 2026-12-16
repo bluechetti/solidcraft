@@ -12,7 +12,7 @@
 
 use cad_geom::det::DetMath as _;
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::Vec3Geom;
 
 /// Which primitive to fit.
@@ -80,6 +80,8 @@ type V = [f64; 3];
 const HUGE: f64 = 1e120;
 /// Largest radius, in units of the points' extent, a fit may have (a flatter fit is a plane).
 const MAX_RADIUS: f64 = 1e3;
+/// Scaled points all within this of one line hold no plane (the points span about 1).
+const ON_A_LINE: f64 = 1e-9;
 
 /// Fits `kind` to `points` by least squares. `None` when there are too few points, they are
 /// degenerate for the kind (all equal, collinear for a plane, ...), contain non-finite or enormous
@@ -113,7 +115,7 @@ pub fn fit(kind: Kind, points: &[Vec3]) -> Option<Fit> {
     }
     let q: Vec<V> = raw.iter().map(|p| scale(sub(*p, c), inv)).collect();
     let local = match kind {
-        Kind::Plane => fit_plane(&q)?,
+        Kind::Plane => local_plane(&q)?,
         Kind::Line => fit_line(&q)?,
         Kind::Circle => fit_circle(&q)?,
         Kind::Sphere => fit_sphere(&q)?,
@@ -527,12 +529,11 @@ fn covariance(q: &[V]) -> [[f64; 3]; 3] {
     m
 }
 
-fn fit_plane(q: &[V]) -> Option<Local> {
-    let (vals, vecs) = eigen3(covariance(q));
-    if !(vals[1] > 1e-12 * vals[2]) {
-        return None;
-    }
-    Some(Local::Plane([0.0; 3], normalized(vecs[0])?))
+/// The plane through the scaled points `q` (centred on the origin): solidcore's least-squares
+/// plane; `None` for points on a line, or no kernel.
+fn local_plane(q: &[V]) -> Option<Local> {
+    let (_, n) = solidcraft_kernel::points::best_fit_plane(q, ON_A_LINE).ok()??;
+    Some(Local::Plane([0.0; 3], normalized(n)?))
 }
 
 fn fit_line(q: &[V]) -> Option<Local> {
@@ -556,7 +557,7 @@ fn kasa(pts: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
 }
 
 fn fit_circle(q: &[V]) -> Option<Local> {
-    let Local::Plane(_, n) = fit_plane(q)? else { return None };
+    let Local::Plane(_, n) = local_plane(q)? else { return None };
     let (e1, e2) = frame(n);
     let flat: Vec<[f64; 2]> = q.iter().map(|p| [dot(*p, e1), dot(*p, e2)]).collect();
     let (c0, r0) = kasa(&flat)?;

@@ -3,7 +3,7 @@
 //! broad flat faces. Everything here reads the scan once or on a sample, so it stays quick on the
 //! biggest scans; it is what a person or an agent looks at before choosing the next tool.
 
-use solidcore_record::Vec3;
+use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
 use crate::base::{self, BaseKind};
