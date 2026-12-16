@@ -2,7 +2,8 @@
 //!
 //! Moved from solidcore's `eval::forms_view_queries` (and `solidcore-ops`' wrapper of it), which
 //! re-export it, so the kernel and an application that picks a mesh without a kernel run one
-//! implementation. The arithmetic is the kernel's, operation for operation.
+//! implementation. The arithmetic is the kernel's, operation for operation, after one test of its
+//! own: a triangle all to one side of the ray is missed ([`RayFrame::hit`]).
 
 /// A ray in the frame of a watertight triangle test: its dominant axis becomes z; x and
 /// y follow it cyclically, swapped to keep the frame right-handed when the ray runs towards −z.
@@ -64,12 +65,25 @@ impl RayFrame {
     }
 
     /// The distance along the ray to triangle `[pa, pb, pc]` (`None`: missed, or not in front).
+    ///
+    /// Rounding keeps order, so the side of an edge the ray runs on (`u`, `v`, `w`) is never told
+    /// the wrong way round, only as 0 where it is not quite. So the ray never slips through
+    /// between triangles; but seen edge-on, the ray in its plane, a triangle was also hit by a ray
+    /// that passes beside it, where a 0 stood for the one side that told so (on a flat wall turned
+    /// out of the axes, by rays 12 mm from the triangle). One with all its corners to one side of
+    /// the ray is therefore missed first.
     pub fn hit<P: Into<[f64; 3]>>(&self, [pa, pb, pc]: [P; 3]) -> Option<f64> {
         let ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) = (
             self.frame(pa.into()),
             self.frame(pb.into()),
             self.frame(pc.into()),
         );
+        let beside = |a: f64, b: f64, c: f64| {
+            (a > 0.0 && b > 0.0 && c > 0.0) || (a < 0.0 && b < 0.0 && c < 0.0)
+        };
+        if beside(ax, bx, cx) || beside(ay, by, cy) {
+            return None;
+        }
         let u = cx * by - cy * bx;
         let v = ax * cy - ay * cx;
         let w = bx * ay - by * ax;
@@ -111,6 +125,68 @@ mod tests {
             frame.nearest([None, Some(beside), Some(triangle)].into_iter()),
             Some((4.0, 2))
         );
+    }
+
+    /// xorshift64*, in [-1, 1).
+    fn random(seed: &mut u64) -> f64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+    }
+
+    /// Two unit vectors square to each other, turned out of the axes.
+    fn turned(seed: &mut u64) -> [[f64; 3]; 2] {
+        use crate::vector::{cross, unit};
+        loop {
+            let mut v = || [random(seed), random(seed), random(seed)];
+            if let Some(a) = unit(v())
+                && let Some(b) = unit(cross(a, v()))
+            {
+                return [a, b];
+            }
+        }
+    }
+
+    #[test]
+    fn a_ray_in_a_walls_plane_hits_no_triangle_it_passes_beside() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15;
+        let mut passed_in_plane = 0;
+        for _ in 0..400 {
+            let [along, up] = turned(&mut seed);
+            let corner = [0.0; 3].map(|_| random(&mut seed) * 50.0);
+            let at = |i: usize, j: usize| {
+                [0, 1, 2].map(|k| corner[k] + i as f64 * along[k] + j as f64 * up[k])
+            };
+            // From one corner of the wall's squares towards another, so in the wall's plane.
+            let mut pick = || ((random(&mut seed) + 1.0) * 5.0) as usize;
+            let (from, to) = (at(pick(), pick()), at(pick(), pick()));
+            let Some(dir) = crate::vector::unit(crate::vector::sub(to, from)) else {
+                continue;
+            };
+            let o = [0, 1, 2].map(|k| from[k] - dir[k] * 7.0);
+            let frame = RayFrame::new(o, dir).unwrap();
+            for (i, j) in (0..10).flat_map(|i| (0..10).map(move |j| (i, j))) {
+                let middle = [0, 1, 2].map(|k| (at(i, j)[k] + at(i + 1, j + 1)[k]) / 2.0);
+                let off =
+                    crate::vector::length(crate::vector::cross(crate::vector::sub(middle, o), dir));
+                // The square's triangles reach no farther than half its diagonal from its middle.
+                if off > 0.75 {
+                    passed_in_plane += 1;
+                    for triangle in [
+                        [at(i, j), at(i + 1, j), at(i + 1, j + 1)],
+                        [at(i, j), at(i + 1, j + 1), at(i, j + 1)],
+                    ] {
+                        assert_eq!(
+                            frame.hit(triangle),
+                            None,
+                            "{triangle:?} {off} mm off the ray"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(passed_in_plane > 10_000, "{passed_in_plane}");
     }
 
     #[test]
