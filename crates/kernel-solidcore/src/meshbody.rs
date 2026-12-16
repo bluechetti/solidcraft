@@ -18,10 +18,10 @@ mod weld;
 pub(crate) use outline::outlines;
 #[cfg(test)]
 use outline::*;
-pub(crate) use sides::{edge_count, is_closed};
+pub(crate) use sides::edge_count;
 use sides::*;
-pub use weld::{weld_exact, weld_exact_with};
 use weld::*;
+pub use weld::{weld_exact, weld_exact_with};
 
 /// Most triangles in one mesh body, and most vertices a mesh file may give one: far above any
 /// scan's (a 28-million-triangle statue takes about 10 GB to work with) and well within the
@@ -133,7 +133,7 @@ pub fn reduce_mesh_with_cleanup(body: &Body, target: usize) -> Result<(Body, usi
         triangles: reduction.indices.as_chunks::<3>().0.to_vec(),
         corner_normals: reduction.corner_normals.as_deref().unwrap_or_default().as_chunks::<3>().0.iter().map(|n| n.map(Vec3::from)).collect(),
     };
-    Ok((Body::of_mesh(mesh).with_color(body.color()), reduction.reduced_triangles, reduction.removed_degenerate_triangles))
+    Ok((Body::of_mesh(mesh, reduction.closed).with_color(body.color()), reduction.reduced_triangles, reduction.removed_degenerate_triangles))
 }
 
 /// A mesh with optional independent, finite nonzero shading normals per triangle corner.
@@ -173,8 +173,7 @@ fn body_with_fan_diagonals(
     let (points, welded, remap) = weld_mapped(&point, count, triangles)?;
     let mut body = body_from(|i| points.get(i).copied().unwrap_or(Vec3::ZERO), points.len(), &welded, normals)?;
     let place = |i: u32| remap.as_ref().map_or(Some(i), |r| r.get(i as usize).copied());
-    let kept: Vec<[u32; 2]> =
-        fan_diagonals.iter().filter_map(|&[a, b]| Some([place(a)?, place(b)?])).filter(|[a, b]| a != b).collect();
+    let kept: Vec<[u32; 2]> = fan_diagonals.iter().filter_map(|&[a, b]| Some([place(a)?, place(b)?])).filter(|[a, b]| a != b).collect();
     body.mesh_fan_diagonals = Some(std::sync::Arc::new(kept));
     Ok(body)
 }
@@ -230,8 +229,8 @@ fn body_from(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u
         return Err(no_triangles());
     }
     let mut out = TriMesh { positions, triangles, corner_normals };
-    unify_winding(&mut out);
-    if out.volume6() < 0.0 && is_closed(&out.triangles) {
+    let closed = unify_winding(&mut out);
+    if closed && out.volume6() < 0.0 {
         for (i, t) in out.triangles.iter_mut().enumerate() {
             t.swap(1, 2);
             if let Some(n) = out.corner_normals.get_mut(i) {
@@ -239,7 +238,7 @@ fn body_from(point: impl Fn(usize) -> Vec3 + Sync, count: usize, triangles: &[[u
             }
         }
     }
-    Ok(Body::of_mesh(out))
+    Ok(Body::of_mesh(out, closed))
 }
 
 fn check_counts_and_points(mut positions: impl Iterator<Item = Vec3>, triangles: &[[u32; 3]]) -> Result<()> {
@@ -321,16 +320,16 @@ fn with_corner_normals(kept: &Mesh, normals: &[[Vec3; 3]]) -> Mesh {
     out
 }
 
-/// Where the ray from `o` along unit `d` first meets the mesh body's kept mesh `mesh` (its
+/// Where the ray from `o` along unit `d` first meets the mesh body `body`'s kept mesh `mesh` (its
 /// triangles are its exact shape): the distance along the ray and the hit triangle's own unit
 /// normal. A closed mesh is wound outward, so its normal is the outward one, also where a ray
 /// from inside leaves it; an open mesh has no outside, so its normal is turned against the ray.
 /// `None` where it meets nothing.
-pub(crate) fn mesh_ray(mesh: &Mesh, o: Vec3, d: Vec3) -> Option<(f64, Vec3)> {
+pub(crate) fn mesh_ray(body: &Body, mesh: &Mesh, o: Vec3, d: Vec3) -> Option<(f64, Vec3)> {
     let (t, ti) = mesh.raycast(o, d)?;
     let [a, b, c] = mesh.tri(mesh.triangles.get(ti)?)?;
     let n = (b - a).cross(c - a).normalized()?;
-    Some((t, if !is_closed(&mesh.triangles) && n.dot(d) > 0.0 { n * -1.0 } else { n }))
+    Some((t, if !body.mesh_closed && n.dot(d) > 0.0 { n * -1.0 } else { n }))
 }
 
 impl Body {
@@ -396,9 +395,10 @@ impl Body {
     pub fn fan_diagonals(&self) -> Option<&[[u32; 2]]> {
         self.mesh.as_ref().map(|_| self.mesh_fan_diagonals.as_deref().map(Vec::as_slice).unwrap_or_default())
     }
-    /// Does a mesh body enclose a volume (every side shared by two triangles)?
+    /// Does a mesh body enclose a volume (every side shared by two triangles, running opposite
+    /// ways)? Told when the body was made.
     pub fn is_closed_mesh(&self) -> bool {
-        self.mesh.as_ref().is_some_and(|m| is_closed(&m.triangles))
+        self.mesh_closed
     }
 
     /// A mesh body's triangles as the viewport draws and picks them: the mesh the body keeps
@@ -454,7 +454,8 @@ impl Body {
                 }
             }
         }
-        let mut placed = Body::of_mesh(out);
+        // It moves the vertices alone (a mirror turns every triangle), so it stays closed or open.
+        let mut placed = Body::of_mesh(out, self.mesh_closed);
         // A move keeps each vertex where it was in the list, so the diagonals still name theirs.
         placed.mesh_fan_diagonals = self.mesh_fan_diagonals.clone();
         placed.color = self.color;
@@ -601,6 +602,110 @@ mod tests {
         unify_winding(&mut tube);
         assert!(!is_closed(&tube.triangles));
         assert_eq!(edge_count(&tube.triangles), 12 * 7 + 2 * 12 * 6);
+    }
+
+    /// A ball of `rings` by `around` squares, its poles each one vertex, wound outward.
+    fn ball(rings: u32, around: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let mut positions = vec![Vec3::Z * 10.0];
+        for j in 1..rings {
+            let down = f64::from(j) * std::f64::consts::PI / f64::from(rings);
+            positions.extend((0..around).map(|i| {
+                let a = f64::from(i) * std::f64::consts::TAU / f64::from(around);
+                Vec3::new(down.det_sin() * a.det_cos(), down.det_sin() * a.det_sin(), down.det_cos()) * 10.0
+            }));
+        }
+        let last = positions.len() as u32;
+        positions.push(Vec3::Z * -10.0);
+        let at = |j: u32, i: u32| 1 + (j - 1) * around + i % around;
+        let mut triangles: Vec<[u32; 3]> = (0..around).map(|i| [0, at(1, i), at(1, i + 1)]).collect();
+        for (j, i) in (1..rings - 1).flat_map(|j| (0..around).map(move |i| (j, i))) {
+            triangles.extend([[at(j, i), at(j + 1, i), at(j + 1, i + 1)], [at(j, i), at(j + 1, i + 1), at(j, i + 1)]]);
+        }
+        triangles.extend((0..around).map(|i| [last, at(rings - 1, i + 1), at(rings - 1, i)]));
+        (positions, triangles)
+    }
+
+    /// Whether a mesh body is closed, told once as it is made, is what its triangles say counted
+    /// afresh: open, closed, wound inward or every which way, a side shared by three, a surface
+    /// with one side, two pieces; and each of them reduced, moved, turned, scaled and mirrored.
+    #[test]
+    fn a_mesh_body_is_told_closed_exactly_when_its_triangles_are() {
+        let stray = |k: usize| k % 7 == 3 || k.is_multiple_of(11);
+        let parts = |m: TriMesh| (m.positions, m.triangles);
+        let whole = ball(12, 24);
+        let turned = |pick: &dyn Fn(usize) -> bool| {
+            let (p, mut t) = whole.clone();
+            t.iter_mut().enumerate().filter(|(k, _)| pick(*k)).for_each(|(_, t)| t.swap(1, 2));
+            (p, t)
+        };
+        let mut holed = whole.clone();
+        holed.1.remove(100);
+        // A fin on one side of the ball, which three triangles then share.
+        let mut finned = whole.clone();
+        finned.0.push(Vec3::new(20.0, 20.0, 20.0));
+        let [a, b, _] = finned.1[50];
+        finned.1.push([a, b, finned.0.len() as u32 - 1]);
+        let mut twice = whole.clone();
+        twice.1.push(twice.1[7]);
+        // Two balls, one inside the other and wound the other way; and the ball with an open sheet.
+        let beside = |(p, t): &(Vec<Vec3>, Vec<[u32; 3]>), f: &dyn Fn(Vec3) -> Vec3, flip: bool| {
+            let (mut positions, mut triangles) = whole.clone();
+            let base = positions.len() as u32;
+            positions.extend(p.iter().map(|&p| f(p)));
+            triangles.extend(t.iter().map(|&[a, b, c]| if flip { [a, c, b] } else { [a, b, c] }.map(|i| i + base)));
+            (positions, triangles)
+        };
+        let hollow = beside(&whole, &|p| p * 0.5, true);
+        let with_sheet = beside(&grid(4, |_, _| 30.0), &|p| p, false);
+        // Six-vertex projective plane: each side in two triangles, and no winding that closes it.
+        let one_sided = (
+            vec![Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z],
+            vec![[0, 1, 2], [0, 1, 3], [0, 2, 4], [0, 3, 5], [0, 4, 5], [1, 2, 5], [1, 3, 4], [1, 4, 5], [2, 3, 4], [2, 3, 5]],
+        );
+        let cases = [
+            ("a ball", whole.clone(), true),
+            ("a ball wound inward", turned(&|_| true), true),
+            ("a ball wound every which way", turned(&stray), true),
+            ("a hollow ball", hollow, true),
+            ("a ball with a hole", holed, false),
+            ("a ball with a fin", finned, false),
+            ("a ball with a triangle twice", twice, false),
+            ("a ball and a sheet", with_sheet, false),
+            ("a sheet", grid(9, |i, j| f64::from(i * j % 5)), false),
+            ("a tube", parts(band(12, 6, false, stray)), false),
+            ("a Moebius strip", parts(band(9, 5, true, stray)), false),
+            ("a projective plane", one_sided, false),
+        ];
+        let check = |body: &Body, what: &str| {
+            let (_, triangles) = body.triangle_mesh().unwrap();
+            assert_eq!(body.is_closed_mesh(), is_closed(triangles), "{what}");
+            body.is_closed_mesh()
+        };
+        let mut reduced_closed = 0;
+        for (what, (positions, triangles), closed) in cases {
+            let body = mesh_body(&positions, &triangles).unwrap();
+            assert_eq!(check(&body, what), closed, "{what}");
+            let mut made = vec![(format!("{what}, as made"), body.clone())];
+            for target in [triangles.len() * 3 / 4, triangles.len() / 3] {
+                if let Ok((reduced, count)) = reduce_mesh(&body, target) {
+                    reduced_closed += usize::from(check(&reduced, &format!("{what}, reduced to {count}")));
+                    made.push((format!("{what}, reduced to {count}"), reduced));
+                }
+            }
+            for (what, body) in made {
+                let moved = crate::transform(&body, Vec3::new(5.0, -3.0, 2.0), Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0), 0.7).unwrap();
+                let matrix = |x: f64, s: f64| [[x * s, 0.0, 0.0, 1.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0], [0.0, 0.0, 0.0, 1.0]];
+                let mirrored = crate::transform_matrix(&body, matrix(-1.0, 1.0)).unwrap();
+                let scaled = crate::transform_matrix(&body, matrix(1.0, 2.5)).unwrap();
+                let back = crate::transform_matrix(&mirrored, matrix(-1.0, 1.0)).unwrap();
+                for (how, placed) in [("moved", moved), ("mirrored", mirrored), ("scaled", scaled), ("mirrored twice", back)] {
+                    assert_eq!(check(&placed, &format!("{what}, {how}")), body.is_closed_mesh(), "{what}, {how}");
+                }
+            }
+        }
+        assert!(reduced_closed >= 4, "{reduced_closed} reduced meshes stayed closed");
+        // A solid is no mesh body.
+        assert!(!crate::box_solid(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)).unwrap().is_closed_mesh());
     }
 
     /// `check_mesh` refuses what building the body refuses, with the same words, without

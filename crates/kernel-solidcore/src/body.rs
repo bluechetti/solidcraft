@@ -351,6 +351,9 @@ pub struct Body {
     pub(crate) mesh_normals: Option<std::sync::Arc<Vec<[Vec3; 3]>>>,
     /// A mesh body's fan diagonals, by its welded vertices ([`Body::fan_diagonals`]).
     pub(crate) mesh_fan_diagonals: Option<std::sync::Arc<Vec<[u32; 2]>>>,
+    /// A mesh body encloses a volume ([`Body::is_closed_mesh`]): told once, where the body is
+    /// made ([`Body::of_mesh`]), as its triangles never change after. Always `false` for a solid.
+    pub(crate) mesh_closed: bool,
     /// Display colour (linear RGB 0..1) from an imported file; operations drop it.
     pub(crate) color: Option<[f32; 3]>,
     /// Opacity and face colours for export (set by the document; operations drop it).
@@ -1172,6 +1175,7 @@ impl Body {
             mesh,
             mesh_normals: None,
             mesh_fan_diagonals: None,
+            mesh_closed: false,
             color: None,
             paint: None,
             material: None,
@@ -1276,13 +1280,15 @@ impl Body {
         body
     }
 
-    /// A mesh body of `mesh`.
-    pub(crate) fn of_mesh(mut mesh: crate::meshbody::TriMesh) -> Body {
+    /// A mesh body of `mesh`, `closed` when its triangles enclose a volume
+    /// ([`Body::is_closed_mesh`]): whoever makes the mesh knows.
+    pub(crate) fn of_mesh(mut mesh: crate::meshbody::TriMesh, closed: bool) -> Body {
         let normals = std::mem::take(&mut mesh.corner_normals);
         let mut body = Body::bare(empty_record(), Some(std::sync::Arc::new(mesh.into_kept())));
         if !normals.is_empty() {
             body.mesh_normals = Some(std::sync::Arc::new(normals));
         }
+        body.mesh_closed = closed;
         body
     }
 
@@ -3210,6 +3216,7 @@ impl Body {
             mesh: None,
             mesh_normals: None,
             mesh_fan_diagonals: None,
+            mesh_closed: false,
             color: self.color,
             paint: self.paint.clone(),
             material: self.material.clone(),
@@ -3262,6 +3269,7 @@ impl Body {
             mesh: None,
             mesh_normals: None,
             mesh_fan_diagonals: None,
+            mesh_closed: false,
             color: self.color,
             paint: self.paint.clone(),
             material: self.material.clone(),
@@ -5041,8 +5049,8 @@ impl Body {
                 return Ok(None);
             }
             let d = Vec3::new(unit[0], unit[1], unit[2]);
-            let ahead = crate::meshbody::mesh_ray(m, through, d).map(|(t, _)| t);
-            let behind = crate::meshbody::mesh_ray(m, through, d * -1.0).map(|(t, _)| t);
+            let ahead = crate::meshbody::mesh_ray(self, m, through, d).map(|(t, _)| t);
+            let behind = crate::meshbody::mesh_ray(self, m, through, d * -1.0).map(|(t, _)| t);
             return Ok(solidcore_ops::nearer_line_meeting(ahead, behind)
                 .and_then(|t| solidcore_ops::point_along_line(through_a, unit, t))
                 .map(|p| Vec3::new(p[0], p[1], p[2])));
@@ -5721,7 +5729,7 @@ impl Body {
                 .into_iter()
                 .map(|ray| {
                     let (origin, d) = ray?;
-                    Ok(crate::meshbody::mesh_ray(m, origin, d).map(|(t, normal)| RayPick {
+                    Ok(crate::meshbody::mesh_ray(self, m, origin, d).map(|(t, normal)| RayPick {
                         face: 0,
                         edge: None,
                         vertex: None,
@@ -5855,7 +5863,7 @@ impl Body {
             .ok_or_else(|| KernelError::Invalid(format!("ray: the origin {origin} and direction {dir} must be finite, the direction not zero")))?;
         let at = |t: f64| solidcore_ops::point_along_line(o, unit, t).map(|p| (Vec3::new(p[0], p[1], p[2]), t));
         if let Some(m) = &self.mesh {
-            return Ok(crate::meshbody::mesh_ray(m, origin, Vec3::new(unit[0], unit[1], unit[2])).and_then(|(t, _)| at(t)));
+            return Ok(crate::meshbody::mesh_ray(self, m, origin, Vec3::new(unit[0], unit[1], unit[2])).and_then(|(t, _)| at(t)));
         }
         let form = self.ops_body_result("ray", || KernelError::Failed("ray: the body has no solidcore form".into()))?;
         let (ops, order) = &*form;

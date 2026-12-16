@@ -30,12 +30,16 @@ pub(super) fn sorted_sides(triangles: &[[u32; 3]]) -> Vec<(u32, u32, u32)> {
 
 /// Wind every connected piece one way: a triangle that runs a side in the same direction as
 /// its neighbour is turned over (files with stray inverted facets). Sides shared by more than
-/// two triangles are left alone.
-pub(super) fn unify_winding(m: &mut TriMesh) {
+/// two triangles are left alone. Says whether the mesh is closed as it is then wound: every side
+/// shared by exactly two triangles that run it opposite ways (`is_closed`, told from the sides
+/// already paired here: a sort of a scan's sides takes a good part of its import).
+pub(super) fn unify_winding(m: &mut TriMesh) -> bool {
     let n = m.triangles.len();
     // The side across each side: the other triangle's, where exactly two triangles share it.
     let mut across = vec![u32::MAX; n.saturating_mul(3)];
+    let mut in_pairs = n > 0;
     for group in sorted_sides(&m.triangles).chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
+        in_pairs &= group.len() == 2;
         if let [(_, _, s), (_, _, r)] = group {
             let (s, r) = (s & !FROM_LOWER, r & !FROM_LOWER);
             if let Some(x) = across.get_mut(s as usize) {
@@ -95,6 +99,16 @@ pub(super) fn unify_winding(m: &mut TriMesh) {
             }
         }
     }
+    // The ends of side `s` in the order its triangle runs them once turned.
+    let runs = |s: usize| {
+        let (a, b) = m.triangles.get(s / 3).map_or((u32::MAX, u32::MAX), |t| side(t, s % 3));
+        if turned.get(s / 3).copied().unwrap_or(false) { (b, a) } else { (a, b) }
+    };
+    let closed = in_pairs
+        && across.iter().enumerate().all(|(s, &r)| {
+            let ((a, b), (c, d)) = (runs(s), runs(r as usize));
+            r != u32::MAX && (a, b) == (d, c)
+        });
     for (i, (t, turn)) in m.triangles.iter_mut().zip(turned).enumerate() {
         if turn {
             t.swap(1, 2);
@@ -103,6 +117,7 @@ pub(super) fn unify_winding(m: &mut TriMesh) {
             }
         }
     }
+    closed
 }
 
 /// Distinct undirected triangle sides.
@@ -110,7 +125,9 @@ pub(crate) fn edge_count(triangles: &[[u32; 3]]) -> usize {
     sorted_sides(triangles).chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).count()
 }
 
-/// Every triangle side is shared by exactly two triangles in opposite directions.
-pub(crate) fn is_closed(triangles: &[[u32; 3]]) -> bool {
+/// Every triangle side is shared by exactly two triangles in opposite directions: what
+/// [`Body::is_closed_mesh`] keeps, worked out afresh to check it.
+#[cfg(test)]
+pub(super) fn is_closed(triangles: &[[u32; 3]]) -> bool {
     sorted_sides(triangles).chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).all(|g| matches!(g, [(_, _, p), (_, _, q)] if (p ^ q) & FROM_LOWER != 0))
 }
