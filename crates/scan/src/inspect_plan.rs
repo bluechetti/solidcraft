@@ -179,17 +179,18 @@ fn plane(points: &[Vec3], facing: Vec3) -> Option<(Vec3, Vec3)> {
 /// `at`, unit normal `normal`) that `on_face` keeps, fitted, then again without the points more
 /// than three standard deviations off it; `spread` is then the flatness.
 pub fn face_plane(points: &[Vec3], at: Vec3, normal: Vec3, band: f64, on_face: impl Fn(Vec3) -> bool) -> Option<FittedPlane> {
-    let near: Vec<Vec3> = points.iter().copied().filter(|p| (*p - at).dot(normal).abs() <= band && on_face(*p)).collect();
+    let along = |p: &Vec3, c: Vec3, n: Vec3| solidcraft_kernel::affine::distance_along([c.x, c.y, c.z], [n.x, n.y, n.z], [p.x, p.y, p.z]);
+    let near: Vec<Vec3> = points.iter().copied().filter(|p| along(p, at, normal).abs() <= band && on_face(*p)).collect();
     if near.len() < LEAST_POINTS {
         return None;
     }
     let (c, n) = plane(&near, normal)?;
-    let off = |p: &Vec3| (*p - c).dot(n);
+    let off = |p: &Vec3| along(p, c, n);
     let sigma = (near.iter().map(|p| off(p).det_powi(2)).sum::<f64>() / near.len() as f64).sqrt();
     let kept: Vec<Vec3> = near.iter().copied().filter(|p| off(p).abs() <= 3.0 * sigma + 1e-12).collect();
     let used = if kept.len() >= LEAST_POINTS { kept } else { near };
     let (c, n) = plane(&used, normal).unwrap_or((c, n));
-    let (lo, hi) = used.iter().map(|p| (*p - c).dot(n)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| (a.min(d), b.max(d)));
+    let (lo, hi) = used.iter().map(|p| along(p, c, n)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| (a.min(d), b.max(d)));
     Some(FittedPlane { point: c, normal: n, spread: hi - lo, points: used.len() })
 }
 
