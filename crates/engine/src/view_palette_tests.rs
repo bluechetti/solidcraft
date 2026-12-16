@@ -219,6 +219,7 @@ const MARK: Palette = Palette {
         deviation: [[0.27, 0.28, 0.29], [0.31, 0.32, 0.33], [0.34, 0.35, 0.36], [0.37, 0.38, 0.39], [0.41, 0.42, 0.43]],
         deviation_unmeasured: [0.44, 0.45, 0.46],
         unseen: [0.47, 0.48, 0.49],
+        thickness_clip: [[0.01, 0.02, 0.03], [0.97, 0.98, 0.99]],
         hatch: true,
     },
     kernel_kinds: solidcraft_color::KernelKindColors::DEFAULT,

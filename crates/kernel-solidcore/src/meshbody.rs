@@ -105,10 +105,14 @@ pub fn mesh_body(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<Body> {
 }
 
 /// Create a reduced copy using SolidCore's checked connectivity, without import-time welding.
-/// Exact repeated facets are removed before simplification; closed results repaired by duplicate
-/// removal use the outward-winding convention. Returns the mesh and its achieved triangle count;
-/// it may exceed the target.
+/// Exact duplicates and proven zero-area facets are removed before simplification.
+/// Returns the mesh and its achieved triangle count.
 pub fn reduce_mesh(body: &Body, target: usize) -> Result<(Body, usize)> {
+    reduce_mesh_with_cleanup(body, target).map(|(mesh, achieved, _)| (mesh, achieved))
+}
+
+/// Like `reduce_mesh`, also returning how many exact zero-area facets were dropped.
+pub fn reduce_mesh_with_cleanup(body: &Body, target: usize) -> Result<(Body, usize, usize)> {
     let (positions, triangles) = body.triangle_mesh().ok_or_else(|| KernelError::Invalid("select a mesh body".into()))?;
     let points: Vec<[f64; 3]> = positions.iter().map(|p| [p.x, p.y, p.z]).collect();
     let normals: Vec<[f64; 3]> = body.triangle_corner_normals().unwrap_or_default().iter().flatten().map(|n| [n.x, n.y, n.z]).collect();
@@ -118,7 +122,9 @@ pub fn reduce_mesh(body: &Body, target: usize) -> Result<(Body, usize)> {
         None => run(),
     }
     .map_err(|e| match e {
-        e @ solidcore_ops::Error::Refused { .. } => KernelError::Invalid(format!("mesh reduction failed: {e}")),
+        e @ (solidcore_ops::Error::Refused { .. }
+        | solidcore_ops::Error::MeshReductionTriangleUncertain { .. }
+        | solidcore_ops::Error::MeshReductionBoundarySeal { .. }) => KernelError::Invalid(format!("mesh reduction failed: {e}")),
         solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("mesh reduction: {m}")),
         e => KernelError::Failed(format!("mesh reduction failed: {e}")),
     })?;
@@ -127,7 +133,7 @@ pub fn reduce_mesh(body: &Body, target: usize) -> Result<(Body, usize)> {
         triangles: reduction.indices.as_chunks::<3>().0.to_vec(),
         corner_normals: reduction.corner_normals.as_deref().unwrap_or_default().as_chunks::<3>().0.iter().map(|n| n.map(Vec3::from)).collect(),
     };
-    Ok((Body::of_mesh(mesh).with_color(body.color()), reduction.reduced_triangles))
+    Ok((Body::of_mesh(mesh).with_color(body.color()), reduction.reduced_triangles, reduction.removed_degenerate_triangles))
 }
 
 /// A mesh with optional independent, finite nonzero shading normals per triangle corner.

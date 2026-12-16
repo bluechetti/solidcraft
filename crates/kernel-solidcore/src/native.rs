@@ -233,11 +233,12 @@ pub fn body_from_smlib(brep: &solidcraft_smlib::Brep) -> Result<Body> {
 /// operation. A body none was turned on is the result as SMLib made it.
 pub(crate) fn body_from_smlib_ordered(brep: &solidcraft_smlib::Brep) -> Result<(Body, Option<solidcraft_smlib::history::Order>)> {
     let _span = solidcraft_profile::span("kernel", "body_from_smlib_ordered");
-    let (record, order, report) = brep.to_native_ordered_report().map_err(|e| KernelError::Failed(e.to_string()))?;
+    let (record, order, report) = solidcraft_profile::scope("kernel", "smlib_to_native_ordered", || brep.to_native_ordered_report())
+        .map_err(|e| KernelError::Failed(e.to_string()))?;
     // The faces built fast, or carried from an operand built fast, as the kernel reports them.
     let fast =
         if crate::rigor::results_may_be_unchecked() { brep.unchecked_faces(&order).map_err(|e| crate::smlib_error("SMLib", e))? } else { Vec::new() };
-    let body = Body::from_smlib_record_unchecked(record, fast)?;
+    let body = solidcraft_profile::scope("kernel", "body_from_smlib_record", || Body::from_smlib_record_unchecked(record, fast))?;
     if report.reversed_faces > 0
         && !crate::validation::skipped()
         && let Some(failure) = crate::validation::failing_check(&body)?.into_failure()

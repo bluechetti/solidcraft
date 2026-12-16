@@ -946,6 +946,7 @@ fn tilt_face(s: &mut Session, p: &Value) -> Result<Value> {
         line: line.map(Box::new),
         direction_only: false,
         pivot: None,
+        auto_base: false,
     };
     let body = picked.body.clone().map(BodyName);
     let kind = FeatureKind::Draft { faces: faces.into_iter().map(FacePick).collect(), angle, neutral, pull: Dir(Vec3::ZERO), body };

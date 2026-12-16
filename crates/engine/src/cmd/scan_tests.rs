@@ -1287,8 +1287,7 @@ fn a_nurbs_surface_round_trips_through_an_import_feature() {
         })
         .collect();
     let surface = NurbsSurface::new([3, 3], [knots.clone(), knots], &points, &vec![1.0; n * n]).unwrap();
-    let ts = solidcraft_geom::tspline::TSpline::from_nurbs(&surface).unwrap();
-    let sheet = solidcraft_kernel::tspline_sheet(&ts).unwrap();
+    let sheet = solidcraft_kernel::nurbs_sheet(&surface).unwrap();
     let step = solidcraft_kernel::step_export(&[&sheet], "SolidCraft").unwrap();
     let mut s = Session::default();
     let reply = super::super::features::add_feature(

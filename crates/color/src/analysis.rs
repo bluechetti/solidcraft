@@ -21,6 +21,10 @@ pub struct AnalysisColors {
     /// apart from every colour of the deviation scale (its orange above all: the two were close,
     /// controls audit 2026-12-10) in every colour vision mode, as both can show at once.
     pub unseen: [f32; 3],
+    /// Thickness Analysis out-of-range clipped colours: below `min` (black) and above `max`
+    /// (white). Both are achromatic so they read the same in every colour vision mode and in
+    /// greyscale prints.
+    pub thickness_clip: [[f32; 3]; 2],
     /// Stripe the negative draft and blocked faces too, so colour is not the only cue.
     pub hatch: bool,
 }
@@ -34,6 +38,7 @@ impl AnalysisColors {
         deviation: [[0.15, 0.30, 0.85], [0.30, 0.75, 0.92], [0.20, 0.75, 0.30], [0.96, 0.82, 0.18], [0.86, 0.20, 0.18]],
         deviation_unmeasured: [0.62, 0.18, 0.66],
         unseen: [0.0, 0.55, 0.55],
+        thickness_clip: [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
         hatch: false,
     };
 }
