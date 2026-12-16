@@ -23,10 +23,6 @@ impl<'a> DesktopToolBody<'a> {
 }
 
 impl ToolBody for DesktopToolBody<'_> {
-    fn egui_ui(&mut self) -> Option<&mut egui::Ui> {
-        Some(self.ui)
-    }
-
     fn picks(&mut self, picks: Picks<'_>) {
         let range = picks.roles();
         let show = |ui: &mut egui::Ui| input_rows_range(picks.dialog, ui, picks.session, self.names, range);
@@ -167,6 +163,16 @@ impl ToolBody for DesktopToolBody<'_> {
         crate::drawing_workspace::gdt::fields(self.ui, draft, given)
     }
 
+    fn scan_rows(
+        &mut self,
+        app: &mut crate::SolveApp,
+        kind: &mut crate::dialogs::Kind,
+        inputs: &[crate::dialogs::SelInput],
+        preview: &mut bool,
+    ) -> bool {
+        crate::dialogs_scan_rows::desktop(app, self.ui, kind, inputs, preview)
+    }
+
     fn popup_visible(&mut self, id: &'static str) {
         let ctx = self.ui.ctx();
         // Read the frame before locking the data: the context's lock is not re-entrant (#26708).
@@ -228,10 +234,6 @@ pub(in crate::dialogs) fn advance_form_focus(d: &Dialog, ui: &mut egui::Ui, allo
 
 #[cfg(test)]
 impl ToolBody for egui::Ui {
-    fn egui_ui(&mut self) -> Option<&mut egui::Ui> {
-        Some(self)
-    }
-
     fn picks(&mut self, picks: Picks<'_>) {
         desktop_fields(self, |host| host.picks(picks));
     }
@@ -256,6 +258,16 @@ impl ToolBody for egui::Ui {
         look: &crate::tool_form::shaft_figure::Look<'_>,
     ) {
         crate::tool_form::shaft_figure::show(self, target, preview, view, look);
+    }
+
+    fn scan_rows(
+        &mut self,
+        app: &mut crate::SolveApp,
+        kind: &mut crate::dialogs::Kind,
+        inputs: &[crate::dialogs::SelInput],
+        preview: &mut bool,
+    ) -> bool {
+        crate::dialogs_scan_rows::desktop(app, self, kind, inputs, preview)
     }
 
     fn font_families(&self) -> Option<Arc<Vec<String>>> {

@@ -1948,17 +1948,6 @@ fn degrees(text: &str) -> Option<f64> {
     matches!(kind, solidcraft_engine::doc::expr::Kind::Angle).then(|| value * per_unit * 180.0 / std::f64::consts::PI)
 }
 
-/// Fork: the scan dialogs still draw with egui directly; a host with no egui `Ui` shows none of
-/// their rows.
-macro_rules! with_ui {
-    ($host:expr, |$ui:ident| $body:expr) => {
-        match $host.egui_ui() {
-            Some($ui) => $body,
-            None => false,
-        }
-    };
-}
-
 /// Align (#21331): From, To, Flip and Angle on top; the axes, Object Type and the bodies or
 /// components that move besides the From pick's under Options; the snaps under Advanced.
 fn align_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody) -> bool {
@@ -2496,41 +2485,8 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
         Kind::Sheet(k) => enter |= crate::dialogs_sheet::rows(app, host, k, &mut d.inputs, &d.extra),
         Kind::Plastic(k) => enter |= crate::dialogs_plastic::rows(app, host, k, &d.inputs),
         Kind::Frame(_) => enter |= crate::dialogs_frame::rows(app, host, d),
-        Kind::ScanBase(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan::rows(app, ui, k, &d.inputs)),
-        Kind::ScanSymmetry(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan::symmetry_rows(app, ui, k, &d.inputs)),
-        Kind::ScanEditSurface(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_surface::rows(app, ui, k)),
-        Kind::ScanFitSurface(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_surface::fit_rows(app, ui, k, &d.inputs)),
-        Kind::ScanCurve(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_curve::rows(app, ui, k)),
-        Kind::ScanFreeForm(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_free_form::rows(app, ui, k)),
-        Kind::ScanWrapSurface(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_free_form::wrap_rows(app, ui, k, &d.inputs)),
-        Kind::ScanMergeSurfaces(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_free_form::merge_rows(app, ui, k, &d.inputs)),
-        Kind::ScanSliceSurface(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_slice::rows(app, ui, k, &d.inputs)),
-        Kind::ScanSplit(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_split::rows(app, ui, k, &d.inputs)),
-        Kind::ScanAlignPairs(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_align_passes::rows(app, ui, k, &d.inputs)),
-        Kind::ScanAlignDatum(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_align_passes::datum_rows(app, ui, k, &d.inputs)),
-        Kind::ScanFillet(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_fillet::rows(app, ui, k, &d.inputs, &mut d.preview_enabled)),
         Kind::SurfaceCheck(k) => enter |= crate::dialogs_surface_check::rows(app, host, k, &d.inputs),
-        Kind::ScanFlatten(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_flatten::rows(app, ui, k, &d.inputs)),
-        Kind::ScanFlatTemplate(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_template::rows(app, ui, k, &d.inputs)),
-        Kind::ScanFitPatches(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_patches::rows(app, ui, k, &d.inputs)),
-        Kind::ScanFloating(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_clean::rows(app, ui, k, &d.inputs)),
-        Kind::ScanHoles(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_clean::holes_rows(app, ui, k)),
-        Kind::ScanFit(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_fit::rows(app, ui, k, &d.inputs)),
-        Kind::ScanCleanUp(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_clean::clean_up_rows(app, ui, k)),
-        Kind::ScanReduce(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_clean::reduce_rows(app, ui, k, &d.inputs)),
-        Kind::ScanSection(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_section::rows(app, ui, k)),
-        Kind::ScanSections(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_sections::rows(app, ui, k)),
-        Kind::ScanDenoise(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_denoise::rows(app, ui, k, &d.inputs)),
-        Kind::ScanTogether(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_together::rows(app, ui, k, &d.inputs)),
         Kind::Deform(k) => enter |= crate::dialogs_deform::rows(app, host, k, &d.inputs),
-        Kind::ScanSelect(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_select::rows(app, ui, k, &mut d.preview_enabled)),
-        Kind::ScanEdgeCurve(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_edge::rows(app, ui, k)),
-        Kind::ScanReconstruct(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_reconstruct::rows(app, ui, k)),
-        Kind::ScanSurvey(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_survey::rows(app, ui, k)),
-        Kind::ScanVerdict(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_verdict::rows(app, ui, k)),
-        Kind::ScanAlignChoose(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_align_passes::choose_rows(app, ui, k)),
-        Kind::ScanTurn(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_turn::rows(app, ui, k)),
-        Kind::ScanRun(k) => enter |= with_ui!(host, |ui| crate::dialogs_scan_run::rows(app, ui, k, &d.inputs, &mut d.preview_enabled)),
         Kind::EndCap(k) => enter |= crate::dialogs_end_cap::rows(app, host, k, &d.inputs),
         Kind::EndPlate(k) => enter |= crate::dialogs_end_plate::rows(app, host, k, &mut d.inputs, &mut d.extra, &mut d.drag_undo),
         Kind::Dogbone(k) => enter |= crate::dialogs_dogbone::rows(app, host, k, &mut d.extra),
@@ -2594,7 +2550,8 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             enter |=
                 render(host, [Field::accessory("name", crate::tool_form::Accessory::InitialFocus { label: "Name", text: name, expression: false })]);
         }
-        _ => {}
+        // Fork: the scan tools' rows; none for any other kind.
+        kind => enter |= crate::dialogs_scan_rows::rows(app, host, kind, &d.inputs, &mut d.preview_enabled),
     }
     // Loft and Surface Loft: the first and the last section's angle and strength (#16528).
     if crate::loft_handles::applies(d) {
