@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 
 use crate::SolveApp;
-use crate::dialogs::{Kind, form_row};
+use crate::dialogs::Kind;
+use crate::dialogs::tool_body::{ToolBody, render};
 use crate::selection::{BODIES, SelInput};
-use crate::ui_kit::{self, choice_row};
+use crate::tool_form::{Field, Numeric};
 
 const AXES: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
@@ -62,19 +63,22 @@ fn others(along: usize) -> [usize; 2] {
     }
 }
 
-pub fn rows(_app: &SolveApp, ui: &mut egui::Ui, k: &mut Deform, _inputs: &[SelInput]) -> bool {
+pub fn rows(_app: &SolveApp, host: &mut impl ToolBody, k: &mut Deform, _inputs: &[SelInput]) -> bool {
     let ways = [tr("ui.deform_bend"), tr("ui.deform_twist")];
-    choice_row(ui, tr("ui.deform_way"), "deform_way", &mut k.way, &ways);
-    choice_row(ui, tr("ui.deform_along"), "deform_along", &mut k.along, &AXIS_NAMES);
-    if k.way == 0 {
-        let [a, b] = others(k.along);
-        let names = [AXIS_NAMES[a], AXIS_NAMES[b]];
-        choice_row(ui, tr("ui.deform_towards"), "deform_towards", &mut k.up, &names);
-        form_row(ui, tr("ui.deform_negative"), |ui| crate::dialogs::check(ui, &mut k.down));
+    let [a, b] = others(k.along);
+    let names = [AXIS_NAMES[a], AXIS_NAMES[b]];
+    let bend = k.way == 0;
+    let mut fields = vec![
+        Field::choice("deform_way", tr("ui.deform_way"), &mut k.way, &ways),
+        Field::choice("deform_along", tr("ui.deform_along"), &mut k.along, &AXIS_NAMES),
+    ];
+    if bend {
+        fields.push(Field::choice("deform_towards", tr("ui.deform_towards"), &mut k.up, &names));
+        fields.push(Field::toggle("deform_negative", tr("ui.deform_negative"), &mut k.down));
     }
-    form_row(ui, tr("ui.deform_angle"), |ui| ui_kit::angle_field(ui, &mut k.angle));
-    ui_kit::text(ui, tr("ui.deform_hint"), ui_kit::Text::Hint("deform_hint"));
-    false
+    fields.push(Field::numeric("deform_angle", Numeric::Number(tr("ui.deform_angle"), &mut k.angle, -360.0..=360.0, 1.0, "°")));
+    fields.push(Field::hint("deform_hint", tr("ui.deform_hint")));
+    render(host, fields)
 }
 
 pub fn commands(app: &SolveApp, k: &Deform, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {

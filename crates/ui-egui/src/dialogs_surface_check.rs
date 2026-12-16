@@ -10,8 +10,10 @@ use solidcraft_engine::schema::surface_check::SurfaceCheckResult;
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
+use crate::dialogs::tool_body::{ToolBody, render};
 use crate::selection::{BODIES, SelInput, items};
-use crate::ui_kit::{self, choice_row};
+use crate::tool_form::Field;
+use crate::ui_kit;
 
 /// The grids offered, cells each way: coarse, normal, fine.
 const GRIDS: [usize; 3] = [20, 40, 80];
@@ -76,47 +78,54 @@ fn look(app: &SolveApp, k: &mut SurfaceCheck, inputs: &[SelInput]) {
 }
 
 /// The dialog's rows (after the bodies).
-pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SurfaceCheck, inputs: &[SelInput]) -> bool {
+pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut SurfaceCheck, inputs: &[SelInput]) -> bool {
     let grids = [tr("ui.surface_check_coarse"), tr("ui.surface_check_medium"), tr("ui.surface_check_fine")];
-    choice_row(ui, tr("ui.surface_check_grid"), "surface_check_grid", &mut k.grid, &grids);
+    render(host, [Field::choice("surface_check_grid", tr("ui.surface_check_grid"), &mut k.grid, &grids)]);
     look(app, k, inputs);
     let Some(shown) = k.shown.as_ref() else { return false };
     let r = match &shown.result {
         Err(why) => {
-            ui_kit::text(ui, why, ui_kit::Text::Report("surface_check_error", true));
+            render(host, [Field::warning("surface_check_error", why)]);
             return false;
         }
         Ok(r) => r,
     };
     if r.checked == 0 {
-        ui_kit::text(ui, tr("ui.surface_check_none"), ui_kit::Text::Note("surface_check_none"));
+        render(host, [Field::status("surface_check_none", tr("ui.surface_check_none"))]);
         return false;
     }
     let total = solidcraft_ui_text::format("ui.surface_check_result", &[("checked", &r.checked.to_string()), ("clean", &r.clean.to_string())]);
-    ui_kit::text(ui, &total, ui_kit::Text::Report("surface_check_result", r.clean < r.checked));
     let bad: Vec<_> = r.faces.iter().filter(|f| !f.clean).collect();
-    for f in bad.iter().take(LISTED) {
-        let line = solidcraft_ui_text::format(
-            "ui.surface_check_face",
-            &[("body", &f.body), ("face", &f.face.to_string()), ("trouble", &trouble(f.folds, f.pinches, f.crossings))],
-        );
-        ui_kit::text(ui, &line, ui_kit::Text::Report("surface_check_face", true));
-    }
-    if bad.len() > LISTED {
-        let more = solidcraft_ui_text::format("ui.surface_check_more", &[("count", &(bad.len() - LISTED).to_string())]);
-        ui_kit::text(ui, &more, ui_kit::Text::Note("surface_check_more"));
-    }
+    let lines: Vec<(String, String)> = bad
+        .iter()
+        .take(LISTED)
+        .enumerate()
+        .map(|(i, f)| {
+            let line = solidcraft_ui_text::format(
+                "ui.surface_check_face",
+                &[("body", &f.body), ("face", &f.face.to_string()), ("trouble", &trouble(f.folds, f.pinches, f.crossings))],
+            );
+            (format!("surface_check_face_{i}"), line)
+        })
+        .collect();
+    let more = (bad.len() > LISTED).then(|| solidcraft_ui_text::format("ui.surface_check_more", &[("count", &(bad.len() - LISTED).to_string())]));
     // One face: how square and how even its parameters are.
-    if let [f] = r.faces.as_slice() {
-        let shape = solidcraft_ui_text::format(
+    let shape = match r.faces.as_slice() {
+        [f] => Some(solidcraft_ui_text::format(
             "ui.surface_check_shape",
             &[("angle", &format!("{:.0}", f.least_angle)), ("stretch", &format!("{:.1}", f.stretch))],
-        );
-        ui_kit::text(ui, &shape, ui_kit::Text::Note("surface_check_shape"));
-    }
+        )),
+        _ => None,
+    };
+    let mut fields =
+        vec![if r.clean < r.checked { Field::warning("surface_check_result", &total) } else { Field::status("surface_check_result", &total) }];
+    fields.extend(lines.iter().map(|(id, line)| Field::warning(id, line)));
+    fields.extend(more.as_deref().map(|more| Field::status("surface_check_more", more)));
+    fields.extend(shape.as_deref().map(|shape| Field::status("surface_check_shape", shape)));
     if !bad.is_empty() {
-        ui_kit::text(ui, tr("ui.surface_check_hint"), ui_kit::Text::Hint("surface_check_hint"));
+        fields.push(Field::hint("surface_check_hint", tr("ui.surface_check_hint")));
     }
+    render(host, fields);
     false
 }
 

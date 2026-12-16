@@ -6497,23 +6497,31 @@ pub(crate) fn discard_tick(app: &mut SolveApp) {
 
 /// The question a dialog with work not yet kept asks when another tool is clicked.
 fn discard_rows(d: &mut Dialog, ui: &mut egui::Ui) {
+    use crate::tool_form::{Control, Field, render};
     let Some(tool) = d.waiting_tool.clone() else { return };
     let name = solidcraft_ui_text::tr_label(crate::command_label(&tool));
     let asked = solidcraft_ui_text::format("ui.dialog_discard_work", &[("tool", name)]);
-    crate::ui_kit::text(ui, &asked, crate::ui_kit::Text::Report("dialog_discard_work", true));
-    crate::ui_kit::row(ui, "", |ui| {
-        let discard = crate::ui_kit::button(ui, solidcraft_ui_text::tr("ui.dialog_discard_work_discard"), crate::ui_kit::Button::Normal);
-        crate::scenario::publish_rect("dialog:discard_work", discard.rect);
-        if discard.clicked() {
-            d.waiting_answer = Some(true);
-        }
-        let back = crate::ui_kit::button(ui, solidcraft_ui_text::tr("ui.dialog_discard_work_back"), crate::ui_kit::Button::Normal);
-        crate::scenario::publish_rect("dialog:discard_work_back", back.rect);
-        if back.clicked() {
-            d.waiting_answer = Some(false);
-        }
-        back
-    });
+    let (mut discard, mut back) = (false, false);
+    render(
+        ui,
+        [
+            Field::status("dialog_discard_work", &asked),
+            Field::control(
+                "dialog_discard_work_actions",
+                Control::Actions {
+                    buttons: vec![
+                        ("dialog:discard_work", solidcraft_ui_text::tr("ui.dialog_discard_work_discard"), true, &mut discard),
+                        ("dialog:discard_work_back", solidcraft_ui_text::tr("ui.dialog_discard_work_back"), true, &mut back),
+                    ],
+                },
+            ),
+        ],
+    );
+    if discard {
+        d.waiting_answer = Some(true);
+    } else if back {
+        d.waiting_answer = Some(false);
+    }
 }
 
 /// OK's refusal while an edited Fillet or Chamfer still lists saved edges that no longer exist
