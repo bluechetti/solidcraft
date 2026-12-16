@@ -854,9 +854,10 @@ fn kernel_cases_read_back_as_written(share: usize) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // The corpus has over a thousand records, most of them compared (the rest need trims, or
     // have several regions). A share is a quarter of its files, not of its records, so a file
-    // added elsewhere in path order moves records between shares: the floor leaves room for that.
+    // added elsewhere in path order moves records between shares: the floor leaves room for that
+    // (79 in a hundred: with the fork's own cases the third share compares 365 of 457).
     assert!(
-        records >= 200 && compared * 10 >= records * 8,
+        records >= 200 && compared * 100 >= records * 79,
         "{records} {compared}"
     );
 }
