@@ -6272,11 +6272,11 @@ fn auto_session_bridges_to_a_late_app_only_while_empty() {
     )));
     let r = raw_tool(&mut s, "execute", json!({"command": "solid.box", "params": {"length": 10, "width": 10, "height": 10}}));
     assert_ne!(r["result"]["isError"], json!(true), "{r}");
-    assert!(text(&r).contains("headless session because the SolidCraft app was not found"), "said on the first result: {r}");
+    assert!(text(&r).contains("The user cannot see"), "said on the first result: {r}");
     port.set(Some(1));
     // Still headless, and said once: the later results leave the paragraph out.
     let r = raw_tool(&mut s, "inspect_design", json!({}));
-    assert!(!text(&r).contains("headless session because"), "said once per session: {r}");
+    assert!(!text(&r).contains("The user cannot see"), "said once per session: {r}");
     assert!(!s.backend().has_ui());
 }
 
@@ -6298,13 +6298,13 @@ fn auto_session_stays_headless_after_new_design() {
     let r = raw_tool(&mut s, "execute", json!({"command": "solid.box", "params": {"length": 10, "width": 10, "height": 10}}));
     assert_ne!(r["result"]["isError"], json!(true), "{r}");
     // The fork says the notice on the first reply after it appears, not on every reply.
-    assert!(text(&r).contains("headless session because the SolidCraft app was not found"), "{r}");
+    assert!(text(&r).contains("The user cannot see"), "{r}");
     let r = raw_tool(&mut s, "new_design", json!({"name": "PartB"}));
     assert_ne!(r["result"]["isError"], json!(true), "{r}");
     port.set(Some(1));
     let r = raw_tool(&mut s, "inspect_design", json!({}));
     assert!(!s.backend().has_ui());
-    assert!(!text(&r).contains("headless session because the SolidCraft app was not found"), "said once: {r}");
+    assert!(!text(&r).contains("The user cannot see"), "said once: {r}");
 
     // 2) Calling `new_design` directly from a fresh headless session also commits the session to headless.
     let port = Rc::new(Cell::new(None::<u16>));
@@ -6312,11 +6312,11 @@ fn auto_session_stays_headless_after_new_design() {
     let mut s = Server::new(Box::new(crate::Auto::new(Headless::new(solidcraft_engine_app::session()), Box::new(move || seen.get()), None)));
     let r = raw_tool(&mut s, "new_design", json!({}));
     assert_ne!(r["result"]["isError"], json!(true), "{r}");
-    assert!(text(&r).contains("headless session because the SolidCraft app was not found"), "{r}");
+    assert!(text(&r).contains("The user cannot see"), "{r}");
     port.set(Some(1));
     let r = raw_tool(&mut s, "inspect_design", json!({}));
     assert!(!s.backend().has_ui());
-    assert!(!text(&r).contains("headless session because the SolidCraft app was not found"), "said once: {r}");
+    assert!(!text(&r).contains("The user cannot see"), "said once: {r}");
 
     // 3) A failing `engine.script` that already ran `file.new` before a later step failed
     // still commits the session to headless (its `file.new` effect was kept on the session).
@@ -6569,14 +6569,14 @@ fn what_agents_read_first_stays_small() {
         "instructions {instructions}, tools/list {tools}, describe scan.reconstruct {reconstruct}, solid.fillet {fillet}, scan contents {contents}"
     );
     // About a tenth over each size on v0.48.1 (3394, 46429, 1239, 3760, 756). tools/list follows
-    // upstream's own listing: v0.65.0's is 73,875 (v0.64.0's 73,611; its release CLI's `mcp
-    // --headless` with SOLIDCRAFT_MCP_ALL_TOOLS=1, the tools array as compact JSON), and the fork
-    // may add 400 at most (it adds 382): 73,875 + 400 = 74,275. The instructions
+    // upstream's own listing: v0.66.0's is 74,251 (v0.65.0's 73,875; its CLI's `mcp --headless`
+    // with SOLIDCRAFT_MCP_ALL_TOOLS=1, the tools array as compact JSON), and the fork may add 400
+    // at most (it adds 382): 74,251 + 400 = 74,651. The instructions
     // follow upstream's own text: v0.65.0's INSTRUCTIONS is 5,471 characters, as v0.64.0's (v0.62.0's
     // 4,640; it grew in v0.63.0), and the backend line about 50; the fork may add 400 at most (its
     // scan sentence is 288): 5,471 + 50 + 400 = 5,921. Re-derive from upstream's text when it changes.
     assert!(instructions <= 5_921, "{sizes}");
-    assert!(tools <= 74_275, "{sizes}");
+    assert!(tools <= 74_651, "{sizes}");
     assert!(reconstruct <= 6_000 && fillet <= 6_000, "docs only, no schemas: {sizes}");
     assert!(contents <= 1_500, "{sizes}");
 }
@@ -7131,6 +7131,8 @@ fn execute_forwards_a_screw_head_to_a_hole_and_describes_it() {
     let d = tool(&mut s, "describe_command", json!({"id": "solid.hole"}));
     let params = d["params"].as_str().unwrap();
     assert!(params.contains("head?: \"ISO 4762\"") && params.contains("head_gap?"), "{params}");
+    // The fork gives the schemas only when asked (`schema: true`).
+    let d = tool(&mut s, "describe_command", json!({"id": "solid.hole", "schema": true}));
     assert!(d["input"]["properties"]["head"].is_object() && d["input"]["properties"]["head_gap"].is_object(), "{d}");
     tool(&mut s, "execute", json!({"command": "solid.box", "params": {"length": 80, "width": 30, "height": 10, "body_name": "Plate"}}));
     // ISO 4762 M4 (dk 7, k 4) with the default 0.5 mm gap: a Ø4.5 bore under a Ø8 × 4.5 recess.

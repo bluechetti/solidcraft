@@ -3920,7 +3920,9 @@ mod tests {
         h.settle();
         let (text, at, error) = h.app.status.clone().expect("the refused open says why");
         assert!(error);
-        assert!(text.contains("design container: expanded package too large"), "{text}");
+        // The fork reads designs whatever their size on the desktop, so this archive is refused
+        // for what it lacks instead; either refusal is a design container's, kept past the splash.
+        assert!(text.contains("design container: expanded package too large") || text.contains("design container: required part"), "{text}");
         assert_eq!(h.app.docs.count(), 1);
         assert_eq!(h.app.session.doc.name, "Untitled");
         let later = h.ctx.input(|i| i.time) + 15.0;

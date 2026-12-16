@@ -246,7 +246,7 @@ fn http_session_designs_preserve_each_clients_model_and_save_path() {
     let dir = TempDir::new("separate-designs");
     let info_path = dir.path().join("mcp-info.json");
     let child = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
-        .args(["mcp", "--headless", "--http-session-designs", "--allow-path"])
+        .args(["mcp", "--headless", "--no-scx", "--http-session-designs", "--allow-path"])
         .arg(dir.path())
         .args(["--http", "127.0.0.1:0", "--http-info-file"])
         .arg(&info_path)
@@ -265,7 +265,7 @@ fn http_session_designs_preserve_each_clients_model_and_save_path() {
         let req = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
         let reply = post_mcp(addr, Some(&token), Some(session), &req).json();
         assert_ne!(reply["result"]["isError"], true, "{reply}");
-        serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{reply}"))).unwrap()
     };
     let make_box = |session: &str, length: u32| {
         run(session, "execute", json!({"command":"solid.box","params":{"length":length,"width":20,"height":30}}));

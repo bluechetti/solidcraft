@@ -422,7 +422,7 @@ fn half_disc() -> Loop2 {
 /// The section of a loop whose arc meets a line at a corner (#32786) has its corner where the
 /// moved circle crosses the moved line: moved 1 out, the half disc's arc of radius 11 meets the
 /// line y = -1 at x = -sqrt(11^2 - 1) and x = sqrt(11^2 - 1), and both pieces end there. The
-/// walls themselves are still refused at such a corner (their meeting is a conic).
+/// walls meet there too (upstream refuses them; the fork carries each round its moved circle).
 #[test]
 fn a_section_of_an_arc_meeting_a_line_at_a_corner_meets_where_circle_and_line_cross() {
     let segs = crate::build::section_loop(&half_disc(), 1.0, crate::DraftCorner::PreserveCurvature).unwrap();
@@ -432,8 +432,12 @@ fn a_section_of_an_arc_meeting_a_line_at_a_corner_meets_where_circle_and_line_cr
     assert!(arc.start().dist(right) < 1e-12 && arc.end().dist(left) < 1e-12, "{arc:?}");
     assert!(line.start().dist(left) < 1e-12 && line.end().dist(right) < 1e-12, "{line:?}");
     assert!(matches!(arc, Seg2::Arc { radius, .. } if (radius - 11.0).abs() < 1e-12), "{arc:?}");
-    let refused = crate::offset_loop(&half_disc(), 1.0).unwrap_err();
-    assert!(refused.to_string().contains("an arc meets another edge at a corner"), "{refused}");
+    // The fork's walls go round such a corner too, carried round the moved circle to the same
+    // crossing (the section of the cone and the plane there).
+    let walls = crate::offset_loop(&half_disc(), 1.0).unwrap();
+    let [Some(wall_arc), Some(wall_line)] = walls.as_slice() else { panic!("{walls:?}") };
+    assert!(wall_arc.start().dist(right) < 1e-9 && wall_arc.end().dist(left) < 1e-9, "{wall_arc:?}");
+    assert!(wall_line.start().dist(left) < 1e-9 && wall_line.end().dist(right) < 1e-9, "{wall_line:?}");
 }
 
 /// A face with a hole whose outline has arc-line corners tapers (#32786): the half disc round a

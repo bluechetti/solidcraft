@@ -42,7 +42,7 @@ fn compact_output_is_off_unless_asked() {
     // every sketch in full without compact output, summaries with it.
     let sketches_default = |schema: &Value| schema["properties"]["sketches"]["description"].as_str().unwrap_or_default().to_string();
     let plain = inspect_schema(&[], None).unwrap();
-    assert!(sketches_default(&plain).contains("true (every sketch, the default)"), "{plain}");
+    assert!(sketches_default(&plain).contains("Full: true (default)"), "{plain}");
     assert!(
         plain["properties"]["bodies"]["anyOf"].as_array().is_some_and(|t| t.contains(&json!({"type": "array", "items": {"type": "string"}}))),
         "a list of names: {plain}"

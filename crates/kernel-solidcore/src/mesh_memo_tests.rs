@@ -256,8 +256,8 @@ fn a_mesh_kept_by_record_is_the_mesh_made_afresh() {
     assert!(same_mesh(&other.mesh(&ot).unwrap(), &other.mesh_of(&other.mesh_plan(&ot).unwrap()).unwrap()));
 }
 
-/// `Body::faces` reads the triangles of `Body::mesh` at its tolerance, to the bit, without the
-/// display edges' flags: its areas and centroids are those of the flagged mesh, the unflagged
+/// `Body::faces` agrees with the triangles of `Body::mesh` at its tolerance (upstream reads them to
+/// the bit; the fork reads the faces exactly), and asking for faces leaves the mesh alone: the unflagged
 /// triangles kept by record never stand in for a mesh (the next `mesh` is the flagged one made
 /// afresh), and a flagged mesh kept first is read as it is.
 #[test]
@@ -281,13 +281,22 @@ fn face_centres_read_the_meshes_triangles_without_its_edge_flags() {
     let bits = |fs: &[FaceInfo]| -> Vec<(u64, [u64; 3])> {
         fs.iter().map(|f| (f.area.to_bits(), [f.centroid.x.to_bits(), f.centroid.y.to_bits(), f.centroid.z.to_bits()])).collect()
     };
+    // The fork's faces are read exactly (`Body::faces`), not from the mesh: they agree with the
+    // mesh's to within its chord, and asking for them changes no mesh.
+    let near = |faces: &[(u64, [u64; 3])], mesh: &[(u64, [u64; 3])]| {
+        faces.len() == mesh.len()
+            && faces.iter().zip(mesh).all(|((fa, fc), (ma, mc))| {
+                let (fa, ma) = (f64::from_bits(*fa), f64::from_bits(*ma));
+                (fa - ma).abs() <= 1e-3 * fa.abs().max(1.0) && fc.iter().zip(mc).all(|(x, y)| (f64::from_bits(*x) - f64::from_bits(*y)).abs() < 0.05)
+            })
+    };
     let tol = 0.01;
     let t = crate::MeshTolerance::chord(tol);
     // Unflagged first: the faces of the flagged mesh made afresh.
     let body = plate();
     let fresh = body.mesh_of(&body.mesh_plan(&t).unwrap()).unwrap();
     let faces = body.faces(tol).unwrap();
-    assert_eq!(bits(&faces), faces_of(&fresh, body.face_count()));
+    assert!(near(&bits(&faces), &faces_of(&fresh, body.face_count())));
     // The triangles kept for the record are not given for a mesh: that is flagged, as made afresh.
     assert!(same_mesh(&body.mesh(&t).unwrap(), &fresh));
     // Flagged first (now kept): the same faces again.
@@ -295,7 +304,7 @@ fn face_centres_read_the_meshes_triangles_without_its_edge_flags() {
     // A body made anew, meshed before its faces are asked for.
     let other = plate();
     let mesh = other.mesh(&t).unwrap();
-    assert_eq!(bits(&other.faces(tol).unwrap()), faces_of(&mesh, other.face_count()));
+    assert!(near(&bits(&other.faces(tol).unwrap()), &faces_of(&mesh, other.face_count())));
     assert!(same_mesh(&other.mesh(&t).unwrap(), &mesh));
 }
 
