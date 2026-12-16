@@ -9908,10 +9908,19 @@ mod glass_tests {
             let painted = picture(&mut renderer, Some(colours.clone()), 20 + u64::from(flat));
             assert!(has(&painted, &green), "flat {flat}: the painted side");
             assert!(has(&painted, &red), "flat {flat}: the side left unpainted keeps the placement's colour");
-            let uploaded = renderer.uploads().geometry;
+            // `uploads` counts from nothing at each scene change: the first change with the colours
+            // uploads them, the next takes the scene (its placement goes up) and no colour or triangle.
+            let first = renderer.uploads();
+            let colour_bytes = (colours.len() * size_of::<u32>()) as u64;
+            assert!(first.geometry >= colour_bytes, "flat {flat}: the colours are uploaded once: {first:?}");
             let again = picture(&mut renderer, Some(colours.clone()), 30 + u64::from(flat));
             assert_eq!(painted, again);
-            assert_eq!(renderer.uploads().geometry, uploaded, "flat {flat}: the same colours are not uploaded again");
+            let repeated = renderer.uploads();
+            assert_eq!(
+                (repeated.geometry, repeated.placements),
+                (0, INSTANCE_SIZE as u64),
+                "flat {flat}: the same colours are not uploaded again: {repeated:?}"
+            );
             let short = picture(&mut renderer, Some(Arc::new(vec![paint_colour([0, 255, 0])])), 40 + u64::from(flat));
             assert!(!has(&short, &green), "flat {flat}: a list of the wrong length paints nothing");
             // With a section shown (its plane clear of the quad), what it leaves is painted too.
