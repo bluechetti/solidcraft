@@ -405,6 +405,9 @@ pub(crate) struct RayKept {
     /// The box rays are culled and ordered by while the exact box is not measured
     /// ([`Body::ray_box`]); kept only once worked out, so a failure (a cancellation) is tried again.
     bounds: std::sync::OnceLock<Aabb3>,
+    /// A mesh body's triangles as its rays search them ([`crate::meshbody::mesh_ray`]), where each
+    /// ray tried every triangle of a scan: built at the first ray, and gone with the body.
+    pub(crate) mesh: std::sync::OnceLock<solidcraft_geom::RayIndex>,
 }
 
 /// Which kernel forms (`smlib`, `ops`) a [`Body`] held at a point in time, returned by
@@ -3729,7 +3732,9 @@ impl Body {
                 .positions
                 .len()
                 .saturating_mul(24)
-                .saturating_add(m.triangles.len().saturating_mul(16))
+                // 12 bytes of corners and 4 of face each, and about 6 in the index its first ray
+                // builds ([`RayKept`]), counted from the start as a solid's caches are.
+                .saturating_add(m.triangles.len().saturating_mul(16 + 6))
                 .saturating_add(m.edges.iter().map(|e| e.len().saturating_mul(24)).sum::<usize>())
                 .saturating_add(normals.saturating_mul(72));
         }

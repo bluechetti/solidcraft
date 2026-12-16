@@ -324,9 +324,11 @@ fn with_corner_normals(kept: &Mesh, normals: &[[Vec3; 3]]) -> Mesh {
 /// triangles are its exact shape): the distance along the ray and the hit triangle's own unit
 /// normal. A closed mesh is wound outward, so its normal is the outward one, also where a ray
 /// from inside leaves it; an open mesh has no outside, so its normal is turned against the ray.
-/// `None` where it meets nothing.
-pub(crate) fn mesh_ray(body: &Body, mesh: &Mesh, o: Vec3, d: Vec3) -> Option<(f64, Vec3)> {
-    let (t, ti) = mesh.raycast(o, d)?;
+/// `None` where it meets nothing. The triangles are searched through an index the first ray
+/// builds and the body keeps ([`solidcraft_geom::RayIndex`]), shared by its clones.
+pub(crate) fn mesh_ray(body: &Body, mesh: &std::sync::Arc<Mesh>, o: Vec3, d: Vec3) -> Option<(f64, Vec3)> {
+    let rays = body.ray_kept.mesh.get_or_init(|| solidcraft_geom::RayIndex::new(mesh.clone()));
+    let (t, ti) = rays.raycast(o, d)?;
     let [a, b, c] = mesh.tri(mesh.triangles.get(ti)?)?;
     let n = (b - a).cross(c - a).normalized()?;
     Some((t, if !body.mesh_closed && n.dot(d) > 0.0 { n * -1.0 } else { n }))
@@ -706,6 +708,65 @@ mod tests {
         assert!(reduced_closed >= 4, "{reduced_closed} reduced meshes stayed closed");
         // A solid is no mesh body.
         assert!(!crate::box_solid(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)).unwrap().is_closed_mesh());
+    }
+
+    /// A mesh body's rays, through the index its first ray builds, answer what trying every one of
+    /// its triangles does, by each way to ask: the hit and its normal (outward on a closed mesh,
+    /// against the ray on an open one), the meeting alone, and a line's nearest meeting. The index
+    /// is built once, shared by the body's clones, and a moved body has its own.
+    #[test]
+    fn rays_at_a_mesh_body_answer_as_trying_every_triangle_does() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = |by: f64| {
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                ((seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0) * by
+            };
+            Vec3::new(next(), next(), next())
+        };
+        let (points, triangles) = ball(20, 40);
+        let closed = mesh_body(&points, &triangles).unwrap();
+        let open = mesh_body(&points, &triangles[..triangles.len() * 2 / 3]).unwrap();
+        assert!(closed.is_closed_mesh() && !open.is_closed_mesh());
+        let placed = crate::transform(&open, Vec3::new(100.0, 50.0, -20.0), Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0), 0.7).unwrap();
+        for (body, centre) in [(&closed, Vec3::ZERO), (&open, Vec3::ZERO), (&placed, Vec3::new(100.0, 50.0, -20.0))] {
+            let mesh = body.kept_mesh().unwrap();
+            let closed = body.is_closed_mesh();
+            // What `mesh_ray` was before the index: every triangle tried, and the normal turned.
+            let scan = |o: Vec3, d: Vec3| {
+                let (t, i) = mesh.raycast(o, d)?;
+                let [a, b, c] = mesh.tri(&mesh.triangles[i])?;
+                let n = (b - a).cross(c - a).normalized()?;
+                Some((t, if !closed && n.dot(d) > 0.0 { n * -1.0 } else { n }))
+            };
+            assert!(body.ray_kept.mesh.get().is_none(), "no ray yet, no index");
+            let twin = body.clone();
+            let mut met = 0;
+            for k in 0..600 {
+                // From outside and from inside, at random and through vertices.
+                let o = centre + random(if k % 3 == 0 { 4.0 } else { 25.0 });
+                let to = if k % 2 == 0 { mesh.positions[k * 7 % mesh.positions.len()] } else { centre + random(9.0) };
+                let d = to - o;
+                let Some(fired) = d.normalized() else { continue };
+                let want = scan(o, fired);
+                let hit = body.fire_ray(o, d).unwrap();
+                assert_eq!(hit.as_ref().map(|h| (h.depth, h.normal)), want, "{o:?} along {d:?}");
+                let unit = solidcore_ops::unit_direction([d.x, d.y, d.z]).map(Vec3::from).unwrap();
+                assert_eq!(twin.ray_meeting(o, d).unwrap().map(|(_, t)| t), scan(o, unit).map(|(t, _)| t), "{o:?} along {d:?}");
+                let (ahead, behind) = (scan(o, unit).map(|(t, _)| t), scan(o, unit * -1.0).map(|(t, _)| t));
+                let line = solidcore_ops::nearer_line_meeting(ahead, behind)
+                    .and_then(|t| solidcore_ops::point_along_line([o.x, o.y, o.z], [unit.x, unit.y, unit.z], t));
+                assert_eq!(body.face_line_hit(0, o, d).unwrap(), line.map(Vec3::from), "{o:?} along {d:?}");
+                met += usize::from(want.is_some());
+            }
+            assert!(met > 250, "{met}");
+            let kept = body.ray_kept.mesh.get().unwrap();
+            assert!(std::ptr::eq(kept, twin.ray_kept.mesh.get().unwrap()), "one index for the body and its clone");
+            let moved = crate::transform(body, Vec3::X, Vec3::ZERO, Vec3::Z, 0.0).unwrap();
+            assert!(moved.ray_kept.mesh.get().is_none() && body.ray_kept.mesh.get().is_some_and(|now| std::ptr::eq(now, kept)));
+        }
     }
 
     /// `check_mesh` refuses what building the body refuses, with the same words, without

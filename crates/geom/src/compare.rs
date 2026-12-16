@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::{Aabb3, Mesh};
+use cad_geom::ray_frame::RayFrame;
 use cad_values::Vec3;
 
 /// Runs a job for every index below `n`: the jobs are independent, so any order and any number
@@ -199,6 +200,11 @@ fn boxes_meet(a: &Aabb3, b: &Aabb3, skip: usize) -> bool {
 /// Triangles in a leaf of [`TriangleTree`], at most (unless they all share a centre).
 const LEAF: usize = 4;
 
+/// Triangles in a leaf of a tree for rays alone ([`TriangleTree::for_rays`]), at most (unless they
+/// all share a centre): a ray looks through a leaf or a few, so larger ones cost it little, and a
+/// tree has 16 times fewer nodes than with [`LEAF`].
+const RAY_LEAF: usize = 64;
+
 /// Fewest triangles a [`TriangleTree`] splits on another thread.
 const SPLIT_BESIDE: usize = 100_000;
 
@@ -226,12 +232,39 @@ impl Triangles for Picked<'_> {
     }
 }
 
+/// Every triangle of the mesh, by its index in it.
+impl Triangles for Mesh {
+    fn corners(&self, i: usize) -> Option<[Vec3; 3]> {
+        self.tri(self.triangle_indices().get(i)?)
+    }
+}
+
+/// A triangle's centre as a tree being built keeps it, to split its ranges by.
+trait Centre: Copy + Sync {
+    fn point(self) -> Vec3;
+}
+
+impl Centre for Vec3 {
+    fn point(self) -> Vec3 {
+        self
+    }
+}
+
+/// In single precision, half the memory: where a range is split hangs on it, never what a box holds.
+impl Centre for [f32; 3] {
+    fn point(self) -> Vec3 {
+        Vec3::new(f64::from(self[0]), f64::from(self[1]), f64::from(self[2]))
+    }
+}
+
 /// What a tree is built from: its triangles' corners, their centres, and what kind each is of
-/// (none when the tree's triangles are not sorted into kinds), each by its place before sorting.
-struct Source<'a, T: ?Sized> {
+/// (none when the tree's triangles are not sorted into kinds), each by its place before sorting;
+/// and the triangles in a leaf, at most.
+struct Source<'a, T: ?Sized, C> {
     tris: &'a T,
-    centres: &'a [Vec3],
+    centres: &'a [C],
     kinds: &'a [u8],
+    leaf: usize,
 }
 
 /// The most kinds a tree's triangles are sorted into ([`TriangleTree::over_kinds`]).
@@ -252,12 +285,12 @@ fn kind_bit(kinds: &[u8], i: usize) -> u32 {
 
 /// The box round `order`'s triangles, the box round their centres, the axis that is longest
 /// across the centres, and the kinds the triangles are of.
-fn boxes_of<T: Triangles + ?Sized>(src: &Source<T>, order: &[u32]) -> (Aabb3, Aabb3, usize, u32) {
+fn boxes_of<T: Triangles + ?Sized, C: Centre>(src: &Source<T, C>, order: &[u32]) -> (Aabb3, Aabb3, usize, u32) {
     let (mut bbox, mut cb, mut kinds) = (Aabb3::EMPTY, Aabb3::EMPTY, 0);
     for &i in order {
         if let (Some(t), Some(c)) = (src.tris.corners(i as usize), src.centres.get(i as usize)) {
             bbox = bbox.union(&box_of(&t));
-            cb.add(*c);
+            cb.add(c.point());
             kinds |= kind_bit(src.kinds, i as usize);
         }
     }
@@ -274,28 +307,28 @@ fn boxes_of<T: Triangles + ?Sized>(src: &Source<T>, order: &[u32]) -> (Aabb3, Aa
 
 /// `order` (the triangles from `lo` in the tree's order) at its median along `axis`: the first
 /// half before it, the rest after.
-fn split_at_median(centres: &[Vec3], order: &mut [u32], axis: usize) -> usize {
+fn split_at_median<C: Centre>(centres: &[C], order: &mut [u32], axis: usize) -> usize {
     let mid = order.len() / 2;
     order.select_nth_unstable_by(mid, |x, y| {
-        let c = |i: &u32| centres.get(*i as usize).map_or(0.0, |c| comp(*c, axis));
+        let c = |i: &u32| centres.get(*i as usize).map_or(0.0, |c| comp(c.point(), axis));
         c(x).total_cmp(&c(y))
     });
     mid
 }
 
 /// The most nodes a tree over `n` triangles has: each range halved at its median down to
-/// [`LEAF`] (fewer when triangles sharing a centre end a range sooner). A tree's nodes are made
+/// `leaf` (fewer when triangles sharing a centre end a range sooner). A tree's nodes are made
 /// once at this length and each half writes its own part of them: joined half by half as each
 /// was made, every level copied all of them again (2.4 GB each time for a model meshed in 55
 /// million).
-fn most_nodes(n: usize, seen: &mut HashMap<usize, usize>) -> usize {
-    if n <= LEAF {
+fn most_nodes(n: usize, leaf: usize, seen: &mut HashMap<usize, usize>) -> usize {
+    if n <= leaf {
         return 1;
     }
     if let Some(&count) = seen.get(&n) {
         return count;
     }
-    let count = 1 + most_nodes(n / 2, seen) + most_nodes(n - n / 2, seen);
+    let count = 1 + most_nodes(n / 2, leaf, seen) + most_nodes(n - n / 2, leaf, seen);
     seen.insert(n, count);
     count
 }
@@ -304,16 +337,16 @@ fn most_nodes(n: usize, seen: &mut HashMap<usize, usize>) -> usize {
 /// root first; `at` is where `nodes` starts in the whole tree's. Its two halves are split on
 /// threads of their own for `levels` more levels. Each range is split as one thread splits it, so
 /// the triangles end in the same order.
-fn subtree<T: Triangles + ?Sized>(src: &Source<T>, order: &mut [u32], lo: usize, nodes: &mut [Node], at: usize, levels: u32) {
+fn subtree<T: Triangles + ?Sized, C: Centre>(src: &Source<T, C>, order: &mut [u32], lo: usize, nodes: &mut [Node], at: usize, levels: u32) {
     if levels == 0 || order.len() < SPLIT_BESIDE {
         return subtree_here(src, order, lo, nodes, at);
     }
     let (bbox, cb, axis, kinds) = boxes_of(src, order);
     let n = order.len();
     let mut seen = HashMap::new();
-    let (left_most, right_most) = (most_nodes(n / 2, &mut seen), most_nodes(n - n / 2, &mut seen));
+    let (left_most, right_most) = (most_nodes(n / 2, src.leaf, &mut seen), most_nodes(n - n / 2, src.leaf, &mut seen));
     let Some((root, rest)) = nodes.split_first_mut() else { return };
-    if n <= LEAF || comp(cb.size(), axis) <= 0.0 || rest.len() < left_most + right_most {
+    if n <= src.leaf || comp(cb.size(), axis) <= 0.0 || rest.len() < left_most + right_most {
         *root = Node::new(&bbox, lo, lo + n, kinds, true);
         return;
     }
@@ -335,13 +368,13 @@ fn subtree<T: Triangles + ?Sized>(src: &Source<T>, order: &mut [u32], lo: usize,
 }
 
 /// [`subtree`] on this thread alone.
-fn subtree_here<T: Triangles + ?Sized>(src: &Source<T>, order: &mut [u32], lo: usize, nodes: &mut [Node], at: usize) {
+fn subtree_here<T: Triangles + ?Sized, C: Centre>(src: &Source<T, C>, order: &mut [u32], lo: usize, nodes: &mut [Node], at: usize) {
     let mut next = 1;
     let mut work = vec![(0usize, 0usize, order.len())];
     while let Some((ni, from, to)) = work.pop() {
         let Some(range) = order.get_mut(from..to) else { continue };
         let (bbox, cb, axis, kinds) = boxes_of(src, range);
-        let node = if to - from <= LEAF || comp(cb.size(), axis) <= 0.0 || next + 2 > nodes.len() {
+        let node = if to - from <= src.leaf || comp(cb.size(), axis) <= 0.0 || next + 2 > nodes.len() {
             Node::new(&bbox, lo + from, lo + to, kinds, true)
         } else {
             let mid = split_at_median(src.centres, range, axis);
@@ -358,8 +391,8 @@ fn subtree_here<T: Triangles + ?Sized>(src: &Source<T>, order: &mut [u32], lo: u
 }
 
 /// The nodes of the tree over `order`, the first its root.
-fn nodes_of<T: Triangles + ?Sized>(src: &Source<T>, order: &mut [u32], levels: u32) -> Vec<Node> {
-    let mut nodes = vec![Node::EMPTY; most_nodes(order.len(), &mut HashMap::new())];
+fn nodes_of<T: Triangles + ?Sized, C: Centre>(src: &Source<T, C>, order: &mut [u32], levels: u32) -> Vec<Node> {
+    let mut nodes = vec![Node::EMPTY; most_nodes(order.len(), src.leaf, &mut HashMap::new())];
     subtree(src, order, 0, &mut nodes, 0, levels);
     nodes
 }
@@ -474,7 +507,7 @@ impl TriangleTree {
         }
         let centres: Vec<Vec3> = tris.iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
         let mut order: Vec<u32> = (0..u32::try_from(tris.len()).unwrap_or(u32::MAX)).collect();
-        let nodes = nodes_of(&Source { tris: tris.as_slice(), centres: &centres, kinds: &[] }, &mut order, levels);
+        let nodes = nodes_of(&Source { tris: tris.as_slice(), centres: &centres, kinds: &[], leaf: LEAF }, &mut order, levels);
         drop(centres);
         let tris_in_order = order.iter().filter_map(|&i| tris.get(i as usize).copied()).collect();
         let ids_in_order = order.iter().filter_map(|&i| ids.get(i as usize).copied()).collect();
@@ -524,11 +557,79 @@ impl TriangleTree {
             }
         }
         let mut order: Vec<u32> = (0..u32::try_from(ids.len()).unwrap_or(u32::MAX)).collect();
-        let nodes = nodes_of(&Source { tris: &Picked { mesh: &mesh, ids: &ids }, centres: &centres, kinds: &kind }, &mut order, levels_beside());
+        let src = Source { tris: &Picked { mesh: &mesh, ids: &ids }, centres: &centres, kinds: &kind, leaf: LEAF };
+        let nodes = nodes_of(&src, &mut order, levels_beside());
         drop(centres);
         let ids_in_order = order.iter().filter_map(|&i| ids.get(i as usize).copied()).collect();
         let kinds_in_order = if kind.is_empty() { Vec::new() } else { order.iter().filter_map(|&i| kind.get(i as usize).copied()).collect() };
         TriangleTree { tris: Corners::Shared(mesh), ids: ids_in_order, kinds: kinds_in_order, nodes }
+    }
+
+    /// The tree over `mesh`'s triangles that serves rays alone ([`Self::first_along`]) and is small
+    /// for it: 5 to 6 bytes a triangle, 150 MB for a scan of 28 million (112 MB of it the triangles'
+    /// order), where [`Self::over`]'s is 716 MB. While it is built it takes 12 bytes a triangle more
+    /// (336 MB). `None` when there is no memory for it, or more triangles than a `u32` numbers.
+    pub(crate) fn for_rays(mesh: std::sync::Arc<Mesh>) -> Option<TriangleTree> {
+        let count = u32::try_from(mesh.triangle_count()).ok()?;
+        let (mut centres, mut order) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
+        centres.try_reserve_exact(mesh.triangle_count()).ok()?;
+        order.try_reserve_exact(mesh.triangle_count()).ok()?;
+        for i in 0..count {
+            // No ray hits a triangle without finite corners ([`RayFrame::hit`]).
+            let corners = mesh.corners(i as usize).filter(|t| t.iter().all(|p| p.is_finite()));
+            if corners.is_some() {
+                order.push(i);
+            }
+            centres.push(corners.map_or([0.0; 3], |[a, b, c]| ((a + b + c) / 3.0).to_f32()));
+        }
+        let most = most_nodes(order.len(), RAY_LEAF, &mut HashMap::new());
+        let mut nodes = Vec::new();
+        nodes.try_reserve_exact(most).ok()?;
+        nodes.resize(most, Node::EMPTY);
+        let src = Source { tris: &*mesh, centres: &centres, kinds: &[], leaf: RAY_LEAF };
+        subtree(&src, &mut order, 0, &mut nodes, 0, levels_beside());
+        Some(TriangleTree { tris: Corners::Shared(mesh), ids: order, kinds: Vec::new(), nodes })
+    }
+
+    /// Where the ray from `o` along `dir` first meets a triangle, and the triangle's index in the
+    /// mesh: what [`crate::MeshGeom::raycast`] finds trying every triangle, the distance the same
+    /// to the bit and of triangles exactly as near the first in the mesh. The boxes nearer along
+    /// the ray are looked in first; one is left out only where no triangle in it can be hit
+    /// ([`RayFrame::reach`]), or none as near as the nearest hit so far.
+    pub(crate) fn first_along(&self, o: Vec3, dir: Vec3) -> Option<(f64, usize)> {
+        self.first_along_counted(o, dir, &mut 0)
+    }
+
+    /// [`Self::first_along`], the triangles it tries added to `tried`.
+    fn first_along_counted(&self, o: Vec3, dir: Vec3, tried: &mut usize) -> Option<(f64, usize)> {
+        let frame = RayFrame::new(o, dir).filter(|_| o.is_finite() && dir.is_finite())?;
+        let reach = |i: u32| self.nodes.get(i as usize).and_then(|n| frame.reach(n.min.map(f64::from), n.max.map(f64::from)));
+        let mut best: Option<(f64, u32)> = None;
+        let mut stack = vec![(0, reach(0)?)];
+        while let Some((i, from)) = stack.pop() {
+            let Some(node) = self.nodes.get(i as usize).filter(|_| best.is_none_or(|(t, _)| from <= t)) else { continue };
+            if node.leaf() {
+                *tried += (node.b - node.a) as usize;
+                for k in node.a..node.b {
+                    if let (Some(corners), Some(&id)) = (self.tri(k as usize), self.ids.get(k as usize))
+                        && let Some(t) = frame.hit(corners)
+                        && best.is_none_or(|(least, first)| t < least || (t == least && id < first))
+                    {
+                        best = Some((t, id));
+                    }
+                }
+                continue;
+            }
+            let mut halves = [(node.a, reach(node.a)), (node.b, reach(node.b))];
+            // The nearer half is looked in first (pushed last).
+            if let [(_, Some(a)), (_, Some(b))] = halves
+                && a <= b
+            {
+                halves.swap(0, 1);
+            }
+            stack.extend(halves.into_iter().filter_map(|(i, from)| Some((i, from?))));
+        }
+        best.map(|(t, i)| (t, i as usize))
     }
 
     /// The corners of the triangle at place `k` in the tree.

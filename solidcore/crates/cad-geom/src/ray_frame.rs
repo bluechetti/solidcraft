@@ -98,6 +98,48 @@ impl RayFrame {
         (t.is_finite() && t > 1e-9).then_some(t)
     }
 
+    /// The least distance along the ray at which [`RayFrame::hit`] can answer for a triangle with
+    /// its corners in the box from `lo` to `hi`; `None` when it answers for none, so a search
+    /// leaves the box out and finds what trying every triangle finds.
+    ///
+    /// No tolerance is needed. A corner's place in the ray's frame is made by differences with and
+    /// products by the ray's own numbers, and rounding keeps order, so the same steps on the box's
+    /// sides bound it to the bit, and `hit` misses a triangle all to one side of the ray. Its
+    /// distance is a mean of the corners' weighted by `u`, `v` and `w`, so no less than the least
+    /// of them but for a few roundings (7 parts in 10^16), which the distance given allows for.
+    /// A box with a side that is not a number is never left out.
+    pub fn reach(&self, lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
+        let side = |k: usize| {
+            let o = comp(self.o, k);
+            (comp(lo, k) - o, comp(hi, k) - o)
+        };
+        let z = side(self.kz);
+        let times = |s: f64| {
+            if s < 0.0 {
+                (s * z.1, s * z.0)
+            } else {
+                (s * z.0, s * z.1)
+            }
+        };
+        let across = |(least, most): (f64, f64), s: f64| {
+            let shift = times(s);
+            (least - shift.1, most - shift.0)
+        };
+        let (x, y) = (
+            across(side(self.kx), self.s[0]),
+            across(side(self.ky), self.s[1]),
+        );
+        let (near, far) = times(self.s[2]);
+        if x.0 > 0.0 || x.1 < 0.0 || y.0 > 0.0 || y.1 < 0.0 || far <= 0.0 {
+            return None;
+        }
+        Some(if near > 0.0 {
+            near * (1.0 - 1e-12)
+        } else {
+            0.0
+        })
+    }
+
     /// The foremost hit in buffer order, ignoring absent triangles. The first wins a tie.
     pub fn nearest<P: Into<[f64; 3]>>(
         &self,
@@ -187,6 +229,54 @@ mod tests {
             }
         }
         assert!(passed_in_plane > 10_000, "{passed_in_plane}");
+    }
+
+    #[test]
+    fn a_box_is_left_out_only_when_nothing_in_it_is_hit() {
+        let mut seed = 0x2545_f491_4f6c_dd1d;
+        let (mut hits, mut left_out) = (0, 0);
+        for case in 0..200_000 {
+            let far = [0.0, 1e3, 1e8][case % 3];
+            let mut v = |by: f64| [0.0; 3].map(|_| far + random(&mut seed) * by);
+            let mut triangle = [v(1.0), v(1.0), v(1.0)];
+            if case % 5 == 0 {
+                // A needle, all but without area.
+                triangle[2] =
+                    [0, 1, 2].map(|k| triangle[0][k] + (triangle[1][k] - triangle[0][k]) * 0.3);
+            }
+            let o = v(4.0);
+            let target = if case % 4 == 0 { triangle[1] } else { v(1.0) };
+            let mut dir = crate::vector::sub(target, o);
+            if case % 7 == 0 {
+                dir[case % 3] = 0.0;
+            }
+            let Some(frame) = RayFrame::new(o, dir) else {
+                continue;
+            };
+            let side = |pick: fn(f64, f64) -> f64| {
+                [0, 1, 2].map(|k| pick(pick(triangle[0][k], triangle[1][k]), triangle[2][k]))
+            };
+            let from = frame.reach(side(f64::min), side(f64::max));
+            left_out += usize::from(from.is_none());
+            if let Some(t) = frame.hit(triangle) {
+                hits += 1;
+                assert!(
+                    from.is_some_and(|from| from <= t),
+                    "case {case}: hit at {t}, the box from {from:?}"
+                );
+            }
+        }
+        assert!(hits > 10_000 && left_out > 10_000, "{hits} {left_out}");
+        // A box with a side that is not a number is kept.
+        let frame = RayFrame::new([0.0; 3], [0.0, 0.0, 1.0]).unwrap();
+        assert_eq!(
+            frame.reach([f64::NAN, -1.0, 2.0], [f64::NAN, 1.0, 3.0]),
+            Some(2.0 * (1.0 - 1e-12))
+        );
+        assert_eq!(
+            frame.reach([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
+            None
+        );
     }
 
     #[test]

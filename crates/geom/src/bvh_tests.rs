@@ -64,6 +64,132 @@ fn indexed_raycast_answers_as_the_scan_does() {
     assert!(hits > 1000, "the rays should mostly hit ({hits})");
 }
 
+/// A mesh body's rays through their index find what trying every triangle finds, the distance the
+/// same to the bit and the same triangle where several are as near: on open and closed meshes, with
+/// flat walls in and out of the axes, repeated, zero-area and broken triangles, near and far from
+/// the origin; for rays at random, through vertices and points of edges, along edges, in the
+/// planes of walls, along the axes, and rays that are none.
+#[test]
+fn a_bodys_ray_index_answers_as_the_scan_does() {
+    let mut rng = Lcg(29);
+    // An open sheet with loose triangles above it.
+    let open = mesh(12, 400, &mut rng);
+    // The same triangles again, in another order, then broken ones: no area, a corner that is no
+    // point of the mesh, a corner that is not finite.
+    let mut broken = open.clone();
+    broken.triangles.extend(open.triangles.iter().rev().map(|&[a, b, c]| [b, c, a]));
+    let n = broken.positions.len() as u32;
+    broken.positions.extend([Vec3::new(f64::NAN, 1.0, 1.0), Vec3::new(1.0, f64::INFINITY, 1.0), Vec3::new(1.0, 1.0, f64::NEG_INFINITY)]);
+    broken.triangles.splice(100..100, [[0, 0, 1], [0, 1, 2], [3, 4, n + 50], [5, 6, n], [7, 8, n + 1], [9, 10, n + 2], [20, 20, 20]]);
+    // A closed block, each side 8 x 8 squares, its corners shared between the sides.
+    let side = 8u32;
+    let mut at = std::collections::HashMap::new();
+    let mut block = Mesh::default();
+    for (axis, far) in (0..3).flat_map(|axis| [(axis, false), (axis, true)]) {
+        for (i, j) in (0..side).flat_map(|i| (0..side).map(move |j| (i, j))) {
+            let mut corner = |i: u32, j: u32| {
+                let mut p = [0; 3];
+                (p[axis], p[(axis + 1) % 3], p[(axis + 2) % 3]) = (if far { side } else { 0 }, i, j);
+                *at.entry(p).or_insert_with(|| {
+                    block.positions.push(Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
+                    block.positions.len() as u32 - 1
+                })
+            };
+            let q = [corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)];
+            for [a, b, c] in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                block.triangles.push(if far { [a, b, c] } else { [a, c, b] });
+            }
+        }
+    }
+    // Turned out of the axes, then moved.
+    let x = Vec3::new(1.0, 2.0, 3.0).normalized().unwrap();
+    let y = x.cross(Vec3::Z).normalized().unwrap();
+    let placed = |m: &Mesh, by: Vec3| {
+        let mut m = m.clone();
+        for p in &mut m.positions {
+            *p = x * p.x + y * p.y + x.cross(y) * p.z + by;
+        }
+        m
+    };
+    let far = Vec3::new(123_456.789, -98_765.432_1, 5_555.5);
+    let one = Mesh { positions: open.positions.clone(), triangles: vec![open.triangles[5]], ..Default::default() };
+    let meshes = [
+        placed(&open, far),
+        placed(&block, Vec3::ZERO),
+        placed(&block, far),
+        placed(&broken, Vec3::new(0.1, 0.2, 0.3)),
+        open,
+        block,
+        broken,
+        one,
+        Mesh::default(),
+    ];
+    let mut ties = 0;
+    for (which, m) in meshes.into_iter().enumerate() {
+        let m = std::sync::Arc::new(m);
+        let index = RayIndex::new(m.clone());
+        assert!(index.tree.is_some(), "mesh {which}");
+        let points: Vec<Vec3> = m.positions.iter().copied().filter(|p| p.is_finite()).collect();
+        let mut hits = 0;
+        for k in 0..3000 {
+            let pick = |rng: &mut Lcg| points.get((rng.next() * points.len() as f64) as usize).copied().unwrap_or(Vec3::ZERO);
+            // A corner, or a point along a side, of a triangle picked at random.
+            let on = |rng: &mut Lcg, along: bool| {
+                let t = m.triangles.get((rng.next() * m.triangles.len() as f64) as usize).and_then(|t| m.tri(t));
+                let [a, b, _] = t.filter(|t| t.iter().all(|p| p.is_finite())).unwrap_or([Vec3::ZERO, Vec3::X, Vec3::Y]);
+                if along { a + (b - a) * rng.next() } else { a }
+            };
+            let away = rng.vec(30.0);
+            let axis = [Vec3::X, Vec3::Y, Vec3::Z][k % 3] * if k % 2 == 0 { 1.0 } else { -1.0 };
+            let (o, d) = match k % 10 {
+                0 | 1 => (pick(&mut rng) + away, rng.vec(1.0)),
+                2 => (on(&mut rng, false) - axis * 20.0, axis),
+                3 => (on(&mut rng, true) - axis * 20.0, axis),
+                4 => {
+                    let to = on(&mut rng, false);
+                    (to + away, away * -1.0)
+                }
+                5 => {
+                    let to = on(&mut rng, true);
+                    (to + away, (away * -1.0).normalized().unwrap_or(Vec3::Z))
+                }
+                // From one vertex towards another: along edges, and in the planes of flat walls.
+                6 | 7 => {
+                    let (a, b) = (pick(&mut rng), pick(&mut rng));
+                    let d = (b - a).normalized().unwrap_or(Vec3::Z);
+                    (a - d * (9.0 * rng.next()), d)
+                }
+                // From a vertex, or from a point on a side.
+                8 => (on(&mut rng, k % 20 == 8), rng.vec(1.0)),
+                _ => (pick(&mut rng) + away, (pick(&mut rng) - pick(&mut rng)).normalized().unwrap_or(axis)),
+            };
+            let want = m.raycast(o, d);
+            assert_eq!(index.raycast(o, d), want, "mesh {which}, ray {k} from {o:?} along {d:?}");
+            if let Some((t, first)) = want {
+                hits += 1;
+                let frame = crate::mesh::RayFrame::new(o, d).unwrap();
+                let as_near = |t2: &[u32; 3]| m.tri(t2).and_then(|c| frame.hit(c)) == Some(t);
+                ties += usize::from(m.triangles.iter().skip(first + 1).any(as_near));
+            }
+        }
+        if m.triangles.len() > 1 {
+            assert!(hits > 500, "mesh {which}: {hits} hits");
+        }
+        // Rays that are none, and rays from or along nothing finite.
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, 1e300, -1e-300, f64::MIN_POSITIVE] {
+            for (o, d) in [
+                (Vec3::ZERO, Vec3::new(0.0, 0.0, v)),
+                (Vec3::ZERO, Vec3::new(v, 1.0, 0.0)),
+                (Vec3::new(v, 1.0, 5.0), -Vec3::Z),
+                (Vec3::new(1.0, 1.0, v), -Vec3::Z),
+            ] {
+                assert_eq!(index.raycast(o, d), m.raycast(o, d), "mesh {which} from {o:?} along {d:?}");
+            }
+        }
+    }
+    assert!(ties > 1000, "{ties} rays hit more than one triangle as near");
+}
+
 #[test]
 fn indexed_raycast_of_another_mesh_falls_back_to_the_scan() {
     let mut rng = Lcg(3);

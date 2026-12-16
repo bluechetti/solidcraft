@@ -1,11 +1,13 @@
 //! A bounding volume hierarchy over boxes: the nearest hit along a ray, the items nearest a box,
 //! or every item whose box passes a test, without looking at each item. Built once (median split on the widest axis of
 //! the box centres, a few items per leaf) and only read afterwards. [`MeshIndex`] holds one over
-//! a mesh's triangles and one over its edge segments, for picking.
+//! a mesh's triangles and one over its edge segments, for picking; [`RayIndex`] is the small one
+//! a mesh body keeps for its rays.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+use crate::compare::TriangleTree;
 use crate::mesh_distance::box_gap;
 use crate::prelude::*;
 use crate::{Aabb3, Mesh};
@@ -902,6 +904,37 @@ impl MeshIndex {
                 }
             },
         );
+    }
+}
+
+/// A mesh and its triangles in a hierarchy for rays (`TriangleTree::for_rays`): what a mesh body
+/// keeps from its first ray on, so the rays after it do not each try every triangle of a scan. It
+/// shares the mesh, and takes 5 to 6 bytes a triangle beside it (150 MB for 28 million).
+pub struct RayIndex {
+    mesh: std::sync::Arc<Mesh>,
+    /// `None` where there was no memory for it: each ray then tries every triangle.
+    tree: Option<TriangleTree>,
+}
+
+impl std::fmt::Debug for RayIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RayIndex")
+    }
+}
+
+impl RayIndex {
+    /// The index of `mesh`.
+    pub fn new(mesh: std::sync::Arc<Mesh>) -> RayIndex {
+        RayIndex { tree: TriangleTree::for_rays(mesh.clone()), mesh }
+    }
+
+    /// [`MeshGeom::raycast`] of the mesh: the same triangle, the same distance to the bit, and of
+    /// triangles exactly as near the first.
+    pub fn raycast(&self, o: Vec3, dir: Vec3) -> Option<(f64, usize)> {
+        match &self.tree {
+            Some(tree) => tree.first_along(o, dir),
+            None => crate::mesh::RayFrame::new(o, dir)?.nearest(self.mesh.triangle_indices().iter().map(|t| self.mesh.tri(t))),
+        }
     }
 }
 

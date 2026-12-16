@@ -232,6 +232,39 @@ fn a_tree_split_on_threads_is_the_tree_one_thread_makes() {
     }
 }
 
+/// A ray looks in a few leaves, not at every triangle; and the tree for rays is small: for a scan
+/// of 28 million triangles its nodes and the triangles' order are 150 MB.
+#[test]
+fn the_tree_for_rays_tries_few_triangles_and_is_small() {
+    let n = 300u32;
+    // A bumpy sheet, as a scan of a wall gives it.
+    let height = |i: u32, j: u32| 0.2 * f64::from((i.wrapping_mul(73_856_093) ^ j.wrapping_mul(19_349_663)) % 1000) / 1000.0;
+    let positions = (0..=n).flat_map(|j| (0..=n).map(move |i| Vec3::new(f64::from(i), f64::from(j), height(i, j)))).collect();
+    let at = |i: u32, j: u32| j * (n + 1) + i;
+    let triangles: Vec<[u32; 3]> = (0..n)
+        .flat_map(|j| (0..n).flat_map(move |i| [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]]))
+        .collect();
+    let mesh = std::sync::Arc::new(Mesh { tri_face: vec![0; triangles.len()], positions, triangles, ..Default::default() });
+    let tree = TriangleTree::for_rays(mesh.clone()).unwrap();
+    let (mut most, mut met) = (0, 0);
+    for k in 0..900u32 {
+        let to = Vec3::new(f64::from(k % 30) * 10.0 + 0.37, f64::from(k / 30) * 10.0 + 0.61, 0.1);
+        let o = to + Vec3::new(f64::from(k % 7) * 20.0 - 60.0, f64::from(k % 11) * 10.0 - 50.0, 200.0);
+        let mut tried = 0;
+        let hit = tree.first_along_counted(o, to - o, &mut tried);
+        assert_eq!(hit, mesh.raycast(o, to - o), "{o:?} to {to:?}");
+        met += usize::from(hit.is_some());
+        most = most.max(tried);
+    }
+    assert_eq!(met, 900);
+    assert!(most <= 16 * RAY_LEAF, "a ray tried {most} of {} triangles", mesh.triangles.len());
+    // The tree keeps its triangles' order and its nodes, and reads the corners from the mesh.
+    assert!(matches!(&tree.tris, Corners::Shared(m) if std::sync::Arc::ptr_eq(m, &mesh)) && tree.kinds.is_empty());
+    assert_eq!((tree.ids.len(), tree.nodes.len()), (mesh.triangles.len(), most_nodes(mesh.triangles.len(), RAY_LEAF, &mut HashMap::new())));
+    let bytes = |n: usize| n * size_of::<u32>() + most_nodes(n, RAY_LEAF, &mut HashMap::new()) * size_of::<Node>();
+    assert_eq!(bytes(28_000_000), 149_748_700);
+}
+
 #[test]
 fn a_mesh_and_its_copy_are_identical() {
     let a = cuboid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0));
