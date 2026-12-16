@@ -1365,7 +1365,9 @@ fn fillet_fitted(
                 None => Err(kernel::KernelError::TooLarge(why)),
             }
         }
-        Err(kernel::KernelError::TooLarge(_)) if fit == crate::FilletFit::Taper => {
+        // A blend that failed without being named too large may still be past the room along its
+        // edge: the taper measures that room, and returns the failure where it is not.
+        Err(kernel::KernelError::TooLarge(_) | kernel::KernelError::Wrapper { .. }) if fit == crate::FilletFit::Taper => {
             kernel::fillet_tapered(body, edges, r).map(|(b, _)| (b, None, Vec::new()))
         }
         Err(e) => Err(e),

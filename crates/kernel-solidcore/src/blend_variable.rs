@@ -335,13 +335,32 @@ pub fn taper(body: &Body, edge_at: Vec3, radius: f64) -> Result<Taper> {
     })
 }
 
+/// Whether `e` is a blend that did not build, for a reason other than its size that the kernel
+/// names: a size past the room can fail in a later step, which then names that step (a wedge
+/// against a wall, its top closing to a point). Never a stop, or an input refused as it stands.
+fn blend_failed(e: &KernelError) -> bool {
+    matches!(e, KernelError::Wrapper { .. })
+}
+
+/// The taper of `edge_at` where the room measured along it is less than `radius` somewhere;
+/// None where the radius has its room, or the room there is not one a taper is made for.
+fn taper_where_narrow(body: &Body, edge_at: Vec3, radius: f64) -> Result<Option<Taper>> {
+    match taper(body, edge_at, radius) {
+        Ok(t) => Ok(t.spline.radii.iter().any(|r| *r < radius * (1.0 - 1e-9)).then_some(t)),
+        Err(e @ KernelError::Stopped(_)) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
 /// A constant fillet of `edges` at `radius`; where that is too large, each edge it doesn't fit
-/// on alone gets a [`taper`], and the rest the constant radius. The result and the taper of each
-/// edge (in `edges`' order; None where the radius is constant).
+/// on alone gets a [`taper`], and the rest the constant radius. A blend that failed without
+/// being named too large is too large where the room measured along its edge is less than the
+/// radius; elsewhere its failure is returned. The result and the taper of each edge (in
+/// `edges`' order; None where the radius is constant).
 pub fn fillet_tapered(body: &Body, edges: &[Vec3], radius: f64) -> Result<(Body, Vec<Option<Taper>>)> {
     let _span = solidcraft_profile::span("kernel", "fillet_tapered");
     let why = match crate::fillet(body, edges, radius) {
-        Err(KernelError::TooLarge(why)) => why,
+        Err(why) if matches!(why, KernelError::TooLarge(_)) || blend_failed(&why) => why,
         other => return other.map(|b| (b, vec![None; edges.len()])),
     };
     let mut tapers = vec![None; edges.len()];
@@ -350,12 +369,16 @@ pub fn fillet_tapered(body: &Body, edges: &[Vec3], radius: f64) -> Result<(Body,
         match crate::fillet(body, &[*p], radius) {
             Ok(_) => constant.push(*p),
             Err(KernelError::TooLarge(_)) => *slot = Some(taper(body, *p, radius)?),
+            Err(e) if blend_failed(&e) => match taper_where_narrow(body, *p, radius)? {
+                Some(t) => *slot = Some(t),
+                None => return Err(e),
+            },
             Err(e) => return Err(e),
         }
     }
     // Each edge fits alone but not together: nothing to taper.
     if tapers.iter().all(Option::is_none) {
-        return Err(KernelError::TooLarge(why));
+        return Err(why);
     }
     // Each step's result carries its history over `[body]`.
     let counts = crate::record::counts(&[body]);
