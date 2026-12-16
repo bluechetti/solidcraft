@@ -31,11 +31,6 @@ pub trait ToolBody {
         expanded
     }
 
-    /// Fork: the egui `Ui` underneath, for the scan dialogs that still draw with it directly.
-    fn egui_ui(&mut self) -> Option<&mut egui::Ui> {
-        None
-    }
-
     fn request_repaint(&self) {
         self.request_frame_after(Duration::ZERO);
     }
@@ -129,6 +124,12 @@ pub trait ToolBody {
         _given: &crate::drawing_workspace::gdt::Given<'_>,
     ) -> Option<&'static str> {
         None
+    }
+
+    /// Fork: the rows of the scan tools that are not described as fields yet
+    /// ([`crate::dialogs_scan_rows`]). A host that cannot draw them shows none.
+    fn scan_rows(&mut self, _app: &mut SolveApp, _kind: &mut Kind, _inputs: &[SelInput], _preview: &mut bool) -> bool {
+        false
     }
 
     fn popup_visible(&mut self, _id: &'static str) {}

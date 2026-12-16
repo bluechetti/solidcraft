@@ -124,6 +124,7 @@ pub(crate) mod dialogs_scan_flatten;
 pub(crate) mod dialogs_scan_free_form;
 pub(crate) mod dialogs_scan_patches;
 pub(crate) mod dialogs_scan_reconstruct;
+pub(crate) mod dialogs_scan_rows;
 pub(crate) mod dialogs_scan_run;
 pub(crate) mod dialogs_scan_section;
 pub(crate) mod dialogs_scan_sections;
@@ -470,6 +471,8 @@ pub(crate) mod scan_line;
 pub(crate) mod scan_overlay;
 pub(crate) mod scan_paint;
 pub(crate) mod scan_regions;
+#[cfg(test)]
+mod scan_rows_tests;
 pub(crate) mod scan_selection;
 pub(crate) mod scan_shapes;
 pub(crate) mod scan_snap;

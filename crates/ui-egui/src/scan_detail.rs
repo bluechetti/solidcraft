@@ -11,6 +11,8 @@
 //!   levels have no count of their own until the net is made).
 
 use crate::dialogs::form_row;
+use crate::dialogs::tool_body::ToolBody;
+use crate::tool_form::{Field, Numeric};
 use crate::ui_kit::{self, BackingTooltipExt as _};
 
 /// How a fitter sets its detail.
@@ -69,6 +71,55 @@ pub(crate) fn row(ui: &mut egui::Ui, id: &str, detail: Detail<'_>) {
             }
         })
     });
+}
+
+/// [`row`] in a tool body: the same Detail as the field `id` (its segments keep their names). A
+/// field there holds one control, so what stands beside it in [`row`] is the row under it: the count
+/// to set (`{id}_count`), or the one the fit came to (`{id}_made`).
+#[cfg_attr(not(test), allow(dead_code, reason = "for Free Form, Wrap Surface, Fit Surface and Fit Patches, as each is ported"))]
+pub(crate) fn show(host: &mut impl ToolBody, id: &str, detail: Detail<'_>) {
+    let (label, tip) = (tr!("ui.scan_fit_detail"), tr!("ui.scan_detail_tip"));
+    let (count_id, made_id) = (format!("{id}_count"), format!("{id}_made"));
+    let targets = |n: usize| (0..n).map(|k| format!("{id}:{k}")).collect::<Vec<_>>();
+    match detail {
+        Detail::Count { count, range, used } => {
+            set_count(host, id, label, count, range);
+            if let Some(used) = used.filter(|u| *u > *count) {
+                let why = solidcraft_ui_text::format("ui.scan_free_form_points_used", &[("count", &used.to_string())]);
+                host.show([Field::value(&made_id, "", &format!("→ {used}")).with_help(&why)]);
+            }
+        }
+        Detail::AutoOrSet { way, count, range, chosen } => {
+            let targets = targets(2);
+            let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
+            let options = [tr!("ui.scan_fit_detail_auto"), tr!("ui.scan_fit_detail_set")];
+            host.show([Field::segments(id, label, way, &options, &targets).with_help(tip)]);
+            if *way == SET {
+                set_count(host, &count_id, "", count, range);
+            } else if let Some(chosen) = chosen {
+                host.show([Field::value(&made_id, "", &chosen.to_string())]);
+            }
+        }
+        Detail::Levels { level, net } => {
+            let targets = targets(3);
+            let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
+            let options = [tr!("ui.scan_wrap_low"), tr!("ui.scan_wrap_medium"), tr!("ui.scan_wrap_fine")];
+            host.show([Field::segments(id, label, level, &options, &targets).with_help(tip)]);
+            if let Some([nu, nv]) = net {
+                host.show([Field::value(&made_id, "", &format!("{nu} × {nv}"))]);
+            }
+        }
+    }
+}
+
+/// The count of control points each way, in `range`, as the field `id`.
+#[cfg_attr(not(test), allow(dead_code, reason = "with `show`"))]
+fn set_count(host: &mut impl ToolBody, id: &str, label: &str, count: &mut usize, range: std::ops::RangeInclusive<usize>) {
+    let whole = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let mut asked = whole(*count);
+    let field = Numeric::Unsigned(label, &mut asked, whole(*range.start())..=whole(*range.end()), 0.2, "");
+    host.show([Field::numeric(id, field).with_help(tr!("ui.scan_detail_tip"))]);
+    *count = asked as usize;
 }
 
 #[cfg(test)]

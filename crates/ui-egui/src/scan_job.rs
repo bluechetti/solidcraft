@@ -284,6 +284,12 @@ pub(crate) fn refining_note(ui: &mut egui::Ui, id: &'static str) {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
 
+/// [`refining_note`] in a tool body.
+pub(crate) fn refining(host: &mut impl crate::dialogs::tool_body::ToolBody, id: &'static str) {
+    host.show([crate::tool_form::Field::hint(id, tr!("ui.scan_refining"))]);
+    host.request_frame_after(std::time::Duration::from_millis(100));
+}
+
 /// What a dialog's preview is for `key`: worked out here on a small scan (as before), else begun
 /// beside the window and kept in `pending`. `Some` when the result is to hand (worked out here, or
 /// handed back by the worker); `None` while the worker works on it, the dialog drawing its last

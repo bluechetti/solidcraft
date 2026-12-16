@@ -9,7 +9,9 @@ use egui::Color32;
 use serde_json::{Value, json};
 
 use crate::SolveApp;
+use crate::dialogs::tool_body::ToolBody;
 use crate::dialogs::{Kind, form_row};
+use crate::tool_form::{Field, Numeric};
 use crate::ui_kit;
 
 /// What the distances of a scan's points from a result add up to, in mm (above the result
@@ -214,6 +216,15 @@ pub(crate) fn fit_within_row(app: &SolveApp, ui: &mut egui::Ui, value: &mut f64)
     })
 }
 
+/// [`fit_within_row`] in a tool body, as the field `fit_within`. Any number can be typed, as there:
+/// each tool keeps its own limits, and some take 0 for the scan's own.
+pub(crate) fn fit_within(app: &SolveApp, host: &mut impl ToolBody, value: &mut f64) {
+    let (units, decimals) = (app.session.doc.units.as_str(), app.preferences.length_decimals);
+    let any = f64::NEG_INFINITY..=f64::INFINITY;
+    let field = Numeric::BoundedLength(tr!("ui.fit_within"), value, units, decimals.max(3), any, 0.5);
+    host.show([Field::numeric("fit_within", field).with_help(tr!("ui.fit_within_tip"))]);
+}
+
 /// What OK also runs to keep a changed tolerance for the scan.
 pub(crate) fn keep(kept: Option<&(String, f64)>) -> Option<(String, Value)> {
     kept.map(|(scan, mm)| ("scan.tolerance".to_owned(), json!({"scan": scan, "tolerance": format!("{mm} mm")})))
@@ -236,20 +247,39 @@ pub(crate) fn line(app: &SolveApp, s: &Stats, tolerance: f64) -> String {
     format!("{said} · {}", verdict(s.within, solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE))
 }
 
+/// What a Fit row says: the share within the tolerance, the whole line under what the tool `also`
+/// says, and whether it fails.
+fn read(app: &SolveApp, s: &Stats, tolerance: f64, also: Option<&str>) -> (String, String, bool) {
+    let short = solidcraft_ui_text::format("ui.scan_fit_within", &[("within", &format!("{:.0} %", 100.0 * s.within))]);
+    let full = match also {
+        Some(also) => format!("{also}\n{}", line(app, s, tolerance)),
+        None => line(app, s, tolerance),
+    };
+    (short, full, s.within < solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE)
+}
+
 /// A tool's Fit row: the share within the tolerance (the row above it), red when it fails; the
 /// whole line (RMS, mean, worst each way, the verdict) on hover, with what the tool `also` says
 /// about its result.
 pub(crate) fn readout(app: &SolveApp, ui: &mut egui::Ui, id: &'static str, s: &Stats, tolerance: f64, also: Option<&str>) {
     use ui_kit::BackingTooltipExt;
-    let short = solidcraft_ui_text::format("ui.scan_fit_within", &[("within", &format!("{:.0} %", 100.0 * s.within))]);
-    let fails = s.within < solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE;
-    let full = match also {
-        Some(also) => format!("{also}\n{}", line(app, s, tolerance)),
-        None => line(app, s, tolerance),
-    };
+    let (short, full, fails) = read(app, s, tolerance, also);
     form_row(ui, solidcraft_ui_text::tr("ui.scan_fit_result"), |ui| {
         ui_kit::text(ui, &short, ui_kit::Text::Report(id, fails)).backing_on_hover_text(full)
     });
+}
+
+/// [`readout`] in a tool body, as the field `id` with the whole line as its help. A value has one
+/// ink there, so a fit that fails says so under the row (`{id}_fails`) and not by its colour alone.
+#[cfg_attr(not(test), allow(dead_code, reason = "for Free Form, Fit Patches, Edit Surface and Flat Template, as each is ported"))]
+pub(crate) fn show_readout(app: &SolveApp, host: &mut impl ToolBody, id: &str, s: &Stats, tolerance: f64, also: Option<&str>) {
+    let (short, full, fails) = read(app, s, tolerance, also);
+    let (fails_id, why) = (format!("{id}_fails"), verdict(s.within, solidcraft_engine::cmd::scan::SURFACE_FIT_SHARE));
+    let mut fields = vec![Field::value(id, tr!("ui.scan_fit_result"), &short).with_help(&full)];
+    if fails {
+        fields.push(Field::error_status(&fails_id, &why));
+    }
+    host.show(fields);
 }
 
 /// The key rows, top to bottom: far above, above, within, below and far below the tolerance, in
