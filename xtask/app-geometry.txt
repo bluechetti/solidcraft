@@ -127,7 +127,7 @@ crates/doc/src/eval.rs:feature_tools_with_constructor cross=4,dot=9,normalized=5
 crates/doc/src/eval.rs:flat_to_end dot=1
 crates/doc/src/eval.rs:footprint_points components=4
 crates/doc/src/eval.rs:hole_depth_to dot=1
-crates/doc/src/eval.rs:hole_dir_into_face dot=5,normalized=2
+crates/doc/src/eval.rs:hole_dir_into_face normalized=1
 crates/doc/src/eval.rs:hole_threads dot=3
 crates/doc/src/eval.rs:least_turn cross=2,dot=1
 crates/doc/src/eval.rs:level_along dot=1

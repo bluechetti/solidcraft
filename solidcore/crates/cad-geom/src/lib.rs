@@ -27,6 +27,7 @@ pub mod cylinder;
 pub mod det;
 pub mod dimension;
 pub mod drawing_break;
+pub mod drill;
 pub mod eigen;
 pub mod ellipse_distance;
 pub mod emboss_patch;

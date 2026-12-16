@@ -16304,30 +16304,7 @@ fn hole_dir_into_face(st: &ModelState, p: Vec3, dir: Vec3, scope: &[String], mir
     // Every face at the spot that has a normal counts, whatever body it is on; a face with none
     // (an apex, a pole) adds nothing and never refuses the hole.
     let normals: Vec<Vec3> = raw.unwrap_or_default().into_iter().filter_map(|n| n.normalized()).collect();
-    if normals.is_empty() {
-        return Ok(dir);
-    }
-    // Fork: within a hair of square into a face it is square: a drill aimed a millionth of a
-    // radian off leaves the countersink's rim a few millionths of a millimetre off the face, which
-    // the boolean can neither join nor tell apart (refused), and no one aims that close on purpose.
-    // A hole kept as given (not `mirror`) snaps only where it leaves no face there: one aimed out
-    // of the part stays out, and says it removes nothing.
-    if let Some(n) = normals.iter().copied().min_by(|a, b| a.dot(dir).total_cmp(&b.dot(dir)))
-        && n.dot(dir) < -SQUARE_COS
-        && (mirror || normals.iter().all(|m| m.dot(dir) <= 1e-9))
-    {
-        return Ok(-n);
-    }
-    if !mirror {
-        return Ok(dir);
-    }
-    if normals.iter().any(|n| n.dot(dir) < -1e-9) {
-        return Ok(dir);
-    }
-    Ok(match normals.into_iter().max_by(|a, b| a.dot(dir).total_cmp(&b.dot(dir))) {
-        Some(n) if n.dot(dir) > 1e-9 => (dir - n * (2.0 * n.dot(dir))).normalized().unwrap_or(dir),
-        _ => dir,
-    })
+    Ok(cad_geom::drill::drill_direction(&normals, dir, mirror, SQUARE_COS))
 }
 
 /// The direction of a hole marked `mirror_outward` whose start `p` is in the air (a free
