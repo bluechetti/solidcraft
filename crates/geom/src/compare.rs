@@ -653,7 +653,7 @@ impl TriangleTree {
     /// triangles exactly as near (a point over an edge is as far from the faces on both sides of
     /// it), the first in the mesh: the same answer however the tree was built.
     pub fn nearest(&self, p: Vec3) -> Option<(f64, u32)> {
-        self.search(p, ANY, f64::INFINITY).map(|(d2, i)| (d2.sqrt(), i))
+        self.search(p, ANY, f64::INFINITY, &mut |_, _| true).map(|(d2, i)| (d2.sqrt(), i))
     }
 
     /// [`Self::nearest`] among the triangles of the kinds in `kinds` (a bit each) that come within
@@ -664,12 +664,23 @@ impl TriangleTree {
         }
         // Just past the reach squared, so a triangle exactly at it is not lost to rounding.
         let limit2 = reach * reach * (1.0 + 1e-12);
-        self.search(p, kinds & ALL_KINDS, limit2).map(|(d2, i)| (d2.sqrt(), i)).filter(|(d, _)| *d <= reach)
+        self.search(p, kinds & ALL_KINDS, limit2, &mut |_, _| true).map(|(d2, i)| (d2.sqrt(), i)).filter(|(d, _)| *d <= reach)
+    }
+
+    /// [`Self::nearest`] among triangles within `reach` of `p` for which `keep(id, corners)` is true.
+    pub fn nearest_within_matching(&self, p: Vec3, reach: f64, mut keep: impl FnMut(u32, [Vec3; 3]) -> bool) -> Option<(f64, u32)> {
+        if !(reach >= 0.0) {
+            return None;
+        }
+        let limit2 = if reach.is_finite() { reach * reach * (1.0 + 1e-12) } else { f64::INFINITY };
+        self.search(p, ANY, limit2, &mut keep)
+            .map(|(d2, i)| (cad_geom::det::sqrt(d2), i))
+            .filter(|(d, _)| *d <= reach)
     }
 
     /// The nearest triangle of the kinds `want` no farther than `limit2` (squared): its squared
     /// distance and its index in the mesh, of those exactly as near the first in the mesh.
-    fn search(&self, p: Vec3, want: u32, limit2: f64) -> Option<(f64, u32)> {
+    fn search(&self, p: Vec3, want: u32, limit2: f64, keep: &mut impl FnMut(u32, [Vec3; 3]) -> bool) -> Option<(f64, u32)> {
         if !p.is_finite() || self.ids.is_empty() {
             return None;
         }
@@ -689,6 +700,9 @@ impl TriangleTree {
                     }
                     let Some([a, b, c]) = self.tri(k as usize) else { continue };
                     let Some(&id) = self.ids.get(k as usize) else { continue };
+                    if !keep(id, [a, b, c]) {
+                        continue;
+                    }
                     let d2 = (closest_on_triangle(p, a, b, c) - p).len2();
                     if d2 < best2 || (d2 == best2 && hit.is_none_or(|h| id < h)) {
                         best2 = d2;

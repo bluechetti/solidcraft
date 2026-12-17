@@ -102,113 +102,133 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     let mut kept_all = 0;
     let mut skip = 0usize;
     let mut stop = "rounds".to_string();
-    for _ in 0..rounds {
-        let has_solid = s.model.state().body(&solid).is_some_and(|b| !b.body.is_mesh() && !b.is_surface());
-        let mut active_solids = Vec::new();
-        if has_solid {
-            active_solids.push(solid.clone());
-        }
-        if let Some(cache) = acc_cache.as_ref() {
-            active_solids.extend(cache.other_solids.iter().cloned());
-        }
-        let fitted_tri = acc_cache.as_ref().and_then(|c| c.fitted_tri());
-        let selected = super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 2, cmd);
-        // A scan that cannot be read against the body (the body will not mesh, the scan is gone)
-        // is a failure, said as one: it read as "nothing left the scan shows that the body does
-        // not explain", a success (scan audit of 2026-12-02).
-        let (flags, pieces) = match selected {
-            Ok((flags, pieces, _)) => (flags, pieces),
-            Err(e) => {
-                stop = format!("the scan could not be read against the body: {e}");
+    // Run the rounds with an isolated internal work region (`s.scan_work_region`) so the user's
+    // live `s.scan_selection` (and cached user `scan_shapes.region`) are never replaced or cleared
+    // on normal exit, early stop, or error.
+    let prev_work = s.scan_work_region.take();
+    let prev_region = s.scan_shapes.as_ref().and_then(|sh| (sh.scan == scan).then(|| sh.region.clone())).flatten();
+    let loop_result: Result<()> = (|| {
+        for _ in 0..rounds {
+            let has_solid = s.model.state().body(&solid).is_some_and(|b| !b.body.is_mesh() && !b.is_surface());
+            let mut active_solids = Vec::new();
+            if has_solid {
+                active_solids.push(solid.clone());
+            }
+            if let Some(cache) = acc_cache.as_ref() {
+                active_solids.extend(cache.other_solids.iter().cloned());
+            }
+            let fitted_tri = acc_cache.as_ref().and_then(|c| c.fitted_tri());
+            let selected = super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 2, cmd);
+            // A scan that cannot be read against the body (the body will not mesh, the scan is gone)
+            // is a failure, said as one: it read as "nothing left the scan shows that the body does
+            // not explain", a success (scan audit of 2026-12-02).
+            let (flags, pieces) = match selected {
+                Ok((flags, pieces, _)) => (flags, pieces),
+                Err(e) => {
+                    stop = format!("the scan could not be read against the body: {e}");
+                    break;
+                }
+            };
+            let selected_count = flags.iter().filter(|on| **on).count();
+            if pieces.is_empty() || selected_count == 0 {
+                stop = "the body explains the scan".into();
                 break;
             }
-        };
-        let selected_count = flags.iter().filter(|on| **on).count();
-        if pieces.is_empty() || selected_count == 0 {
-            stop = "the body explains the scan".into();
-            break;
-        }
-        let _ = super::super::select::set_flags(s, &scan, flags, cmd);
-        let area = pieces.get(skip).map_or(0.0, |k| k.area);
-        // Scan inside the body that the piece's own reading builds nothing from (a pocket the
-        // body fills: its walls and floor face into its empty space, which reads as no prism) is
-        // read again as the plug that would fill it, and that cut. A hole inside the body reads
-        // as a hole as it is, and is cut as one.
-        let side = pieces.get(skip).map(|k| k.side.as_str());
-        let inside = side == Some("extra") && has_solid;
-        // The scan out past the body (`missing`): only material added brings the body to it.
-        let read = |s: &mut Session, plug: bool| {
-            let mut req = json!({"body": scan, "plug": plug});
-            if let Some(obj) = req.as_object_mut() {
-                obj.insert("into".into(), json!(solid));
+            s.scan_work_region = super::super::select::make_work_region(s, &scan, flags, cmd)?;
+            let area = pieces.get(skip).map_or(0.0, |k| k.area);
+            // Scan inside the body that the piece's own reading builds nothing from (a pocket the
+            // body fills: its walls and floor face into its empty space, which reads as no prism) is
+            // read again as the plug that would fill it, and that cut. A hole inside the body reads
+            // as a hole as it is, and is cut as one.
+            let side = pieces.get(skip).map(|k| k.side.as_str());
+            let inside = side == Some("extra") && has_solid;
+            // The scan out past the body (`missing`): only material added brings the body to it.
+            let read = |s: &mut Session, plug: bool| {
+                let mut req = json!({"body": scan, "plug": plug});
+                if let Some(obj) = req.as_object_mut() {
+                    obj.insert("into".into(), json!(solid));
+                }
+                match run(s, "scan.reconstruct_selection", req) {
+                    Ok(read) => (
+                        read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
+                        read.get("note").and_then(Value::as_str).map(str::to_owned),
+                    ),
+                    Err(e) => (Vec::new(), Some(e.to_string())),
+                }
+            };
+            let read_both = |s: &mut Session| {
+                let (proposals, note) = read(s, false);
+                if proposals.is_empty() && inside {
+                    let (plugged, plug_note) = read(s, true);
+                    if !plugged.is_empty() {
+                        return (plugged, plug_note);
+                    }
+                }
+                (proposals, note)
+            };
+            let (mut proposals, mut note) = read_both(s);
+            // Grown, the piece takes in a ring of the face it stands on, which reads as a floor its
+            // prism cannot stand on: read again as it is.
+            if proposals.is_empty()
+                && let Ok((ungrown, _, _)) =
+                    super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
+            {
+                s.scan_work_region = super::super::select::make_work_region(s, &scan, ungrown, cmd)?;
+                (proposals, note) = read_both(s);
             }
-            match run(s, "scan.reconstruct_selection", req) {
-                Ok(read) => (
-                    read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
-                    read.get("note").and_then(Value::as_str).map(str::to_owned),
-                ),
-                Err(e) => (Vec::new(), Some(e.to_string())),
+            let mut round = ScanRestRound { piece: skip, area, proposed: Vec::new(), kept: Vec::new(), note, taken_back: Vec::new() };
+            let mut cached_before = None;
+            for step in proposals {
+                let Some(command) = step.get("command").and_then(Value::as_str).map(str::to_owned) else { continue };
+                let mut step_params = step.get("params").cloned().unwrap_or(json!({}));
+                if s.model.state().body(&solid).is_some()
+                    && let Some(obj) = step_params.as_object_mut()
+                {
+                    obj.insert("into".into(), json!(solid));
+                }
+                tried(s, &mut round, command, step_params, side, &solid, acc_cache.as_ref(), &mut cached_before)?;
             }
-        };
-        let read_both = |s: &mut Session| {
-            let (proposals, note) = read(s, false);
-            if proposals.is_empty() && inside {
-                let (plugged, plug_note) = read(s, true);
-                if !plugged.is_empty() {
-                    return (plugged, plug_note);
+            // Scan inside the body that nothing was built from: a flat face of the scan with the body
+            // standing over it (a body 2 mm taller than its scan, a step in the part the body fills)
+            // has no walls to read a prism or a plug from, and the rounds left it there (scan audit,
+            // rank 6). The body is cut back to that face, over the piece as it is, not grown.
+            if round.kept.is_empty()
+                && inside
+                && let Ok((ungrown, _, _)) =
+                    super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
+            {
+                s.scan_work_region = super::super::select::make_work_region(s, &scan, ungrown, cmd)?;
+                tried(
+                    s,
+                    &mut round,
+                    "scan.cut_back_it".to_owned(),
+                    json!({"body": scan, "into": solid}),
+                    side,
+                    &solid,
+                    acc_cache.as_ref(),
+                    &mut cached_before,
+                )?;
+            }
+            kept_all += round.kept.len();
+            let added = !round.kept.is_empty();
+            done.push(round);
+            if added {
+                skip = 0;
+            } else {
+                skip += 1;
+                if skip >= TRIES || skip >= pieces.len() {
+                    stop = "the pieces left add nothing Reconstruct can build".into();
+                    break;
                 }
             }
-            (proposals, note)
-        };
-        let (mut proposals, mut note) = read_both(s);
-        // Grown, the piece takes in a ring of the face it stands on, which reads as a floor its
-        // prism cannot stand on: read again as it is.
-        if proposals.is_empty()
-            && let Ok((ungrown, _, _)) =
-                super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
-        {
-            let _ = super::super::select::set_flags(s, &scan, ungrown, cmd);
-            (proposals, note) = read_both(s);
         }
-        let mut round = ScanRestRound { piece: skip, area, proposed: Vec::new(), kept: Vec::new(), note, taken_back: Vec::new() };
-        let mut cached_before = None;
-        for step in proposals {
-            let Some(command) = step.get("command").and_then(Value::as_str).map(str::to_owned) else { continue };
-            let mut step_params = step.get("params").cloned().unwrap_or(json!({}));
-            if s.model.state().body(&solid).is_some()
-                && let Some(obj) = step_params.as_object_mut()
-            {
-                obj.insert("into".into(), json!(solid));
-            }
-            tried(s, &mut round, command, step_params, side, &solid, acc_cache.as_ref(), &mut cached_before)?;
-        }
-        // Scan inside the body that nothing was built from: a flat face of the scan with the body
-        // standing over it (a body 2 mm taller than its scan, a step in the part the body fills)
-        // has no walls to read a prism or a plug from, and the rounds left it there (scan audit,
-        // rank 6). The body is cut back to that face, over the piece as it is, not grown.
-        if round.kept.is_empty()
-            && inside
-            && let Ok((ungrown, _, _)) =
-                super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
-        {
-            let _ = super::super::select::set_flags(s, &scan, ungrown, cmd);
-            tried(s, &mut round, "scan.cut_back_it".to_owned(), json!({"body": scan, "into": solid}), side, &solid, acc_cache.as_ref(), &mut cached_before)?;
-        }
-        kept_all += round.kept.len();
-        let added = !round.kept.is_empty();
-        done.push(round);
-        if added {
-            skip = 0;
-        } else {
-            skip += 1;
-            if skip >= TRIES || skip >= pieces.len() {
-                stop = "the pieces left add nothing Reconstruct can build".into();
-                break;
-            }
-        }
+        Ok(())
+    })();
+    s.scan_work_region = prev_work;
+    if let Some(sh) = s.scan_shapes.as_ref().filter(|sh| sh.scan == scan) {
+        s.scan_shapes = Some(std::sync::Arc::new(sh.with(sh.shown, prev_region)));
     }
-    // The selection the rounds made is theirs, not the user's.
-    let _ = run(s, "scan.select", json!({"body": scan, "none": true}));
+    loop_result?;
     let mut final_models = models;
     if s.model.state().body(&solid).is_some() && !final_models.iter().any(|m| m == &solid) {
         final_models.push(solid.clone());

@@ -44,7 +44,7 @@ pub(super) fn cut_back_it(s: &mut Session, p: &Value) -> Result<Value> {
         }
         found.body.clone()
     };
-    let selection = super::super::select::selected(s).filter(|k| k.scan == scan && k.count > 0).ok_or_else(|| {
+    let selection = super::super::select::active_region(s, &scan).ok_or_else(|| {
         bad(cmd, "select the piece of the scan to cut back to first: scan.select with `unexplained` selects a piece the body does not explain")
     })?;
     let tolerance = super::super::tolerance::of(s, &scan);

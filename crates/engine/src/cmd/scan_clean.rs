@@ -245,10 +245,16 @@ pub(super) fn apply(s: &mut Session, p: &Value, body: &str, step: CleanStep, cmd
     let (vertices, count) = done.body.triangle_mesh().map_or((0, 0), |(p, t)| (p.len(), t.len()));
     let applied =
         |feature: u64, added: Option<Value>| Applied { report: done.report.clone(), triangle_count: count, vertices, feature: Some(feature), nothing: None, added };
+    let kept_before = if !s.doc.scan_selections.is_empty() { super::select::kept_scans(s) } else { Vec::new() };
+    let live_before = super::select::live_scan(s);
     if in_place(p) {
         let (positions, triangles) = done.body.triangle_mesh().ok_or_else(|| bad(cmd, "the cleaned scan has no triangles"))?;
         let (positions, triangles) = (positions.to_vec(), triangles.to_vec());
         let feature = replace_mesh(s, body, &positions, &triangles, cmd)?;
+        if !kept_before.is_empty() {
+            super::select::carry_kept(s, &kept_before);
+        }
+        super::select::carry_live(s, live_before, false);
         return Ok(applied(feature, None));
     }
     let mut params = json!({});
@@ -260,6 +266,10 @@ pub(super) fn apply(s: &mut Session, p: &Value, body: &str, step: CleanStep, cmd
     let added = super::super::features::add_feature_in(s, &params, FeatureKind::ScanClean { body: body.into(), step }, false);
     s.active_component = active;
     let added = added?;
+    if !kept_before.is_empty() {
+        super::select::carry_kept(s, &kept_before);
+    }
+    super::select::carry_live(s, live_before, false);
     let feature = added.get("feature").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "the step was not added"))?;
     Ok(applied(feature, Some(added)))
 }

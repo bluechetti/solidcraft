@@ -8,8 +8,133 @@
 use std::hash::Hasher;
 
 use cad_mesh::Mesh;
+use cad_values::Vec3;
 
 use crate::hash::BitsHasher;
+use crate::vec_geom::Vec3Geom;
+
+/// Unit normal of a triangle, or `None` when degenerate or non-finite.
+#[must_use]
+pub fn triangle_normal(corners: [Vec3; 3]) -> Option<Vec3> {
+    (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalized()
+}
+
+/// Centroid of a triangle.
+#[must_use]
+pub fn triangle_middle(corners: [Vec3; 3]) -> Vec3 {
+    (corners[0] + corners[1] + corners[2]) / 3.0
+}
+
+/// Whether two triangle normals are compatible (`dot >= min_dot`), treating degenerate (`None`)
+/// normals as compatible.
+#[must_use]
+pub fn normals_compatible(a: Option<Vec3>, b: Option<Vec3>, min_dot: f64) -> bool {
+    match (a, b) {
+        (Some(na), Some(nb)) => na.dot(nb) >= min_dot,
+        _ => true,
+    }
+}
+
+/// Seven sample points on a triangle: its middle plus 0.5 and 0.9 toward each corner.
+#[must_use]
+pub fn sample_points_seven(corners: [Vec3; 3]) -> [Vec3; 7] {
+    let m = triangle_middle(corners);
+    [
+        m,
+        m + (corners[0] - m) * 0.5,
+        m + (corners[0] - m) * 0.9,
+        m + (corners[1] - m) * 0.5,
+        m + (corners[1] - m) * 0.9,
+        m + (corners[2] - m) * 0.5,
+        m + (corners[2] - m) * 0.9,
+    ]
+}
+
+/// Whether point `p` lies inside the inclusive axis-aligned box `[min, max]`.
+#[must_use]
+pub fn box_contains(min: Vec3, max: Vec3, p: Vec3) -> bool {
+    p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y && p.z >= min.z && p.z <= max.z
+}
+
+/// Whether a triangle's axis-aligned box overlaps `[min, max]`.
+#[must_use]
+pub fn tri_overlaps_box(corners: [Vec3; 3], min: Vec3, max: Vec3) -> bool {
+    let tmin = Vec3::new(
+        corners[0].x.min(corners[1].x).min(corners[2].x),
+        corners[0].y.min(corners[1].y).min(corners[2].y),
+        corners[0].z.min(corners[1].z).min(corners[2].z),
+    );
+    let tmax = Vec3::new(
+        corners[0].x.max(corners[1].x).max(corners[2].x),
+        corners[0].y.max(corners[1].y).max(corners[2].y),
+        corners[0].z.max(corners[1].z).max(corners[2].z),
+    );
+    tmax.x >= min.x && tmin.x <= max.x && tmax.y >= min.y && tmin.y <= max.y && tmax.z >= min.z && tmin.z <= max.z
+}
+
+/// Compute the padded AABB `[min - pad, max + pad]` of the triangles where `selected[t] == want`
+/// in `mesh`, and collect all triangle indices of `mesh` whose AABB overlaps
+/// `[min - 2*pad, max + 2*pad]` (for exact local-Voronoi nearest-triangle queries).
+/// Returns `None` when no finite triangle matches `want`.
+#[must_use]
+pub fn local_voronoi_window(
+    positions: &[Vec3],
+    triangles: &[[u32; 3]],
+    selected: &[bool],
+    want: bool,
+    pad: f64,
+) -> Option<(Vec3, Vec3, Vec<u32>)> {
+    let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut any = false;
+    for (t, &tri) in triangles.iter().enumerate() {
+        if selected.get(t).copied().unwrap_or(false) != want {
+            continue;
+        }
+        let (Some(&a), Some(&b), Some(&c)) = (
+            positions.get(tri[0] as usize),
+            positions.get(tri[1] as usize),
+            positions.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        if !(a.is_finite() && b.is_finite() && c.is_finite()) {
+            continue;
+        }
+        for p in [a, b, c] {
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        any = true;
+    }
+    if !any || !pad.is_finite() {
+        return None;
+    }
+    let pad = pad.max(0.0);
+    let cand_lo = Vec3::new(lo.x - pad, lo.y - pad, lo.z - pad);
+    let cand_hi = Vec3::new(hi.x + pad, hi.y + pad, hi.z + pad);
+    let tree_lo = Vec3::new(lo.x - 2.0 * pad, lo.y - 2.0 * pad, lo.z - 2.0 * pad);
+    let tree_hi = Vec3::new(hi.x + 2.0 * pad, hi.y + 2.0 * pad, hi.z + 2.0 * pad);
+    let mut local = Vec::new();
+    for (t, &tri) in triangles.iter().enumerate() {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            positions.get(tri[0] as usize),
+            positions.get(tri[1] as usize),
+            positions.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        if !(a.is_finite() && b.is_finite() && c.is_finite()) {
+            continue;
+        }
+        if tri_overlaps_box([a, b, c], tree_lo, tree_hi)
+            && let Ok(idx) = u32::try_from(t)
+        {
+            local.push(idx);
+        }
+    }
+    Some((cand_lo, cand_hi, local))
+}
 
 /// Append only the positions, triangles, and offset `tri_face` labels of `part` onto `combined`,
 /// returning the next `face_offset`. Keeps flat-mesh representation (`normals` left empty) for

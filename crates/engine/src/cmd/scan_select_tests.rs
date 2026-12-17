@@ -324,3 +324,77 @@ fn unexplained_counts_fitted_faces_alongside_solids_without_flipping_missing_to_
     let area: f64 = pieces.iter().filter_map(|p| p["area"].as_f64()).sum();
     assert!(area < 2300.0 && area > 1600.0, "expected ~2000 mm² unexplained after top fitted face, got {area}: {alone}");
 }
+
+/// Live scan selection survives `scan.reduce` and `scan.remesh` (both whole-scan and selected-area
+/// modes), refreshes its stamp, and restores bit-for-bit on Undo and Redo without adding extra undo steps.
+#[test]
+fn live_selection_persists_through_reduce_remesh_and_undo_redo() {
+    let mut s = Session::default();
+    let mut stl = String::from("solid plate\n");
+    let mut tri = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+        stl.push_str(&format!(
+            "facet normal 0 0 0\n outer loop\n  vertex {} {} {}\n  vertex {} {} {}\n  vertex {} {} {}\n endloop\nendfacet\n",
+            a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]
+        ));
+    };
+    let n = 12usize;
+    let quad = |tri: &mut dyn FnMut([f64; 3], [f64; 3], [f64; 3]), p: &dyn Fn(f64, f64) -> [f64; 3]| {
+        for i in 0..n {
+            for j in 0..n {
+                let (u0, u1) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
+                let (v0, v1) = (j as f64 / n as f64, (j + 1) as f64 / n as f64);
+                tri(p(u0, v0), p(u1, v0), p(u1, v1));
+                tri(p(u0, v0), p(u1, v1), p(u0, v1));
+            }
+        }
+    };
+    quad(&mut tri, &|u, v| [40.0 * u, 20.0 * v, 10.0]);
+    quad(&mut tri, &|u, v| [40.0 * u, 20.0 * (1.0 - v), 0.0]);
+    quad(&mut tri, &|u, v| [40.0 * u, 0.0, 10.0 * v]);
+    quad(&mut tri, &|u, v| [40.0 * (1.0 - u), 20.0, 10.0 * v]);
+    quad(&mut tri, &|u, v| [0.0, 20.0 * (1.0 - u), 10.0 * v]);
+    quad(&mut tri, &|u, v| [40.0, 20.0 * u, 10.0 * v]);
+    stl.push_str("endsolid plate\n");
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-select-carry-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("plate.stl");
+    std::fs::write(&path, stl).unwrap();
+    run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
+    let scan = s.model.state().bodies.iter().find(|b| b.body.is_mesh()).unwrap().name.clone();
+
+    // Select the top face (area 800 mm²).
+    let picked = run(&mut s, "scan.select", json!({"body": scan, "region": {"point": [20.0, 10.0, 10.0]}}));
+    let orig = super::selected(&s).expect("live selection after region pick");
+    let orig_count = orig.count;
+    let orig_flags = (*orig.selected).clone();
+    let orig_stamp = orig.stamp;
+    assert!(orig_count >= 200 && (picked["area"].as_f64().unwrap() - 800.0).abs() < 20.0, "{picked}");
+    let undo_before = s.undo.len();
+
+    // 1) Reduce (whole scan) keeps live selection over the top face.
+    run(&mut s, "scan.reduce", json!({"body": scan, "share": 0.5}));
+    assert_eq!(s.undo.len(), undo_before + 1, "carry adds no extra undo step");
+    let after_reduce = super::selected(&s).expect("live selection survives Reduce");
+    assert!(after_reduce.count > 0 && after_reduce.stamp != orig_stamp, "carried selection refreshed");
+    assert!((after_reduce.area - 800.0).abs() < 120.0, "carried area matches top face: {}", after_reduce.area);
+
+    // Undo restores exact pre-reduce live selection bit-for-bit; Redo restores reduced selection.
+    run(&mut s, "edit.undo", json!({}));
+    let undone = super::selected(&s).expect("live selection restored on Undo");
+    assert_eq!(undone.count, orig_count);
+    assert_eq!(*undone.selected, orig_flags);
+    run(&mut s, "edit.redo", json!({}));
+    let redone = super::selected(&s).expect("live selection restored on Redo");
+    assert_eq!(redone.count, after_reduce.count);
+
+    // 2) Remesh (selected area) keeps live selection over the remeshed region too.
+    run(&mut s, "scan.remesh", json!({"body": scan, "size": "2 mm", "selected": true}));
+    let after_remesh_area = super::selected(&s).expect("live selection survives area Remesh");
+    assert!(after_remesh_area.count > 0 && (after_remesh_area.area - 800.0).abs() < 160.0, "area={}", after_remesh_area.area);
+
+    // 3) Remesh (whole scan via off-thread compute_commands + accept_commands) carries live selection to live session.
+    let prepared = s.scratch().compute_commands(&[("scan.remesh".into(), json!({"body": scan, "size": "2.5 mm"}))], None).unwrap();
+    s.accept_commands(prepared).unwrap();
+    let after_whole_remesh = super::selected(&s).expect("live selection survives whole-scan Remesh");
+    assert!(after_whole_remesh.count > 0 && (after_whole_remesh.area - 800.0).abs() < 200.0, "area={}", after_whole_remesh.area);
+}

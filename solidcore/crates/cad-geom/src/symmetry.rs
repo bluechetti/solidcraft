@@ -1,7 +1,143 @@
 //! The plane a symmetric shape is mirrored about.
 use cad_values::Vec3;
 
+use crate::det;
 use crate::vec_geom::Vec3Geom;
+
+/// Result of computing a base-preserving (yaw-only about `up`) alignment from a mirror normal
+/// onto a horizontal target axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeepUpYaw {
+    /// Right-handed rotation angle around `up` (in radians) taking the horizontal projection of
+    /// the mirror normal onto `±axis` (whichever is nearer).
+    pub yaw_rad: f64,
+    /// Tilt of the original mirror plane from vertical (`arcsin(|n · up|)`), in degrees.
+    pub tilt_deg: f64,
+}
+
+/// Refusal reason when aligning a mirror plane while keeping `up` level.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeepUpError {
+    /// Non-finite or zero-length input vector.
+    InvalidInput,
+    /// The mirror plane tilts farther from vertical than allowed (or is horizontal).
+    TiltedFromBase { tilt_deg: f64 },
+}
+
+/// Project `v` onto the plane orthogonal to unit `up` and normalize. Returns `None` when `v` is
+/// parallel to `up` or non-finite.
+#[must_use]
+pub fn project_horizontal(v: Vec3, up: Vec3) -> Option<Vec3> {
+    let up = up.normalized()?;
+    (v - up * v.dot(up)).normalized()
+}
+
+/// Two orthonormal unit directions spanning the plane perpendicular to `up`.
+#[must_use]
+pub fn horizontal_basis(up: Vec3) -> Option<(Vec3, Vec3)> {
+    let up = up.normalized()?;
+    let u = up.any_perp().normalized()?;
+    let v = up.cross(u).normalized()?;
+    Some((u, v))
+}
+
+/// Unit direction in the plane perpendicular to `up` at angle `angle_rad` from `horizontal_basis(up).0`.
+#[must_use]
+pub fn horizontal_dir(up: Vec3, angle_rad: f64) -> Option<Vec3> {
+    if !angle_rad.is_finite() {
+        return None;
+    }
+    let (u, v) = horizontal_basis(up)?;
+    (u * det::cos(angle_rad) + v * det::sin(angle_rad)).normalized()
+}
+
+/// Compute the pure yaw rotation about `up` that aligns the horizontal projection of `normal`
+/// onto `±axis` (whichever is nearer), refusing if the mirror plane tilts farther than
+/// `max_tilt_rad` from vertical (including horizontal planes `normal ∥ up`).
+pub fn keep_up_yaw(normal: Vec3, axis: Vec3, up: Vec3, max_tilt_rad: f64) -> Result<KeepUpYaw, KeepUpError> {
+    let Some(n) = normal.normalized() else {
+        return Err(KeepUpError::InvalidInput);
+    };
+    let Some(up) = up.normalized() else {
+        return Err(KeepUpError::InvalidInput);
+    };
+    let Some(axis) = project_horizontal(axis, up) else {
+        return Err(KeepUpError::InvalidInput);
+    };
+    if !max_tilt_rad.is_finite() || max_tilt_rad < 0.0 {
+        return Err(KeepUpError::InvalidInput);
+    }
+    let sin_tilt = n.dot(up).abs().clamp(0.0, 1.0);
+    let tilt_rad = det::asin(sin_tilt);
+    let tilt_deg = tilt_rad.to_degrees();
+    let Some(nh) = project_horizontal(n, up) else {
+        return Err(KeepUpError::TiltedFromBase { tilt_deg });
+    };
+    if tilt_rad > max_tilt_rad {
+        return Err(KeepUpError::TiltedFromBase { tilt_deg });
+    }
+    let target = if nh.dot(axis) >= 0.0 { axis } else { -axis };
+    let yaw_rad = det::atan2(nh.cross(target).dot(up), nh.dot(target));
+    Ok(KeepUpYaw { yaw_rad, tilt_deg })
+}
+
+/// One Tukey-weighted 2-DOF Gauss–Newton polish step on a vertical mirror plane (`n · up == 0`),
+/// adjusting only yaw about `up` (`e1 = up × n`) and plane offset `d`.
+/// Each entry in `pairs` is `(sample_x, nearest_q, nearest_normal_nu)`.
+/// Returns `Some((next_n, next_d, step_yaw_abs, step_d_abs))` or `None` when underconstrained.
+#[must_use]
+pub fn polish_2dof_step(n: Vec3, up: Vec3, d: f64, pairs: &[(Vec3, Vec3, Vec3)], size: f64) -> Option<(Vec3, f64, f64, f64)> {
+    let up = up.normalized()?;
+    let n = project_horizontal(n, up)?;
+    let e1 = up.cross(n).normalized()?;
+    let mut rows: Vec<(f64, [f64; 2])> = Vec::with_capacity(pairs.len());
+    for &(x, q, nu) in pairs {
+        let s = x.dot(n) - d;
+        let reflected = x - n * (2.0 * s);
+        let r = nu.dot(reflected - q);
+        let j1 = nu.dot(n * (-2.0 * e1.dot(x)) - e1 * (2.0 * s));
+        let jd = 2.0 * nu.dot(n);
+        if r.is_finite() && j1.is_finite() && jd.is_finite() {
+            rows.push((r, [j1, jd]));
+        }
+    }
+    if rows.len() < 30 {
+        return None;
+    }
+    let mut mags: Vec<f64> = rows.iter().map(|(r, _)| r.abs()).collect();
+    let mid = mags.len() / 2;
+    mags.select_nth_unstable_by(mid, f64::total_cmp);
+    let median = mags.get(mid).copied()?;
+    let scale = (1.4826 * median).max(1e-9 * size.max(1.0));
+    let (mut a00, mut a01, mut a11, mut b0, mut b1) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for &(r, j) in &rows {
+        let u = r / (4.685 * scale);
+        if !(u.abs() < 1.0) {
+            continue;
+        }
+        let w = (1.0 - u * u) * (1.0 - u * u);
+        a00 += w * j[0] * j[0];
+        a01 += w * j[0] * j[1];
+        a11 += w * j[1] * j[1];
+        b0 -= w * j[0] * r;
+        b1 -= w * j[1] * r;
+    }
+    let damp = 1e-6 * (a00 + a11) + 1e-12;
+    a00 += damp;
+    a11 += damp;
+    let det_a = a00 * a11 - a01 * a01;
+    if !(det_a.abs() > 1e-18) {
+        return None;
+    }
+    let step_yaw = (b0 * a11 - b1 * a01) / det_a;
+    let step_d = (a00 * b1 - a01 * b0) / det_a;
+    if !(step_yaw.is_finite() && step_d.is_finite() && step_yaw.abs() < 0.1) {
+        return None;
+    }
+    let next_n = project_horizontal(n + e1 * step_yaw, up)?;
+    let next_d = d + step_d;
+    Some((next_n, next_d, step_yaw.abs(), step_d.abs()))
+}
 
 /// The plane of the points `p` with `normal · p = offset`, `normal` of unit length.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,5 +257,25 @@ mod tests {
             Some((Vec3::X, 2.0))
         );
         assert_eq!(mapped(Vec3::X, 1.0, |v| Vec3::new(v.x, 0.0, v.z)), None);
+    }
+
+    #[test]
+    fn keep_up_yaw_preserves_up_and_refuses_horizontal_or_steep_planes() {
+        let max_tilt = 30.0_f64.to_radians();
+        // Horizontal mirror plane (n = Z) must be refused instead of flipping 90 deg.
+        let horiz = keep_up_yaw(Vec3::Z, Vec3::X, Vec3::Z, max_tilt);
+        assert!(matches!(horiz, Err(KeepUpError::TiltedFromBase { tilt_deg }) if (tilt_deg - 90.0).abs() < 1e-9));
+
+        // 45 deg tilted plane exceeds 30 deg limit -> refused.
+        let steep = keep_up_yaw(Vec3::new(1.0, 0.0, 1.0), Vec3::X, Vec3::Z, max_tilt);
+        assert!(matches!(steep, Err(KeepUpError::TiltedFromBase { tilt_deg }) if (tilt_deg - 45.0).abs() < 1e-6));
+
+        // 30 deg yaw + 3 deg tilt -> pure yaw of -30 deg around Z, reporting 3 deg tilt.
+        let yaw_in = 30.0_f64.to_radians();
+        let tilt_in = 3.0_f64.to_radians();
+        let n = Vec3::new(yaw_in.cos() * tilt_in.cos(), yaw_in.sin() * tilt_in.cos(), tilt_in.sin());
+        let got = keep_up_yaw(n, Vec3::X, Vec3::Z, max_tilt).unwrap();
+        assert!((got.tilt_deg - 3.0).abs() < 1e-6, "{got:?}");
+        assert!((got.yaw_rad + yaw_in).abs() < 1e-9, "{got:?}");
     }
 }

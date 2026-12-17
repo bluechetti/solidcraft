@@ -1893,6 +1893,14 @@ pub struct Session {
     /// What is selected on a scan (`scan.select`), for the scan tools that work on part of one.
     /// View state: not part of the design and not an undo step (`scan.keep_selection` keeps it).
     pub scan_selection: Option<std::sync::Arc<cmd::scan::select::ScanSelected>>,
+    /// Scoped internal triangle region active while `scan.reconstruct_rest` invokes region-scoped
+    /// builders. Never shown in the viewport, never persisted, never transferred by `accept_commands`.
+    pub(crate) scan_work_region: Option<std::sync::Arc<cmd::scan::select::ScanSelected>>,
+    /// Bounded view-state cache of pre-carry live selections keyed by `(lineage, scan, key)` so
+    /// Undo/Redo of cleanup operations (Reduce, Remesh, etc.) restores the exact prior selection.
+    pub(crate) scan_selection_history: Vec<(u64, String, u64, std::sync::Arc<cmd::scan::select::ScanSelected>)>,
+    /// Lineage and scan of a live selection cleared by a destructive cleanup (so Undo restores it).
+    pub(crate) scan_selection_dropped: Option<(u64, String)>,
     /// What is selected on a point cloud (`scan.select` with `cloud`): the points the fits take.
     /// View state, as `scan_selection` is.
     pub cloud_selection: Option<std::sync::Arc<cmd::scan::select::cloud::CloudSelected>>,
@@ -2880,6 +2888,9 @@ impl Session {
             scan_survey: None,
             scan_verdict: None,
             scan_selection: None,
+            scan_work_region: None,
+            scan_selection_history: Vec::new(),
+            scan_selection_dropped: None,
             cloud_selection: None,
             cloud_index: None,
             scan_base_cycle: None,
@@ -5845,9 +5856,10 @@ impl Session {
         // leaves them behind, and said nothing until a tool asked for one (RE-UX research
         // 2026-12-10).
         let shapes_current = outermost && spec.id != "scan.find_all" && self.scan_shapes.as_ref().is_some_and(|k| k.current(self));
-        // The scans with kept selections, as they are before it, so the selections follow a
-        // scan the command cleans or reduces.
+        // The scans with kept selections, and any live scan selection, as they are before it, so
+        // selections follow a scan the command cleans, reduces, remeshes, edits or undoes.
         let kept_scans = if outermost && !self.doc.scan_selections.is_empty() { cmd::scan::select::kept_scans(self) } else { Vec::new() };
+        let live_scan_before = if outermost { cmd::scan::select::live_scan(self) } else { None };
         // Whoever watches this work (an MCP client waiting on it, a control request) hears which
         // command it is on and how far a scan command's long step is.
         let watch = if outermost { solidcraft_kernel::watch::current() } else { None };
@@ -5995,7 +6007,12 @@ impl Session {
         {
             cmd::scan::made_from::note(self, &before.doc, scan);
         }
-        if r.is_ok() && !kept_scans.is_empty() && self.replacements == replacements && !Arc::ptr_eq(&self.doc, &before.doc) {
+        if r.is_ok()
+            && !kept_scans.is_empty()
+            && self.replacements == replacements
+            && !Arc::ptr_eq(&self.doc, &before.doc)
+            && !matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint")
+        {
             cmd::scan::select::carry_kept(self, &kept_scans);
         }
         // New/open/recover can replace the Session. Device ownership belongs to the host,
@@ -6126,6 +6143,15 @@ impl Session {
                     // whose unshared footprint exceeds the byte budget (#29271).
                     if !render_only && !display_only {
                         self.trim_step_evaluations();
+                    }
+                    // Carry live scan selection onto the updated mesh after refresh (catches
+                    // Reduce, Remesh, cleanups, timeline suppress/rollback, and Undo/Redo).
+                    if outermost && self.replacements == replacements {
+                        cmd::scan::select::carry_live(
+                            self,
+                            live_scan_before,
+                            matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint"),
+                        );
                     }
                     // A row the change added takes its item number in the same undo step; numbers
                     // draw nothing, so the model and the placed world stay.
@@ -6677,6 +6703,9 @@ impl Session {
             scan_survey: None,
             scan_verdict: None,
             scan_selection: self.scan_selection.clone(),
+            scan_work_region: None,
+            scan_selection_history: self.scan_selection_history.clone(),
+            scan_selection_dropped: self.scan_selection_dropped.clone(),
             cloud_selection: self.cloud_selection.clone(),
             cloud_index: self.cloud_index.clone(),
             scan_base_cycle: self.scan_base_cycle.clone(),
@@ -6796,6 +6825,9 @@ impl Session {
             scan_survey: None,
             scan_verdict: None,
             scan_selection: Default::default(),
+            scan_work_region: None,
+            scan_selection_history: Vec::new(),
+            scan_selection_dropped: None,
             cloud_selection: Default::default(),
             cloud_index: Default::default(),
             scan_base_cycle: Default::default(),
@@ -7332,6 +7364,19 @@ impl Session {
             self.scan_deviation = deviation;
         }
         if let Some(selection) = selection {
+            if let (Some(prev), Some(next)) = (self.scan_selection.clone(), selection.as_ref())
+                && prev.lineage == next.lineage
+                && prev.scan == next.scan
+                && prev.key != next.key
+            {
+                cmd::scan::select::remember_live(self, prev);
+            } else if selection.is_none()
+                && let Some(prev) = self.scan_selection.clone()
+            {
+                let dropped = (prev.lineage, prev.scan.clone());
+                cmd::scan::select::remember_live(self, prev);
+                self.scan_selection_dropped = Some(dropped);
+            }
             self.scan_selection = selection;
         }
         if let Some(cloud_selection) = cloud_selection {

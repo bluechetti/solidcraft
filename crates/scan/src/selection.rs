@@ -1577,31 +1577,137 @@ pub fn points_inside_curve(points: &[Vec3], index: &CloudIndex, curve: &[Vec3]) 
 
 /// A selection of a scan carried onto the scan as a command left it (cleaned, reduced, remeshed,
 /// part of it deleted): one flag a triangle of `now`, set where the triangle lies on a selected
-/// part of `was`. Each new triangle takes the flag of the old triangle nearest its middle, so a
-/// triangle that was only renumbered keeps its flag exactly, and a hole filled inside the
-/// selection is in it. A selection smaller than the new triangles (a corner marked on a face
-/// since reduced to a few large ones) has no middle on it: then a triangle is taken when any of
-/// seven places on it lies on the selection (its middle, and two places towards each corner),
-/// so the part marked stays marked, a triangle wider. `selected` is one flag a triangle of
-/// `was`; `None` when it is not.
+/// part of `was`. Each new triangle takes the flag of the nearest normal-compatible old triangle
+/// within a local carry distance, so:
+/// - renumbered triangles keep their exact flags,
+/// - thin double-sided walls do not bleed onto the opposite face,
+/// - newly added distant geometry (e.g. Mirror Fill) does not absorb an adjacent rim's selection,
+/// - completely removed selected regions map cleanly to empty, and
+/// - isolated tiny selected islands smaller than a new coarse triangle are recovered via seven-point
+///   sampling without dilating larger selected regions.
+///
+/// `selected` is one flag a triangle of `was`; `None` when it is not.
 pub fn carried(was: &Scan, selected: &[bool], now: &Scan) -> Option<Vec<bool>> {
-    if selected.len() != was.triangle_count() {
+    carried_impl(was, was.triangles, None, None, selected, now, now.triangles)
+}
+
+/// Same as [`carried`], reusing `was_mesh` (zero corner copy via [`TriangleTree::over`] /
+/// [`TriangleTree::over_some`]) and an already-cached `was_tree` when available.
+pub fn carried_over(
+    was_mesh: &std::sync::Arc<solidcraft_geom::Mesh>,
+    was_tree: Option<&TriangleTree>,
+    selected: &[bool],
+    now_mesh: &solidcraft_geom::Mesh,
+) -> Option<Vec<bool>> {
+    let was_tris = was_mesh.triangle_indices();
+    let now_tris = now_mesh.triangle_indices();
+    let was = Scan::new(&was_mesh.positions, was_tris);
+    let now = Scan::new(&now_mesh.positions, now_tris);
+    carried_impl(&was, was_tris, Some(was_mesh), was_tree, selected, &now, now_tris)
+}
+
+fn carried_impl(
+    was: &Scan,
+    was_tris: &[[u32; 3]],
+    was_mesh: Option<&std::sync::Arc<solidcraft_geom::Mesh>>,
+    was_tree: Option<&TriangleTree>,
+    selected: &[bool],
+    now: &Scan,
+    now_tris: &[[u32; 3]],
+) -> Option<Vec<bool>> {
+    let was_n = was.triangle_count();
+    let now_n = now.triangle_count();
+    if selected.len() != was_n {
         return None;
     }
-    if !selected.iter().any(|&on| on) {
-        return Some(vec![false; now.triangle_count()]);
+    let sel_count = selected.iter().filter(|&&on| on).count();
+    if sel_count == 0 || now_n == 0 {
+        return Some(vec![false; now_n]);
     }
-    let tree = TriangleTree::of(was.positions, was.triangles);
-    let on = |p: Vec3| tree.nearest(p).is_some_and(|(_, old)| selected.get(old as usize).copied().unwrap_or(false));
-    let by_middle = par::map(now.triangle_count(), |t| now.corners(t).is_some_and(|[a, b, c]| on((a + b + c) / 3.0)));
-    if by_middle.iter().any(|&taken| taken) {
-        return Some(by_middle);
-    }
-    Some(par::map(now.triangle_count(), |t| {
+    let was_edge = crate::remesh::typical_edge(was);
+    let now_edge = crate::remesh::typical_edge(now);
+    let pad = (2.5 * was_edge.max(now_edge)).max(1e-3);
+
+    // Complement trick when >50% (but <100%) of a scan is selected: build the local Voronoi window
+    // around the smaller unselected set instead.
+    let complement = sel_count < was_n && sel_count * 2 > was_n;
+    let window = cad_geom::deviation::local_voronoi_window(was.positions, was_tris, selected, !complement, pad);
+    let owned_tree: Option<TriangleTree> = if was_tree.is_some() {
+        None
+    } else if let Some(mesh) = was_mesh {
+        match window.as_ref() {
+            Some((_, _, local)) if !local.is_empty() && local.len() * 4 < was_n && !complement => {
+                Some(TriangleTree::over_some(mesh.clone(), local))
+            }
+            _ => Some(TriangleTree::over(mesh.clone())),
+        }
+    } else {
+        Some(TriangleTree::of(was.positions, was_tris))
+    };
+    let tree = was_tree.or(owned_tree.as_ref())?;
+    let on = |p: Vec3, n_now: Option<Vec3>| -> Option<bool> {
+        let (_, old) = tree.nearest_within_matching(p, pad, |_, corners| {
+            cad_geom::deviation::normals_compatible(n_now, cad_geom::deviation::triangle_normal(corners), 0.0)
+        })?;
+        Some(selected.get(old as usize).copied().unwrap_or(false))
+    };
+
+    let (cand_lo, cand_hi) = window.as_ref().map_or(
+        (Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY)),
+        |(lo, hi, _)| (*lo, *hi),
+    );
+
+    let mut out = par::map(now_n, |t| {
         let Some(corners) = now.corners(t) else { return false };
-        let middle = (corners[0] + corners[1] + corners[2]) / 3.0;
-        corners.iter().any(|&c| on(middle + (c - middle) * 0.5) || on(middle + (c - middle) * 0.9))
-    }))
+        let mid = cad_geom::deviation::triangle_middle(corners);
+        if !complement && !cad_geom::deviation::box_contains(cand_lo, cand_hi, mid) {
+            return false;
+        }
+        let n_now = cad_geom::deviation::triangle_normal(corners);
+        on(mid, n_now).unwrap_or(false)
+    });
+
+    // Recover isolated tiny selected islands (smaller than a new coarse triangle) without dilating
+    // the boundaries of already-matched larger regions: only consider candidate triangles that do
+    // not share a vertex with any already-matched triangle.
+    if now_n < was_n || !out.iter().any(|&taken| taken) {
+        let mut touches_hit = vec![false; now.positions.len()];
+        for (t, &taken) in out.iter().enumerate() {
+            if taken && let Some(&tri) = now_tris.get(t) {
+                for &v in &tri {
+                    if let Some(slot) = touches_hit.get_mut(v as usize) {
+                        *slot = true;
+                    }
+                }
+            }
+        }
+        let recovered = par::map(now_n, |t| {
+            if out.get(t).copied().unwrap_or(false) {
+                return false;
+            }
+            if let Some(&tri) = now_tris.get(t)
+                && tri.iter().any(|&v| touches_hit.get(v as usize).copied().unwrap_or(false))
+            {
+                return false;
+            }
+            let Some(corners) = now.corners(t) else { return false };
+            if !complement && !cad_geom::deviation::tri_overlaps_box(corners, cand_lo, cand_hi) {
+                return false;
+            }
+            let n_now = cad_geom::deviation::triangle_normal(corners);
+            cad_geom::deviation::sample_points_seven(corners)
+                .into_iter()
+                .skip(1)
+                .any(|p| on(p, n_now) == Some(true))
+        });
+        for (slot, hit) in out.iter_mut().zip(recovered) {
+            if hit {
+                *slot = true;
+            }
+        }
+    }
+
+    Some(out)
 }
 
 #[cfg(test)]
@@ -1661,6 +1767,39 @@ mod tests {
         let corner: Vec<bool> = (0..triangles.len()).map(|t| t < 2).collect();
         let got = carried(&was, &corner, &now).unwrap();
         assert_eq!(got, (0..coarse.len()).map(|t| t < 2).collect::<Vec<bool>>());
+
+        // Multi-island: left half (large) AND far-right corner (tiny 2-tri island) both survive
+        // coarsening without dilating the left half's boundary.
+        let mut both_islands = selected.clone();
+        let last = triangles.len() - 1;
+        both_islands[last] = true;
+        both_islands[last - 1] = true;
+        let got = carried(&was, &both_islands, &now).unwrap();
+        let mut expected: Vec<bool> = (0..coarse.len()).map(|t| middle_x(&now, t) < 4.0).collect();
+        let clast = coarse.len() - 1;
+        expected[clast] = true;
+        expected[clast - 1] = true;
+        assert_eq!(got, expected, "both large region and tiny island survive without boundary dilation");
+
+        // Thin double-sided plate: front at z=0 (+Z) and back at z=0.25 (-Z). Selecting the front
+        // does not bleed onto the back face after carrying onto a shifted/remeshed copy.
+        let (front_p, front_t) = sheet(4);
+        let n_front = front_p.len() as u32;
+        let mut thin_p = front_p.clone();
+        thin_p.extend(front_p.iter().map(|p| Vec3::new(p.x, p.y, 0.25)));
+        let mut thin_t = front_t.clone();
+        thin_t.extend(front_t.iter().map(|t| [t[0] + n_front, t[2] + n_front, t[1] + n_front]));
+        let thin_was = Scan::new(&thin_p, &thin_t);
+        let front_only: Vec<bool> = (0..thin_t.len()).map(|t| t < front_t.len()).collect();
+        let got_thin = carried(&thin_was, &front_only, &thin_was).unwrap();
+        assert_eq!(got_thin, front_only, "front selection must not bleed onto opposite thin-wall face");
+
+        // Distance bound: distant new geometry (e.g. far mirrored half at x + 50) does not absorb
+        // selection from a selected rim, and a completely removed region maps to empty.
+        let far_p: Vec<Vec3> = points.iter().map(|p| Vec3::new(p.x + 50.0, p.y, p.z)).collect();
+        let far_scan = Scan::new(&far_p, &triangles);
+        let got_far = carried(&was, &selected, &far_scan).unwrap();
+        assert!(got_far.iter().all(|&on| !on), "distant new geometry must not absorb selection");
 
         // Nothing selected stays nothing; flags of another scan are refused.
         assert!(carried(&was, &vec![false; triangles.len()], &now).unwrap().iter().all(|on| !on));

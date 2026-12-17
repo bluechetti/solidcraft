@@ -83,14 +83,21 @@ pub struct ScanSelected {
     pub area: f64,
     /// This selection's own number, never given to another while the program runs.
     pub stamp: u64,
+    /// Lineage of a user selection carried across topology-changing cleanup ops, so Undo/Redo of
+    /// Reduce/Remesh restores the exact pre-carry selection bit-for-bit.
+    pub(crate) lineage: u64,
     /// The scan's triangles' fingerprint, and the storage last found holding them (asked every
     /// frame at no cost; another storage is checked by the fingerprint, then remembered).
-    key: u64,
+    pub(crate) key: u64,
     held: Mutex<[usize; 2]>,
 }
 
 /// The next selection's [`ScanSelected::stamp`] (0 stands for none).
 static NEXT_STAMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// The next manual selection's [`ScanSelected::lineage`].
+static NEXT_LINEAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// Maximum cached pre-carry selections retained per session for lossless cleanup Undo/Redo.
+const MAX_SELECTION_HISTORY: usize = 16;
 
 impl ScanSelected {
     /// Whether it is of `scan`'s triangles as they are now.
@@ -124,6 +131,42 @@ fn triangles_key(triangles: &[[u32; 3]]) -> u64 {
 /// tools take and the viewport draws.
 pub fn selected(s: &Session) -> Option<Arc<ScanSelected>> {
     held(s).filter(|k| s.body_visible(&k.scan))
+}
+
+/// Active triangle region for reconstruction builders: prefers an internal scoped work region
+/// (set by `scan.reconstruct_rest` without touching the user's live selection), falling back to
+/// the user's live [`selected`] region on `scan`.
+pub(crate) fn active_region(s: &Session, scan: &str) -> Option<Arc<ScanSelected>> {
+    s.scan_work_region
+        .clone()
+        .filter(|k| k.scan == scan && k.count > 0 && k.current(s))
+        .or_else(|| selected(s).filter(|k| k.scan == scan && k.count > 0))
+}
+
+/// Build an internal [`ScanSelected`] for `scan` and `flags` without mutating `s.scan_selection`
+/// or advancing `NEXT_STAMP`.
+pub(crate) fn make_work_region(s: &Session, scan: &str, flags: Vec<bool>, cmd: &str) -> Result<Option<Arc<ScanSelected>>> {
+    let state = s.model.state();
+    let (_, triangles) = state.body(scan).and_then(|b| b.body.triangle_mesh()).ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?;
+    let key = triangles_key(triangles);
+    let held = [triangles.as_ptr() as usize, triangles.len()];
+    drop(state);
+    let count = flags.iter().filter(|f| **f).count();
+    if count == 0 {
+        return Ok(None);
+    }
+    let topology = topology(s, scan, cmd)?;
+    let area = flags.iter().enumerate().filter(|(_, f)| **f).map(|(t, _)| topology.area(t)).sum();
+    Ok(Some(Arc::new(ScanSelected {
+        scan: scan.to_owned(),
+        selected: Arc::new(flags),
+        count,
+        area,
+        stamp: 0,
+        lineage: 0,
+        key,
+        held: Mutex::new(held),
+    })))
 }
 
 /// What is selected now, if it is of a scan as it is, shown or hidden: what the selection
@@ -302,9 +345,125 @@ fn points(v: &Value, cmd: &str, what: &str, least: usize) -> Result<Vec<Vec3>> {
     list.iter().map(|q| crate::params::vec3(q).ok_or_else(|| bad(cmd, format!("a place in `{what}` must be [x, y, z] of numbers")))).collect()
 }
 
-/// Set what is selected on `scan` to `flags`, saying how it came out.
-pub(crate) fn set_flags(s: &mut Session, scan: &str, flags: Vec<bool>, cmd: &str) -> Result<Value> {
-    set(s, scan, flags, cmd)
+/// Peek the cached [`TriangleTree`] for `mesh` if it is already hot, without building one.
+fn cached_tree_for(mesh: &Arc<solidcraft_geom::Mesh>) -> Option<Arc<solidcraft_geom::compare::TriangleTree>> {
+    let tris = mesh.triangle_indices();
+    let at = [mesh.positions.as_ptr() as usize, mesh.positions.len(), tris.as_ptr() as usize, tris.len()];
+    TREE.lock().ok().and_then(|c| c.as_ref().filter(|(k, _)| *k == at).map(|(_, t)| t.clone()))
+}
+
+/// Build a [`ScanSelected`] for a carried/restored live selection on `scan`, keeping `lineage`.
+fn build_carried_selected(s: &Session, scan: &str, flags: Arc<Vec<bool>>, lineage: u64) -> Option<Arc<ScanSelected>> {
+    let state = s.model.state();
+    let (_, triangles) = state.body(scan).and_then(|b| b.body.triangle_mesh())?;
+    if triangles.len() != flags.len() {
+        return None;
+    }
+    let key = triangles_key(triangles);
+    let held = [triangles.as_ptr() as usize, triangles.len()];
+    drop(state);
+    let count = flags.iter().filter(|f| **f).count();
+    if count == 0 {
+        return None;
+    }
+    let area = topology(s, scan, "scan.select")
+        .map(|topo| flags.iter().enumerate().filter(|(_, f)| **f).map(|(t, _)| topo.area(t)).sum())
+        .unwrap_or(0.0);
+    let stamp = NEXT_STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Some(Arc::new(ScanSelected { scan: scan.to_owned(), selected: flags, count, area, stamp, lineage, key, held: Mutex::new(held) }))
+}
+
+/// Record a pre-carry live selection in `s.scan_selection_history` (bounded ring buffer).
+pub(crate) fn remember_live(s: &mut Session, sel: Arc<ScanSelected>) {
+    if let Some(slot) = s
+        .scan_selection_history
+        .iter_mut()
+        .find(|(lin, name, key, _)| *lin == sel.lineage && *name == sel.scan && *key == sel.key)
+    {
+        slot.3 = sel;
+        return;
+    }
+    if s.scan_selection_history.len() >= MAX_SELECTION_HISTORY {
+        s.scan_selection_history.remove(0);
+    }
+    s.scan_selection_history.push((sel.lineage, sel.scan.clone(), sel.key, sel));
+}
+
+/// Snapshot the live scan selection and its current mesh before a command runs, so [`carry_live`]
+/// can carry it across Reduce, Remesh, cleanup, timeline edits, and Undo/Redo.
+pub(crate) fn live_scan(s: &Session) -> Option<(String, Arc<solidcraft_geom::Mesh>, Arc<ScanSelected>)> {
+    let sel = held(s)?;
+    let mesh = s.model.state().body(&sel.scan).and_then(|b| b.body.kept_mesh())?;
+    Some((sel.scan.clone(), mesh, sel))
+}
+
+/// Carry the live [`Session::scan_selection`] across topology-changing operations (Reduce, Remesh,
+/// cleanup, timeline edits, and Undo/Redo) after `self.refresh_from` has updated `self.model`.
+pub(crate) fn carry_live(
+    s: &mut Session,
+    before: Option<(String, Arc<solidcraft_geom::Mesh>, Arc<ScanSelected>)>,
+    is_history_nav: bool,
+) {
+    // Restore a live selection that was dropped by a destructive cleanup when undoing/redoing it.
+    if before.is_none() && is_history_nav && s.scan_selection.is_none() {
+        let Some((lineage, scan)) = s.scan_selection_dropped.clone() else { return };
+        let Some(now) = s.model.state().body(&scan).and_then(|b| b.body.kept_mesh()) else { return };
+        let now_key = triangles_key(now.triangle_indices());
+        let restored = s
+            .scan_selection_history
+            .iter()
+            .rev()
+            .find(|(lin, name, key, _)| *lin == lineage && *name == scan && *key == now_key)
+            .map(|(_, _, _, sel)| sel.clone());
+        if let Some(prev) = restored {
+            s.scan_selection = build_carried_selected(s, &scan, prev.selected.clone(), lineage);
+            if s.scan_selection.is_some() {
+                s.scan_selection_dropped = None;
+            }
+        }
+        return;
+    }
+    let Some((body, was, old_sel)) = before else { return };
+    // Leave alone if the command itself explicitly replaced or cleared `scan_selection` (e.g. `scan.select`).
+    if !s.scan_selection.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &old_sel)) {
+        return;
+    }
+    let now = s.model.state().body(&body).and_then(|b| b.body.kept_mesh());
+    let Some(now) = now else {
+        remember_live(s, old_sel.clone());
+        s.scan_selection_dropped = Some((old_sel.lineage, body));
+        s.scan_selection = None;
+        return;
+    };
+    let now_tris = now.triangle_indices();
+    if Arc::ptr_eq(&was, &now) || (now_tris.len() == old_sel.selected.len() && triangles_key(now_tris) == old_sel.key) {
+        return;
+    }
+    let now_key = triangles_key(now_tris);
+    // Exact Undo/Redo hit in the same selection lineage: restore bit-for-bit without spatial drift.
+    let cached = s
+        .scan_selection_history
+        .iter()
+        .rev()
+        .find(|(lin, name, key, _)| *lin == old_sel.lineage && *name == body && *key == now_key)
+        .map(|(_, _, _, sel)| sel.clone());
+    remember_live(s, old_sel.clone());
+    if let Some(prev) = cached {
+        s.scan_selection = build_carried_selected(s, &body, prev.selected.clone(), old_sel.lineage);
+        s.scan_selection_dropped = None;
+        return;
+    }
+    let carried = solidcraft_scan::selection::carried_over(&was, cached_tree_for(&was).as_deref(), &old_sel.selected, &now);
+    match carried.and_then(|flags| build_carried_selected(s, &body, Arc::new(flags), old_sel.lineage)) {
+        Some(next) => {
+            s.scan_selection = Some(next);
+            s.scan_selection_dropped = None;
+        }
+        None => {
+            s.scan_selection = None;
+            s.scan_selection_dropped = Some((old_sel.lineage, body));
+        }
+    }
 }
 
 /// Set what is selected on `scan` to `flags`, saying how it came out.
@@ -321,12 +480,20 @@ fn set(s: &mut Session, scan: &str, flags: Vec<bool>, cmd: &str) -> Result<Value
     let before = self::held(s).filter(|k| k.scan == scan);
     let changed = before.as_ref().is_none_or(|k| *k.selected != flags);
     // The same triangles selected again keep their stamp, so an open preview is not redone.
-    let stamp = match before.as_ref().filter(|_| !changed) {
-        Some(k) => k.stamp,
-        None => NEXT_STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    let (stamp, lineage) = match before.as_ref().filter(|_| !changed) {
+        Some(k) => (k.stamp, k.lineage),
+        None => (
+            NEXT_STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            NEXT_LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ),
     };
-    s.scan_selection = (count > 0)
-        .then(|| Arc::new(ScanSelected { scan: scan.to_owned(), selected: Arc::new(flags), count, area, stamp, key, held: Mutex::new(held) }));
+    if changed {
+        s.scan_selection_history.clear();
+        s.scan_selection_dropped = None;
+    }
+    s.scan_selection = (count > 0).then(|| {
+        Arc::new(ScanSelected { scan: scan.to_owned(), selected: Arc::new(flags), count, area, stamp, lineage, key, held: Mutex::new(held) })
+    });
     let changed = changed && !(before.is_none() && count == 0);
     let reply = ScanSelectResult {
         body: scan.to_owned(),
@@ -787,9 +954,9 @@ pub(crate) fn carry_kept(s: &mut Session, before: &[(String, std::sync::Arc<soli
             if std::sync::Arc::ptr_eq(was, &now) || was.triangles == now.triangles {
                 continue;
             }
-            let (old, new) = (solidcraft_scan::Scan::new(&was.positions, &was.triangles), solidcraft_scan::Scan::new(&now.positions, &now.triangles));
+            let cached_tree = cached_tree_for(was);
             for (i, k) in s.doc.scan_selections.iter().enumerate().filter(|(_, k)| k.body == *body && k.of() == was.triangles.len()) {
-                let Some(flags) = solidcraft_scan::selection::carried(&old, &k.flags(), &new) else { continue };
+                let Some(flags) = solidcraft_scan::selection::carried_over(was, cached_tree.as_deref(), &k.flags(), &now) else { continue };
                 let kept = solidcraft_doc::scan_selection::ScanSelection::from_flags(&k.name, body, &flags);
                 if kept.count() > 0 && kept.runs.len() <= solidcraft_doc::scan_selection::MAX_RUNS {
                     carried.push((i, kept));

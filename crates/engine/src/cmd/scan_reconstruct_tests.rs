@@ -4489,3 +4489,35 @@ fn reconstruct_rest_counts_fitted_faces_alongside_solids_and_alone() {
     assert!(s2.model.state().body(&face2).is_some_and(|b| b.is_surface()), "fitted face preserved");
     assert_eq!(rest2["verdict"]["verdict"].as_str(), Some("met"), "{rest2}");
 }
+
+/// Reconstruct the Rest uses an isolated internal work region and never replaces or clears the
+/// user's live `scan_selection` (both direct execution and off-thread `compute_commands` +
+/// `accept_commands`).
+#[test]
+fn reconstruct_rest_leaves_user_scan_selection_untouched() {
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.box", json!({"corner": [20, 12, 12], "length": 20, "width": 16, "height": 10, "operation": "cut", "targets": ["Part"]}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "rest-keeps-selection");
+    run(&mut s, "scan.find_all", json!({}));
+    let built = format!("{scan} Reconstructed");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": built}));
+
+    // User selects the bottom face before running Reconstruct the Rest.
+    run(&mut s, "scan.select", json!({"body": scan, "region": {"point": [10.0, 10.0, 0.0]}}));
+    let before = super::super::select::selected(&s).expect("user selection active");
+    assert!(before.count > 0);
+
+    // Direct execution leaves the exact `Arc<ScanSelected>` untouched and `scan_work_region` None.
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({"body": scan}));
+    assert!(rest["kept"].as_u64().unwrap_or(0) >= 1, "{rest}");
+    let after = super::super::select::selected(&s).expect("user selection still active after reconstruct_rest");
+    assert!(std::sync::Arc::ptr_eq(&before, &after), "user selection Arc must never be replaced");
+    assert!(s.scan_work_region.is_none(), "internal work region cleaned up");
+
+    // Off-thread worker (`compute_commands` + `accept_commands`) also preserves user selection untouched.
+    let prepared = s.scratch().compute_commands(&[("scan.reconstruct_rest".into(), json!({"body": scan}))], None).unwrap();
+    s.accept_commands(prepared).unwrap();
+    let after_worker = super::super::select::selected(&s).expect("user selection survives off-thread reconstruct_rest");
+    assert!(std::sync::Arc::ptr_eq(&before, &after_worker), "off-thread reconstruct_rest must not touch live selection");
+}

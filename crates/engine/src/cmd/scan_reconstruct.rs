@@ -292,8 +292,7 @@ fn view(s: &mut Session, p: &Value, cmd: &str, show: bool) -> Result<View> {
     if !bool_(p, "selected").unwrap_or(false) {
         return Ok(View { found, region: None });
     }
-    let selection = super::select::selected(s)
-        .filter(|k| k.scan == found.scan && k.count > 0)
+    let selection = super::select::active_region(s, &found.scan)
         .ok_or_else(|| bad(cmd, format!("nothing is selected on `{}`: select the part to rebuild first (Select on Scan)", found.scan)))?;
     let plug = bool_(p, "plug").unwrap_or(false);
     if let Some(region) = found.region.clone().filter(|r| r.of(&selection.selected, plug)) {
