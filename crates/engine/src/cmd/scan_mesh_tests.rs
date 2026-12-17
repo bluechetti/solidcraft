@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom as _;
 
 use crate::Session;
+use crate::cmd::scan::{placement_members, shown_mesh};
 
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
     s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"))
@@ -99,6 +100,44 @@ fn a_second_pass_is_laid_onto_the_first_as_a_move() {
     assert!(worst < 1e-2, "{worst}");
     run(&mut s, "edit.undo", json!({}));
     assert!(positions_of(&s, &second).iter().zip(&came).all(|(a, b)| a.dist(*b) < 1e-9), "undone, it lies where it came");
+}
+
+#[test]
+fn registered_passes_follow_world_moves_across_component_frames() {
+    let (positions, triangles) = part_mesh();
+    let mut s = Session::default();
+    let a = insert(&mut s, &positions, &triangles, "aligned-root");
+    let made = run(&mut s, "component.create", json!({"name": "Scanned", "grounded": false}));
+    let component = made["component"].as_u64().unwrap();
+    let b = insert(&mut s, &positions, &triangles, "aligned-component");
+    run(&mut s, "component.activate", json!({"component": 0}));
+    let occurrence = s.doc.occurrences.iter().find(|o| o.component == component).unwrap().id;
+    let axis = [0, 0, 1];
+    run(&mut s, "occurrence.move", json!({"occurrence": occurrence, "space": "world", "axis": axis, "angle": "15 deg", "translate": [2, 1, 5]}));
+    let p = |s: &Session, name: &str| shown_mesh(s, name).unwrap().positions[0];
+    let placed = run(
+        &mut s,
+        "scan.align_pairs",
+        json!({
+            "body": b, "to": a, "refine": false,
+            "from": [[2, 1, 5], [11.659258262890683, 3.5881904510252074, 5], [2, 1, 15]],
+            "onto": [[0, 0, 0], [10, 0, 0], [0, 0, 10]]
+        }),
+    );
+    let alignment = placed["feature"]["feature"].as_u64().unwrap();
+    assert!(placement_members(&s, &a).contains(&b), "{placed}");
+    let before = [p(&s, &a), p(&s, &b)];
+    let world_delta = Vec3::new(3.0, 5.0, 7.0);
+    let moved = run(&mut s, "solid.move", json!({"bodies": [b], "translate": [3, 5, 7]}));
+    assert_eq!(moved["features"].as_array().map(Vec::len), Some(2), "{moved}");
+    assert!(p(&s, &a).dist(before[0] + world_delta) < 1e-8);
+    assert!(p(&s, &b).dist(before[1] + world_delta) < 1e-8);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!([p(&s, &a), p(&s, &b)], before, "one undo restores both frames");
+    run(&mut s, "timeline.suppress", json!({"feature": alignment, "suppressed": true}));
+    assert!(!placement_members(&s, &a).contains(&b));
+    run(&mut s, "timeline.suppress", json!({"feature": alignment, "suppressed": false}));
+    assert!(placement_members(&s, &a).contains(&b));
 }
 
 /// The first scan picked stays put and the next one picked moves onto it, as Align All Scans and

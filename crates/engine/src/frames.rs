@@ -1789,8 +1789,11 @@ fn to_local_unchecked(s: &Session, id: &str, params: &Value) -> crate::Result<Op
     }
     // A move of bodies in differently turned frames keeps its world vectors: `solid.move` splits
     // it by frame and maps each part itself (`split_move`).
-    if id == "solid.move" && split_move(s, params)?.is_some() {
-        return Ok(None);
+    if id == "solid.move" {
+        let (expanded, _) = crate::cmd::features::with_made_from_scans(s, params, true);
+        if split_move(s, expanded.as_ref().unwrap_or(params))?.is_some() {
+            return Ok(None);
+        }
     }
     // Nothing placed: the model is its own world, and only the saved axis is restored.
     let placed = placed(s);
@@ -1841,7 +1844,15 @@ fn to_local_unchecked(s: &Session, id: &str, params: &Value) -> crate::Result<Op
 /// cannot be placed is the error.
 pub(crate) fn split_move(s: &Session, params: &Value) -> crate::Result<Option<Vec<Value>>> {
     let outermost_move = DEPTH.with(std::cell::Cell::get) == 1 && OUTER_MOVE.with(std::cell::Cell::get);
-    if !outermost_move || !placed(s) || placements_moved(s, params).is_some() {
+    if !outermost_move {
+        return Ok(None);
+    }
+    split_world_move(s, params)
+}
+
+/// Split a world-space Move even when a Scan command initiated it.
+pub(crate) fn split_world_move(s: &Session, params: &Value) -> crate::Result<Option<Vec<Value>>> {
+    if !placed(s) || placements_moved(s, params).is_some() {
         return Ok(None);
     }
     // A matrix can turn about the world origin, so normalize it before grouping frames.
@@ -1894,6 +1905,15 @@ pub(crate) fn split_move(s: &Session, params: &Value) -> crate::Result<Option<Ve
         })
         .collect();
     Ok(Some(moves))
+}
+
+/// Map a world Move that has only one component frame.
+pub(crate) fn local_world_move(s: &Session, params: &Value) -> crate::Result<Option<Value>> {
+    if !placed(s) {
+        return Ok(None);
+    }
+    let world = s.world_state()?;
+    Ok(map_local(s, &world, "solid.move", params))
 }
 
 /// An unchanged copy selection keeps the captured placement even after its source moves.

@@ -816,6 +816,9 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let gone_ids: std::collections::BTreeSet<u64> = gone.iter().copied().collect();
+    if s.doc.scan_links.iter().any(|l| l.by_features.iter().any(|id| gone_ids.contains(id))) {
+        s.doc_mut().scan_links.retain(|l| !l.by_features.iter().any(|id| gone_ids.contains(id)));
+    }
     let gone_inputs: Vec<String> = inputs.into_iter().filter(|(id, _)| gone_ids.contains(id)).flat_map(|(_, names)| names).collect();
     s.doc_mut().forget_input_marks(&gone_inputs);
     let deleted_bodies: std::collections::BTreeSet<String> =

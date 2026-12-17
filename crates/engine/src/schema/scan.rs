@@ -16,6 +16,12 @@ pub struct ScanBasesParams {
     /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
 }
 
 /// Move a scan by one of the placing moves; one undo step, kept as a Move feature. A scan already
@@ -26,6 +32,12 @@ pub struct ScanPlaceParams {
     /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
 }
 
 /// Lay a scan along its own directions, or square to one of its flat faces. One undo step, kept
@@ -36,6 +48,12 @@ pub struct ScanQuickAlignParams {
     /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
     /// What it is laid square to: `box` (its spread and the smallest box round it), `flat_face`
     /// (its largest flat face, wherever it lies, face down), or a point [x, y, z] on the scan (the
     /// flat face grown there, face down). Default `box`.
@@ -68,6 +86,12 @@ pub struct ScanTurnParams {
     /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
     /// The world axis turned about: `x`, `y` or `z`.
     pub about: ScanTurnAxis,
     /// How many quarter turns, right-handed about the axis (negative the other way). Default 1.
@@ -95,6 +119,12 @@ pub struct ScanStandParams {
     /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
     /// Which of `scan.bases`'s bases, from 0. Default: the steadiest, or, when the scan was last
     /// stood on a base this way and nothing has changed since, the next one. Ignored with `point`.
     #[serde(default)]
@@ -166,6 +196,12 @@ pub struct ScanSquareParams {
     /// The mesh body. Default: the selected mesh body, else the design's only mesh body.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
     /// A line along the rough mirror plane, to find that plane rather than the best one. Default:
     /// the line between the first and last points picked on the scan, if there are two.
     #[serde(default)]
@@ -177,6 +213,9 @@ pub struct ScanSquareParams {
     /// as cars, vans and aircraft are drawn: once stood on its wheels the length runs along X).
     #[serde(default)]
     pub onto: Option<String>,
+    /// Keep the standing direction level. Defaults to automatic base detection for a searched plane.
+    #[serde(default)]
+    pub keep_base: Option<bool>,
 }
 
 /// A mirror plane given by a point and the way it faces.
@@ -2831,6 +2870,13 @@ pub struct ScanPlaceResult {
     /// The mirror plane it was squared to, before the move (`scan.square_to_symmetry` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<ScanMirror>,
+    /// Whether Square to Symmetry used a level turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_kept: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_degrees: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// The Move feature that moved it, as `solid.move` replies, when it moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<FeatureResult>")]

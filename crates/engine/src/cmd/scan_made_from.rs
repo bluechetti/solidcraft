@@ -84,12 +84,76 @@ pub(crate) struct Carried {
     pub placed: Vec<u64>,
 }
 
+/// Find the scans connected to `scan` by active registrations or a shared mesh import.
+pub(super) fn linked_scans(s: &Session, scan: &str) -> BTreeSet<String> {
+    let state = s.model.state();
+    let marker = s.doc.marker.unwrap_or(s.doc.features.len());
+    let active: BTreeSet<u64> = s
+        .doc
+        .features
+        .iter()
+        .take(marker)
+        .filter(|f| !f.suppressed && s.model.result(f.id).is_some_and(|r| !r.skipped && r.error.is_none()))
+        .map(|f| f.id)
+        .collect();
+    let is_scan = |name: &str| state.body(name).is_some_and(|b| b.body.is_mesh());
+    let links: Vec<_> =
+        s.doc.scan_links.iter().filter(|l| l.by_features.iter().all(|id| active.contains(id)) && is_scan(&l.a) && is_scan(&l.b)).collect();
+    let imports: Vec<_> =
+        s.doc.features.iter().take(marker).filter(|f| active.contains(&f.id) && matches!(f.kind, FeatureKind::MeshImport { .. })).collect();
+    let mut found = BTreeSet::from([scan.to_owned()]);
+    let mut queue = vec![scan.to_owned()];
+    while let Some(name) = queue.pop() {
+        let neighbors = links
+            .iter()
+            .filter_map(|l| {
+                if l.a == name {
+                    Some(&l.b)
+                } else if l.b == name {
+                    Some(&l.a)
+                } else {
+                    None
+                }
+            })
+            .chain(imports.iter().filter(|f| f.body_names.contains(&name)).flat_map(|f| &f.body_names));
+        for other in neighbors.filter(|n| is_scan(n)) {
+            if found.insert(other.clone()) {
+                queue.push(other.clone());
+            }
+        }
+    }
+    found
+}
+
+pub(super) fn link_scans(s: &mut Session, a: &str, b: &str, by_features: Vec<u64>) {
+    if a == b {
+        return;
+    }
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    let mut by_features = by_features;
+    by_features.sort_unstable();
+    by_features.dedup();
+    let link = solidcraft_doc::ScanLink { a: a.into(), b: b.into(), by_features };
+    if !s.doc.scan_links.contains(&link) && !(link.by_features.is_empty() && linked_scans(s, a).contains(b)) {
+        s.doc_mut().scan_links.push(link);
+    }
+}
+
 /// What a Move of `bodies` takes along (none of `bodies` itself).
-pub(crate) fn carried(s: &Session, bodies: &[String]) -> Carried {
+pub(crate) fn carried(s: &Session, bodies: &[String], linked: bool) -> Carried {
     let state = s.model.state();
     let mut sources: Vec<String> = bodies.iter().filter(|b| state.body(b).is_some_and(|m| m.body.is_mesh())).cloned().collect();
     let mut taken: BTreeSet<String> = bodies.iter().cloned().collect();
     let mut found = Vec::new();
+    if linked {
+        let siblings: BTreeSet<_> = sources.iter().flat_map(|name| linked_scans(s, name)).collect();
+        for name in siblings {
+            if taken.insert(name.clone()) {
+                sources.push(name.clone());
+                found.push(name);
+            }
+        }
+    }
     let mut made: BTreeSet<u64> = BTreeSet::new();
     while let Some(scan) = sources.pop() {
         for f in s.doc.features.iter().filter(|f| !f.suppressed && made_from(f, &scan)) {

@@ -232,7 +232,7 @@ pub(crate) fn drawing(app: &SolveApp) -> bool {
 
 /// The scan under `at` on the screen, and the point of it there.
 fn scan_at(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) -> Option<(String, Vec3)> {
-    crate::scan_snap::scan_hit(app, proj, at, None)
+    crate::scan_snap::scan_under(app, proj, at)
 }
 
 fn dialog(app: &mut SolveApp) -> Option<&mut CurveOnScan> {
@@ -252,9 +252,13 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
         k.closed = true;
         return;
     }
-    let Some((body, point)) = hit else { return };
+    let Some((body, point)) = hit else {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_mesh"));
+        return;
+    };
     // The points are on one scan: the first one clicked.
     if k.scan.as_ref().is_some_and(|s| *s != body) {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_same_mesh"));
         return;
     }
     k.scan = Some(body.clone());

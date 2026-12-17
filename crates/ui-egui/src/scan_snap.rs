@@ -216,11 +216,24 @@ fn ray_hit(app: &SolveApp, proj: &Proj, at: egui::Pos2, only: Option<&str>) -> O
     best
 }
 
+/// Read a click on a scan and explain an empty hit.
+pub(crate) fn scan_under_or_hint(app: &mut SolveApp, proj: &Proj, at: egui::Pos2) -> Option<(String, Vec3)> {
+    let hit = scan_under(app, proj, at);
+    if hit.is_none() {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_mesh"));
+    }
+    hit
+}
+
 /// The scan under the screen point `at`, and the place on it: the scan right under the pointer
 /// ([`scan_hit`], through any model), else the nearest one within [`SNAP_PX`] on the screen (a
 /// click just past a scan's outline lands on the scan, not in the air beyond it).
 pub(crate) fn scan_under(app: &SolveApp, proj: &Proj, at: egui::Pos2) -> Option<(String, Vec3)> {
-    if let Some(found) = scan_hit(app, proj, at, None) {
+    scan_under_on(app, proj, at, None)
+}
+
+pub(crate) fn scan_under_on(app: &SolveApp, proj: &Proj, at: egui::Pos2, body: Option<&str>) -> Option<(String, Vec3)> {
+    if let Some(found) = scan_hit(app, proj, at, body) {
         return Some(found);
     }
     // Rings round the pointer, nearest first: the first ring that touches a scan gives the place
@@ -230,12 +243,65 @@ pub(crate) fn scan_under(app: &SolveApp, proj: &Proj, at: egui::Pos2) -> Option<
         let found = (0..SPOKES)
             .filter_map(|k| {
                 let a = std::f32::consts::TAU * k as f32 / SPOKES as f32;
-                ray_hit(app, proj, at + egui::vec2(a.det_cos(), a.det_sin()) * radius, None)
+                ray_hit(app, proj, at + egui::vec2(a.det_cos(), a.det_sin()) * radius, body)
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, body, point, _)) = found {
             return Some((body, point));
         }
+    }
+    None
+}
+
+/// Give each Scan pick role a tooltip and a message for a rejected click.
+pub(crate) fn explain_inputs(inputs: &mut [crate::selection::SelInput]) {
+    for input in inputs.iter_mut().filter(|input| input.tip.is_none()) {
+        input.tip = Some(match input.label {
+            "Plane" => "ui.scan_pick_plane",
+            "Cutter" => "ui.scan_pick_cutter",
+            "Edges" => "ui.scan_pick_edge",
+            "Surface" | "Surfaces" => "ui.scan_pick_surface",
+            "Model" | "Models" => "ui.scan_pick_model",
+            "On the Target" => "ui.scan_pick_target_point",
+            _ if input.accept == crate::selection::BODIES => "ui.scan_pick_body",
+            _ => "ui.scan_pick_mesh",
+        });
+    }
+}
+
+/// Refuse solid-body hits where the active field is a scan input.
+pub(crate) fn dialog_pick_refusal(
+    session: &solidcraft_engine::Session,
+    dialog: &crate::dialogs::Dialog,
+    pick: &solidcraft_engine::Sel,
+) -> Option<&'static str> {
+    use crate::dialogs::Kind;
+    use solidcraft_engine::Sel;
+    let expects_scan = match dialog.kind {
+        Kind::ScanBase(_) | Kind::ScanAlignDatum(_) | Kind::ScanFit(_) | Kind::ScanFitPatches(_) | Kind::ScanDenoise(_) => true,
+        Kind::ScanSymmetry(_) => dialog.active == 1,
+        Kind::ScanAlignPairs(_) => dialog.active == 0,
+        _ => false,
+    };
+    if !expects_scan {
+        return None;
+    }
+    let name = match pick {
+        Sel::Body { name } | Sel::Face { body: name, .. } | Sel::Edge { body: name, .. } | Sel::Vertex { body: name, .. } => name,
+        _ => return None,
+    };
+    if !session.model.state().body(name).is_some_and(|b| b.body.is_mesh()) {
+        return Some("ui.scan_pick_mesh");
+    }
+    if matches!(dialog.kind, Kind::ScanBase(_) | Kind::ScanAlignDatum(_))
+        && let Some(first) = dialog.inputs.iter().flat_map(|input| &input.items).find_map(|pick| match pick {
+            Sel::Face { body, .. } => Some(body),
+            _ => None,
+        })
+        && first != name
+        && !solidcraft_engine::cmd::scan::placement_members(session, first).contains(name)
+    {
+        return Some("ui.scan_pick_same_set");
     }
     None
 }

@@ -452,6 +452,66 @@ pub fn find(scan: &Scan) -> Option<Mirror> {
     Some(judge(polish(&best, &scene, 12), &scene))
 }
 
+/// A vertical mirror found without changing the scan's up direction. A guide narrows the
+/// search around its horizontal normal. Without one, uniform starts cover symmetric PCA axes.
+pub fn find_for_up(scan: &Scan, up: Vec3, guide: Option<&Guide>) -> Option<Mirror> {
+    use cad_geom::symmetry::{
+        horizontal_dir, onto_offset_plane, plane_offset, polish_2dof_step, project_horizontal, reflect_outside_strip, vertical_guide_normal,
+    };
+    let scene = scene(scan)?;
+    let (center, starts): (_, Vec<_>) = if let Some(g) = guide {
+        let normal = vertical_guide_normal(g.from, g.to, g.toward, up)?;
+        let center = (g.from + g.to) * 0.5;
+        (center, (-5..=5).map(|i| Rigid::turn(up, f64::from(i).to_radians() * 5.0).apply(normal)).collect())
+    } else {
+        (scene.centroid, (0..12).filter_map(|i| horizontal_dir(up, f64::from(i).to_radians() * 15.0)).collect())
+    };
+    let probes = thinned(&scene.samples, 500);
+    let coarse = Table::new(thinned(&scene.vertices, TABLE_LIMIT), (scene.size / 24.0).max(3.0 * scene.spacing));
+    let mut candidates: Vec<_> = starts
+        .into_iter()
+        .filter_map(|axis| {
+            let (normal, point) = refine(axis, center, &probes, &coarse, 0.5 * coarse.cell, scene.size, 6);
+            let normal = project_horizontal(normal, up)?;
+            let raw = assess(axis, center, &scene);
+            let tuned = assess(normal, point, &scene);
+            Some(if tuned.score() < raw.score() { tuned } else { raw })
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.score().total_cmp(&b.score()));
+    let indices = thinned(&(0..scene.vertices.len()).collect::<Vec<_>>(), TABLE_LIMIT);
+    let grid = Table::new(indices.iter().map(|&i| scene.vertices[i]).collect(), 2.5 * scene.spacing);
+    let samples = thinned(&scene.vertices, 6_000);
+    let best = candidates
+        .into_iter()
+        .take(3)
+        .map(|initial| {
+            let mut n = initial.normal;
+            let mut d = plane_offset(initial.point, n);
+            for _ in 0..12 {
+                let pairs: Vec<_> = samples
+                    .iter()
+                    .filter_map(|&x| {
+                        let reflected = reflect_outside_strip(x, n, d, 2.0 * scene.spacing)?;
+                        let i = grid.nearest_within(reflected, 1, f64::INFINITY)?;
+                        let q = *grid.points.get(i)?;
+                        let nu = *scene.normals.get(*indices.get(i)?)?;
+                        (q.dist(reflected) <= 3.0 * scene.spacing).then_some((x, q, nu))
+                    })
+                    .collect();
+                let Some((next, offset, yaw, shift)) = polish_2dof_step(n, up, d, &pairs, scene.size) else { break };
+                (n, d) = (next, offset);
+                if yaw < 1e-10 && shift < 1e-9 * scene.size.max(1.0) {
+                    break;
+                }
+            }
+            let refined = assess(n, onto_offset_plane(initial.point, n, d), &scene);
+            if refined.score() <= initial.score() { refined } else { initial }
+        })
+        .min_by(|a, b| a.score().total_cmp(&b.score()))?;
+    Some(judge(best, &scene))
+}
+
 /// How far a guided plane may turn from the guide's own direction.
 const GUIDE_TURN: f64 = 25.0 * PI / 180.0;
 
@@ -951,10 +1011,18 @@ pub fn square_onto(mirror: &Mirror, axis: Vec3) -> Option<Rigid> {
     let n = mirror.normal.normalized()?;
     let axis = axis.normalized()?;
     let target = if n.dot(axis) >= 0.0 { axis } else { -axis };
-    let mut by = crate::place::turn_onto(n, target);
+    let mut by = crate::place::turn_onto(n, target).about(mirror.point);
     let on = by.apply(mirror.point);
     by.translation -= axis * on.dot(axis);
     Some(by)
+}
+
+/// Align by yaw and a horizontal slide, keeping the height of every point.
+pub fn square_keep_up(mirror: &Mirror, axis: Vec3, max_tilt: f64) -> Result<(Rigid, f64), cad_geom::symmetry::KeepUpError> {
+    let yaw = cad_geom::symmetry::keep_up_yaw(mirror.normal, axis, Vec3::Z, max_tilt)?;
+    let mut by = Rigid::turn(Vec3::Z, yaw.yaw_rad).about(mirror.point);
+    by.translation += cad_geom::symmetry::onto_offset_plane(mirror.point, axis, 0.0) - mirror.point;
+    Ok((by, yaw.tilt_deg))
 }
 
 #[cfg(test)]

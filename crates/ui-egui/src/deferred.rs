@@ -526,6 +526,10 @@ impl SolveApp {
         self.deferred.as_ref().map(|d| d.command.0.as_str())
     }
 
+    pub(crate) fn has_pending_command(&self, id: &str) -> bool {
+        self.computing_command() == Some(id) || self.deferred_queue.iter().any(|(queued, _, _)| queued == id)
+    }
+
     /// Since when a command, or a delete's check, has been computing off the window thread (ms),
     /// if one is.
     pub fn computing_since(&self) -> Option<f64> {
@@ -641,6 +645,7 @@ impl SolveApp {
                     let outcome = match self.take_computed(&id, params, *result) {
                         Ok(_) => crate::operations::Outcome::Done,
                         Err(why) => {
+                            crate::dialogs_scan_verdict::deferred_error(self, &id, &why);
                             self.set_status(why.clone(), true);
                             crate::operations::Outcome::Failed(why)
                         }
@@ -673,7 +678,10 @@ impl SolveApp {
                     }
                     let outcome = match r {
                         Ok(_) => crate::operations::Outcome::Done,
-                        Err(e) => crate::operations::Outcome::Failed(crate::friendly_error(&id, &e)),
+                        Err(e) => {
+                            crate::dialogs_scan_verdict::deferred_error(self, &id, &e);
+                            crate::operations::Outcome::Failed(crate::friendly_error(&id, &e))
+                        }
                     };
                     crate::operations::ended(self, &key, outcome);
                 } else {
@@ -686,6 +694,9 @@ impl SolveApp {
             let (id, params, serial) = self.deferred_queue.remove(0);
             let param_changes = (id == "parameters.change").then(|| params.clone());
             let r = self.run_heavy_as(&id, params, serial);
+            if let Err(error) = &r {
+                crate::dialogs_scan_verdict::deferred_error(self, &id, error);
+            }
             if let Some(params) = param_changes
                 && self.deferred.is_none()
             {

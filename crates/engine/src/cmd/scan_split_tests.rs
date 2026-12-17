@@ -100,6 +100,25 @@ fn a_plane_splits_the_scan_into_two_scans_in_one_undo_step() {
     assert_eq!(mesh_of(&s, &body).1, before, "and puts the scan back");
 }
 
+#[test]
+fn split_scans_share_placement_and_undo() {
+    let mut s = Session::default();
+    let body = scan(&mut s);
+    run(&mut s, "solid.move", json!({"bodies": [body], "translate": [0, 0, 10]}));
+    let split = run(&mut s, "scan.split", json!({"body": body, "plane": {"origin": [0, 0, 18], "normal": [0, 0, 1]}}));
+    let other = split["made"][0]["body"].as_str().unwrap();
+    let lowest = |s: &Session, name| mesh_of(s, name).0.into_iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    let before = [lowest(&s, &body), lowest(&s, other)];
+    let placed = run(&mut s, "scan.rest_on_grid", json!({}));
+    assert_eq!(placed["moved"], true, "{placed}");
+    assert!((lowest(&s, other)).abs() < 1e-9);
+    assert!((lowest(&s, &body) - before[0] + before[1]).abs() < 1e-9, "both halves moved equally");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!([lowest(&s, &body), lowest(&s, other)], before);
+    run(&mut s, "solid.move", json!({"bodies": [body], "translate": [0, 0, 5], "alone": true}));
+    assert_eq!(lowest(&s, other), before[1]);
+}
+
 /// A construction plane up the box, the side behind it kept: written back into the scan, no new
 /// scan made.
 #[test]

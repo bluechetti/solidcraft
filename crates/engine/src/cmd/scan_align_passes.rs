@@ -11,7 +11,7 @@ use solidcraft_scan::align::{self, AllSettings};
 use solidcraft_scan::metrology;
 use solidcraft_scan::register::{self, Settings};
 
-use super::{CommandSpec, Mesh, mesh, move_by};
+use super::{CommandSpec, Mesh, made_from, mesh, move_by, move_features, move_scan_individually, placement_mesh};
 use crate::params::{bad, bool_, num, str_};
 use crate::schema::scan_align_passes::{
     ScanAlignAllParams, ScanAlignAllResult, ScanAlignDatumParams, ScanAlignDatumResult, ScanAlignLink, ScanAlignModelParams, ScanAlignModelResult,
@@ -164,7 +164,7 @@ fn align_all(s: &mut Session, p: &Value) -> Result<Value> {
     let held_now: Vec<bool> = if held.iter().any(|&h| h) { held } else { (0..bodies.len()).map(|i| i == 0).collect() };
     let mut out = Vec::with_capacity(bodies.len());
     for (i, m) in meshes.iter().enumerate() {
-        let feature = if done.placed[i] && !held_now[i] { move_by(s, m, &done.moves[i])? } else { None };
+        let feature = if done.placed[i] && !held_now[i] { move_scan_individually(s, m, &done.moves[i])? } else { None };
         out.push(ScanAlignPass {
             body: m.body.clone(),
             held: held_now[i],
@@ -173,6 +173,10 @@ fn align_all(s: &mut Session, p: &Value) -> Result<Value> {
             searched: done.searched[i].map(str::to_owned),
             feature,
         });
+    }
+    for link in done.links.iter().filter(|l| l.accepted && done.placed[l.a] && done.placed[l.b]) {
+        let features = [link.a, link.b].iter().filter_map(|&i| out[i].feature.as_ref()).flat_map(move_features).collect();
+        made_from::link_scans(s, &bodies[link.a], &bodies[link.b], features);
     }
     let links = done
         .links
@@ -243,7 +247,10 @@ fn align_pairs(s: &mut Session, p: &Value) -> Result<Value> {
             matched = Some(fit.matched);
         }
     }
-    let feature = move_by(s, &scan, &moved)?;
+    let feature = move_scan_individually(s, &scan, &moved)?;
+    if let Some(target) = to.as_deref().filter(|name| s.model.state().body(name).is_some_and(|b| b.body.is_mesh())) {
+        made_from::link_scans(s, &scan.body, target, feature.iter().flat_map(move_features).collect());
+    }
     reply(ScanAlignPairsResult {
         body: scan.body.clone(),
         to,
@@ -266,7 +273,7 @@ fn align_datum(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_array)
         .filter(|a| a.len() == 3)
         .ok_or_else(|| bad(cmd, "`planes` must list three planes {point, normal?}, primary first"))?;
-    let scan = mesh(s, p, cmd)?;
+    let scan = placement_mesh(s, p, cmd)?;
     let tolerance =
         p.get("tolerance").filter(|v| !v.is_null()).map(|v| super::fit_tolerance(s, &json!({ "tolerance": v }), cmd)).transpose()?.flatten();
     let inside = match p.get("inside").filter(|v| !v.is_null()) {
@@ -290,7 +297,14 @@ fn align_datum(s: &mut Session, p: &Value) -> Result<Value> {
                 used.push((false, None));
             }
             None => {
-                let mut ask = json!({ "body": scan.body, "point": [point.x, point.y, point.z] });
+                let picked = str_(plane, "body").unwrap_or(&scan.body);
+                let place = scan.placement.as_ref().filter(|p| !p.linked);
+                let included =
+                    place.map_or_else(|| super::placement_members(s, &scan.body).contains(picked), |p| p.bodies.iter().any(|b| b == picked));
+                if !included {
+                    return Err(bad(cmd, format!("plane {}: `{picked}` is outside the scan placement set", i + 1)));
+                }
+                let mut ask = json!({ "body": picked, "point": [point.x, point.y, point.z] });
                 if let Some(t) = p.get("tolerance").filter(|v| !v.is_null()) {
                     ask["tolerance"] = t.clone();
                 }
@@ -380,20 +394,6 @@ fn model_name(s: &Session, p: &Value, cmd: &str) -> Result<String> {
     }
 }
 
-/// The scan a model alignment moves: `body`, else the selected scan, else the only one.
-fn scan_name(s: &Session, p: &Value, cmd: &str) -> Result<String> {
-    if let Some(name) = str_(p, "body").filter(|n| !n.trim().is_empty()) {
-        return Ok(name.to_owned());
-    }
-    let all = scans(s);
-    let picked: Vec<String> = selected(s).into_iter().filter(|n| all.contains(n)).collect();
-    match (picked.as_slice(), all.as_slice()) {
-        ([one], _) | ([], [one]) => Ok(one.clone()),
-        (_, []) => Err(bad(cmd, "the design has no scan: insert one with Insert Mesh")),
-        _ => Err(bad(cmd, "select the scan to lay on the model")),
-    }
-}
-
 fn align_to_model(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.align_to_model";
     let ignored = num(p, "ignored").unwrap_or(0.2);
@@ -401,11 +401,14 @@ fn align_to_model(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`ignored` is a share from 0 to 0.6"));
     }
     let model = model_name(s, p, cmd)?;
-    let body = scan_name(s, p, cmd)?;
-    if model == body {
-        return Err(bad(cmd, format!("`{body}` is the scan to move: name the model to lay it on with `model`")));
+    let scan = placement_mesh(s, p, cmd)?;
+    if model == scan.body {
+        return Err(bad(cmd, format!("`{model}` is the scan to move: name the model to lay it on with `model`")));
     }
-    let scan = mesh(s, &json!({ "body": body }), cmd)?;
+    let members = scan.placement.as_ref().filter(|p| !p.linked);
+    if members.map_or_else(|| super::placement_members(s, &scan.body).contains(&model), |p| p.bodies.contains(&model)) {
+        return Err(bad(cmd, format!("`{model}` is in the scan set to move: name the reference with `model`")));
+    }
     let reference = surface_of(s, &model, cmd)?;
     let settings = Settings { search: bool_(p, "search").unwrap_or(true), ignored };
     let found = register::register(&scan.scan(), &reference.scan(), &settings).map_err(|e| bad(cmd, e.to_string()))?;

@@ -1,4 +1,20 @@
 {
+  "ar": {
+    "ui.scan_section_axis_missing": "اختر محورًا لنصف المقطع.",
+    "ui.scan_section_half": "نصف المقطع",
+    "ui.scan_section_half_hint": "يحدد الجانب أي نصف من المسح سيُقرأ. ينتج عن كلا الجانبين رسم تخطيطي على الجانب الموجب من Y. أدره حول محور X للرسم.",
+    "ui.scan_section_negative": "سالب",
+    "ui.scan_section_positive": "موجب",
+    "ui.scan_verdict_choose_models": "اختر أجسام النموذج التي تريد فحصها معًا، ثم أعد القراءة."
+  },
+  "de": {
+    "ui.scan_section_axis_missing": "Wählen Sie eine Achse für das Halbprofil.",
+    "ui.scan_section_half": "Halbprofil",
+    "ui.scan_section_half_hint": "Die Seite bestimmt, welche Hälfte des Scans gelesen wird. Beide Seiten erzeugen eine Skizze auf der positiven Y-Seite. Drehen Sie sie um die X-Achse der Skizze.",
+    "ui.scan_section_negative": "Negativ",
+    "ui.scan_section_positive": "Positiv",
+    "ui.scan_verdict_choose_models": "Wählen Sie die gemeinsam zu prüfenden Modellkörper und lesen Sie erneut."
+  },
   "en": {
     "ui.scan_section_axis_missing": "Choose an axis for the half profile.",
     "ui.scan_section_half": "Half profile",
@@ -6,5 +22,45 @@
     "ui.scan_section_negative": "Negative",
     "ui.scan_section_positive": "Positive",
     "ui.scan_verdict_choose_models": "Select the model bodies to check together, then read again."
+  },
+  "he": {
+    "ui.scan_section_axis_missing": "בחרו ציר לחצי הפרופיל.",
+    "ui.scan_section_half": "חצי פרופיל",
+    "ui.scan_section_half_hint": "הצד קובע איזה חצי של הסריקה ייקרא. שני הצדדים יוצרים סקיצה בצד החיובי של Y. סובבו אותה סביב ציר X של הסקיצה.",
+    "ui.scan_section_negative": "שלילי",
+    "ui.scan_section_positive": "חיובי",
+    "ui.scan_verdict_choose_models": "בחרו את גופי המודל לבדיקה משותפת, ואז קראו שוב."
+  },
+  "ja": {
+    "ui.scan_section_axis_missing": "半プロファイルの軸を選択してください。",
+    "ui.scan_section_half": "半プロファイル",
+    "ui.scan_section_half_hint": "読み取るスキャンの半分を側で選択します。どちらの側も Y 軸の正側にスケッチを作成します。スケッチの X 軸を中心に回転させてください。",
+    "ui.scan_section_negative": "負側",
+    "ui.scan_section_positive": "正側",
+    "ui.scan_verdict_choose_models": "まとめて検査するモデルボディを選択し、再読み取りしてください。"
+  },
+  "ko": {
+    "ui.scan_section_axis_missing": "반쪽 프로파일의 축을 선택하세요.",
+    "ui.scan_section_half": "반쪽 프로파일",
+    "ui.scan_section_half_hint": "측면에서 읽어 올 스캔의 절반을 선택합니다. 어느 쪽을 선택해도 스케치는 Y축의 양의 방향에 생성됩니다. 스케치의 X축을 기준으로 회전하세요.",
+    "ui.scan_section_negative": "음의 쪽",
+    "ui.scan_section_positive": "양의 쪽",
+    "ui.scan_verdict_choose_models": "함께 검사할 모델 바디를 선택한 다음 다시 읽으세요."
+  },
+  "vi": {
+    "ui.scan_section_axis_missing": "Chọn trục cho nửa biên dạng.",
+    "ui.scan_section_half": "Nửa biên dạng",
+    "ui.scan_section_half_hint": "Chọn phía để xác định nửa bản quét cần đọc. Cả hai phía đều tạo bản phác thảo ở phía Y dương. Xoay bản phác thảo quanh trục X của nó.",
+    "ui.scan_section_negative": "Phía âm",
+    "ui.scan_section_positive": "Phía dương",
+    "ui.scan_verdict_choose_models": "Chọn các vật thể mô hình cần kiểm tra cùng nhau rồi đọc lại."
+  },
+  "zh": {
+    "ui.scan_section_axis_missing": "为半轮廓选择一条轴。",
+    "ui.scan_section_half": "半轮廓",
+    "ui.scan_section_half_hint": "选择要读取扫描的哪一半。两侧都会在 Y 轴正侧生成草图。绕草图的 X 轴旋转该草图。",
+    "ui.scan_section_negative": "负侧",
+    "ui.scan_section_positive": "正侧",
+    "ui.scan_verdict_choose_models": "选择要一起检查的模型体，然后重新读取。"
   }
 }

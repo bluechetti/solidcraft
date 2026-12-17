@@ -156,6 +156,12 @@ pub struct ScanAlignModelParams {
     /// The scan to move. Default: the selected or only one.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
     /// The model. Default: the selected solid or surface body, else the only one.
     #[serde(default)]
     pub model: Option<String>,
@@ -200,7 +206,7 @@ pub struct ScanAlignModelResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScanAlignAllParams, ScanAlignModelParams, ScanAlignPairsParams};
+    use super::{ScanAlignAllParams, ScanAlignDatumParams, ScanAlignModelParams, ScanAlignPairsParams, ScanDatumPlaneParams};
     use crate::schema::input_schema_for;
     use crate::schema::tests::assert_keys;
 
@@ -208,7 +214,9 @@ mod tests {
     fn schemas_and_the_key_check_agree() {
         assert_keys(input_schema_for::<ScanAlignAllParams>(), &["bodies", "hold", "overlap", "search"]);
         assert_keys(input_schema_for::<ScanAlignPairsParams>(), &["body", "from", "onto", "refine", "to"]);
-        assert_keys(input_schema_for::<ScanAlignModelParams>(), &["body", "ignored", "model", "search"]);
+        assert_keys(input_schema_for::<ScanAlignModelParams>(), &["alone", "bodies", "body", "ignored", "model", "search"]);
+        assert_keys(input_schema_for::<ScanAlignDatumParams>(), &["alone", "bodies", "body", "inside", "planes", "tolerance"]);
+        assert_keys(input_schema_for::<ScanDatumPlaneParams>(), &["body", "normal", "point"]);
     }
 }
 
@@ -266,6 +274,9 @@ pub struct ScanCombineResult {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ScanDatumPlaneParams {
+    /// Scan pass to fit at the picked point. It must belong to the placement set.
+    #[serde(default)]
+    pub body: Option<String>,
     /// A point on the plane; without `normal`, a point on the face of the scan to fit it to.
     pub point: Point3,
     /// The plane's direction, either way. Default: the plane fitted to the face at `point`.
@@ -283,6 +294,12 @@ pub struct ScanAlignDatumParams {
     /// The scan to move. Default: the selected or only one.
     #[serde(default)]
     pub body: Option<String>,
+    /// Explicit scans to place together, instead of `body` and its registered set.
+    #[serde(default)]
+    pub bodies: Option<Vec<String>>,
+    /// With one named or selected scan, place only that scan and its derived geometry.
+    #[serde(default)]
+    pub alone: Option<bool>,
     /// The three planes, primary first.
     pub planes: Vec<ScanDatumPlaneParams>,
     /// A point on the part's side of all three planes. Default: the middle of the scan's box.

@@ -132,6 +132,11 @@ pub trait ToolBody {
         false
     }
 
+    /// A portable host displays a rejected pick alongside the fields.
+    fn rejected_pick(&mut self, id: &'static str) {
+        self.show([Field::hint("pick_refused", solidcraft_ui_text::tr_by_id(id)).target("dialog:pick_refused")]);
+    }
+
     fn popup_visible(&mut self, _id: &'static str) {}
     fn start_drag<T: Send + Sync + 'static>(&mut self, _value: T) {}
     fn take_drop<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
@@ -181,6 +186,10 @@ impl Picks<'_> {
             return false;
         }
         self.dialog.active = role;
+        if let Some(hint) = crate::scan_snap::dialog_pick_refusal(self.session, self.dialog, &selection) {
+            self.dialog.pick_refused = Some(hint);
+            return false;
+        }
         self.dialog.pick(self.session, selection);
         true
     }
@@ -218,6 +227,9 @@ pub(crate) fn picks_range(host: &mut impl ToolBody, dialog: &mut Dialog, session
 /// Present an active command's complete body. A producer may emit dependent groups in sequence
 /// so today's input event can update the valid choices and the command in the same frame.
 pub fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody) -> bool {
+    if let Some(id) = d.pick_refused.filter(|_| d.error.is_none() && app.preview.error.is_none()) {
+        host.rejected_pick(id);
+    }
     crate::hole_presets::rows(host, d, &mut app.preferences.hole_presets, &app.session.doc);
     let can_export = !app.preferences.personal_sheet_rules.is_empty();
     crate::sheet_rule_library::rows(host, d, &app.session.doc, can_export);

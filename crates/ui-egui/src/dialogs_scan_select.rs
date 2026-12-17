@@ -561,7 +561,7 @@ fn run(app: &mut SolveApp, command: &str, p: Value) {
 
 /// The scan under `at` on the screen, and the place of it there.
 fn scan_at(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) -> Option<(String, Vec3)> {
-    crate::scan_snap::scan_hit(app, proj, at, None)
+    crate::scan_snap::scan_under(app, proj, at)
 }
 
 /// The polygon `corners` (on the screen) as places on the plane through the view's target square
@@ -667,6 +667,8 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
                     }
                 }
                 run(app, "scan.select_inside_curve", p);
+            } else {
+                app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_wire"));
             }
         }
         _ => {
@@ -688,7 +690,11 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
                 run(app, "scan.select", p);
                 return;
             }
-            let Some((body, point)) = scan_at(app, proj, at) else { return };
+            let Some((body, point)) = scan_at(app, proj, at) else {
+                let hint = if cloud_target(app, &k).is_some() { "ui.scan_pick_cloud" } else { "ui.scan_pick_mesh" };
+                app.set_tool_hint(solidcraft_ui_text::tr(hint));
+                return;
+            };
             let place = json!([point.x, point.y, point.z]);
             let p = match k.tool {
                 // Up to the creases sharper than the angle, as its hint says: a whole hole's wall.

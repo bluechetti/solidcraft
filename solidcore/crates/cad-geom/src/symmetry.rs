@@ -21,7 +21,10 @@ pub enum KeepUpError {
     /// Non-finite or zero-length input vector.
     InvalidInput,
     /// The mirror plane tilts farther from vertical than allowed (or is horizontal).
-    TiltedFromBase { tilt_deg: f64 },
+    TiltedFromBase {
+        /// Angle of the mirror plane from vertical, in degrees.
+        tilt_deg: f64,
+    },
 }
 
 /// Project `v` onto the plane orthogonal to unit `up` and normalize. Returns `None` when `v` is
@@ -51,10 +54,46 @@ pub fn horizontal_dir(up: Vec3, angle_rad: f64) -> Option<Vec3> {
     (u * det::cos(angle_rad) + v * det::sin(angle_rad)).normalized()
 }
 
+/// The horizontal normal of the plane seen edge-on along a guide.
+pub fn vertical_guide_normal(from: Vec3, to: Vec3, toward: Vec3, up: Vec3) -> Option<Vec3> {
+    project_horizontal((to - from).cross(toward), up)
+}
+
+/// True when a unit base normal points down within the angular tolerance.
+pub fn base_points_down(normal: Vec3, up: Vec3, tolerance_rad: f64) -> bool {
+    normal.dot(-up) >= det::cos(tolerance_rad)
+}
+
+/// The plane through a point with the given unit normal, in normal-offset form.
+pub fn plane_offset(point: Vec3, normal: Vec3) -> f64 {
+    point.dot(normal)
+}
+
+/// The projection of a point onto a plane in unit normal-offset form.
+pub fn onto_offset_plane(point: Vec3, normal: Vec3, offset: f64) -> Vec3 {
+    point - normal * (plane_offset(point, normal) - offset)
+}
+
+/// Reflect a point across a plane, ignoring the strip near the plane.
+pub fn reflect_outside_strip(
+    point: Vec3,
+    normal: Vec3,
+    offset: f64,
+    half_width: f64,
+) -> Option<Vec3> {
+    let signed = plane_offset(point, normal) - offset;
+    (signed.abs() > half_width).then_some(point - normal * (2.0 * signed))
+}
+
 /// Compute the pure yaw rotation about `up` that aligns the horizontal projection of `normal`
 /// onto `±axis` (whichever is nearer), refusing if the mirror plane tilts farther than
 /// `max_tilt_rad` from vertical (including horizontal planes `normal ∥ up`).
-pub fn keep_up_yaw(normal: Vec3, axis: Vec3, up: Vec3, max_tilt_rad: f64) -> Result<KeepUpYaw, KeepUpError> {
+pub fn keep_up_yaw(
+    normal: Vec3,
+    axis: Vec3,
+    up: Vec3,
+    max_tilt_rad: f64,
+) -> Result<KeepUpYaw, KeepUpError> {
     let Some(n) = normal.normalized() else {
         return Err(KeepUpError::InvalidInput);
     };
@@ -86,7 +125,13 @@ pub fn keep_up_yaw(normal: Vec3, axis: Vec3, up: Vec3, max_tilt_rad: f64) -> Res
 /// Each entry in `pairs` is `(sample_x, nearest_q, nearest_normal_nu)`.
 /// Returns `Some((next_n, next_d, step_yaw_abs, step_d_abs))` or `None` when underconstrained.
 #[must_use]
-pub fn polish_2dof_step(n: Vec3, up: Vec3, d: f64, pairs: &[(Vec3, Vec3, Vec3)], size: f64) -> Option<(Vec3, f64, f64, f64)> {
+pub fn polish_2dof_step(
+    n: Vec3,
+    up: Vec3,
+    d: f64,
+    pairs: &[(Vec3, Vec3, Vec3)],
+    size: f64,
+) -> Option<(Vec3, f64, f64, f64)> {
     let up = up.normalized()?;
     let n = project_horizontal(n, up)?;
     let e1 = up.cross(n).normalized()?;
@@ -264,16 +309,24 @@ mod tests {
         let max_tilt = 30.0_f64.to_radians();
         // Horizontal mirror plane (n = Z) must be refused instead of flipping 90 deg.
         let horiz = keep_up_yaw(Vec3::Z, Vec3::X, Vec3::Z, max_tilt);
-        assert!(matches!(horiz, Err(KeepUpError::TiltedFromBase { tilt_deg }) if (tilt_deg - 90.0).abs() < 1e-9));
+        assert!(
+            matches!(horiz, Err(KeepUpError::TiltedFromBase { tilt_deg }) if (tilt_deg - 90.0).abs() < 1e-9)
+        );
 
         // 45 deg tilted plane exceeds 30 deg limit -> refused.
         let steep = keep_up_yaw(Vec3::new(1.0, 0.0, 1.0), Vec3::X, Vec3::Z, max_tilt);
-        assert!(matches!(steep, Err(KeepUpError::TiltedFromBase { tilt_deg }) if (tilt_deg - 45.0).abs() < 1e-6));
+        assert!(
+            matches!(steep, Err(KeepUpError::TiltedFromBase { tilt_deg }) if (tilt_deg - 45.0).abs() < 1e-6)
+        );
 
         // 30 deg yaw + 3 deg tilt -> pure yaw of -30 deg around Z, reporting 3 deg tilt.
         let yaw_in = 30.0_f64.to_radians();
         let tilt_in = 3.0_f64.to_radians();
-        let n = Vec3::new(yaw_in.cos() * tilt_in.cos(), yaw_in.sin() * tilt_in.cos(), tilt_in.sin());
+        let n = Vec3::new(
+            yaw_in.cos() * tilt_in.cos(),
+            yaw_in.sin() * tilt_in.cos(),
+            tilt_in.sin(),
+        );
         let got = keep_up_yaw(n, Vec3::X, Vec3::Z, max_tilt).unwrap();
         assert!((got.tilt_deg - 3.0).abs() < 1e-6, "{got:?}");
         assert!((got.yaw_rad + yaw_in).abs() < 1e-9, "{got:?}");

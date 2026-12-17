@@ -10,7 +10,7 @@ use solidcraft_doc::scan_clean::{CleanStep, Report};
 use solidcraft_scan::register::{self, Settings};
 use solidcraft_scan::{Scan, denoise, poisson};
 
-use super::{CommandSpec, Mesh, mesh, move_by};
+use super::{CommandSpec, Mesh, mesh};
 use crate::params::{bad, bool_, num, str_};
 use crate::schema::scan_mesh::{
     ScanDenoiseParams, ScanDenoiseResult, ScanMeshFromPointsParams, ScanMeshFromPointsResult, ScanRegisterParams, ScanRegisterResult,
@@ -92,9 +92,12 @@ fn pair(s: &Session, p: &Value, cmd: &str) -> Result<(String, String)> {
     let body = named("body");
     let to = match (named("to"), &body) {
         (Some(to), _) => to,
-        (None, Some(body)) => {
-            picked.iter().find(|n| *n != body).cloned().or_else(|| only_other(body)).ok_or_else(|| bad(cmd, "name the scan to lay it on with `to`"))?
-        }
+        (None, Some(body)) => picked
+            .iter()
+            .find(|n| *n != body)
+            .cloned()
+            .or_else(|| only_other(body))
+            .ok_or_else(|| bad(cmd, "name the scan to lay it on with `to`"))?,
         (None, None) => match (picked.first(), all.as_slice()) {
             (Some(first), _) => first.clone(),
             (None, [first, _]) => first.clone(),
@@ -127,7 +130,8 @@ pub(super) fn register_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let mesh_of = |name: &str| mesh(s, &json!({ "body": name }), cmd);
     let (scan, other): (Mesh, Mesh) = (mesh_of(&moving)?, mesh_of(&to)?);
     let found = register::register(&scan.scan(), &other.scan(), &settings).map_err(|e| bad(cmd, e.to_string()))?;
-    let feature = move_by(s, &scan, &found.moved)?;
+    let feature = super::move_scan_individually(s, &scan, &found.moved)?;
+    super::made_from::link_scans(s, &moving, &to, feature.iter().flat_map(super::move_features).collect());
     reply(ScanRegisterResult {
         body: moving,
         to,

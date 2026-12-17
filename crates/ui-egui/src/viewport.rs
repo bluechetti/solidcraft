@@ -8529,10 +8529,8 @@ fn analysis_legend_of_colouring(app: &SolveApp) -> Option<AnalysisLegend> {
 /// colour each was given (red and green unless the command was given others).
 fn compare_legend(app: &SolveApp) -> Option<AnalysisLegend> {
     let faces = &app.session.doc.appearances.faces;
-    let sides = [
-        (solidcraft_engine::cmd::COMPARE_ONLY_IN_A, "ui.compare_only_in_a"),
-        (solidcraft_engine::cmd::COMPARE_ONLY_IN_B, "ui.compare_only_in_b"),
-    ];
+    let sides =
+        [(solidcraft_engine::cmd::COMPARE_ONLY_IN_A, "ui.compare_only_in_a"), (solidcraft_engine::cmd::COMPARE_ONLY_IN_B, "ui.compare_only_in_b")];
     let rows: Vec<(Color32, String, bool)> = sides
         .iter()
         .filter_map(|(look, label)| {
@@ -12732,6 +12730,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     {
         crate::sketch_line_arc::start_drag(app, &proj, a);
     }
+    let mut scan_chord = false;
     if let Some(p) = hover.filter(|_| inside && !finger_double_tap) {
         let pen_select = resp.clicked_by(egui::PointerButton::Primary) && crate::pencil::is_pen_release(app.pen_release, p);
         if app.tool.is_some() && !freehand {
@@ -12800,6 +12799,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         // A side button pressed under the held middle one is CATIA's turn or zoom (#14589): its
         // release picks nothing, accepts no dimension and opens no menu.
         let (left_chord, right_chord) = side_chord_presses(app, ui);
+        scan_chord = left_chord;
         let reference_pick = (resp.clicked() || resp.double_clicked())
             && !menu_click
             && !left_chord
@@ -12884,7 +12884,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                     // A member or plate with a row in the list: the row is marked, or taken out.
                 } else if let Some(mut dialog) = app.dialog.take() {
                     // A pick field clicked into says what it is for when the click is not one (#10428).
-                    if dialog.awaiting_pick {
+                    if dialog.awaiting_pick || (!hits.is_empty() && dialog.command().is_some_and(|id| id.starts_with("scan."))) {
                         dialog.pick_refused = dialog.active_input().and_then(|i| i.tip);
                     }
                     // A sketch clicked for a pattern's or Mirror's objects: say why it is not taken (#10057).
@@ -13622,6 +13622,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Remove Markers, Add Check) takes the clicks until it ends: the dialog's own clicks and drags
     // wait, so one click never acts twice (controls audit 2026-12-10).
     let dialog_clicks = !crate::sketch_tools::click_tool_on(app);
+    let scan_click = resp.clicked() && !menu_click && !scan_chord && !held && !finish_tap && !ink_color_pick && !navigating && !finger_double_tap;
     // Symmetry's guide: with "Draw a guide" on, a primary drag draws the line along the mirror
     // plane instead of selecting.
     if dialog_clicks && crate::dialogs_scan::drawing_guide(app) && !held && primary_nav.is_none() && mode.is_none() {
@@ -13652,12 +13653,11 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         if resp.drag_stopped() || !primary_down {
             crate::dialogs_scan_surface::release(app);
         }
-        if resp.clicked()
-            && let Some(p) = resp.interact_pointer_pos()
-        {
+        if scan_click && let Some(p) = resp.interact_pointer_pos() {
             crate::dialogs_scan_surface::choose(app, &proj, p, mods);
         }
-        if resp.double_clicked()
+        if scan_click
+            && resp.double_clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
             crate::dialogs_scan_surface::double_click(app, &proj, p, mods);
@@ -13666,7 +13666,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Curve on Scan: a click on the scan adds a point (on the first one, closes the curve).
     if dialog_clicks
         && crate::dialogs_scan_curve::drawing(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_curve::click(app, &proj, p));
@@ -13689,7 +13689,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::dialogs_scan_select::keys(app, mods);
         crate::dialogs_scan_select::tick(app, &proj);
         if dialog_clicks
-            && resp.clicked()
+            && scan_click
             && let Some(p) = resp.interact_pointer_pos()
         {
             crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_select::click(app, &proj, p));
@@ -13709,21 +13709,21 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::sketch_tools::end_scan_click_modes_outside(app);
     // Add Check: a click on the model adds a check of the face under it.
     if crate::inspection_plan::adding(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::inspection_plan::click(app, &proj, p, mods.shift);
     }
     // Remove Markers: a click on the scan finds the markers like the one under it.
     if crate::scan_markers::picking(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::scan_markers::click(app, &proj, p);
     }
     // Length on Scan: a click on the scan adds a dot to the line measured on it.
     if crate::scan_line::picking(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::scan_line::click(app, &proj, p);
@@ -13735,7 +13735,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui.ctx().request_repaint_after(after);
     }
     if crate::scan_radius::picking(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::scan_radius::click(app, &proj, p);
@@ -13743,7 +13743,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Scan Deviation: the distance under the pointer; Pin Deviation: a click on the scan labels it.
     crate::scan_deviation::track(app, &proj, hover.filter(|_| !navigating));
     if crate::scan_deviation::pinning(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::scan_deviation::pin_click(app, &proj, p);
@@ -13751,7 +13751,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Fill Holes: a click by an outline ticks or unticks that hole.
     if dialog_clicks
         && crate::dialogs_scan_clean::choosing_holes(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::dialogs_scan_clean::hole_click(app, &proj, p);
@@ -13759,7 +13759,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Sections Along Curve: a click on a 3D curve is the curve the sections follow.
     if dialog_clicks
         && crate::dialogs_scan_sections::choosing(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::dialogs_scan_sections::click(app, &proj, p);
@@ -13767,7 +13767,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // New Free Form with Four Curves: a click on a 3D curve takes it as a side of the face.
     if dialog_clicks
         && crate::dialogs_scan_free_form::choosing_curves(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_free_form::click_curve(app, &proj, p));
@@ -13775,7 +13775,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // New Free Form: a click puts the next corner on what is under it.
     if dialog_clicks
         && crate::dialogs_scan_free_form::drawing(app)
-        && resp.clicked()
+        && scan_click
         && let Some(p) = resp.interact_pointer_pos()
     {
         crate::dialog_drag_undo::scan_click(app, |app| crate::dialogs_scan_free_form::click(app, &proj, p));

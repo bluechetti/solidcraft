@@ -4,8 +4,8 @@ use super::{
     ScanAddFaceParams, ScanBasesParams, ScanBasesResult, ScanCloseSurfaceParams, ScanCompleteParams, ScanCurveParams, ScanDeviationParams,
     ScanDeviationResult, ScanEditNetParams, ScanEditSurfaceParams, ScanFitParams, ScanFitResult, ScanFitSurfaceParams, ScanFitSurfaceResult,
     ScanFloatingParams, ScanFreeFormParams, ScanHolesParams, ScanMergeSurfacesParams, ScanMirrorFreeFormParams, ScanPlaceParams, ScanPlaceResult,
-    ScanReduceParams, ScanRepairParams, ScanSectionParams, ScanSectionsAlongParams, ScanSliceSurfaceParams, ScanSquareParams, ScanStandParams,
-    ScanSymmetryParams, ScanSymmetryResult, ScanWrapSurfaceParams,
+    ScanQuickAlignParams, ScanReduceParams, ScanRepairParams, ScanSectionParams, ScanSectionsAlongParams, ScanSliceSurfaceParams, ScanSquareParams,
+    ScanStandParams, ScanSymmetryParams, ScanSymmetryResult, ScanTurnParams, ScanWrapSurfaceParams,
 };
 use crate::Session;
 use crate::schema::tests::{assert_keys, assert_strict_keeps_todays_errors, conforms};
@@ -13,11 +13,13 @@ use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 
 #[test]
 fn schemas_and_the_key_check_agree() {
-    assert_keys(input_schema_for::<ScanBasesParams>(), &["body"]);
-    assert_keys(input_schema_for::<ScanPlaceParams>(), &["body"]);
-    assert_keys(input_schema_for::<ScanStandParams>(), &["base", "body", "point", "points"]);
+    assert_keys(input_schema_for::<ScanBasesParams>(), &["alone", "bodies", "body"]);
+    assert_keys(input_schema_for::<ScanPlaceParams>(), &["alone", "bodies", "body"]);
+    assert_keys(input_schema_for::<ScanQuickAlignParams>(), &["alone", "bodies", "body", "square_to"]);
+    assert_keys(input_schema_for::<ScanTurnParams>(), &["about", "alone", "bodies", "body", "quarters"]);
+    assert_keys(input_schema_for::<ScanStandParams>(), &["alone", "base", "bodies", "body", "point", "points"]);
     assert_keys(input_schema_for::<ScanSymmetryParams>(), &["body", "guide", "keep", "plane", "saved", "triangles"]);
-    assert_keys(input_schema_for::<ScanSquareParams>(), &["body", "guide", "onto", "plane"]);
+    assert_keys(input_schema_for::<ScanSquareParams>(), &["alone", "bodies", "body", "guide", "keep_base", "onto", "plane"]);
     assert_keys(
         input_schema_for::<ScanFitParams>(),
         &["body", "cloud", "hold", "keep", "make", "point", "radius", "robust", "saved", "tolerance", "triangles"],

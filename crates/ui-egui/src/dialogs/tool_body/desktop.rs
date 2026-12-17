@@ -163,6 +163,9 @@ impl ToolBody for DesktopToolBody<'_> {
         crate::drawing_workspace::gdt::fields(self.ui, draft, given)
     }
 
+    // Desktop presents this beside its existing validation message.
+    fn rejected_pick(&mut self, _id: &'static str) {}
+
     fn scan_rows(
         &mut self,
         app: &mut crate::SolveApp,
@@ -259,6 +262,9 @@ impl ToolBody for egui::Ui {
     ) {
         crate::tool_form::shaft_figure::show(self, target, preview, view, look);
     }
+
+    // Desktop presents this beside its existing validation message.
+    fn rejected_pick(&mut self, _id: &'static str) {}
 
     fn scan_rows(
         &mut self,

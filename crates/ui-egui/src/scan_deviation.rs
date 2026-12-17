@@ -470,13 +470,18 @@ pub(crate) fn pinning(app: &SolveApp) -> bool {
 /// A click while pinning: the place on the scan under it is labelled with its distance.
 pub(crate) fn pin_click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) {
     let Some(map) = current(app) else { return };
-    let Some(q) = scan_under(app, proj, at, &map.scan) else { return };
-    let _ = app.run("scan.deviation_pin", serde_json::json!({"at": [q.x, q.y, q.z]}));
+    let Some(q) = scan_under(app, proj, at, &map.scan) else {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_deviation_mesh"));
+        return;
+    };
+    if let Err(error) = app.run("scan.deviation_pin", serde_json::json!({"at": [q.x, q.y, q.z]})) {
+        app.set_tool_hint(error);
+    }
 }
 
 /// The scan's point under `at` on the screen, through any model in front of it.
 fn scan_under(app: &SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2, scan: &str) -> Option<cad_values::Vec3> {
-    crate::scan_snap::scan_hit(app, proj, at, Some(scan)).map(|(_, point)| point)
+    crate::scan_snap::scan_under_on(app, proj, at, Some(scan)).map(|(_, point)| point)
 }
 
 /// Follows the pointer while the map is shown: the distance at the scan point under it, read at

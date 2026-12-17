@@ -75,6 +75,28 @@ pub struct Mesh {
 }
 
 impl Mesh {
+    /// Append only the indexed geometry, for queries on multiple meshes in one frame.
+    /// Returns false before changing the mesh if the combined geometry cannot be indexed.
+    pub fn append_geometry(&mut self, other: &Self) -> bool {
+        let Ok(base) = u32::try_from(self.positions.len()) else {
+            return false;
+        };
+        let Some(len) = self.positions.len().checked_add(other.positions.len()) else {
+            return false;
+        };
+        if u32::try_from(len).is_err() {
+            return false;
+        }
+        self.positions.extend_from_slice(&other.positions);
+        self.triangles.extend(
+            other
+                .triangles
+                .iter()
+                .map(|triangle| triangle.map(|index| index.saturating_add(base))),
+        );
+        true
+    }
+
     /// Every triangle is lit flat, with its own normal: the mesh has no normals, and its
     /// triangles share their corners (a mesh body's, as a scan's millions of triangles are
     /// kept), so a corner has no normal of its own. `cad_geom::mesh_lit` reads either kind.

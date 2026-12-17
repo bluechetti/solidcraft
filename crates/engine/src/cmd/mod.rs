@@ -93,7 +93,7 @@ mod extrude_component;
 mod face;
 mod face_dxf;
 mod fastener_rationalize;
-mod features;
+pub(crate) mod features;
 mod features_more;
 mod help_text;
 mod hole_stacks;

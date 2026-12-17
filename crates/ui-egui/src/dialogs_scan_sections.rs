@@ -158,7 +158,11 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
     let state = app.session.model.state();
     let wire = hit.filter(|(sketch, id)| state.sketch(*sketch).is_some_and(|ss| ss.sketch.wire_index(id).is_some()));
     drop(state);
-    if let (Some(path), Some(Kind::ScanSections(k))) = (wire, app.dialog.as_mut().map(|d| &mut d.kind)) {
+    let Some(path) = wire else {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_wire"));
+        return;
+    };
+    if let Some(Kind::ScanSections(k)) = app.dialog.as_mut().map(|d| &mut d.kind) {
         k.path = Some(path);
     }
 }
@@ -239,9 +243,39 @@ mod tests {
         let before = h.app.session.doc.features.len();
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
-        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        let loft = h.app.dialog.as_ref().expect("Loft opens");
+        assert!(matches!(loft.kind, Kind::Loft { operation: 0, .. }));
+        assert_eq!(loft.inputs[0].items.len(), 4, "the new sections fill the Loft");
+        assert!(loft.inputs.iter().skip(1).all(|i| i.items.is_empty()), "no rails were inferred");
+        crate::dialogs::cancel(&mut h.app);
         assert_eq!(h.app.session.doc.features.len(), before + 4, "four sections kept");
         h.app.run("edit.undo", json!({})).unwrap();
         assert_eq!(h.app.session.doc.features.len(), before, "one undo step");
+    }
+    #[test]
+    fn open_sections_feed_the_longest_chain_into_each_surface_loft_section() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 5, "name": "Mid"})).unwrap();
+        let mut sketches = Vec::new();
+        for (n, plane) in ["XY", "Mid"].into_iter().enumerate() {
+            let made = h.app.run("sketch.create", json!({"plane": plane, "name": format!("Section {n}")})).unwrap();
+            sketches.push(made["sketch"].as_u64().unwrap());
+            for (id, points) in [("a", [[0, 0], [10, 0]]), ("b", [[10, 0], [20, 0]]), ("apart", [[0, 5], [3, 5]])] {
+                h.app.run("sketch.line", json!({"points": points, "ids": [id]})).unwrap();
+            }
+            if n == 0 {
+                h.app.run("sketch.rectangle.two_point", json!({"p0": [25, 0], "p1": [40, 15]})).unwrap();
+            }
+            h.app.run("sketch.finish", json!({})).unwrap();
+        }
+        crate::dialogs_scan_handoff::open(&mut h.app, crate::dialogs_scan_handoff::Handoff::Loft(sketches));
+        let loft = h.app.dialog.as_ref().unwrap();
+        let commands = crate::dialogs::apply_commands(&h.app, loft).unwrap();
+        assert_eq!(commands[0].0, "surface.loft");
+        let sections = commands[0].1["sections"].as_array().unwrap();
+        assert_eq!(sections.len(), 2);
+        for section in sections {
+            assert_eq!(section["curves"], json!(["a", "b"]));
+        }
     }
 }

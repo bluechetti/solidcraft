@@ -101,11 +101,15 @@ pub(crate) fn picking(_app: &SolveApp) -> bool {
 /// A tap: the round under it read from the scan, changing nothing.
 pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) {
     // The scan itself, through the model: a model's sharp edge built over the scan covers its round.
-    let Some((scan, q)) = crate::scan_snap::scan_under(app, proj, at) else { return };
+    let Some((scan, q)) = crate::scan_snap::scan_under_or_hint(app, proj, at) else { return };
     let at = [q.x, q.y, q.z];
-    let Ok(reply) = app.run("scan.radius", json!({"scan": scan, "at": at})) else {
-        set(Some(State::Picking(None)));
-        return;
+    let reply = match app.run("scan.radius", json!({"scan": scan, "at": at})) {
+        Ok(reply) => reply,
+        Err(error) => {
+            set(Some(State::Picking(None)));
+            app.set_tool_hint(error);
+            return;
+        }
     };
     if let Some(round) = round_of(scan, at, &reply) {
         set(Some(State::Picking(Some(round))));

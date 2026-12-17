@@ -374,7 +374,7 @@ mod tests {
         let undo = h.app.session.undo.len();
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
-        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanVerdict(_))));
         let built = h.app.session.model.state().bodies.iter().find(|b| b.name.ends_with("Reconstructed")).and_then(|b| b.body.volume_at(0.01));
         assert!(built.is_some_and(|v| (v - 96000.0).abs() < 100.0), "the sharp block: {built:?}");
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step for the one step built");

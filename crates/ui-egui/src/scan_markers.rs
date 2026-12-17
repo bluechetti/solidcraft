@@ -60,8 +60,14 @@ pub(crate) fn active(_app: &SolveApp) -> bool {
 /// A click while picking: the markers like the one under it found, without changing the scan.
 pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) {
     // The scan itself, through the model: a model built over the scan covers its markers.
-    let Some((body, q)) = crate::scan_snap::scan_under(app, proj, at) else { return };
-    let Ok(reply) = app.run("scan.remove_markers", json!({"body": body, "at": [q.x, q.y, q.z], "preview": true})) else { return };
+    let Some((body, q)) = crate::scan_snap::scan_under_or_hint(app, proj, at) else { return };
+    let reply = match app.run("scan.remove_markers", json!({"body": body, "at": [q.x, q.y, q.z], "preview": true})) {
+        Ok(reply) => reply,
+        Err(error) => {
+            app.set_tool_hint(error);
+            return;
+        }
+    };
     let centres: Vec<[f64; 3]> = reply["centres"]
         .as_array()
         .map(|a| a.iter().filter_map(|c| Some([c.get(0)?.as_f64()?, c.get(1)?.as_f64()?, c.get(2)?.as_f64()?])).collect())

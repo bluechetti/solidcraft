@@ -7143,6 +7143,15 @@ pub fn is_counted_body_name(name: &str) -> bool {
     name.strip_prefix("Body").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<usize>().is_ok())
 }
 
+/// An alignment between two scans, with the features needed to keep the registration valid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanLink {
+    pub a: String,
+    pub b: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_features: Vec<u64>,
+}
+
 /// The document.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
@@ -7289,6 +7298,8 @@ pub struct Document {
     /// deleting or suppressing the Move puts them back, lifting the suppression places them again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub scan_placed: std::collections::BTreeMap<u64, Vec<u64>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scan_links: Vec<ScanLink>,
     /// Comments of feature-input parameters (by name).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub param_comments: std::collections::BTreeMap<String, String>,
@@ -7893,6 +7904,7 @@ impl Document {
             scan_plans: Default::default(),
             scan_flat_patterns: Vec::new(),
             scan_placed: Default::default(),
+            scan_links: Vec::new(),
             param_comments: Default::default(),
             browser_groups: Vec::new(),
             timeline_groups: Vec::new(),
@@ -7947,6 +7959,14 @@ impl Document {
             return;
         }
         for &(old, new) in pairs {
+            for link in &mut self.scan_links {
+                if link.a == old {
+                    link.a = new.to_owned();
+                }
+                if link.b == old {
+                    link.b = new.to_owned();
+                }
+            }
             for drawing in &mut self.drawings {
                 // An untouched drawing keeps its `Arc`: history tells changes by it.
                 if let Some(renamed) = crate::drawing::with_bodies_renamed(drawing, &[(old, new)]) {
@@ -8291,6 +8311,7 @@ impl Document {
             scan_plans,
             scan_flat_patterns,
             scan_placed,
+            scan_links,
             checks,
         } = self;
         let leave = |part: DesignPart| apart.contains(&part);
@@ -8363,6 +8384,7 @@ impl Document {
             && *scan_plans == other.scan_plans
             && *scan_flat_patterns == other.scan_flat_patterns
             && *scan_placed == other.scan_placed
+            && *scan_links == other.scan_links
             && *checks == other.checks
             && *params == other.params
             && *text_params == other.text_params

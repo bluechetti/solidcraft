@@ -4629,19 +4629,39 @@ fn move_bodies(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(paths) = copied_components(p)? {
         return copy_components(s, p, paths);
     }
+    move_with_carried_scans(s, p, false, true)
+}
+
+/// A move computed in the world by Scan. Registration moves only the pass being registered;
+/// placement moves the aligned set and the geometry derived from it.
+pub(crate) fn move_scans_in_world(s: &mut Session, p: &Value, linked: bool) -> Result<Value> {
+    let mover = super::find_command("solid.move").ok_or_else(|| EngineError::UnknownCommand("solid.move".into()))?;
+    s.check_command(mover, p)?;
+    mover.allowed_for(s, p).map_err(|why| EngineError::Disabled(mover.id.into(), why))?;
+    let normalized = move_matrix_params(p)?;
+    let reply = move_with_carried_scans(s, normalized.as_ref().unwrap_or(p), true, linked)?;
+    crate::frames::note_inner_undoable();
+    Ok(reply)
+}
+
+fn move_with_carried_scans(s: &mut Session, p: &Value, world: bool, linked: bool) -> Result<Value> {
+    let cmd = "solid.move";
     // A scan moved takes what was made from it along (a surface fitted to it, a solid
     // reconstructed from it, a section sketch, a fitted plane), so they stay together; `alone`
     // moves the scan by itself.
-    let (with_made, carried) = with_made_from_scans(s, p);
+    let (with_made, carried) = with_made_from_scans(s, p, linked);
     let p = with_made.as_ref().unwrap_or(p);
+    let split = if world { crate::frames::split_world_move(s, p)? } else { crate::frames::split_move(s, p)? };
+    let _local = world.then(crate::frames::local_geometry);
     let mut reply = if let Some(plan) = crate::frames::placements_moved(s, p) {
         move_placements(s, p, plan)?
-    } else if let Some(moves) = crate::frames::split_move(s, p)? {
+    } else if let Some(moves) = split {
         // Bodies in differently placed frames: one Move feature per frame, each moving its bodies
         // by the world vector and turn mapped into that frame (#9660).
         move_split(s, &moves)?
     } else {
-        move_body_feature(s, p)?
+        let local = if world { crate::frames::local_world_move(s, p)? } else { None };
+        move_body_feature(s, local.as_ref().unwrap_or(p))?
     };
     if !carried.placed.is_empty() {
         // The sketches and constructions made from the scans are placed again by the move itself,
@@ -4673,14 +4693,14 @@ fn move_bodies(s: &mut Session, p: &Value) -> Result<Value> {
 /// `p` with the bodies made from the scans it moves added to its `bodies`, and what the move
 /// takes along; `None` and nothing when it copies, moves `alone`, or moves no scan anything was
 /// made from.
-fn with_made_from_scans(s: &Session, p: &Value) -> (Option<Value>, super::scan::made_from::Carried) {
+pub(crate) fn with_made_from_scans(s: &Session, p: &Value, linked: bool) -> (Option<Value>, super::scan::made_from::Carried) {
     let none = super::scan::made_from::Carried::default();
     if p.get("copy").and_then(Value::as_bool) == Some(true) || p.get("alone").and_then(Value::as_bool) == Some(true) {
         return (None, none);
     }
     let Some(bodies) = p.get("bodies").and_then(Value::as_array) else { return (None, none) };
     let named: Vec<String> = bodies.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-    let carried = super::scan::made_from::carried(s, &named);
+    let carried = super::scan::made_from::carried(s, &named, linked);
     if carried.bodies.is_empty() {
         return (None, carried);
     }

@@ -581,7 +581,11 @@ pub(crate) fn click_curve(app: &mut SolveApp, proj: &crate::viewport::Proj, at: 
     let state = app.session.model.state();
     let wire = hit.filter(|(sketch, id)| state.sketch(*sketch).is_some_and(|ss| ss.sketch.wire_index(id).is_some()));
     drop(state);
-    let (Some(wire), Some(Kind::ScanFreeForm(k))) = (wire, app.dialog.as_mut().map(|d| &mut d.kind)) else { return };
+    let Some(wire) = wire else {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_wire"));
+        return;
+    };
+    let Some(Kind::ScanFreeForm(k)) = app.dialog.as_mut().map(|d| &mut d.kind) else { return };
     if let Some(at) = k.curves.iter().position(|c| *c == wire) {
         k.curves.remove(at);
     } else if k.curves.len() < 4 {

@@ -8670,6 +8670,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         scan_plans,
         scan_flat_patterns,
         scan_placed,
+        scan_links,
         param_comments,
         materials,
         file_materials,
@@ -8748,6 +8749,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         && *scan_plans == b.scan_plans
         && *scan_flat_patterns == b.scan_flat_patterns
         && *scan_placed == b.scan_placed
+        && *scan_links == b.scan_links
         && *param_comments == b.param_comments
         && *materials == b.materials
         && *file_materials == b.file_materials

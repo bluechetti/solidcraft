@@ -182,31 +182,28 @@ pub fn start_datum(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     (id == "scan.align_datum").then(|| (Kind::ScanAlignDatum(AlignDatum), DATUM_FACES.iter().map(|l| SelInput::new(l, FACES, false)).collect()))
 }
 
-/// The point clicked on each face, in order, and the one body they are all on (if one).
-fn datum_picks(inputs: &[SelInput]) -> (Vec<Option<Vec3>>, Option<String>) {
-    let mut bodies: Vec<String> = Vec::new();
-    let points = (0..DATUM_FACES.len())
+/// The picked faces in order, with a primary body only if they belong to one scan set.
+fn datum_picks<'a>(app: &SolveApp, inputs: &'a [SelInput]) -> (Vec<Option<(&'a str, Vec3)>>, Option<String>) {
+    let points: Vec<_> = (0..DATUM_FACES.len())
         .map(|k| {
             items(inputs, k).iter().find_map(|x| match x {
-                Sel::Face { body, point, .. } => {
-                    if !bodies.contains(body) {
-                        bodies.push(body.clone());
-                    }
-                    Some(*point)
-                }
+                Sel::Face { body, point, .. } => Some((body.as_str(), *point)),
                 _ => None,
             })
         })
         .collect();
-    let one = if bodies.len() == 1 { bodies.pop() } else { None };
+    let one = points.iter().flatten().next().and_then(|(first, _)| {
+        let members = solidcraft_engine::cmd::scan::placement_members(&app.session, first);
+        points.iter().flatten().all(|(body, _)| members.contains(*body)).then(|| (*first).to_owned())
+    });
     (points, one)
 }
 
 /// The dialog's rows (after the three inputs): what each face does, until all three are picked.
-pub fn datum_rows(_app: &SolveApp, ui: &mut egui::Ui, _k: &mut AlignDatum, inputs: &[SelInput]) -> bool {
-    let (points, body) = datum_picks(inputs);
+pub fn datum_rows(app: &SolveApp, ui: &mut egui::Ui, _k: &mut AlignDatum, inputs: &[SelInput]) -> bool {
+    let (points, body) = datum_picks(app, inputs);
     if points.iter().all(Option::is_some) && body.is_none() {
-        ui_kit::text(ui, tr("ui.scan_datum_one_scan"), ui_kit::Text::Report("scan_datum_one_scan", true));
+        ui_kit::text(ui, tr("ui.scan_datum_one_set"), ui_kit::Text::Report("scan_datum_one_scan", true));
     } else {
         ui_kit::text(ui, tr("ui.scan_datum_hint"), ui_kit::Text::Hint("scan_datum_hint"));
     }
@@ -214,13 +211,13 @@ pub fn datum_rows(_app: &SolveApp, ui: &mut egui::Ui, _k: &mut AlignDatum, input
 }
 
 /// What OK runs.
-pub fn datum_commands(inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
-    let (points, body) = datum_picks(inputs);
+pub fn datum_commands(app: &SolveApp, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
+    let (points, body) = datum_picks(app, inputs);
     // A face not picked yet, or the three on more than one scan: what to do, not the hint again.
-    let body = body.ok_or_else(|| tr("ui.scan_datum_one_scan").to_owned())?;
+    let body = body.ok_or_else(|| tr("ui.scan_datum_one_set").to_owned())?;
     let planes = points
         .iter()
-        .map(|q| q.map(|q| json!({"point": [q.x, q.y, q.z]})).ok_or_else(|| tr("ui.scan_datum_one_scan").to_owned()))
+        .map(|q| q.map(|(body, q)| json!({"body": body, "point": [q.x, q.y, q.z]})).ok_or_else(|| tr("ui.scan_datum_one_set").to_owned()))
         .collect::<Result<Vec<_>, String>>()?;
     Ok(vec![("scan.align_datum".into(), json!({"body": body, "planes": planes}))])
 }
@@ -231,8 +228,8 @@ pub(crate) fn draw_datum(app: &SolveApp, painter: &egui::Painter, proj: &crate::
     let Kind::ScanAlignDatum(_) = &d.kind else { return };
     let t = solidcraft_theme::Tokens::get();
     let font = egui::FontId::proportional(t.font_label);
-    for (i, q) in datum_picks(&d.inputs).0.iter().enumerate() {
-        if let Some(a) = q.and_then(|q| proj.to_screen(q)) {
+    for (i, q) in datum_picks(app, &d.inputs).0.iter().enumerate() {
+        if let Some(a) = q.and_then(|(_, q)| proj.to_screen(q)) {
             painter.circle_filled(a, 4.0, t.accent);
             painter.text(a + egui::vec2(6.0, -6.0), egui::Align2::LEFT_BOTTOM, (i + 1).to_string(), font.clone(), t.accent);
         }

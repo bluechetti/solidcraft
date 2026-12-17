@@ -174,7 +174,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("c_symmetry")
         .contract(&SQUARE_CONTRACT)
         .output(output_schema_for::<ScanPlaceResult>)
-        .params("body?: mesh body (default: the selected mesh body, else the design's only one); guide?: {from, to: [x,y,z], toward?: [x,y,z]}; plane?: {point, normal}; onto?: YZ (default) | XZ (a vehicle: Y = 0, so stood on its wheels its length runs along X): the smallest turn that lays the mirror plane along that origin plane, then sideways onto it, so it is the mirror plane; a plane given or guided to is used however much matches, the best one found unasked is refused when the scan is no mirror image about it → body, moved, mirror, feature (the Move)"),
+        .params("body?: mesh body (default: the selected mesh body, else the design's only one); guide?: {from, to: [x,y,z], toward?: [x,y,z]}; plane?: {point, normal}; keep_base?: bool (default: enabled for a standing scan when no plane is given); onto?: YZ (default) | XZ (a vehicle: Y = 0, so stood on its wheels its length runs along X): the smallest turn that lays the mirror plane along that origin plane, then sideways onto it, so it is the mirror plane; a plane given or guided to is used however much matches, the best one found unasked is refused when the scan is no mirror image about it → body, moved, mirror, feature (the Move)"),
     CommandSpec::new("scan.complete_by_mirroring", "Complete by Mirroring", crate::checked!("scan.complete_by_mirroring", complete_by_mirroring))
         .at("SCAN", "CLEAN")
         .icon("scan_mirror_fill")
@@ -339,6 +339,7 @@ const NEGLIGIBLE: f64 = 1e-3;
 /// A scan's triangles, copied out of the evaluated model so the session can then move it.
 struct Mesh {
     body: String,
+    placement: Option<Placement>,
     positions: Shared<Vec3>,
     triangles: Shared<[u32; 3]>,
 }
@@ -377,7 +378,7 @@ impl Mesh {
     fn shared(body: String, kept: std::sync::Arc<solidcraft_geom::Mesh>) -> Self {
         let positions = Shared { mesh: kept.clone(), of: |m| &m.positions };
         let triangles = Shared { mesh: kept, of: |m| &m.triangles };
-        Mesh { body, positions, triangles }
+        Mesh { body, placement: None, positions, triangles }
     }
 }
 
@@ -472,6 +473,10 @@ pub fn mesh_body_name(s: &Session, body: Option<&str>, cmd: &str) -> Result<Stri
 
 /// The name of the mesh body [`mesh`] would take, without copying its triangles.
 fn mesh_name(s: &Session, p: &Value, cmd: &str) -> Result<String> {
+    scan_name_in_scope(s, p, cmd, false)
+}
+
+fn scan_name_in_scope(s: &Session, p: &Value, cmd: &str, linked: bool) -> Result<String> {
     let state = s.model.state();
     let named = str_(p, "body").filter(|b| !b.trim().is_empty()).map(str::to_owned);
     let name = match named {
@@ -505,6 +510,17 @@ fn mesh_name(s: &Session, p: &Value, cmd: &str) -> Result<String> {
             {
                 return Ok(k.scan.clone());
             }
+            if linked {
+                let candidates = if selected.is_empty() { &meshes } else { &selected };
+                if let Some(&first) = candidates.first()
+                    && candidates.len() > 1
+                {
+                    let group = made_from::linked_scans(s, first);
+                    if candidates.iter().all(|name| group.contains(*name)) {
+                        return Ok(first.to_owned());
+                    }
+                }
+            }
             match (selected.as_slice(), meshes.as_slice()) {
                 ([one], _) | ([], [one]) => (*one).to_owned(),
                 ([], []) => return Err(bad(cmd, "the design has no scan: insert one with Insert Mesh")),
@@ -519,30 +535,88 @@ fn mesh_name(s: &Session, p: &Value, cmd: &str) -> Result<String> {
     Ok(name)
 }
 
-/// Move the scan by `by` as one Move feature; `None` when the move is negligible.
-fn move_by(s: &mut Session, mesh: &Mesh, by: &Rigid) -> Result<Option<Value>> {
-    move_as(s, mesh, by, false)
+struct Placement {
+    bodies: Vec<String>,
+    linked: bool,
 }
 
-/// [`move_by`], the move handed over as its matrix when `exact` (a quarter turn's entries are 0
-/// and ±1, where an axis and an angle in degrees round them), else as an axis and an angle.
-fn move_as(s: &mut Session, mesh: &Mesh, by: &Rigid, exact: bool) -> Result<Option<Value>> {
+/// Names in one registered scan set, including the named scan.
+pub fn placement_members(s: &Session, body: &str) -> std::collections::BTreeSet<String> {
+    made_from::linked_scans(s, body)
+}
+
+/// Placement reads all selected members in the same world frame.
+fn placement_mesh(s: &Session, p: &Value, cmd: &str) -> Result<Mesh> {
+    let alone = crate::params::bool_(p, "alone").unwrap_or(false);
+    let explicit = p.get("bodies").filter(|v| !v.is_null());
+    let (body, placement) = if let Some(list) = explicit {
+        if str_(p, "body").is_some_and(|name| !name.trim().is_empty()) {
+            return Err(bad(cmd, "give either `body` or `bodies`"));
+        }
+        let why = || bad(cmd, "`bodies` must list one or more mesh body names");
+        let mut bodies = Vec::new();
+        for name in list.as_array().ok_or_else(why)? {
+            let name = name.as_str().filter(|name| !name.trim().is_empty()).ok_or_else(why)?;
+            if !bodies.iter().any(|b| b == name) {
+                bodies.push(name.to_owned());
+            }
+        }
+        let body = bodies.first().cloned().ok_or_else(why)?;
+        if alone && bodies.len() > 1 {
+            return Err(bad(cmd, "`alone` needs one scan"));
+        }
+        (body, Placement { bodies, linked: false })
+    } else {
+        let body = scan_name_in_scope(s, p, cmd, !alone)?;
+        (body.clone(), Placement { bodies: vec![body], linked: !alone })
+    };
+    let members = if placement.linked {
+        placement_members(s, &body).into_iter().filter(|n| n != &body).collect::<Vec<_>>()
+    } else {
+        placement.bodies.iter().skip(1).cloned().collect()
+    };
+    let mut primary = mesh(s, &json!({ "body": body }), cmd)?;
+    primary.placement = Some(placement);
+    if members.is_empty() {
+        return Ok(primary);
+    }
+    let mut merged = solidcraft_geom::Mesh::default();
+    for name in std::iter::once(&body).chain(&members) {
+        let scan = shown_mesh(s, name).ok_or_else(|| bad(cmd, format!("no scan named `{name}`")))?;
+        if !merged.append_geometry(&scan) {
+            return Err(bad(cmd, "the aligned scans have too many vertices to place together"));
+        }
+    }
+    let mut combined = Mesh::made(body, merged);
+    combined.placement = primary.placement;
+    Ok(combined)
+}
+
+/// Move the scan and its active linked passes. A negligible move adds no feature.
+fn move_by(s: &mut Session, mesh: &Mesh, by: &Rigid) -> Result<Option<Value>> {
+    move_as(s, mesh, by, false, true)
+}
+
+/// Registration moves the pass being aligned while retaining its derived geometry.
+fn move_scan_individually(s: &mut Session, mesh: &Mesh, by: &Rigid) -> Result<Option<Value>> {
+    move_as(s, mesh, by, false, false)
+}
+
+/// All parameters are in the world frame. A quarter turn uses the exact matrix.
+fn move_as(s: &mut Session, mesh: &Mesh, by: &Rigid, exact: bool, linked: bool) -> Result<Option<Value>> {
     if !(by.translation.is_finite() && by.rotation.iter().flatten().all(|x| x.is_finite())) {
         return Err(EngineError::Other("the move came out undefined".into()));
     }
     if by.is_negligible(NEGLIGIBLE, mesh.reach()) {
         return Ok(None);
     }
-    // The move is the world's (the scan as it shows); its Move is kept in the scan's component.
-    let by = match placed(s, &mesh.body) {
-        Some(world) => within(&world, by).ok_or_else(|| EngineError::Other("the scan's component cannot be placed".into()))?,
-        None => *by,
-    };
     let t = by.translation;
-    let mut p = json!({"bodies": [mesh.body], "translate": [t.x, t.y, t.z]});
+    let placement = mesh.placement.as_ref().filter(|_| linked);
+    let bodies = placement.map_or(std::slice::from_ref(&mesh.body), |p| p.bodies.as_slice());
+    let mut p = json!({"bodies": bodies, "translate": [t.x, t.y, t.z]});
     if exact {
         let r = by.rotation;
-        p = json!({"bodies": [mesh.body], "matrix": [
+        p = json!({"bodies": bodies, "matrix": [
             [r[0][0], r[0][1], r[0][2], t.x],
             [r[1][0], r[1][1], r[1][2], t.y],
             [r[2][0], r[2][1], r[2][2], t.z],
@@ -551,8 +625,17 @@ fn move_as(s: &mut Session, mesh: &Mesh, by: &Rigid, exact: bool) -> Result<Opti
         p["axis"] = json!([axis.x, axis.y, axis.z]);
         p["angle"] = json!(format!("{:.12} deg", angle.to_degrees()));
     }
-    let mover = super::find_command("solid.move").ok_or_else(|| EngineError::UnknownCommand("solid.move".into()))?;
-    mover.run_nested(s, &p).map(Some)
+    super::features::move_scans_in_world(s, &p, linked && placement.is_none_or(|p| p.linked)).map(Some)
+}
+
+fn move_features(reply: &Value) -> impl Iterator<Item = u64> + '_ {
+    reply
+        .get("features")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .chain(reply.get("feature").filter(|_| reply.get("features").is_none()).and_then(Value::as_u64))
 }
 
 fn base_reply(b: &Base) -> ScanBase {
@@ -575,6 +658,9 @@ fn place_reply(body: String, base: Option<&Base>, feature: Option<Value>) -> Res
         base_index: None,
         base_count: None,
         mirror: None,
+        base_kept: None,
+        tilt_degrees: None,
+        note: None,
         feature,
         param_warnings: Vec::new(),
     };
@@ -762,6 +848,31 @@ fn find_symmetry(s: &mut Session, p: &Value) -> Result<Value> {
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
 }
 
+fn standing_level(scan: &Scan) -> bool {
+    base::bases(scan).iter().any(|b| b.kind != base::BaseKind::Axis && cad_geom::symmetry::base_points_down(b.normal, Vec3::Z, 2.0_f64.to_radians()))
+}
+
+/// The default for the Square to Symmetry dialog and command.
+pub fn symmetry_keeps_base(s: &Session, body: Option<&str>) -> bool {
+    placement_mesh(s, &json!({"body": body}), "scan.square_to_symmetry").is_ok_and(|m| standing_level(&m.scan()))
+}
+
+fn base_square_error(cmd: &str, error: cad_geom::symmetry::KeepUpError) -> EngineError {
+    match error {
+        cad_geom::symmetry::KeepUpError::TiltedFromBase { tilt_deg } => {
+            bad(cmd, format!("the mirror plane tilts {tilt_deg:.1}° from vertical; turn off Keep base level to use it"))
+        }
+        cad_geom::symmetry::KeepUpError::InvalidInput => bad(cmd, "the mirror plane has no direction"),
+    }
+}
+
+/// Validate a picked mirror before the level Square to Symmetry applies it.
+pub fn check_level_mirror(normal: Vec3) -> Result<f64> {
+    cad_geom::symmetry::keep_up_yaw(normal, Vec3::X, Vec3::Z, 2.0_f64.to_radians())
+        .map(|yaw| yaw.tilt_deg)
+        .map_err(|e| base_square_error("scan.square_to_symmetry", e))
+}
+
 fn square_to_symmetry(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.square_to_symmetry";
     // The parameters first, so a malformed call is told so before anything else.
@@ -772,9 +883,25 @@ fn square_to_symmetry(s: &mut Session, p: &Value) -> Result<Value> {
         Some("XZ") => Vec3::Y,
         Some(other) => return Err(bad(cmd, format!("`onto` is YZ or XZ, not `{other}`"))),
     };
-    let mesh = mesh(s, p, cmd)?;
-    let found = chosen_mirror(s, &mesh, p, cmd, true, false, None)?;
-    let by = symmetry::square_onto(&found, axis).ok_or_else(|| bad(cmd, "the mirror plane has no direction"))?;
+    let mesh = placement_mesh(s, p, cmd)?;
+    let explicit = plane_param(p, cmd)?.is_some();
+    let scan = mesh.scan();
+    let keep_base = crate::params::bool_(p, "keep_base").unwrap_or_else(|| !explicit && standing_level(&scan));
+    let found = if keep_base && !explicit {
+        let guide = guide(p, cmd)?.or_else(|| picked_guide(s, &mesh));
+        symmetry::find_for_up(&scan, Vec3::Z, guide.as_ref())
+            .filter(|m| guide.is_some() || m.is_symmetric())
+            .ok_or_else(|| bad(cmd, "no vertical mirror plane was found; draw a guide or turn off Keep base level"))?
+    } else {
+        chosen_mirror(s, &mesh, p, cmd, true, false, None)?
+    };
+    let (by, tilt) = if keep_base {
+        let allowance: f64 = if explicit { 2.0 } else { 30.0 };
+        let (by, tilt) = symmetry::square_keep_up(&found, axis, allowance.to_radians()).map_err(|e| base_square_error(cmd, e))?;
+        (by, Some(tilt))
+    } else {
+        (symmetry::square_onto(&found, axis).ok_or_else(|| bad(cmd, "the mirror plane has no direction"))?, None)
+    };
     let feature = move_by(s, &mesh, &by)?;
     let reply = ScanPlaceResult {
         body: mesh.body,
@@ -783,6 +910,9 @@ fn square_to_symmetry(s: &mut Session, p: &Value) -> Result<Value> {
         base_index: None,
         base_count: None,
         mirror: Some(mirror_reply(&found, false)),
+        base_kept: Some(keep_base),
+        tilt_degrees: tilt,
+        note: tilt.filter(|t| *t > 1.0).map(|t| format!("Kept the base level; the mirror plane tilts {t:.1}° from vertical.")),
         feature,
         param_warnings: Vec::new(),
     };
@@ -790,7 +920,7 @@ fn square_to_symmetry(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn bases(s: &mut Session, p: &Value) -> Result<Value> {
-    let mesh = mesh(s, p, "scan.bases")?;
+    let mesh = placement_mesh(s, p, "scan.bases")?;
     let found = base::bases(&mesh.scan());
     let reply = ScanBasesResult { body: mesh.body, bases: found.iter().map(base_reply).collect(), param_warnings: Vec::new() };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
@@ -808,7 +938,7 @@ fn stand_on_base(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
     };
     // The scan where it shows (see `mesh`): its bases and the ground are the world's.
-    let mesh = mesh(s, p, cmd)?;
+    let mesh = placement_mesh(s, p, cmd)?;
     let scan = mesh.scan();
     let shown = |b: &Base| *b;
     let stand_of = |b: &Base| stand_move(b);
@@ -851,6 +981,9 @@ fn stand_on_base(s: &mut Session, p: &Value) -> Result<Value> {
         base_index: numbered.map(|(i, _)| i),
         base_count: numbered.map(|(_, n)| n),
         mirror: None,
+        base_kept: None,
+        tilt_degrees: None,
+        note: None,
         feature,
         param_warnings: Vec::new(),
     };
@@ -865,16 +998,26 @@ pub fn scan_box(s: &Session, body: Option<&str>) -> Result<(String, Vec3, Vec3)>
     Ok((mesh.body, lo, hi))
 }
 
+/// The world-space bounds of the registered passes placed by Scan alignment tools.
+pub fn placement_box(s: &Session, body: Option<&str>) -> Result<(String, Vec3, Vec3)> {
+    let cmd = "scan.square_to_symmetry";
+    let mesh = placement_mesh(s, &json!({ "body": body }), cmd)?;
+    let (lo, hi) = mesh.scan().bounds().ok_or_else(|| bad(cmd, "the scan has no points"))?;
+    Ok((mesh.body, lo, hi))
+}
+
 /// What the Symmetry dialog shows: the mirror plane found (near `guide`, a line from, to and the
 /// way it was seen from, when one is drawn) and how well the scan matches itself in it. A scan
 /// that is no mirror image is shown as such, not refused. `fill`: for completing the scan, the
 /// plane across its cut when it has one ([`plane_to_fill`]), and a scan with a part on one side
 /// only is no mirror image.
-pub fn symmetry_preview(s: &Session, body: Option<&str>, guide: Option<[Vec3; 3]>, fill: bool) -> Result<ScanMirror> {
+pub fn symmetry_preview(s: &Session, body: Option<&str>, guide: Option<[Vec3; 3]>, fill: bool, square: bool, keep_base: bool) -> Result<ScanMirror> {
     let cmd = "scan.symmetry";
-    let mesh = mesh(s, &json!({ "body": body }), cmd)?;
+    let read = if square { placement_mesh } else { mesh };
+    let mesh = read(s, &json!({ "body": body }), cmd)?;
     let scan = mesh.scan();
     let found = match guide {
+        guide if keep_base => symmetry::find_for_up(&scan, Vec3::Z, guide.map(|[from, to, toward]| Guide { from, to, toward }).as_ref()),
         Some([from, to, toward]) => symmetry::find_guided(&scan, &Guide { from, to, toward }),
         None if fill => plane_to_fill(&scan),
         None => symmetry::find(&scan),
@@ -948,7 +1091,8 @@ fn complete_by_mirroring(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(cmd, "the plane has no direction"))?;
     // Added to the scan itself, a step of its own after it (controls audit 2026-12-10, problem
     // 5: a body of its own beside the scan made two scans, and every later scan tool refused).
-    let step = solidcraft_doc::scan_clean::CleanStep::MirrorFill { point: [point.x, point.y, point.z], normal: [normal.x, normal.y, normal.z], reach };
+    let step =
+        solidcraft_doc::scan_clean::CleanStep::MirrorFill { point: [point.x, point.y, point.z], normal: [normal.x, normal.y, normal.z], reach };
     let done = clean::apply(s, &json!({}), &body, step, cmd)?;
     if let Some(why) = done.nothing {
         return Err(bad(cmd, why));
@@ -1095,7 +1239,7 @@ fn still_standing(m: &Rigid, reach: f64) -> bool {
 /// (wrapped round the bases).
 pub fn base_preview(s: &Session, body: Option<&str>, points: &[Vec3], index: usize) -> Result<BasePreview> {
     let cmd = "scan.stand_on_base";
-    let mesh = mesh(s, &json!({ "body": body }), cmd)?;
+    let mesh = placement_mesh(s, &json!({ "body": body }), cmd)?;
     let scan = mesh.scan();
     let found = base::bases(&scan);
     let count = found.len();
@@ -1144,7 +1288,7 @@ fn stand_points(p: &Value, cmd: &str) -> Result<Vec<Vec3>> {
 fn place_by(s: &mut Session, p: &Value, cmd: &str, how: fn(&Scan) -> Option<Rigid>, refusal: &str) -> Result<Value> {
     // The scan where it shows: the grid and the origin are the world's (`move_by` carries the
     // move into the scan's component).
-    let mesh = mesh(s, p, cmd)?;
+    let mesh = placement_mesh(s, p, cmd)?;
     let by = how(&mesh.scan()).ok_or_else(|| bad(cmd, refusal))?;
     let feature = move_by(s, &mesh, &by)?;
     place_reply(mesh.body, None, feature)
@@ -1158,14 +1302,6 @@ pub(crate) fn placed(s: &Session, body: &str) -> Option<solidcraft_doc::Mat> {
     let occurrence = s.doc.occurrences.iter().find(|o| o.component == component && component != 0)?;
     let world = solidcraft_doc::joints::occurrence_world(&s.doc, occurrence.id);
     (world != solidcraft_doc::IDENTITY).then_some(world)
-}
-
-/// The move `by` (in the world) as its component sees it: into the world, moved, and back.
-fn within(world: &solidcraft_doc::Mat, by: &Rigid) -> Option<Rigid> {
-    let back = solidcraft_doc::mat_inverse(world)?;
-    let from = [Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, 0.0, 100.0)];
-    let to: Vec<Vec3> = from.iter().map(|&q| solidcraft_doc::apply_point(&back, by.apply(solidcraft_doc::apply_point(world, q)))).collect();
-    Rigid::between(&from, &to)
 }
 
 fn rest_on_grid(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1193,7 +1329,7 @@ fn quick_align(s: &mut Session, p: &Value) -> Result<Value> {
         return place_by(s, p, cmd, place::quick_align, "the scan is too round to have a longest direction to lay along X");
     };
     // Square to a flat face: the largest one wherever it lies, or the one grown at the point.
-    let mesh = mesh(s, p, cmd)?;
+    let mesh = placement_mesh(s, p, cmd)?;
     let scan = mesh.scan();
     let normal = match at {
         None => base::planes_anywhere(&scan, scan.extent())
@@ -1241,7 +1377,7 @@ fn turn(s: &mut Session, p: &Value) -> Result<Value> {
             .and_then(|q| i32::try_from(q).ok())
             .ok_or_else(|| bad(cmd, "`quarters` is a whole number of quarter turns (negative the other way)"))?,
     };
-    let mesh = mesh(s, p, cmd)?;
+    let mesh = placement_mesh(s, p, cmd)?;
     let (lo, hi) = mesh.scan().bounds().ok_or_else(|| bad(cmd, "the scan has no points"))?;
     let middle = (lo + hi) / 2.0;
     let rotation = quarter_turn(about, quarters);
@@ -1255,7 +1391,7 @@ fn turn(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .fold(f64::INFINITY, f64::min);
     by.translation.z -= lowest;
-    let feature = move_as(s, &mesh, &by, true)?;
+    let feature = move_as(s, &mesh, &by, true, true)?;
     place_reply(mesh.body, None, feature)
 }
 

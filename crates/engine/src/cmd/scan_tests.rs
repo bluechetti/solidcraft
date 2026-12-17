@@ -532,6 +532,29 @@ fn square_to_symmetry_onto_xz_puts_the_mirror_plane_on_y_zero() {
     assert!(err.contains("YZ or XZ"), "{err}");
 }
 
+#[test]
+fn square_to_symmetry_preserves_base_height_and_refuses_a_steep_plane() {
+    let (mut s, body, _) = session_with_a_symmetric_scan("square-level");
+    let before = bounds(&s, &body);
+    let reply = run(
+        &mut s,
+        "scan.square_to_symmetry",
+        json!({
+            "body": body, "keep_base": true,
+            "plane": {"point": [20, 15, 8], "normal": [0.4, 1, 0.03]}
+        }),
+    );
+    let after = bounds(&s, &body);
+    assert_eq!(reply["base_kept"], true);
+    assert!(reply["note"].is_string(), "{reply}");
+    assert!((after.0.z - before.0.z).abs() < 1e-9 && (after.1.z - before.1.z).abs() < 1e-9);
+    let plane = json!({"point": [20, 15, 8], "normal": [0, 0, 1]});
+    let error = s.execute("scan.square_to_symmetry", &json!({"body": body, "keep_base": true, "plane": plane})).unwrap_err();
+    assert!(error.to_string().contains("Keep base level"), "{error}");
+    assert_eq!(bounds(&s, &body), after, "a refused move leaves the scan in place");
+    assert_eq!(run(&mut s, "scan.square_to_symmetry", json!({"body": body, "keep_base": false, "plane": plane}))["moved"], true);
+}
+
 /// Refused unasked (as a car is, its underbody being no mirror image), Find
 /// Symmetry gives the plane it found in the refusal, ready to pass back as `plane`, so an agent
 /// needs no guide drawn on screen.

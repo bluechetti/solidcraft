@@ -19,6 +19,8 @@ pub struct Verdict {
     open: Option<(String, Value)>,
     show: Option<Value>,
     again: bool,
+    target: Option<Value>,
+    failure: Option<String>,
 }
 
 pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::SelInput>)> {
@@ -33,6 +35,44 @@ fn tr(id: &'static str) -> &'static str {
 /// agent).
 fn kept(app: &SolveApp) -> Option<Value> {
     app.session.scan_verdict.as_ref().filter(|k| k.current(&app.session)).map(|k| k.reply.clone())
+}
+
+/// Open the card on the result of a Scan command, regardless of the current selection.
+pub(crate) fn open_for(app: &mut SolveApp, scan: String, mut models: Vec<String>) {
+    let state = app.session.model.state();
+    models.retain(|name| name != &scan && state.body(name).is_some());
+    if !state.body(&scan).is_some_and(|b| b.body.is_mesh()) || models.is_empty() {
+        return;
+    }
+    models.sort_unstable();
+    models.dedup();
+    let target = json!({"scan": scan, "models": models});
+    let Some(mut dialog) = crate::dialogs::Dialog::for_command(app, "scan.verdict") else { return };
+    let Kind::ScanVerdict(k) = &mut dialog.kind else { return };
+    k.target = Some(target.clone());
+    let current = kept(app).is_some_and(|reply| matches_target(&reply, &target));
+    if !current {
+        let status = app.status.clone();
+        if let Err(error) = app.run_heavy("scan.verdict", target) {
+            k.failure = Some(error);
+        } else if status.is_some() {
+            app.status = status;
+        }
+    }
+    app.dialog = Some(dialog);
+}
+
+fn matches_target(reply: &Value, target: &Value) -> bool {
+    let models = reply.get("models").cloned().unwrap_or_else(|| json!([reply["model"]]));
+    reply["scan"] == target["scan"] && models == target["models"]
+}
+
+pub(crate) fn deferred_error(app: &mut SolveApp, id: &str, error: &str) {
+    if id == "scan.verdict"
+        && let Some(Kind::ScanVerdict(k)) = app.dialog.as_mut().map(|d| &mut d.kind)
+    {
+        k.failure = Some(crate::friendly_error(id, error));
+    }
 }
 
 /// Read the verdict as the dialog opens, unless one was read on the design as it is: false (and
@@ -68,16 +108,23 @@ fn read_now(app: &mut SolveApp) -> bool {
 }
 
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Verdict) -> bool {
-    if app.computing_command() == Some("scan.verdict") {
+    if app.has_pending_command("scan.verdict") {
         ui_kit::text(ui, tr("ui.scan_verdict_reading"), ui_kit::Text::Note("scan_verdict_reading"));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         return false;
     }
-    ui_kit::text(ui, tr("ui.scan_verdict_choose_models"), ui_kit::Text::Hint("scan_verdict_choose_models"));
+    if k.target.is_none() {
+        crate::tool_form::render(ui, [crate::tool_form::Field::hint("scan_verdict_choose_models", tr("ui.scan_verdict_choose_models"))]);
+    }
     if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_survey_read_again"), ui_kit::Button::Normal)).clicked() {
         k.again = true;
     }
-    let Some(r) = kept(app) else {
+    if let Some(error) = &k.failure {
+        use crate::tool_form::{Content, Field, Report};
+        crate::tool_form::render(ui, [Field::content("scan_verdict_error", Content::Report(&[Report::Error(error.clone())]))]);
+        return false;
+    }
+    let Some(r) = kept(app).filter(|r| k.target.as_ref().is_none_or(|t| matches_target(r, t))) else {
         ui_kit::text(ui, tr("ui.scan_verdict_changed"), ui_kit::Text::Note("scan_verdict_changed"));
         return false;
     };
@@ -140,12 +187,20 @@ pub(crate) fn tick(app: &mut SolveApp) {
     let Some(d) = app.dialog.as_mut() else { return };
     let Kind::ScanVerdict(k) = &mut d.kind else { return };
     let (open, show, again) = (k.open.take(), k.show.take(), std::mem::take(&mut k.again));
+    let target = again.then(|| k.target.clone()).flatten();
+    if again {
+        k.failure = None;
+    }
     if let Some(place) = show {
         crate::agent_chat::look_at_place(app, &place);
     }
     if let Some((id, params)) = open {
         crate::dialogs::cancel(app);
         open_step(app, &id, &params);
+    } else if let Some(target) = target {
+        if let Err(error) = app.run_heavy("scan.verdict", target) {
+            deferred_error(app, "scan.verdict", &error);
+        }
     } else if again {
         read_now(app);
     }
@@ -245,6 +300,29 @@ mod tests {
         assert_eq!(explicit["scan_within"], both["scan_within"]);
         assert_eq!(explicit["model_within"], both["model_within"]);
         assert_eq!(h.app.session.model.state().bodies.len(), 3, "the model bodies remain separate");
+    }
+
+    #[test]
+    fn reconstruct_rest_opens_the_verdict_for_its_solid_and_fitted_face() {
+        let mut h = crate::scenario::Harness::new();
+        scan_parts(&mut h, &[(0.0, true), (60.0, false)]);
+        let scan = h.app.session.model.state().bodies[0].name.clone();
+        h.app.run("solid.box", json!({"length": 40, "width": 20, "height": 10, "body_name": "Left"})).unwrap();
+        let fitted = h.app.run("scan.fit_plane", json!({"body": scan, "point": [80, 10, 10], "make": "face"})).unwrap();
+        let right = fitted["face"]["surface"].as_str().unwrap();
+        let picked = |name: &str| json!({"type": "body", "name": name});
+        h.app.run("select.set", json!({"items": [picked(&scan), picked("Left"), picked(right)]})).unwrap();
+        h.app.start("scan.reconstruct_rest");
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        let Some(Kind::ScanVerdict(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the Verdict handoff") };
+        let mut models = ["Left", right];
+        models.sort_unstable();
+        assert_eq!(k.target, Some(json!({"scan": scan, "models": models})));
+        let verdict = kept(&h.app).unwrap();
+        assert_eq!(verdict["models"], json!(models));
+        assert_eq!(verdict["verdict"], "met");
     }
 
     /// With no scan in the design nothing opens and the status says why.

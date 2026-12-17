@@ -1200,7 +1200,7 @@ fn adopt_dialog(
     app: &mut SolveApp,
     mut prepared: solidcraft_engine::ComputedCommands,
     d: &Dialog,
-    fitted_surface: &mut Option<String>,
+    handoff: &mut Option<crate::dialogs_scan_handoff::Handoff>,
 ) -> Result<(), String> {
     if app.file_load_holds() || app.file_picker_busy() {
         return Err("a file operation is in progress".into());
@@ -1212,7 +1212,7 @@ fn adopt_dialog(
     }
     let left_out = prepared.left_out().to_vec();
     let replies = app.session.accept_commands(prepared).map_err(|e| e.to_string())?;
-    *fitted_surface = crate::dialogs_scan_surface::fitted_body(&replies);
+    *handoff = crate::dialogs_scan_handoff::after_apply(d, &replies);
     let built = replies.len();
     app.big_operation = true;
     let made = crate::hole_place::holes_made(&replies);
@@ -2055,6 +2055,9 @@ impl Dialog {
                 Dialog::new(kind, inputs)
             }
         };
+        if id.starts_with("scan.") {
+            crate::scan_snap::explain_inputs(&mut d.inputs);
+        }
         recall(app, &mut d);
         if matches!(d.kind, Kind::Extrude { thin: true, .. }) {
             set_thin(&mut d.inputs, true);
@@ -3464,6 +3467,10 @@ impl Dialog {
 
     /// A pick in the viewport (already accepted by the active input).
     pub fn pick(&mut self, s: &Session, sel: Sel) {
+        if let Some(hint) = crate::scan_snap::dialog_pick_refusal(s, self, &sel) {
+            self.pick_refused = Some(hint);
+            return;
+        }
         self.drag_undo.picked();
         if transform_face::take_pivot(s, self, &sel) {
             return;
@@ -4246,7 +4253,7 @@ fn outermost_profiles(profiles: &[solidcraft_engine::sketch::Profile]) -> impl I
 }
 
 /// The Profiles picks a whole sketch `id` stands for (`drawn_profiles`); none when it is no sketch.
-fn sketch_profiles(s: &Session, id: u64) -> Vec<Sel> {
+pub(crate) fn sketch_profiles(s: &Session, id: u64) -> Vec<Sel> {
     if !s.doc.feature(id).is_some_and(|f| matches!(f.kind, FeatureKind::Sketch { .. })) {
         return Vec::new();
     }
@@ -8137,7 +8144,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     // A plane picked for a new sketch starts it right away.
     let mut then_start = None;
-    let mut fitted_surface = None;
+    let mut handoff = None;
     if matches!(d.kind, Kind::Sketch)
         && d.extra.remove("fixed_plane").and_then(|v| v.as_bool()).unwrap_or(false)
         && let Some(sel) = d.inputs.first().and_then(|i| i.items.first())
@@ -8199,8 +8206,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 // On the window thread too (no apply off it): a scan tool's previewed result is
                 // taken, not computed again.
                 None => Some(match kept_preview(app, &d) {
-                    Some(prepared) => adopt_dialog(app, prepared, &d, &mut fitted_surface),
-                    None => run_primed(app, &d, &mut fitted_surface),
+                    Some(prepared) => adopt_dialog(app, prepared, &d, &mut handoff),
+                    None => run_primed(app, &d, &mut handoff),
                 }),
             },
         };
@@ -8254,7 +8261,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 Err(error) => d.refuse(app, error),
             }
         } else {
-            let run = result.and_then(|prepared| adopt_dialog(app, prepared, &d, &mut fitted_surface));
+            let run = result.and_then(|prepared| adopt_dialog(app, prepared, &d, &mut handoff));
             match run {
                 Ok(()) => {
                     cancel = !apply_again;
@@ -8311,10 +8318,6 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // A scan stood on its base may still face the wrong way: Turn Scan opens once this closes.
     if applied && !apply_again && matches!(d.kind, Kind::ScanBase(_)) {
         crate::dialogs_scan_turn::after_stand();
-    }
-    // Scan to CAD ends on its verdict: what is done and what is not, and where.
-    if applied && !apply_again && matches!(&d.kind, Kind::ScanRun(k) if k.id == "scan.to_cad") {
-        then_start = Some("scan.verdict");
     }
     if applied && d.editing.is_none() {
         remember(app, &d);
@@ -8383,9 +8386,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     if applied
         && !apply_again
-        && let Some(body) = fitted_surface
+        && let Some(handoff) = handoff
     {
-        crate::dialogs_scan_surface::edit_body(app, &body);
+        crate::dialogs_scan_handoff::open(app, handoff);
     }
     if let Some(split) = split {
         crate::end_plate_canvas::split(app, split);
@@ -9747,22 +9750,22 @@ fn edges_by_body(s: &Session, picks: &[Sel]) -> Vec<(String, Vec<Vec3>)> {
 
 /// Run the dialog's commands on the window thread, taking the Join its operation check already
 /// evaluated for them (#6901).
-fn run_primed(app: &mut SolveApp, d: &Dialog, fitted_surface: &mut Option<String>) -> Result<(), String> {
+fn run_primed(app: &mut SolveApp, d: &Dialog, handoff: &mut Option<crate::dialogs_scan_handoff::Handoff>) -> Result<(), String> {
     let joined = apply_commands(app, d).ok().and_then(|cmds| app.op_check.joined_for(&cmds, app.session.revision));
     if let Some(joined) = &joined {
         app.session.prime(joined);
     }
-    let r = run_dialog_with_fit(app, d, fitted_surface);
+    let r = run_dialog_with_handoff(app, d, handoff);
     app.session.unprime();
     r
 }
 
 #[cfg(test)]
 pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
-    run_dialog_with_fit(app, d, &mut None)
+    run_dialog_with_handoff(app, d, &mut None)
 }
 
-fn run_dialog_with_fit(app: &mut SolveApp, d: &Dialog, fitted_surface: &mut Option<String>) -> Result<(), String> {
+fn run_dialog_with_handoff(app: &mut SolveApp, d: &Dialog, handoff: &mut Option<crate::dialogs_scan_handoff::Handoff>) -> Result<(), String> {
     if let Kind::Sheet(crate::dialogs_sheet::Sm::ExportDxf { body, options }) = &d.kind {
         crate::dialogs_sheet::export_flat(app, body, Some(*options));
         return Ok(());
@@ -9794,7 +9797,7 @@ fn run_dialog_with_fit(app: &mut SolveApp, d: &Dialog, fitted_surface: &mut Opti
     }
     if computes_on_ok(d) || matches!(d.kind, Kind::ScanReconstruct(_)) {
         let prepared = DialogComputation::new(app, d)?.compute()?;
-        return adopt_dialog(app, prepared, d, fitted_surface);
+        return adopt_dialog(app, prepared, d, handoff);
     }
     if let Kind::Assembly(k) = &d.kind
         && let Some(made) = crate::dialogs_assembly::run_new_component(app, k, &d.inputs)
@@ -9832,7 +9835,7 @@ fn run_dialog_with_fit(app: &mut SolveApp, d: &Dialog, fitted_surface: &mut Opti
             }
         }
     }
-    *fitted_surface = crate::dialogs_scan_surface::fitted_body(&replies);
+    *handoff = crate::dialogs_scan_handoff::after_apply(d, &replies);
     let made = crate::hole_place::holes_made(&replies);
     crate::hole_place::group_made(app, d, made);
     if let Kind::Section { offset, flip, hatch, edit, rx, ry, .. } = &d.kind {
@@ -12236,7 +12239,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, 
         Kind::ShaftSpline(k) => return crate::dialogs_shaft_spline::commands_with(app, k, &d.inputs),
         Kind::Plastic(k) => return crate::dialogs_plastic::commands(app, k, &d.inputs, &d.extra),
         Kind::Frame(k) => return crate::dialogs_frame::commands(app, k, &d.inputs, &d.extra),
-        Kind::ScanBase(k) => return crate::dialogs_scan::commands(k, &d.inputs),
+        Kind::ScanBase(k) => return crate::dialogs_scan::commands(app, k, &d.inputs),
         Kind::ScanSymmetry(k) => return crate::dialogs_scan::symmetry_commands(k),
         Kind::ScanEditSurface(k) => return crate::dialogs_scan_surface::commands(k),
         Kind::ScanFitSurface(k) => return crate::dialogs_scan_surface::fit_commands(k, &d.inputs),
@@ -12247,7 +12250,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, 
         Kind::ScanSliceSurface(k) => return crate::dialogs_scan_slice::commands(app, k, &d.inputs),
         Kind::ScanSplit(k) => return crate::dialogs_scan_split::commands(app, k, &d.inputs),
         Kind::ScanAlignPairs(k) => return crate::dialogs_scan_align_passes::commands(k, &d.inputs),
-        Kind::ScanAlignDatum(_) => return crate::dialogs_scan_align_passes::datum_commands(&d.inputs),
+        Kind::ScanAlignDatum(_) => return crate::dialogs_scan_align_passes::datum_commands(app, &d.inputs),
         Kind::ScanFillet(k) => return crate::dialogs_scan_fillet::commands(k, &d.inputs),
         Kind::SurfaceCheck(_) => return crate::dialogs_surface_check::commands(),
         Kind::ScanFlatten(k) => return crate::dialogs_scan_flatten::commands(app, k, &d.inputs),

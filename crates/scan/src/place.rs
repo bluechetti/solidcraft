@@ -85,7 +85,7 @@ impl Rigid {
     }
 
     /// The same turn about the point `pivot` instead of the origin: `pivot` stays where it is.
-    fn about(self, pivot: Vec3) -> Self {
+    pub(crate) fn about(self, pivot: Vec3) -> Self {
         Rigid { translation: pivot - self.turned(pivot), ..self }
     }
 

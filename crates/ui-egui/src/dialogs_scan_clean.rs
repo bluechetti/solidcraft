@@ -489,6 +489,8 @@ pub(crate) fn hole_click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: e
     let outlines = outlines.clone();
     if let Some(i) = under(&outlines, proj, at) {
         k.turn(&outlines, i);
+    } else {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_hole"));
     }
 }
 

@@ -10,10 +10,10 @@
 
 use cad_values::{Region2, Vec2, Vec3};
 use serde_json::{Value, json};
+use solidcraft_doc::scan_clean::{CleanStep, SplitCutter};
 use solidcraft_geom::prelude::*;
 use solidcraft_scan::curve::{self, Laid};
 use solidcraft_scan::fit::{Kind, Shape};
-use solidcraft_doc::scan_clean::{CleanStep, SplitCutter};
 use solidcraft_scan::split::{self, Cut, Cutter, Sides};
 
 use super::{CommandSpec, Mesh, mesh};
@@ -120,7 +120,9 @@ impl Planned {
             Some([l.x, l.y, l.z])
         };
         let cutter = match self.saved.as_ref()? {
-            SplitCutter::Plane { point: at, normal } => SplitCutter::Plane { point: point(*at), normal: way(Vec3::new(normal[0], normal[1], normal[2]))? },
+            SplitCutter::Plane { point: at, normal } => {
+                SplitCutter::Plane { point: point(*at), normal: way(Vec3::new(normal[0], normal[1], normal[2]))? }
+            }
             SplitCutter::Curve { points, closed, facing, reach, ribbon } => SplitCutter::Curve {
                 points: points.iter().map(|q| point(*q)).collect(),
                 closed: *closed,
@@ -615,6 +617,11 @@ pub(super) fn split_scan(s: &mut Session, p: &Value) -> Result<Value> {
                 // The slab chosen, ready to delete.
                 s.selection = vec![crate::Sel::Body { name }];
             }
+        }
+    }
+    if let Some(split) = feature {
+        for side in &made {
+            super::made_from::link_scans(s, &planned.body, &side.body, vec![split, side.feature]);
         }
     }
     reply(ScanSplitResult {

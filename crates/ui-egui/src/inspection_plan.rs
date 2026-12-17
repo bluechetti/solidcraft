@@ -46,13 +46,20 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
             _ => None,
         })
     };
-    let Some((body, q)) = hit else { return };
+    let Some((body, q)) = hit else {
+        app.set_tool_hint(solidcraft_ui_text::tr("ui.scan_pick_model_face"));
+        return;
+    };
     let face = json!({"body": body, "point": [q.x, q.y, q.z]});
     if shift {
         let first = ADDING.with(|a| a.borrow_mut().as_mut().and_then(Option::take));
         match first {
             Some((b1, p1)) => {
-                let _ = app.run("inspect.check_add", json!({"kind": "distance", "face": {"body": b1, "point": [p1.x, p1.y, p1.z]}, "face2": face}));
+                let params = json!({"kind": "distance", "face": {"body": b1, "point": [p1.x, p1.y, p1.z]}, "face2": face});
+                if let Err(error) = app.run("inspect.check_add", params) {
+                    ADDING.with(|a| *a.borrow_mut() = Some(Some((b1, p1))));
+                    app.set_tool_hint(error);
+                }
             }
             None => ADDING.with(|a| {
                 if let Some(slot) = a.borrow_mut().as_mut() {
@@ -62,7 +69,9 @@ pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::
         }
         return;
     }
-    let _ = app.run("inspect.check_add", json!({"kind": "auto", "face": face}));
+    if let Err(error) = app.run("inspect.check_add", json!({"kind": "auto", "face": face})) {
+        app.set_tool_hint(error);
+    }
 }
 
 /// The results, if shown and still standing for the design.

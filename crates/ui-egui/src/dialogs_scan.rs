@@ -127,7 +127,7 @@ fn tr(text: &str) -> &str {
 }
 
 /// The clicks on the scan: the scan (the first click's) and the points on it.
-fn picked(inputs: &[SelInput]) -> Option<(&str, Vec<Vec3>)> {
+fn picked<'a>(app: &SolveApp, inputs: &'a [SelInput]) -> Option<(&'a str, Vec<Vec3>)> {
     let faces: Vec<(&str, Vec3)> = crate::selection::items(inputs, 0)
         .iter()
         .filter_map(|s| match s {
@@ -136,12 +136,13 @@ fn picked(inputs: &[SelInput]) -> Option<(&str, Vec<Vec3>)> {
         })
         .collect();
     let body = faces.first()?.0;
-    Some((body, faces.iter().filter(|(b, _)| *b == body).map(|(_, p)| *p).collect()))
+    let members = solidcraft_engine::cmd::scan::placement_members(&app.session, body);
+    Some((body, faces.iter().filter(|(b, _)| members.contains(*b)).map(|(_, p)| *p).collect()))
 }
 
 /// Work out what to mark, when the choice or the design has changed since it last was.
 fn refresh(app: &SolveApp, k: &mut StandBase, inputs: &[SelInput]) {
-    let pick = picked(inputs);
+    let pick = picked(app, inputs);
     let points = pick.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
     let key = Key {
         points: points.iter().map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]).collect(),
@@ -171,7 +172,7 @@ fn refresh(app: &SolveApp, k: &mut StandBase, inputs: &[SelInput]) {
 /// The dialog's own rows (after the face input); true when Enter was pressed in a value.
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut StandBase, inputs: &[SelInput]) -> bool {
     refresh(app, k, inputs);
-    let picked = picked(inputs).is_some();
+    let picked = picked(app, inputs).is_some();
     let Some(shown) = &k.shown else { return false };
     match &shown.result {
         Err(why) => {
@@ -209,12 +210,12 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut StandBase, inputs: &[SelI
 }
 
 /// The command the dialog's OK runs: stand on the face clicked, or on the base chosen.
-pub fn commands(k: &StandBase, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
+pub fn commands(app: &SolveApp, k: &StandBase, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let shown = k.shown.as_ref().ok_or("still finding the bases")?;
     let p = shown.result.as_ref().map_err(Clone::clone)?;
     let mut params = Map::new();
     params.insert("body".into(), json!(p.found.body));
-    match picked(inputs).map(|(_, p)| p).unwrap_or_default().as_slice() {
+    match picked(app, inputs).map(|(_, p)| p).unwrap_or_default().as_slice() {
         [] => params.insert("base".into(), json!(p.found.index.unwrap_or(0))),
         [point] => params.insert("point".into(), json!([point.x, point.y, point.z])),
         points => params.insert("points".into(), json!(points.iter().map(|q| [q.x, q.y, q.z]).collect::<Vec<_>>())),
@@ -245,6 +246,7 @@ pub(crate) fn gpu_marks(app: &SolveApp) -> Option<GpuCloud> {
 pub struct Symmetry {
     /// What OK does: [`KEEP`] the plane, [`SQUARE`] (make it X = 0) or [`COMPLETE`] by mirroring.
     pub square: usize,
+    keep_base: usize,
     /// The scan is coloured by how far each point's reflection lands from it.
     pub colour: bool,
     colouring: Option<Colouring>,
@@ -280,7 +282,7 @@ pub fn refill(k: &mut Symmetry, step: &solidcraft_engine::doc::scan_clean::Clean
 
 /// What a Symmetry search was made for: the guide, the design, the plane picked, whether OK
 /// completes, the scan, and the plane a step edited was saved with.
-type FoundKey = (Option<[[u64; 3]; 3]>, u64, Option<[[u64; 3]; 2]>, bool, Option<String>, Option<[[u64; 3]; 2]>);
+type FoundKey = (Option<[[u64; 3]; 3]>, u64, Option<[[u64; 3]; 2]>, usize, usize, Option<String>, Option<[[u64; 3]; 2]>);
 
 #[derive(Clone, Debug)]
 struct Found {
@@ -289,6 +291,7 @@ struct Found {
     mirror: Result<ScanMirror, String>,
     /// The plane picked and used as it is, by name.
     plane: Option<String>,
+    keep_base: bool,
 }
 
 fn bits(v: Vec3) -> [u64; 3] {
@@ -374,23 +377,35 @@ fn search(app: &SolveApp, k: &mut Symmetry, inputs: &[SelInput]) {
         k.guide.map(|g| g.map(bits)),
         app.session.revision,
         picked.as_ref().map(|(_, p, n)| [bits(*p), bits(*n)]),
-        k.square == COMPLETE,
+        k.square,
+        k.keep_base,
         scan.clone(),
         k.saved.map(|(p, n)| [bits(p), bits(n)]),
     );
     if k.found.as_ref().is_some_and(|f| f.key == key) {
         return;
     }
-    let body = scan_box(&app.session, scan.as_deref()).ok();
+    let body = if k.square == SQUARE {
+        solidcraft_engine::cmd::scan::placement_box(&app.session, scan.as_deref()).ok()
+    } else {
+        scan_box(&app.session, scan.as_deref()).ok()
+    };
     let on = body.as_ref().map(|b| b.0.as_str());
     // A plane picked, else a guide drawn, else the plane a step edited was saved with, else found.
     let given = picked.as_ref().map(|(_, p, n)| (*p, *n)).or(k.saved.filter(|_| k.guide.is_none()));
+    let keep_base = k.square == SQUARE
+        && match k.keep_base {
+            1 => true,
+            2 => false,
+            _ => given.is_none() && solidcraft_engine::cmd::scan::symmetry_keeps_base(&app.session, on),
+        };
     let mirror = match given {
-        Some((point, normal)) => solidcraft_engine::cmd::scan::mirror_preview(&app.session, on, point, normal, k.square == COMPLETE),
-        None => symmetry_preview(&app.session, on, k.guide, k.square == COMPLETE),
+        Some((point, normal)) => solidcraft_engine::cmd::scan::mirror_preview(&app.session, on, point, normal, k.square == COMPLETE)
+            .and_then(|m| if keep_base { solidcraft_engine::cmd::scan::check_level_mirror(normal).map(|_| m) } else { Ok(m) }),
+        None => symmetry_preview(&app.session, on, k.guide, k.square == COMPLETE, k.square == SQUARE, keep_base),
     }
     .map_err(|e| e.to_string());
-    k.found = Some(Found { key, body, mirror, plane: picked.map(|(name, _, _)| name) });
+    k.found = Some(Found { key, body, mirror, plane: picked.map(|(name, _, _)| name), keep_base });
 }
 
 /// Colour the scan again when the plane or the design has changed (and the colouring is on).
@@ -434,8 +449,12 @@ fn mismatch_colours() -> [[u8; 3]; 2] {
 
 /// The Symmetry dialog's rows.
 pub fn symmetry_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Symmetry, inputs: &[SelInput]) -> bool {
-    search(app, k, inputs);
     let ids = |id: &'static str| solidcraft_ui_text::tr(id);
+    if k.square == SQUARE {
+        let values = [ids("ui.scan_keep_base_auto"), ids("ui.scan_keep_base_on"), ids("ui.scan_keep_base_off")];
+        crate::tool_form::render(ui, [crate::tool_form::Field::choice("scan_keep_base", "ui.scan_keep_base", &mut k.keep_base, &values)]);
+    }
+    search(app, k, inputs);
     if let Some(found) = &k.found {
         match &found.mirror {
             Err(why) => {
@@ -448,6 +467,13 @@ pub fn symmetry_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Symmetry, inputs
                 form_row(ui, ids("ui.scan_symmetry_off"), |ui| ui_kit::text(ui, &off, ui_kit::Text::Cell));
                 let verdict = if m.symmetric { ids("ui.scan_symmetry_yes") } else { ids("ui.scan_symmetry_no") };
                 ui_kit::text(ui, verdict, ui_kit::Text::Hint("scan_symmetry_verdict"));
+                if found.keep_base
+                    && let Ok(tilt) = solidcraft_engine::cmd::scan::check_level_mirror(Vec3::from(m.normal))
+                    && tilt > 1.0
+                {
+                    let note = solidcraft_ui_text::format("ui.scan_keep_base_tilt", &[("tilt", &format!("{tilt:.1}"))]);
+                    crate::tool_form::render(ui, [crate::tool_form::Field::hint("scan_base_tilt", &note)]);
+                }
             }
         }
     }
@@ -514,6 +540,9 @@ pub fn symmetry_commands(k: &Symmetry) -> Result<Vec<(String, Value)>, String> {
     }
     // The plane shown is the one OK uses, however much of the scan matches it.
     params.insert("plane".into(), json!({"point": mirror.point, "normal": mirror.normal}));
+    if k.square == SQUARE {
+        params.insert("keep_base".into(), json!(found.keep_base));
+    }
     // A Mirror Fill step edited keeps the reach it was made with.
     if let Some(reach) = k.reach.filter(|_| k.square == COMPLETE) {
         params.insert("reach".into(), json!(format!("{reach} mm")));

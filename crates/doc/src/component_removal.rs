@@ -79,6 +79,7 @@ impl Document {
     }
 
     fn drop_body_records(&mut self, gone: &BTreeSet<String>) {
+        self.scan_links.retain(|link| !gone.contains(&link.a) && !gone.contains(&link.b));
         self.materials.retain(|name, _| !gone.contains(name));
         self.file_materials.retain(|name, _| !gone.contains(name));
         self.appearances.bodies.retain(|name, _| !gone.contains(name));

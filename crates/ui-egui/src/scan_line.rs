@@ -107,7 +107,7 @@ fn measured(app: &mut SolveApp, mut line: Line) -> Line {
 /// scan starts a new line there.
 pub(crate) fn click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) {
     let Some(mut line) = state() else { return };
-    let Some((scan, q)) = crate::scan_snap::scan_under(app, proj, at) else { return };
+    let Some((scan, q)) = crate::scan_snap::scan_under_or_hint(app, proj, at) else { return };
     if line.scan != scan {
         line = Line { scan, ..Line::default() };
     }

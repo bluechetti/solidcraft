@@ -713,7 +713,7 @@ pub fn pipe_bends(reading: &Reading) -> usize {
 }
 
 /// The body Reconstruct builds on scan `scan`.
-pub(super) fn built_name(scan: &str) -> String {
+pub fn built_name(scan: &str) -> String {
     format!("{scan} Reconstructed")
 }
 
