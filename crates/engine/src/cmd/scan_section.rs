@@ -538,6 +538,43 @@ fn half_plane(s: &Session, p: &Value, cmd: &str) -> Result<Option<(Value, f64)>>
     Ok(Some((json!({"origin": at(origin), "x_dir": at(along), "y_dir": at(across)}), side)))
 }
 
+/// Keep one side of the cut and close it along the axis where it meets the axis.
+fn half_runs(runs: &[solidcraft_scan::section::Run], side: f64, tolerance: f64) -> Vec<solidcraft_scan::section::Run> {
+    solidcraft_scan::section::half(runs, side, 2.0 * tolerance)
+        .into_iter()
+        .map(|(points, closed)| solidcraft_scan::section::Run { triangles: vec![0; points.len()], points, closed })
+        .collect()
+}
+
+/// Fit one cut again to the part folded around its axis, and keep its ends on that axis.
+fn refit_half(s: &Session, scan: &str, plane: cad_values::Plane, side: f64, tolerance: f64, outlines: &mut [(Outline, bool)]) -> Vec<String> {
+    let mut refits = Vec::new();
+    for (outline, closed) in outlines {
+        let again = super::with_shown(s, scan, |p, t| {
+            solidcraft_scan::turned_fit::refit_said(
+                &Scan::new(p, t),
+                plane.origin,
+                plane.x,
+                side,
+                outline,
+                *closed,
+                tolerance,
+                REFIT_REACH * tolerance,
+            )
+        });
+        match again {
+            Some(Ok((fitted, said))) => {
+                *outline = fitted;
+                refits.push(said);
+            }
+            Some(Err(why)) => refits.push(format!("as cut ({why})")),
+            None => {}
+        }
+        held_to_axis(outline, tolerance);
+    }
+    refits
+}
+
 /// Sketch `sketch`'s plane where the scan is shown ([`super::with_shown`]): a sketch in a placed
 /// component is evaluated in that component's own frame, here carried to where it is placed (the
 /// frame `sketch.project` resolves the sketch's links in).
@@ -677,10 +714,9 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let (runs, sides) = match &half {
         Some(_) if spliced.is_some() => (spliced.into_iter().collect(), Some((1, 0))),
         Some((_, side)) => {
-            let kept = solidcraft_scan::section::half(&runs, *side, 2.0 * tolerance);
-            let (closed, open) = (kept.iter().filter(|k| k.1).count(), kept.iter().filter(|k| !k.1).count());
-            let runs =
-                kept.into_iter().map(|(points, closed)| solidcraft_scan::section::Run { triangles: vec![0; points.len()], points, closed }).collect();
+            let runs = half_runs(&runs, *side, tolerance);
+            let closed = runs.iter().filter(|run| run.closed).count();
+            let open = runs.len() - closed;
             (runs, Some((closed, open)))
         }
         None => (runs, None),
@@ -717,41 +753,13 @@ pub(super) fn section_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let mut outlines = fitted(&runs, tolerance);
-    // A turned part's half profile, read off a cut or two, fitted again to the whole part folded
-    // about its axis: kept where it holds more of the part ([`solidcraft_scan::turned_fit`]).
-    let mut refits: Vec<String> = Vec::new();
-    if let Some((_, side)) = &half {
-        let plane = shown_plane(s, &s.model.state(), sketch);
-        if let Some(plane) = plane {
-            for (outline, closed) in &mut outlines {
-                let again = super::with_shown(s, &scan, |p, t| {
-                    solidcraft_scan::turned_fit::refit_said(
-                        &Scan::new(p, t),
-                        plane.origin,
-                        plane.x,
-                        *side,
-                        outline,
-                        *closed,
-                        tolerance,
-                        REFIT_REACH * tolerance,
-                    )
-                });
-                match again {
-                    Some(Ok((fitted, said))) => {
-                        *outline = fitted;
-                        refits.push(said);
-                    }
-                    Some(Err(why)) => refits.push(format!("as cut ({why})")),
-                    None => {}
-                }
-            }
-        }
-    }
-    if half.is_some() {
-        for (outline, _) in &mut outlines {
-            held_to_axis(outline, tolerance);
-        }
-    }
+    let refits = half
+        .as_ref()
+        .and_then(|(_, side)| {
+            let plane = shown_plane(s, &s.model.state(), sketch)?;
+            Some(refit_half(s, &scan, plane, *side, tolerance, &mut outlines))
+        })
+        .unwrap_or_default();
     if outlines.is_empty() {
         let note = match (runs.is_empty(), half.is_some()) {
             (true, true) => "the plane through the axis does not cut the scan on that side: check the axis, or try the other `side`",
@@ -1006,4 +1014,23 @@ pub fn preview(
         .filter_map(|r| fit_run(r, sparse, tolerance))
         .collect();
     Ok((scan, plane, outlines, tolerance))
+}
+
+/// Preview the half profile Section to Sketch makes with its axis, side and angle.
+pub fn preview_half(s: &Session, params: &Value) -> Result<(String, cad_values::Plane, Vec<Outline>, f64)> {
+    let cmd = "scan.section_sketch";
+    let (plane, side) = half_plane(s, params, cmd)?.ok_or_else(|| bad(cmd, "choose an axis for the half profile"))?;
+    let v = |key: &str| plane.get(key).and_then(crate::params::vec3);
+    let plane = v("origin")
+        .zip(v("x_dir"))
+        .zip(v("y_dir"))
+        .and_then(|((o, x), y)| cad_values::Plane::new(o, x, y))
+        .ok_or_else(|| bad(cmd, "no plane through the axis"))?;
+    let scan = mesh_name(s, params, cmd)?;
+    let runs = super::with_shown(s, &scan, |p, t| solidcraft_scan::section::section(&Scan::new(p, t), &plane))
+        .ok_or_else(|| bad(cmd, format!("`{scan}` is not a scan")))?;
+    let tolerance = asked_tolerance(s, params, cmd)?.unwrap_or_else(|| cut_tolerance(s, &scan, noise_tolerance(&runs)));
+    let mut outlines = fitted(&half_runs(&runs, side, tolerance), tolerance);
+    refit_half(s, &scan, plane, side, tolerance, &mut outlines);
+    Ok((scan, plane, outlines.into_iter().map(|(outline, _)| outline).collect(), tolerance))
 }

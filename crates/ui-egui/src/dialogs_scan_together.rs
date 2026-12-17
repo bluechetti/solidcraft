@@ -24,8 +24,8 @@ type Found = (String, Result<Vec<(Value, bool)>, String>);
 pub struct Together {
     /// The kind the next click makes.
     pub kind: usize,
-    /// The kind of each click, in order.
-    pub kinds: Vec<usize>,
+    /// Each picked place and the kind it was given when picked.
+    kinds: Vec<(Click, usize)>,
     found: Option<Found>,
     /// The relations being worked out beside the window (a large scan), the last ones staying
     /// listed meanwhile.
@@ -34,6 +34,7 @@ pub struct Together {
 
 /// The relations the shapes nearly hold, as `scan.fit_together` replies, or why not.
 type Relations = Result<Vec<Value>, String>;
+type Click = (String, [f64; 3]);
 
 /// The relations `shapes` clicked on `body` nearly hold, worked out on a copy of `s`.
 fn relations(s: &solidcraft_engine::Session, body: &str, shapes: &[Value]) -> Relations {
@@ -44,7 +45,8 @@ fn relations(s: &solidcraft_engine::Session, body: &str, shapes: &[Value]) -> Re
 }
 
 pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
-    (id == "scan.fit_together").then(|| (Kind::ScanTogether(Together { kind: 1, ..Together::default() }), vec![SelInput::new("Points", FACES, true)]))
+    (id == "scan.fit_together")
+        .then(|| (Kind::ScanTogether(Together { kind: 1, ..Together::default() }), vec![SelInput::new("Points", FACES, true).places()]))
 }
 
 fn tr(id: &'static str) -> &'static str {
@@ -52,7 +54,7 @@ fn tr(id: &'static str) -> &'static str {
 }
 
 /// The clicks: the scan and the point of each.
-fn clicks(inputs: &[SelInput]) -> Vec<(String, [f64; 3])> {
+fn clicks(inputs: &[SelInput]) -> Vec<Click> {
     inputs
         .first()
         .map(|i| {
@@ -67,9 +69,31 @@ fn clicks(inputs: &[SelInput]) -> Vec<(String, [f64; 3])> {
         .unwrap_or_default()
 }
 
+impl Together {
+    pub(crate) fn sync_picks(&mut self, inputs: &[SelInput]) {
+        self.kinds = clicks(inputs)
+            .into_iter()
+            .map(|click| {
+                let kind = self.kinds.iter().find(|(saved, _)| *saved == click).map_or(self.kind, |(_, kind)| *kind);
+                (click, kind)
+            })
+            .collect();
+    }
+}
+
 /// The shapes as the command takes them.
 fn shapes(k: &Together, inputs: &[SelInput]) -> Vec<Value> {
-    clicks(inputs).iter().zip(&k.kinds).map(|((_, p), kind)| json!({"kind": KINDS[(*kind).min(KINDS.len() - 1)], "point": p})).collect()
+    clicks(inputs)
+        .iter()
+        .filter_map(|click| {
+            let (_, kind) = k.kinds.iter().find(|(saved, _)| saved == click)?;
+            Some(json!({"kind": KINDS[(*kind).min(KINDS.len() - 1)], "point": click.1}))
+        })
+        .collect()
+}
+
+fn fit_key(revision: u64, shapes: &[Value], body: &str) -> String {
+    format!("{revision}|{}|{body}", Value::Array(shapes.to_vec()))
 }
 
 fn kind_label(name: &str) -> &'static str {
@@ -115,7 +139,7 @@ fn find(app: &SolveApp, k: &mut Together, inputs: &[SelInput]) {
         return;
     }
     let body = clicks(inputs).first().map(|(b, _)| b.clone()).unwrap_or_default();
-    let key = format!("{}|{}|{body}", app.session.revision, Value::Array(shapes.clone()));
+    let key = fit_key(app.session.revision, &shapes, &body);
     if k.found.as_ref().is_some_and(|(at, _)| *at == key) {
         k.pending = None;
         return;
@@ -126,15 +150,10 @@ fn find(app: &SolveApp, k: &mut Together, inputs: &[SelInput]) {
 
 /// The dialog's rows (after its input).
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Together, inputs: &[SelInput]) -> bool {
-    let count = clicks(inputs).len();
-    // Each click keeps the kind chosen when it was made.
-    while k.kinds.len() < count {
-        k.kinds.push(k.kind);
-    }
-    k.kinds.truncate(count);
+    k.sync_picks(inputs);
     let options: Vec<&str> = KINDS.iter().map(|n| kind_label(n)).collect();
     choice_row(ui, tr("ui.scan_together_next"), "scan_together_kind", &mut k.kind, &options);
-    for (i, kind) in k.kinds.iter().enumerate() {
+    for (i, (_, kind)) in k.kinds.iter().enumerate() {
         form_row(ui, &(i + 1).to_string(), |ui| ui_kit::text(ui, kind_label(KINDS[(*kind).min(KINDS.len() - 1)]), ui_kit::Text::Cell));
     }
     find(app, k, inputs);
@@ -162,16 +181,17 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Together, inputs: &[SelIn
 }
 
 /// What OK runs: the shapes fitted together with the relations ticked.
-pub fn commands(_app: &SolveApp, k: &Together, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
+pub fn commands(app: &SolveApp, k: &Together, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let shapes = shapes(k, inputs);
     if shapes.len() < 2 {
         return Err(tr("ui.scan_together_pick").to_owned());
     }
     // The relations listed are for shapes since changed: OK waits for the ones being worked out.
-    if k.pending.is_some() {
+    let body = clicks(inputs).first().map(|(b, _)| b.clone()).unwrap_or_default();
+    let key = fit_key(app.session.revision, &shapes, &body);
+    if k.pending.is_some() || k.found.as_ref().is_some_and(|(at, _)| *at != key) {
         return Err(tr("ui.scan_refining").into());
     }
-    let body = clicks(inputs).first().map(|(b, _)| b.clone()).unwrap_or_default();
     let relations: Vec<Value> = match k.found.as_ref().map(|(_, f)| f) {
         Some(Ok(list)) => list.iter().filter(|(_, on)| *on).map(|(r, _)| r.clone()).collect(),
         Some(Err(why)) => return Err(why.clone()),
@@ -256,13 +276,36 @@ mod tests {
         clicked(&mut h, &body, &[[10.0, 5.0, 10.0], [20.0, 5.0, 5.0]]);
         h.frames(2);
         let Some(Kind::ScanTogether(k)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the dialog") };
-        assert_eq!(k.kinds, vec![0, 0]);
+        assert_eq!(k.kinds.iter().map(|(_, kind)| *kind).collect::<Vec<_>>(), vec![0, 0]);
         let Some((_, Ok(found))) = &k.found else { panic!("relations found: {:?}", k.found) };
         assert!(found.iter().any(|(r, on)| r["kind"] == "perpendicular" && *on), "{found:?}");
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         assert_eq!(h.app.session.doc.features.len(), features + 2, "two construction planes");
+    }
+
+    #[test]
+    fn removing_a_middle_pick_keeps_the_surviving_shapes_kinds() {
+        let mut h = crate::scenario::Harness::new();
+        let body = box_scan(&mut h);
+        h.app.start("scan.fit_together");
+        let d = h.app.dialog.as_mut().unwrap();
+        let picks = [5.0, 10.0, 15.0].map(|x| Sel::Face { body: body.clone(), index: 0, point: cad_values::Vec3::new(x, 5.0, 10.0) });
+        for (kind, pick) in picks.iter().enumerate() {
+            let Kind::ScanTogether(k) = &mut d.kind else { panic!("the dialog") };
+            k.kind = kind;
+            d.pick(&h.app.session, pick.clone());
+        }
+        assert_eq!(d.inputs[0].items.len(), 3, "three places on the same face");
+        d.remove_listed(&h.app.session, 0, 1, &picks[1]);
+        let Kind::ScanTogether(k) = &mut d.kind else { panic!("the dialog") };
+        let remaining = shapes(k, &d.inputs);
+        assert_eq!(remaining, [json!({"kind": "plane", "point": [5.0, 5.0, 10.0]}), json!({"kind": "sphere", "point": [15.0, 5.0, 10.0]})]);
+        k.kind = 3;
+        d.pick(&h.app.session, picks[1].clone());
+        let Kind::ScanTogether(k) = &d.kind else { panic!("the dialog") };
+        assert_eq!(shapes(k, &d.inputs)[2]["kind"], "cone", "picking it again takes the current kind");
     }
 
     /// On a large scan the relations are worked out beside the window: the frame after a third

@@ -8,7 +8,7 @@
 
 use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
-use solidcraft_geom::Vec3Geom as _;
+use solidcraft_geom::{MeshGeom as _, Vec3Geom as _};
 use solidcraft_scan::Scan;
 use solidcraft_scan::base::{self, Base};
 /// The arc of a round Radius from Scan read, for the view to draw.
@@ -228,7 +228,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("scan_edit_surface")
         .contract(&EDIT_SURFACE_CONTRACT)
         .output(output_schema_for::<ScanEditSurfaceResult>)
-        .params("surface?: the surface body (default: the selected or only one Fit Surface made; moved since is fine, reshaped is refused); dots?: [{at: [x,y,z] (the point on the surface nearest it) | point: [u, v] with face?: n, to: [x,y,z] | along: length}] points on the surface moved (the surface at that control point's place on it, the points spread evenly over each face, runs through where it goes; the way to edit a Free Form of several faces), neighbours?: hold (default: the surface still runs through every other point on it) | follow (the points round it go with it); faces?: [{count, knots, points, degree?}, …] every face as it now is, given alone; points?: the whole control net [[x,y,z], …], u fastest; moves?: [{point: [u, v], to: [x,y,z] | along: length along the surface's normal}]; hold?: [[u, v], …] points kept where they are when refitting (besides those moved); net?: {count, knots, points, degree?} a whole new net, given alone; refit?: none|around|all (default none: the ring of two round each point moved or held, or every point not moved or held, fitted to the scan again); scan?: mesh body to refit to (default the selected or only one); reach?: length a scan point may be from the surface to count as under it (default a tenth of the net's size, at least 1 mm); falloff?: length (default 0): the points within it of a point moved or slid go with it, less the further they are, and are held when refitting; slide?: {points: [[u, v], …], u?: length, v?: length} the points slid about that far along the surface instead of moved through space (not with moves or points); crease?: [{at: [x,y,z] (the shared edge nearest it) | edge: [[x,y,z], [x,y,z]] (its ends), chain?: bool (also the edges it runs on into through corners where four faces meet as a grid's do)}] shared edges of a Free Form made sharp: the faces no longer held tangent across each and the points near it fitted to the scan again, so they take the scan's edge (the design keeps a crease where the faces still meet smoothly); uncrease?: the same made smooth again (both given alone); brush?: {points: [[x,y,z], …], radius: length, strength?: 0…1 (default 0.5), passes?: 1…100 (default 4), snap?: bool (default true)} a smoothing brush dabbed at each place: the points on the surface within the radius evened out, more toward the middle, kept on the scan (off: faired), given alone; smooth?: true | {strength?: 0…1 (default 0.5), passes?: 1…20 (default 1), snap?: bool (default true)} the whole surface smoothed, its own corners held, given alone; delete_face?: {at: [x,y,z]} the face of a Free Form nearest it taken away (not the last, nor one between others), given alone; weld?: {at: [x,y,z], onto: [x,y,z]} the corner on the Free Form's edge nearest `at` dropped onto the other one nearest `onto`: one point from then on, and two open sides whose ends then meet sewn into one shared edge (held tangent where the faces go on from each other), given alone; keep_half?: {side: [x,y,z], plane?} the faces on the far side of the symmetry plane (default the kept one) from `side` taken away, Symmetry dropped, given alone; kept_edges?: {creases?: [[[x,y,z], [x,y,z]], …], smooths?: […]} with `faces`: the shared edges creased or held smooth by hand, kept in the design; symmetry?: YZ|XZ|XY|construction plane|{point, normal}|none, with an edit of a Free Form of several faces: the plane it is kept a mirror image in, each change made on both sides (default: the plane the design keeps, from Mirror Free Form or Edit Surface's Symmetry); the design keeps a Free Form's hand-set creases and its symmetry plane: one undo step → surface, controls [u, v], moved, carried, refitted, scan, points, rms, max, faces, creases, sewn?, feature"),
+        .params("surface?: surface body (default selected or last editable); feature?: original Scan Surface feature id; dots?: [{at: [x,y,z] (the point on the surface nearest it) | point: [u, v] with face?: n, to: [x,y,z] | along: length}] points on the surface moved (the surface at that control point's place on it, the points spread evenly over each face, runs through where it goes; the way to edit a Free Form of several faces), neighbours?: hold (default: the surface still runs through every other point on it) | follow (the points round it go with it); faces?: [{count, knots, points, degree?}, …] every face as it now is, given alone; points?: the whole control net [[x,y,z], …], u fastest; moves?: [{point: [u, v], to: [x,y,z] | along: length along the surface's normal}]; hold?: [[u, v], …] points kept where they are when refitting (besides those moved); net?: {count, knots, points, degree?} a whole new net, given alone; refit?: none|around|all (default none: the ring of two round each point moved or held, or every point not moved or held, fitted to the scan again); scan?: mesh body to refit to (default the selected or only one); reach?: length a scan point may be from the surface to count as under it (default a tenth of the net's size, at least 1 mm); falloff?: length (default 0): the points within it of a point moved or slid go with it, less the further they are, and are held when refitting; slide?: {points: [[u, v], …], u?: length, v?: length} the points slid about that far along the surface instead of moved through space (not with moves or points); crease?: [{at: [x,y,z] (the shared edge nearest it) | edge: [[x,y,z], [x,y,z]] (its ends), chain?: bool (also the edges it runs on into through corners where four faces meet as a grid's do)}] shared edges of a Free Form made sharp: the faces no longer held tangent across each and the points near it fitted to the scan again, so they take the scan's edge (the design keeps a crease where the faces still meet smoothly); uncrease?: the same made smooth again (both given alone); brush?: {points: [[x,y,z], …], radius: length, strength?: 0…1 (default 0.5), passes?: 1…100 (default 4), snap?: bool (default true)} a smoothing brush dabbed at each place: the points on the surface within the radius evened out, more toward the middle, kept on the scan (off: faired), given alone; smooth?: true | {strength?: 0…1 (default 0.5), passes?: 1…20 (default 1), snap?: bool (default true)} the whole surface smoothed, its own corners held, given alone; delete_face?: {at: [x,y,z]} the face of a Free Form nearest it taken away (not the last, nor one between others), given alone; weld?: {at: [x,y,z], onto: [x,y,z]} the corner on the Free Form's edge nearest `at` dropped onto the other one nearest `onto`: one point from then on, and two open sides whose ends then meet sewn into one shared edge (held tangent where the faces go on from each other), given alone; keep_half?: {side: [x,y,z], plane?} the faces on the far side of the symmetry plane (default the kept one) from `side` taken away, Symmetry dropped, given alone; kept_edges?: {creases?: [[[x,y,z], [x,y,z]], …], smooths?: […]} with `faces`: the shared edges creased or held smooth by hand, kept in the design; symmetry?: YZ|XZ|XY|construction plane|{point, normal}|none, with an edit of a Free Form of several faces: the plane it is kept a mirror image in, each change made on both sides (default: the plane the design keeps, from Mirror Free Form or Edit Surface's Symmetry); the design keeps a Free Form's hand-set creases and its symmetry plane: one undo step → surface, controls [u, v], moved, carried, refitted, scan, points, rms, max, faces, creases, sewn?, feature"),
     CommandSpec::new("scan.curve_on_scan", "Curve on Scan", crate::checked!("scan.curve_on_scan", curve::curve_on_scan))
         .at("SCAN", "SKETCH")
         .icon("spline")
@@ -1397,18 +1397,18 @@ fn scan_beside_its_cad(s: &Session) -> Option<String> {
 }
 
 fn deviation(s: &mut Session, p: &Value) -> Result<Value> {
-    read_deviation(s, p, true)
+    read_deviation(s, p, true, &[])
 }
 
 /// Scan Deviation's reading for [`plan::verdict`]: all of it but `clearance` (whether the scan clears
 /// a solid it sits in, which is no part of whether the model is done, and asks the kernel about
 /// scores of points).
-pub(super) fn deviation_for_verdict(s: &mut Session, p: &Value) -> Result<Value> {
-    read_deviation(s, p, false)
+pub(super) fn deviation_for_verdict(s: &mut Session, p: &Value, models: &[String]) -> Result<Value> {
+    read_deviation(s, p, false, models)
 }
 
 /// Scan Deviation (`scan.deviation`); `clearance` false leaves the reply's `clearance` out.
-fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> {
+fn read_deviation(s: &mut Session, p: &Value, clearance: bool, models: &[String]) -> Result<Value> {
     let cmd = "scan.deviation";
     let reply = |r: ScanDeviationResult| serde_json::to_value(r).map_err(|e| EngineError::Other(e.to_string()));
     let empty = ScanDeviationResult {
@@ -1496,70 +1496,89 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
         return Err(bad(cmd, "`limit` must be more than `tolerance`"));
     }
     let state = s.model.state();
-    let model_name = match str_(p, "body").filter(|b| !b.trim().is_empty()) {
-        Some(name) => name.to_owned(),
-        None => {
-            // A solid or surface body; with none in the design, another mesh body: a CAD model
-            // that came as an STL.
-            // Of those shown, when any is: a model put away is not the one meant.
-            let solids: Vec<&str> = state.bodies.iter().filter(|b| !b.body.is_mesh()).map(|b| b.name.as_str()).collect();
-            let meshes: Vec<&str> = state.bodies.iter().filter(|b| b.body.is_mesh() && b.name != mesh.body).map(|b| b.name.as_str()).collect();
-            let shown = |all: &[&'_ str]| -> Vec<String> { all.iter().filter(|n| s.body_visible(n)).map(|n| (*n).to_owned()).collect() };
-            // A solid or surface shown, else another mesh shown (a CAD model that came as an STL),
-            // else any solid, else any other mesh: a model put away is not the one meant.
-            let (shown_solids, shown_meshes) = (shown(&solids), shown(&meshes));
-            let models: Vec<&str> = if !shown_solids.is_empty() {
-                solids.iter().copied().filter(|n| shown_solids.iter().any(|m| m == n)).collect()
-            } else if !shown_meshes.is_empty() {
-                meshes.iter().copied().filter(|n| shown_meshes.iter().any(|m| m == n)).collect()
-            } else if !solids.is_empty() {
-                solids
-            } else {
-                meshes
-            };
-            let mut selected: Vec<&str> = s
-                .selection
-                .iter()
-                .filter_map(|x| match x {
-                    Sel::Body { name } | Sel::Face { body: name, .. } | Sel::Edge { body: name, .. } => Some(name.as_str()),
-                    _ => None,
-                })
-                .filter(|n| models.contains(n))
-                .collect();
-            selected.sort_unstable();
-            selected.dedup();
-            // With several and none selected, what Reconstruct and Scan to CAD built on this scan:
-            // fitted faces beside it are what it was built from, not another model (controls
-            // audit 2026-12-10, problem 8: the Verdict refused after any Fit).
-            let built = reconstruct::built_name(&mesh.body);
-            match (selected.as_slice(), models.as_slice()) {
-                ([one], _) | ([], [one]) => (*one).to_owned(),
-                ([], []) => return Err(bad(cmd, "the design has no model to measure the scan against: build one, or insert the model's mesh")),
-                ([], several) if several.contains(&built.as_str()) => built,
-                _ => return Err(bad(cmd, "select the model (a solid, surface or mesh body) to measure the scan against")),
+    let model_name = if models.len() > 1 {
+        models.join(", ")
+    } else {
+        match models.first().map(String::as_str).or_else(|| str_(p, "body").filter(|b| !b.trim().is_empty())) {
+            Some(name) => name.to_owned(),
+            None => {
+                // A solid or surface body; with none in the design, another mesh body: a CAD model
+                // that came as an STL.
+                // Of those shown, when any is: a model put away is not the one meant.
+                let solids: Vec<&str> = state.bodies.iter().filter(|b| !b.body.is_mesh()).map(|b| b.name.as_str()).collect();
+                let meshes: Vec<&str> = state.bodies.iter().filter(|b| b.body.is_mesh() && b.name != mesh.body).map(|b| b.name.as_str()).collect();
+                let shown = |all: &[&'_ str]| -> Vec<String> { all.iter().filter(|n| s.body_visible(n)).map(|n| (*n).to_owned()).collect() };
+                // A solid or surface shown, else another mesh shown (a CAD model that came as an STL),
+                // else any solid, else any other mesh: a model put away is not the one meant.
+                let (shown_solids, shown_meshes) = (shown(&solids), shown(&meshes));
+                let models: Vec<&str> = if !shown_solids.is_empty() {
+                    solids.iter().copied().filter(|n| shown_solids.iter().any(|m| m == n)).collect()
+                } else if !shown_meshes.is_empty() {
+                    meshes.iter().copied().filter(|n| shown_meshes.iter().any(|m| m == n)).collect()
+                } else if !solids.is_empty() {
+                    solids
+                } else {
+                    meshes
+                };
+                let mut selected: Vec<&str> = s
+                    .selection
+                    .iter()
+                    .filter_map(|x| match x {
+                        Sel::Body { name } | Sel::Face { body: name, .. } | Sel::Edge { body: name, .. } => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .filter(|n| models.contains(n))
+                    .collect();
+                selected.sort_unstable();
+                selected.dedup();
+                // With several and none selected, what Reconstruct and Scan to CAD built on this scan:
+                // fitted faces beside it are what it was built from, not another model (controls
+                // audit 2026-12-10, problem 8: the Verdict refused after any Fit).
+                let built = reconstruct::built_name(&mesh.body);
+                match (selected.as_slice(), models.as_slice()) {
+                    ([one], _) | ([], [one]) => (*one).to_owned(),
+                    ([], []) => return Err(bad(cmd, "the design has no model to measure the scan against: build one, or insert the model's mesh")),
+                    ([], several) if several.contains(&built.as_str()) => built,
+                    _ => return Err(bad(cmd, "select the model (a solid, surface or mesh body) to measure the scan against")),
+                }
             }
         }
     };
     if model_name == mesh.body {
         return Err(bad(cmd, "measure the scan against another body, not itself"));
     }
-    let model = state.body(&model_name).ok_or_else(|| bad(cmd, format!("no body `{model_name}`")))?;
-    // A mesh body (the model as an STL) is measured against as it is, its triangles shared. A
-    // solid or surface is meshed within a tenth of the tolerance: the distances read are the
-    // surface's to that, and the mesh is as fine as the question asked needs (a micron whatever
-    // the tolerance was 55 million triangles and 9 GB for a wrap 5.5 m long, where a tenth of 0.1 mm
-    // reads the same shares in 5.7). A face whose refinement stopped at its cap of points lies
-    // farther off: those past a quarter of the tolerance are named (`model_mesh_off`).
     let chord = tolerance * CHORD_OF_TOLERANCE;
-    let mut meshed_off = Vec::new();
-    let surface: std::sync::Arc<solidcraft_geom::Mesh> = match model.body.display_mesh().filter(|_| model.body.is_mesh()) {
-        Some(triangles) => triangles,
-        None => {
-            let (made, off) =
-                model.body.mesh_measured(&solidcraft_kernel::MeshTolerance::chord(chord)).map_err(|e| bad(cmd, format!("`{model_name}`: {e}")))?;
-            meshed_off = off;
-            std::sync::Arc::new(made)
+    let (model, surface, meshed_off) = if models.len() > 1 {
+        let world = s.world_state()?;
+        let mut combined = solidcraft_geom::Mesh::default();
+        let mut off = Vec::new();
+        let mut face_offset = 0u32;
+        for name in models {
+            if *name == mesh.body {
+                return Err(bad(cmd, "measure the scan against another body, not itself"));
+            }
+            let body = world.body(name).ok_or_else(|| bad(cmd, format!("no body `{name}`")))?;
+            let (surface, sag) = deviation_mesh(body, chord, cmd)?;
+            let mut part = solidcraft_geom::Mesh {
+                positions: surface.positions.clone(),
+                triangles: surface.triangles.clone(),
+                tri_face: surface.tri_face.clone(),
+                ..Default::default()
+            };
+            part.tri_face.resize(part.triangles.len(), 0);
+            let face_count = part.tri_face.iter().copied().max().unwrap_or(0).saturating_add(1);
+            off.extend(sag.into_iter().map(|mut face| {
+                face.face = face.face.saturating_add(face_offset);
+                face
+            }));
+            combined.append(&part, face_offset);
+            face_offset = face_offset.saturating_add(face_count);
         }
+        (None, std::sync::Arc::new(combined), off)
+    } else {
+        let model = state.body(&model_name).ok_or_else(|| bad(cmd, format!("no body `{model_name}`")))?;
+        let (surface, off) = deviation_mesh(model, chord, cmd)?;
+        (Some(model), surface, off)
     };
     let model_mesh_off = mesh_off(&surface, &meshed_off, tolerance);
     // One tree of the model, searched for the nearest surface and for the face each point faces.
@@ -1582,15 +1601,16 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
     // missing, made up or of another shape does, however wide the colour scale's limit is.
     let far = (FAR_TOLERANCES * tolerance).min(limit);
     // Why it is off, face by face of the model: against a solid or surface, whose faces have shapes.
-    let (mut form, tilts) = match (crate::params::bool_(p, "form") == Some(true) && !model.body.is_mesh())
-        .then(|| form::read(&model.body, &mesh.positions, &mesh.triangles, &d.values, &nearest_faces, tolerance, far))
-    {
-        Some((form, tilts)) => (Some(form), tilts),
+    let (mut form, tilts) = match model.filter(|m| crate::params::bool_(p, "form") == Some(true) && !m.body.is_mesh()) {
+        Some(model) => {
+            let (form, tilts) = form::read(&model.body, &mesh.positions, &mesh.triangles, &d.values, &nearest_faces, tolerance, far);
+            (Some(form), tilts)
+        }
         None => (None, Vec::new()),
     };
     drop(nearest_faces);
     // And the other way round, by the features that made the model's faces.
-    if let (Some(form), Some(scan)) = (form.as_mut(), shown_mesh(s, &mesh.body)) {
+    if let (Some(form), Some(model), Some(scan)) = (form.as_mut(), model, shown_mesh(s, &mesh.body)) {
         let feature_name = |id: u64| s.doc.features.iter().find(|f| f.id == id).map(|f| f.name.clone());
         form.model = Some(form::model_side(model, &feature_name, &surface, &scan, tolerance, far, 4.0 * limit, &tilts));
     }
@@ -1636,7 +1656,7 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool) -> Result<Value> 
             })
         })
         .collect();
-    let clearance = if clearance { clearance_to(&model.body, &mesh.positions, &d.values, tolerance, chord) } else { None };
+    let clearance = model.filter(|_| clearance).and_then(|m| clearance_to(&m.body, &mesh.positions, &d.values, tolerance, chord));
     let pins: Vec<(Vec3, f32)> =
         pins.into_iter().filter_map(|q| nearest_point(&mesh.positions, q)).filter_map(|(i, q)| Some((q, *d.values.get(i)?))).collect();
     let shown_pins = pins.iter().copied().map(pin_of).collect();
@@ -1769,6 +1789,20 @@ fn why_not(
 const CLEARANCE_EXACT: usize = 32;
 /// The most scan points too far off to be measured that are asked whether they are in the solid.
 const CLEARANCE_FAR: usize = 2_000;
+
+/// Use a model mesh as imported, or tessellate a CAD body at the measurement chord.
+fn deviation_mesh(
+    body: &solidcraft_doc::ModelBody,
+    chord: f64,
+    cmd: &str,
+) -> Result<(std::sync::Arc<solidcraft_geom::Mesh>, Vec<solidcraft_kernel::MeshedOff>)> {
+    if let Some(mesh) = body.body.display_mesh().filter(|_| body.body.is_mesh()) {
+        return Ok((mesh, Vec::new()));
+    }
+    let (mesh, off) =
+        body.body.mesh_measured(&solidcraft_kernel::MeshTolerance::chord(chord)).map_err(|e| bad(cmd, format!("`{}`: {e}", body.name)))?;
+    Ok((std::sync::Arc::new(mesh), off))
+}
 
 /// The faces of `off` whose mesh lies farther from the face than a quarter of `tolerance` (what the
 /// model is meshed within to be measured against), with their share of `surface`'s area.

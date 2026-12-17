@@ -154,6 +154,9 @@ pub struct ScanVerdictParams {
     /// The model (a solid or surface body). Default: as Scan Deviation picks it.
     #[serde(default)]
     pub model: Option<String>,
+    /// Model bodies measured together. Use instead of `model`.
+    #[serde(default)]
+    pub models: Option<Vec<String>>,
     /// Judge once at this tolerance (a length above 0) in place of the scan's. The scan's own is
     /// not changed; the reply's `tolerance_source` is then `given` and `scan_tolerance` the scan's.
     #[serde(default)]
@@ -199,6 +202,9 @@ pub struct ScanVerdictResult {
     pub verdict: String,
     pub scan: String,
     pub model: String,
+    /// The body names when comparing several bodies as one model.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     pub planned: bool,
     pub target: f64,
     /// The tolerance judged at, in mm.

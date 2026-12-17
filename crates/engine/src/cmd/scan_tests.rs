@@ -3377,6 +3377,7 @@ fn close_surface_lists_and_closes_the_openings_of_a_tube() {
     }
     run(&mut s, "scan.merge_surfaces", json!({}));
     let faces = |s: &Session| s.model.state().body("FreeForm1").map(|b| solidcraft_kernel::brep_record(&b.body).unwrap().faces.len());
+    let source = super::surface::editable(&s, Some("FreeForm1"), "test").unwrap();
     let before = faces(&s);
     let looked = run(&mut s, "scan.close_surface", json!({"close": false}));
     assert_eq!((looked["caps"].as_u64(), looked["open"].as_u64(), looked["solid"].as_bool()), (Some(0), Some(2), Some(false)), "{looked}");
@@ -3395,6 +3396,24 @@ fn close_surface_lists_and_closes_the_openings_of_a_tube() {
     assert_eq!(faces(&s), Some(6), "four sides and two caps");
     let again = run(&mut s, "scan.close_surface", json!({}));
     assert_eq!((again["caps"].as_u64(), again["solid"].as_bool()), (Some(0), Some(true)), "{again}");
+    let mut edited = source.faces.clone();
+    let mut points = solidcraft_scan::surface_edit::points(&edited[0]);
+    let index = edited[0].count()[0] + 1;
+    points[index] += Vec3::new(0.0, -0.25, 0.0);
+    edited[0] = solidcraft_scan::surface_edit::with_points(&edited[0], &points).unwrap();
+    let nets = edited
+        .iter()
+        .map(|f| {
+            let points: Vec<_> = solidcraft_scan::surface_edit::points(f).iter().map(|p| [p.x, p.y, p.z]).collect();
+            json!({"count": f.count(), "knots": f.knots(), "degree": f.degree(), "points": points})
+        })
+        .collect::<Vec<_>>();
+    run(&mut s, "scan.edit_surface", json!({"feature": source.feature, "faces": nets}));
+    assert_eq!(faces(&s), Some(6), "the closed surface rebuilds after the source edit");
+    let edited = super::surface::editable_source(&s, source.feature, "test").unwrap();
+    assert_ne!(edited.faces, source.faces);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(faces(&s), Some(6), "undo takes back the source edit");
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(faces(&s), before, "the no-op left no step, so one undo puts the openings back");
 }

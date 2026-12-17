@@ -89,7 +89,7 @@ pub(super) fn changed(before: &ScanFitSample, after: &ScanFitSample) -> Option<b
 /// where it was `planned` (a step the reading of the whole part proposed: a fillet the scan is
 /// too coarse to bear out is still the part's) and it changed the body; a step that changed
 /// nothing built nothing, and one tried on a guess (a rest round's) must earn its place.
-pub(super) fn keeps(fit: Option<&Value>, planned: bool) -> bool {
+pub(crate) fn keeps(fit: Option<&Value>, planned: bool) -> bool {
     let Some(fit) = fit else { return planned };
     match fit.get("verdict").and_then(Value::as_str) {
         Some("first" | "better") => true,

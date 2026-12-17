@@ -1196,7 +1196,12 @@ impl DialogComputation {
     }
 }
 
-fn adopt_dialog(app: &mut SolveApp, mut prepared: solidcraft_engine::ComputedCommands, d: &Dialog) -> Result<(), String> {
+fn adopt_dialog(
+    app: &mut SolveApp,
+    mut prepared: solidcraft_engine::ComputedCommands,
+    d: &Dialog,
+    fitted_surface: &mut Option<String>,
+) -> Result<(), String> {
     if app.file_load_holds() || app.file_picker_busy() {
         return Err("a file operation is in progress".into());
     }
@@ -1207,6 +1212,7 @@ fn adopt_dialog(app: &mut SolveApp, mut prepared: solidcraft_engine::ComputedCom
     }
     let left_out = prepared.left_out().to_vec();
     let replies = app.session.accept_commands(prepared).map_err(|e| e.to_string())?;
+    *fitted_surface = crate::dialogs_scan_surface::fitted_body(&replies);
     let built = replies.len();
     app.big_operation = true;
     let made = crate::hole_place::holes_made(&replies);
@@ -3447,6 +3453,9 @@ impl Dialog {
             }
         }
         if cleared {
+            if let Kind::ScanTogether(k) = &mut self.kind {
+                k.sync_picks(&self.inputs);
+            }
             self.list_hover = None;
             self.pick_refused = Some("dialog.places_cleared");
         }
@@ -3580,6 +3589,9 @@ impl Dialog {
             }
         }
         inp.toggle(picked);
+        if let Kind::ScanTogether(k) = &mut self.kind {
+            k.sync_picks(std::slice::from_ref(inp));
+        }
         self.focus = true;
         // A measurement is between two items: a third pick starts over from the last one. With
         // the panel's spacing option on, picks add up instead, as far as one measurement takes.
@@ -3968,6 +3980,9 @@ impl Dialog {
         }
         self.list_hover = None;
         self.error = None;
+        if let Kind::ScanTogether(k) = &mut self.kind {
+            k.sync_picks(&self.inputs);
+        }
         if matches!(self.kind, Kind::Frame(_)) {
             crate::dialogs_frame::prompt(self);
         }
@@ -8122,6 +8137,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     // A plane picked for a new sketch starts it right away.
     let mut then_start = None;
+    let mut fitted_surface = None;
     if matches!(d.kind, Kind::Sketch)
         && d.extra.remove("fixed_plane").and_then(|v| v.as_bool()).unwrap_or(false)
         && let Some(sel) = d.inputs.first().and_then(|i| i.items.first())
@@ -8183,8 +8199,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 // On the window thread too (no apply off it): a scan tool's previewed result is
                 // taken, not computed again.
                 None => Some(match kept_preview(app, &d) {
-                    Some(prepared) => adopt_dialog(app, prepared, &d),
-                    None => run_primed(app, &d),
+                    Some(prepared) => adopt_dialog(app, prepared, &d, &mut fitted_surface),
+                    None => run_primed(app, &d, &mut fitted_surface),
                 }),
             },
         };
@@ -8238,7 +8254,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 Err(error) => d.refuse(app, error),
             }
         } else {
-            let run = result.and_then(|prepared| adopt_dialog(app, prepared, &d));
+            let run = result.and_then(|prepared| adopt_dialog(app, prepared, &d, &mut fitted_surface));
             match run {
                 Ok(()) => {
                     cancel = !apply_again;
@@ -8364,6 +8380,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // The shortcut that asked for this sketch starts its tool in it.
     if let Some(id) = then_start {
         app.start(id);
+    }
+    if applied
+        && !apply_again
+        && let Some(body) = fitted_surface
+    {
+        crate::dialogs_scan_surface::edit_body(app, &body);
     }
     if let Some(split) = split {
         crate::end_plate_canvas::split(app, split);
@@ -9725,17 +9747,22 @@ fn edges_by_body(s: &Session, picks: &[Sel]) -> Vec<(String, Vec<Vec3>)> {
 
 /// Run the dialog's commands on the window thread, taking the Join its operation check already
 /// evaluated for them (#6901).
-fn run_primed(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
+fn run_primed(app: &mut SolveApp, d: &Dialog, fitted_surface: &mut Option<String>) -> Result<(), String> {
     let joined = apply_commands(app, d).ok().and_then(|cmds| app.op_check.joined_for(&cmds, app.session.revision));
     if let Some(joined) = &joined {
         app.session.prime(joined);
     }
-    let r = run_dialog(app, d);
+    let r = run_dialog_with_fit(app, d, fitted_surface);
     app.session.unprime();
     r
 }
 
+#[cfg(test)]
 pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
+    run_dialog_with_fit(app, d, &mut None)
+}
+
+fn run_dialog_with_fit(app: &mut SolveApp, d: &Dialog, fitted_surface: &mut Option<String>) -> Result<(), String> {
     if let Kind::Sheet(crate::dialogs_sheet::Sm::ExportDxf { body, options }) = &d.kind {
         crate::dialogs_sheet::export_flat(app, body, Some(*options));
         return Ok(());
@@ -9767,7 +9794,7 @@ pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
     }
     if computes_on_ok(d) || matches!(d.kind, Kind::ScanReconstruct(_)) {
         let prepared = DialogComputation::new(app, d)?.compute()?;
-        return adopt_dialog(app, prepared, d);
+        return adopt_dialog(app, prepared, d, fitted_surface);
     }
     if let Kind::Assembly(k) = &d.kind
         && let Some(made) = crate::dialogs_assembly::run_new_component(app, k, &d.inputs)
@@ -9805,6 +9832,7 @@ pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
             }
         }
     }
+    *fitted_surface = crate::dialogs_scan_surface::fitted_body(&replies);
     let made = crate::hole_place::holes_made(&replies);
     crate::hole_place::group_made(app, d, made);
     if let Kind::Section { offset, flip, hatch, edit, rx, ry, .. } = &d.kind {

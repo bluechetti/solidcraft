@@ -38,10 +38,27 @@ fn kept(app: &SolveApp) -> Option<Value> {
 /// Read the verdict as the dialog opens, unless one was read on the design as it is: false (and
 /// nothing opens) when it cannot be read, such as with no scan or no model of it.
 pub fn read_first(app: &mut SolveApp) -> bool {
-    if kept(app).is_some() {
-        return true;
+    if let Some(reply) = kept(app)
+        && let Some(scan) = reply["scan"].as_str()
+    {
+        let chosen = solidcraft_engine::cmd::scan::plan::selected_models(&app.session, scan);
+        let previous: Vec<&str> = match reply["models"].as_array() {
+            Some(models) => models.iter().filter_map(Value::as_str).collect(),
+            None => reply["model"].as_str().into_iter().collect(),
+        };
+        let same_scan = solidcraft_engine::cmd::scan::mesh_body_name(&app.session, None, "scan.verdict").ok().is_none_or(|name| name == scan);
+        if same_scan && (chosen.is_empty() || chosen.iter().map(String::as_str).eq(previous)) {
+            return true;
+        }
     }
-    match app.run_heavy("scan.verdict", json!({})) {
+    read_now(app)
+}
+
+fn read_now(app: &mut SolveApp) -> bool {
+    let scan = solidcraft_engine::cmd::scan::mesh_body_name(&app.session, None, "scan.verdict")
+        .ok()
+        .or_else(|| kept(app).and_then(|reply| reply["scan"].as_str().map(str::to_owned)));
+    match app.run_heavy("scan.verdict", json!({"scan": scan})) {
         Ok(_) => true,
         Err(why) => {
             app.set_status(why, true);
@@ -56,11 +73,12 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Verdict) -> bool {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         return false;
     }
+    ui_kit::text(ui, tr("ui.scan_verdict_choose_models"), ui_kit::Text::Hint("scan_verdict_choose_models"));
+    if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_survey_read_again"), ui_kit::Button::Normal)).clicked() {
+        k.again = true;
+    }
     let Some(r) = kept(app) else {
         ui_kit::text(ui, tr("ui.scan_verdict_changed"), ui_kit::Text::Note("scan_verdict_changed"));
-        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_survey_read_again"), ui_kit::Button::Normal)).clicked() {
-            k.again = true;
-        }
         return false;
     };
     if let Some(crate::scan_verdict_card::PlaceAction::Show(place)) = crate::scan_verdict_card::card(ui, "scan_verdict", &r, true, false) {
@@ -128,7 +146,7 @@ pub(crate) fn tick(app: &mut SolveApp) {
         crate::dialogs::cancel(app);
         open_step(app, &id, &params);
     } else if again {
-        read_first(app);
+        read_now(app);
     }
 }
 
@@ -138,29 +156,39 @@ mod tests {
 
     /// A 40 × 20 × 10 mm box from the origin inserted as a scan, each face 16 × 16 squares.
     fn scan(h: &mut crate::scenario::Harness) {
+        scan_parts(h, &[(0.0, true)]);
+    }
+
+    fn scan_parts(h: &mut crate::scenario::Harness, parts: &[(f64, bool)]) {
         let (n, size) = (16u32, [40.0, 20.0, 10.0]);
         let mut stl = String::from("solid s\n");
-        for (axis, high) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
-            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-            for j in 0..n {
-                for i in 0..n {
-                    let corner = |di: u32, dj: u32| {
-                        let mut p = [0.0; 3];
-                        if high {
-                            p[axis] += size[axis];
+        for &(offset, closed) in parts {
+            for (axis, high) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
+                if !closed && (axis, high) != (2, true) {
+                    continue;
+                }
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                for j in 0..n {
+                    for i in 0..n {
+                        let corner = |di: u32, dj: u32| {
+                            let mut p = [0.0; 3];
+                            if high {
+                                p[axis] += size[axis];
+                            }
+                            p[u] += size[u] * f64::from(i + di) / f64::from(n);
+                            p[v] += size[v] * f64::from(j + dj) / f64::from(n);
+                            p[0] += offset;
+                            p
+                        };
+                        let quad = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+                        for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
+                            let tri = if high { tri } else { [tri[0], tri[2], tri[1]] };
+                            stl += "facet normal 0 0 0\nouter loop\n";
+                            for [x, y, z] in tri {
+                                stl += &format!("vertex {x} {y} {z}\n");
+                            }
+                            stl += "endloop\nendfacet\n";
                         }
-                        p[u] += size[u] * f64::from(i + di) / f64::from(n);
-                        p[v] += size[v] * f64::from(j + dj) / f64::from(n);
-                        p
-                    };
-                    let quad = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
-                    for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
-                        let tri = if high { tri } else { [tri[0], tri[2], tri[1]] };
-                        stl += "facet normal 0 0 0\nouter loop\n";
-                        for [x, y, z] in tri {
-                            stl += &format!("vertex {x} {y} {z}\n");
-                        }
-                        stl += "endloop\nendfacet\n";
                     }
                 }
             }
@@ -190,6 +218,32 @@ mod tests {
         }
         tick(&mut h.app);
         assert!(!matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanVerdict(_))), "the verdict closed");
+    }
+
+    #[test]
+    fn selecting_two_model_bodies_refreshes_the_single_body_verdict() {
+        let mut h = crate::scenario::Harness::new();
+        scan_parts(&mut h, &[(0.0, true), (60.0, false)]);
+        let scan = h.app.session.model.state().bodies[0].name.clone();
+        h.app.run("solid.box", json!({"length": 40, "width": 20, "height": 10, "body_name": "Left"})).unwrap();
+        let fitted = h.app.run("scan.fit_plane", json!({"body": scan, "point": [80, 10, 10], "make": "face"})).unwrap();
+        let right = fitted["face"]["surface"].as_str().expect("the fitted face");
+        let one = h.app.run("scan.verdict", json!({"scan": scan, "model": "Left"})).unwrap();
+        assert!((one["scan_within"].as_f64().unwrap() - 2800.0 / 3600.0).abs() < 0.01, "{one}");
+        let pick = |name: &str| json!({"type": "body", "name": name});
+        h.app.run("select.set", json!({"items": [pick(&scan), pick(right), pick("Left")]})).unwrap();
+        h.app.start("scan.verdict");
+        h.settle();
+        let both = kept(&h.app).expect("the new verdict");
+        let mut names = ["Left", right];
+        names.sort_unstable();
+        assert_eq!(both["models"], json!(names));
+        assert_eq!(both["verdict"], "met", "{both}");
+        assert!(both["scan_within"].as_f64().unwrap() > 0.99 && both["model_within"].as_f64().unwrap() > 0.99, "{both}");
+        let explicit = h.app.run("scan.verdict", json!({"scan": scan, "models": [right, "Left", "Left"]})).unwrap();
+        assert_eq!(explicit["scan_within"], both["scan_within"]);
+        assert_eq!(explicit["model_within"], both["model_within"]);
+        assert_eq!(h.app.session.model.state().bodies.len(), 3, "the model bodies remain separate");
     }
 
     /// With no scan in the design nothing opens and the status says why.

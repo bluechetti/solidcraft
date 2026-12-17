@@ -213,6 +213,8 @@ pub struct EditSurface {
     /// The surface body to edit, when it was named (opened from the history); else the selected
     /// one, or the one made last.
     target: Option<String>,
+    /// Edit the original sheet from History after a later feature has reshaped it.
+    source: Option<u64>,
     loaded: Option<Result<Box<Loaded>, String>>,
     /// The faces as edited so far, how they join, and whether their shape has changed (a face
     /// added, points doubled, a row split): then every face is written back.
@@ -341,6 +343,7 @@ impl Default for EditSurface {
             told: None,
             refit: 0,
             target: None,
+            source: None,
             loaded: None,
             faces: Vec::new(),
             joins: Arc::new(Joins::default()),
@@ -913,7 +916,11 @@ fn load(app: &SolveApp, k: &mut EditSurface) {
         k.restudy = true;
     }
     let cmd = "scan.edit_surface";
-    let found = edit::editable(&app.session, k.target.as_deref(), cmd).map_err(|e| e.to_string());
+    let found = match k.source {
+        Some(feature) => edit::editable_source(&app.session, feature, cmd),
+        None => edit::editable(&app.session, k.target.as_deref(), cmd),
+    }
+    .map_err(|e| e.to_string());
     if let (Some(Ok(l)), Ok(target)) = (&mut k.loaded, &found)
         && l.target.feature == target.feature
         && l.target.faces == target.faces
@@ -2310,7 +2317,13 @@ fn same_edge_within(e: &(Vec3, Vec3), a: Vec3, b: Vec3, tolerance: f64) -> bool 
 pub fn commands(k: &EditSurface) -> Result<Vec<(String, Value)>, String> {
     let mut all = Vec::new();
     all.extend(crate::scan_fidelity::keep(k.keep_tolerance.as_ref()));
-    all.extend(surface_commands(k)?);
+    let mut edits = surface_commands(k)?;
+    if let Some(feature) = k.source {
+        for (_, params) in &mut edits {
+            params["feature"] = json!(feature);
+        }
+    }
+    all.extend(edits);
     Ok(all)
 }
 
@@ -2362,6 +2375,14 @@ fn dialog(app: &mut SolveApp) -> Option<&mut EditSurface> {
     }
 }
 
+/// The body made by Fit Surface or Fit Patches, for the dialog's handoff to Edit Surface.
+pub(crate) fn fitted_body(replies: &[(String, Value)]) -> Option<String> {
+    replies.iter().find_map(|(id, reply)| match id.as_str() {
+        "scan.fit_surface" | "scan.fit_patches" => reply["surface"].as_str().map(str::to_owned),
+        _ => None,
+    })
+}
+
 /// A surface that Fit Surface, New Free Form or Wrap Surface made, edited from the history
 /// (double-clicked, or Edit Feature): Edit Surface opens on it where it is. Its edits are written
 /// into that feature, so the design is not rolled back to before it as other features are. False
@@ -2373,15 +2394,22 @@ pub(crate) fn edit_from_history(app: &mut SolveApp, feature: u64) -> bool {
     }
     let mut names = f.body_names.clone();
     names.extend(app.session.model.state().bodies.iter().filter(|b| b.feature == feature).map(|b| b.name.clone()));
-    let Some(target) = names.iter().find_map(|n| edit::editable(&app.session, Some(n), "scan.edit_surface").ok().filter(|t| t.feature == feature))
-    else {
+    let live = names.iter().find_map(|n| edit::editable(&app.session, Some(n), "scan.edit_surface").ok().filter(|t| t.feature == feature));
+    let (target, source) = if let Some(target) = live {
+        (target, None)
+    } else if let Ok(target) = edit::editable_source(&app.session, feature, "scan.edit_surface") {
+        (target, Some(feature))
+    } else {
         return false;
     };
     // Selected as well, so a dialog that opens a frame later (while the history computes) takes it too.
-    let _ = app.run("select.set", json!({ "items": [{ "type": "body", "name": target.body }] }));
+    if source.is_none() {
+        let _ = app.run("select.set", json!({ "items": [{ "type": "body", "name": target.body }] }));
+    }
     app.start("scan.edit_surface");
     if let Some(k) = dialog(app) {
         k.target = Some(target.body);
+        k.source = source;
         k.loaded = None;
     }
     true
@@ -3649,6 +3677,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn history_opens_the_source_free_form_after_stitching() {
+        let mut h = crate::scenario::Harness::new();
+        let path = h.dir.join("dome.stl");
+        std::fs::write(&path, dome_stl(40)).unwrap();
+        h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
+        let mut surfaces = Vec::new();
+        for (left, right) in [(10, 30), (30, 50)] {
+            let r = h
+                .app
+                .run(
+                    "scan.free_form",
+                    json!({
+                        "corners": [[left, 10, 0], [right, 10, 0], [right, 50, 0], [left, 50, 0]], "fit": "off"
+                    }),
+                )
+                .unwrap();
+            surfaces.push(r["surface"].as_str().unwrap().to_owned());
+        }
+        let target = edit::editable(&h.app.session, Some(&surfaces[1]), "test").unwrap();
+        h.app.run("surface.stitch", json!({"bodies": surfaces, "allow_open": true})).unwrap();
+        h.app.edit_feature(target.feature);
+        h.frames(3);
+        assert_eq!(kind(&h).source, Some(target.feature));
+        assert_eq!(kind(&h).faces, target.faces, "the editor loads the original sheet");
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none());
+        assert!(h.app.session.model.state().body(&target.body).is_none(), "the stitched output stays in place");
+    }
+
     /// Editing a fitted surface from the history (a double-click) opens Edit Surface on that one,
     /// not on the one made last, and leaves the design where it is; other features edit as ever.
     #[test]
@@ -4149,7 +4208,7 @@ mod tests {
         assert_ne!(gpu_fit_marks(&h.app).unwrap().version, marks.version, "marked again");
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
-        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        assert_eq!(kind(&h).target.as_deref(), Some("Surface1"), "Edit Surface opens on the fit");
         assert!(h.app.session.model.state().body("Surface1").is_some(), "kept");
     }
 
@@ -4183,7 +4242,10 @@ mod tests {
             (p.get("whole_face").cloned(), p.get("radius").cloned(), p.get("point").is_some())
         };
         assert_eq!(sent(&mut h, crate::scan_area::GROW), (Some(json!(true)), None, true), "grown: the whole face");
-        assert!(h.widget("Whole face").is_some() && h.widget("Grow from the click").is_none(), "its growing keeps its own name: it grows otherwise than the others' Grow from the click");
+        assert!(
+            h.widget("Whole face").is_some() && h.widget("Grow from the click").is_none(),
+            "its growing keeps its own name: it grows otherwise than the others' Grow from the click"
+        );
         assert_eq!(sent(&mut h, crate::scan_area::ROUND), (None, Some(json!("6 mm")), true), "round the click: the radius");
         assert!(h.widget("Round the click").is_some());
         h.app.run("scan.select", json!({"region": {"point": [30.0, 30.0, top(30.0, 30.0)]}})).unwrap();

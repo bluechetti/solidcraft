@@ -38,6 +38,7 @@ pub struct EditableSurface {
     /// How later features have moved it since it was imported, if they have: an edit is written
     /// back moved the other way, so they move it to where it was edited.
     pub placed: Option<Rigid>,
+    source_edit: bool,
 }
 
 impl EditableSurface {
@@ -61,6 +62,18 @@ fn faces_of(record: &b::Brep) -> Option<Vec<NurbsSurface>> {
 /// A B-spline record surface (rational or not) as a NURBS surface, on the same (u, v); `None` for
 /// any other kind of surface.
 pub use solidcraft_doc::surface_nets::nurbs_of_surface;
+
+/// The sheet a Scan Surface feature made, before later features trimmed or joined it.
+pub fn editable_source(s: &Session, feature: u64, cmd: &str) -> Result<EditableSurface> {
+    let result = s.model.result(feature).filter(|r| !r.skipped && !r.stale && r.error.is_none());
+    let source = s.doc.feature(feature).filter(|f| matches!(f.kind, solidcraft_doc::FeatureKind::ScanSurface { .. }));
+    let target = source.zip(result).and_then(|(_, result)| {
+        let body = result.state.bodies.iter().find(|b| b.feature == feature && !b.body.is_mesh())?;
+        let faces = faces_of(&solidcraft_kernel::brep_record(&body.body).ok()?)?;
+        Some(EditableSurface { body: body.name.clone(), feature, surface: faces[0].clone(), faces, placed: None, source_edit: true })
+    });
+    target.ok_or_else(|| bad(cmd, format!("feature {feature} has no evaluated Scan Surface to edit")))
+}
 
 /// The surface body named, or the selected one, or the design's only one: a body of one B-spline
 /// face, as it was imported or only moved since (nothing later has reshaped it).
@@ -103,7 +116,7 @@ pub fn editable(s: &Session, name: Option<&str>, cmd: &str) -> Result<EditableSu
             Some(by)
         };
         let surface = faces[0].clone();
-        Some(EditableSurface { body: name.to_owned(), feature: feature.id, surface, faces, placed })
+        Some(EditableSurface { body: name.to_owned(), feature: feature.id, surface, faces, placed, source_edit: false })
     };
     let named = name.filter(|n| !n.trim().is_empty());
     if let Some(name) = named {
@@ -279,15 +292,27 @@ pub fn network_step(faces: &[NurbsSurface], cmd: &str) -> Result<String> {
 
 /// Writes `step` into the feature that keeps the surface, and works the design out again.
 pub(super) fn write_step(s: &mut Session, target: &EditableSurface, step: String, cmd: &str) -> Result<()> {
+    let later: Vec<u64> = s
+        .doc
+        .features
+        .iter()
+        .skip_while(|f| f.id != target.feature)
+        .skip(1)
+        .filter(|f| target.source_edit && s.model.result(f.id).is_some_and(|r| !r.skipped && r.error.is_none()))
+        .map(|f| f.id)
+        .collect();
     let feature = s.doc_mut().feature_mut(target.feature).ok_or_else(|| bad(cmd, "the surface's feature is gone"))?;
     if let solidcraft_doc::FeatureKind::ScanSurface { step: kept, .. } | solidcraft_doc::FeatureKind::Import { step: kept, .. } = &mut feature.kind {
         *kept = step.into();
     }
     s.refresh();
-    match s.model.result(target.feature).and_then(|r| r.error.clone()) {
-        Some(e) => Err(EngineError::Other(e)),
-        None => Ok(()),
+    if let Some(e) = s.model.result(target.feature).and_then(|r| r.error.clone()) {
+        return Err(EngineError::Other(e));
     }
+    if let Some((r, why)) = later.iter().filter_map(|&id| s.model.result(id)).find_map(|r| r.error.as_ref().map(|why| (r, why))) {
+        return Err(bad(cmd, format!("this edit would break {}: {why}", r.name)));
+    }
+    Ok(())
 }
 
 /// A length (an expression, negative allowed) under `key`, `None` when it is not given.
@@ -675,7 +700,10 @@ fn moved_dots(s: &mut Session, target: &EditableSurface, list: &Value, p: &Value
 
 pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.edit_surface";
-    let target = editable(s, str_(p, "surface"), cmd)?;
+    let target = match p.get("feature").and_then(Value::as_u64) {
+        Some(feature) => editable_source(s, feature, cmd)?,
+        None => editable(s, str_(p, "surface"), cmd)?,
+    };
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
     // The edits of a Free Form as a whole, each given alone.
     const WHOLE: [&str; 6] = ["brush", "smooth", "delete_face", "weld", "keep_half", "crease"];

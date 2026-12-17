@@ -1,0 +1,10 @@
+{
+  "en": {
+    "ui.scan_section_axis_missing": "Choose an axis for the half profile.",
+    "ui.scan_section_half": "Half profile",
+    "ui.scan_section_half_hint": "Side chooses which half of the scan to read. Both sides produce a sketch on positive Y. Revolve it about the sketch’s X axis.",
+    "ui.scan_section_negative": "Negative",
+    "ui.scan_section_positive": "Positive",
+    "ui.scan_verdict_choose_models": "Select the model bodies to check together, then read again."
+  }
+}

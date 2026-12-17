@@ -402,7 +402,7 @@ pub(crate) mod tests {
         assert_eq!(fidelity(&h.app, k).map(|(_, t)| t), Some(expected), "{:?}", k.shown.as_ref().map(|s| &s.result));
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
-        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanEditSurface(_))), "Edit Surface opens on the patch");
         // Untouched, the tolerance from the noise is this tool's: OK keeps nothing for the scan
         // (scan audit, rank 28: it was kept unasked).
         assert!(!h.app.session.doc.scan_tolerances.contains_key(&scan), "nothing kept unasked");
@@ -527,8 +527,8 @@ pub(crate) mod tests {
         assert_eq!(fidelity(&h.app, k).map(|(_, t)| t), Some(0.5));
         h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.settle();
-        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
         assert_eq!(h.app.session.model.state().body("Patches1").map(|b| b.body.face_count()), Some(4));
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanEditSurface(_))), "Edit Surface opens on the patches");
         assert_eq!(h.app.session.doc.scan_tolerances.values().copied().collect::<Vec<_>>(), vec![0.5], "the scan keeps it");
     }
 }

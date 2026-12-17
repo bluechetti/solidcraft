@@ -1253,6 +1253,9 @@ pub struct ScanEditSurfaceParams {
     /// The surface body. Default: the selected one, else the design's only one.
     #[serde(default)]
     pub surface: Option<String>,
+    /// Edit the source Scan Surface feature as it was before later operations, by feature id.
+    #[serde(default)]
+    pub feature: Option<u64>,
     /// The whole control net, u fastest (as many points as the surface has).
     #[serde(default)]
     pub points: Option<Vec<Point3>>,

@@ -1272,6 +1272,16 @@ fn a_drilled_disc_is_extruded_cut_and_patterned_back_from_its_scan() {
     assert!(none["note"].as_str().is_some_and(|n| n.contains("reads no round")), "{none}");
     assert_eq!(none["fit"]["verdict"], "same", "{none}");
     assert_eq!(volume(&s, &solid), before);
+    // The dialog's batch skips that same no-op, and the next independent command still applies.
+    let batch = [("scan.fillet_it".into(), json!({})), ("solid.box".into(), json!({"length": 2, "width": 3, "height": 4}))];
+    let prepared = s.scratch().compute_commands_apart(&batch, &[None, None]).unwrap();
+    assert_eq!(prepared.left_out().len(), 1);
+    assert_eq!(prepared.left_out()[0].0, "scan.fillet_it");
+    assert!(prepared.left_out()[0].1.contains("left the model as it was"));
+    let replies = s.accept_commands(prepared).unwrap();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].0, "solid.box");
+    assert_eq!(volume(&s, &solid), before);
 }
 
 /// A step that builds what the scan does not have is worse, measured both ways by area: a block

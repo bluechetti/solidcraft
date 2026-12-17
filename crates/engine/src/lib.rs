@@ -6990,8 +6990,9 @@ impl Session {
     }
 
     /// [`Session::compute_commands`] for commands that each stand apart (the steps Reconstruct
-    /// proposes): one that is refused is left out, the design as it was before it, and the rest
-    /// still run ([`ComputedCommands::left_out`] names it and why). `needs[i]` is the earlier
+    /// proposes): one that is refused or fails the planned step's fit check is left out, the
+    /// design as it was before it, and the rest still run. [`ComputedCommands::left_out`] names
+    /// these steps and why. `needs[i]` is the earlier
     /// command that command `i` builds on, left out with it. When every command is refused the
     /// first refusal is the error, and a cancel ends them all.
     pub fn compute_commands_apart(self, commands: &[(String, Value)], needs: &[Option<usize>]) -> Result<ComputedCommands> {
@@ -7141,16 +7142,47 @@ impl Session {
             let form_replay_before = computed.form_replay_revision();
             let pending_move_records = computed.pending_move_records.clone();
             let pending_joint_bases = computed.pending_joint_bases.clone();
+            let checkpoint = (apart.is_some() && id.starts_with("scan.")).then(|| {
+                (
+                    computed.checkpoint(),
+                    computed.selection.clone(),
+                    computed.selection_all_bodies,
+                    computed.scan_selection.clone(),
+                    computed.scan_shapes.clone(),
+                )
+            });
             let reply = match computed.execute(id, params) {
                 Ok(reply) => reply,
                 // A refused command left the copy as it was (`execute`): the next runs on that.
                 Err(refusal) if apart.is_some() && !matches!(refusal, EngineError::Cancelled(_)) => {
+                    if let Some((mark, ..)) = checkpoint {
+                        computed.drop_checkpoint(mark);
+                    }
                     left_out.push((index, refusal.to_string()));
                     first_refusal.get_or_insert(refusal);
                     continue;
                 }
                 Err(refusal) => return Err(refusal),
             };
+            if let Some((mark, selection, all_bodies, scan_selection, shapes)) = checkpoint {
+                let fit = reply.get("fit");
+                if !cmd::scan::step_fit::keeps(fit, true) {
+                    computed.restore_checkpoint(mark)?;
+                    computed.selection = selection;
+                    computed.selection_all_bodies = all_bodies;
+                    computed.scan_selection = scan_selection;
+                    computed.scan_shapes = shapes;
+                    let why = if fit.and_then(|f| f.get("verdict")).and_then(Value::as_str) == Some("same") {
+                        "this step left the model as it was"
+                    } else {
+                        "this step left the model farther from the scan"
+                    };
+                    left_out.push((index, why.to_owned()));
+                    first_refusal.get_or_insert_with(|| EngineError::Other(why.into()));
+                    continue;
+                }
+                computed.drop_checkpoint(mark);
+            }
             let changed = !Arc::ptr_eq(&before, &computed.doc)
                 || active_sketch != computed.active_sketch
                 || sketching_view != computed.sketching_view
