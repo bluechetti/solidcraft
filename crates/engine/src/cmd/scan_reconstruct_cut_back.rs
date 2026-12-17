@@ -39,6 +39,9 @@ pub(super) fn cut_back_it(s: &mut Session, p: &Value) -> Result<Value> {
         if found.body.is_mesh() {
             return Err(bad(cmd, format!("`{solid}` is a mesh: cut a solid body")));
         }
+        if found.is_surface() {
+            return Err(bad(cmd, format!("`{solid}` is a surface body: cut a solid body")));
+        }
         found.body.clone()
     };
     let selection = super::super::select::selected(s).filter(|k| k.scan == scan && k.count > 0).ok_or_else(|| {

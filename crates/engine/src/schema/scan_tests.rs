@@ -64,6 +64,7 @@ fn schemas_and_the_key_check_agree() {
             "dots",
             "faces",
             "falloff",
+            "feature",
             "hold",
             "keep_half",
             "kept_edges",

@@ -148,8 +148,8 @@ struct Unexplained {
     topology: Arc<Topology>,
     tolerance: f64,
     explained: f64,
-    positions: Vec<Vec3>,
-    triangles: Vec<[u32; 3]>,
+    solids_fp: Option<(usize, usize, u64)>,
+    fitted_fp: Option<(usize, usize, u64)>,
     distances: Arc<Vec<f32>>,
     pieces: Arc<Vec<Vec<usize>>>,
 }
@@ -300,6 +300,11 @@ fn points(v: &Value, cmd: &str, what: &str, least: usize) -> Result<Vec<Vec3>> {
         return Err(bad(cmd, format!("`{what}` takes {least} to {MOST_PLACES} places")));
     }
     list.iter().map(|q| crate::params::vec3(q).ok_or_else(|| bad(cmd, format!("a place in `{what}` must be [x, y, z] of numbers")))).collect()
+}
+
+/// Set what is selected on `scan` to `flags`, saying how it came out.
+pub(crate) fn set_flags(s: &mut Session, scan: &str, flags: Vec<bool>, cmd: &str) -> Result<Value> {
+    set(s, scan, flags, cmd)
 }
 
 /// Set what is selected on `scan` to `flags`, saying how it came out.
@@ -490,59 +495,101 @@ pub(super) fn select(s: &mut Session, p: &Value) -> Result<Value> {
 /// sharp edge's rounding or a stray speck, too little for Reconstruct to read.
 const LEAST_PIECE: usize = 50;
 
-/// The triangles of `scan` the solid `v` names does not explain (as the scan's budget reads their
-/// middles' distances from it: [`solidcraft_scan::budget::Budget::unexplained`]), in pieces
-/// largest first; the piece asked for (the largest
-/// by default), grown by the rings asked for, is what is selected. Nothing is selected when the
-/// solid explains the whole scan.
+/// Compute unexplained triangles of `scan` against `solids` and an optional precomputed unsigned
+/// distance array (one entry per scan triangle, with its mesh fingerprint) for unchanging fitted
+/// faces so multi-round `scan.reconstruct_rest` avoids re-tessellating accompanying fitted faces.
+pub(crate) fn unexplained_for_models_cached(
+    s: &Session,
+    scan: &str,
+    solids: &[String],
+    precomputed_fitted: Option<((usize, usize, u64), &[f32])>,
+    piece: usize,
+    grow: i32,
+    cmd: &str,
+) -> Result<(Vec<bool>, Vec<ScanUnexplainedPiece>, f64)> {
+    let topology = topology(s, scan, cmd)?;
+    unexplained_inner(s, scan, solids, piece, grow, &topology, precomputed_fitted, cmd)
+}
+
+/// The triangles of `scan` the solid or models `v` names does not explain (as the scan's budget
+/// reads their middles' distances from it: [`solidcraft_scan::budget::Budget::unexplained`]), in
+/// pieces largest first; the piece asked for (the largest by default), grown by the rings asked
+/// for, is what is selected. Nothing is selected when the model explains the whole scan.
 fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Arc<Topology>, cmd: &str) -> Result<(Vec<bool>, Vec<ScanUnexplainedPiece>, f64)> {
-    let (solid, piece, grow) = match v {
-        Value::String(b) => (b.clone(), 0, 0),
+    let (models, piece, grow) = match v {
+        Value::String(b) => (vec![b.clone()], 0, 0),
         Value::Object(_) => {
-            let solid =
-                str_(v, "body").filter(|b| !b.trim().is_empty()).ok_or_else(|| bad(cmd, "`unexplained.body` is the solid built from the scan"))?;
+            let single = str_(v, "body").filter(|b| !b.trim().is_empty()).map(str::to_owned);
+            let list = match v.get("models").filter(|m| !m.is_null()) {
+                Some(_) if single.is_some() => return Err(bad(cmd, "give `unexplained.body` or `unexplained.models`, not both")),
+                Some(arr) => {
+                    let mut names = arr
+                        .as_array()
+                        .and_then(|a| a.iter().map(|n| n.as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned)).collect::<Option<Vec<_>>>())
+                        .filter(|a| !a.is_empty())
+                        .ok_or_else(|| bad(cmd, "`unexplained.models` must name at least one model body"))?;
+                    names.sort_unstable();
+                    names.dedup();
+                    names
+                }
+                None => {
+                    let solid = single.ok_or_else(|| bad(cmd, "`unexplained.body` is the solid built from the scan"))?;
+                    vec![solid]
+                }
+            };
             let number = |key: &str, most: u64| -> Result<u64> {
                 match v.get(key).filter(|n| !n.is_null()) {
                     None => Ok(0),
                     Some(n) => n.as_u64().filter(|n| *n <= most).ok_or_else(|| bad(cmd, format!("`unexplained.{key}` is a number, 0 to {most}"))),
                 }
             };
-            (solid.to_owned(), number("piece", u64::from(u32::MAX))? as usize, number("grow", MOST_RINGS)? as i32)
+            (list, number("piece", u64::from(u32::MAX))? as usize, number("grow", MOST_RINGS)? as i32)
         }
-        _ => return Err(bad(cmd, "`unexplained` is the solid's name or {body, piece?, grow?}")),
+        _ => return Err(bad(cmd, "`unexplained` is the solid's name or {body | models, piece?, grow?}")),
     };
-    if solid == scan {
-        return Err(bad(cmd, "`unexplained` names the solid built from the scan, not the scan itself"));
+    if models.iter().any(|m| m == scan) {
+        return Err(bad(cmd, "`unexplained` names the solid or fitted faces built from the scan, not the scan itself"));
     }
+    unexplained_inner(s, scan, &models, piece, grow, topology, None, cmd)
+}
+
+fn unexplained_inner(
+    s: &Session,
+    scan: &str,
+    models: &[String],
+    piece: usize,
+    grow: i32,
+    topology: &Arc<Topology>,
+    precomputed_fitted: Option<((usize, usize, u64), &[f32])>,
+    cmd: &str,
+) -> Result<(Vec<bool>, Vec<ScanUnexplainedPiece>, f64)> {
     let budget = super::tolerance::budget(s, scan);
     let (tolerance, limit) = (budget.tolerance, budget.explained());
     let _s_mesh = solidcraft_profile::span("scan", "unexplained: mesh");
-    let surface = {
-        let state = s.model.state();
-        let model = state.body(&solid).ok_or_else(|| bad(cmd, format!("there is no body `{solid}`")))?;
-        if model.body.is_mesh() {
-            return Err(bad(cmd, format!("`{solid}` is a mesh: give the solid built from the scan (Reconstruct builds `{scan} Reconstructed`)")));
-        }
-        model
-            .body
-            .mesh(&solidcraft_kernel::MeshTolerance::chord(budget.chord()))
-            .map_err(|e| bad(cmd, format!("`{solid}` cannot be measured against the scan: {e}")))?
+    let (solids_mesh, fitted_mesh) = if models.is_empty() {
+        (None, None)
+    } else {
+        let built = super::models::build(s, scan, models, budget.chord(), false, cmd)?;
+        (built.solids, built.fitted)
     };
     drop(_s_mesh);
+    let solids_fp = super::models::fingerprint(solids_mesh.as_deref());
+    let fitted_fp = precomputed_fitted.map(|(fp, _)| fp).or_else(|| super::models::fingerprint(fitted_mesh.as_deref()));
+    let label = if models.len() == 1 {
+        models[0].as_str()
+    } else {
+        "the model"
+    };
     let count = topology.triangle_count();
-    // The scan's distances from the body and the pieces they leave, as last read where the scan,
-    // the body's mesh (bit for bit) and the budget are those of then: the rest rounds ask again of
-    // a body no step changed (a water pump's route asked 7 times of 3 bodies, 2026-12-14).
+    // The scan's distances from the body/models and the pieces they leave, as last read where the
+    // scan, the models' meshes (bit for bit) and the budget are those of then: the rest rounds ask
+    // again of models no step changed (a water pump's route asked 7 times of 3 bodies, 2026-12-14).
     let same = |u: &Unexplained| {
         Arc::ptr_eq(&u.topology, topology)
             && u.tolerance.to_bits() == tolerance.to_bits()
             && u.explained.to_bits() == limit.to_bits()
-            && u.triangles == surface.triangles
-            && u.positions.len() == surface.positions.len()
-            && u.positions
-                .iter()
-                .zip(&surface.positions)
-                .all(|(a, b)| a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.z.to_bits() == b.z.to_bits())
+            && u.solids_fp == solids_fp
+            && u.fitted_fp == fitted_fp
     };
     let known = UNEXPLAINED.lock().ok().and_then(|c| c.as_ref().filter(|u| same(u)).map(|u| (u.distances.clone(), u.pieces.clone())));
     let (distances, pieces) = match known {
@@ -551,7 +598,28 @@ fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Arc<Topology>, cmd
             let middles: Vec<Vec3> = (0..count).map(|t| topology.middle(t)).collect();
             let distances = {
                 let _s = solidcraft_profile::span("scan", "unexplained: measure");
-                Arc::new(solidcraft_scan::deviation::measure(&middles, &surface, tolerance, f64::INFINITY).values)
+                let values = match precomputed_fitted {
+                    Some((_, fitted_d)) if fitted_d.len() == count => match solids_mesh.as_deref() {
+                        Some(solids) => {
+                            let solid_d = solidcraft_scan::deviation::measure(&middles, solids, tolerance, f64::INFINITY).values;
+                            let tol = tolerance as f32;
+                            solid_d
+                                .into_iter()
+                                .zip(fitted_d.iter().copied())
+                                .map(|(ds, df)| cad_geom::deviation::hybrid_distance(Some(ds), df, tol))
+                                .collect()
+                        }
+                        None => fitted_d.to_vec(),
+                    },
+                    _ => solidcraft_scan::deviation::measure_hybrid(
+                        &middles,
+                        solids_mesh.as_deref(),
+                        fitted_mesh.as_deref(),
+                        tolerance,
+                        f64::INFINITY,
+                    ),
+                };
+                Arc::new(values)
             };
             let off = budget.unexplained(topology, &distances);
             let pieces: Arc<Vec<Vec<usize>>> = Arc::new(topology.pieces(&off).into_iter().filter(|p| p.len() >= LEAST_PIECE).collect());
@@ -560,8 +628,8 @@ fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Arc<Topology>, cmd
                     topology: topology.clone(),
                     tolerance,
                     explained: limit,
-                    positions: surface.positions.clone(),
-                    triangles: surface.triangles.clone(),
+                    solids_fp,
+                    fitted_fp,
                     distances: distances.clone(),
                     pieces: pieces.clone(),
                 });
@@ -594,7 +662,7 @@ fn unexplained(s: &Session, scan: &str, v: &Value, topology: &Arc<Topology>, cmd
         .collect();
     let mut flags = vec![false; count];
     if !pieces.is_empty() {
-        let chosen = pieces.get(piece).ok_or_else(|| bad(cmd, format!("`{solid}` leaves {} pieces unexplained, numbered from 0", pieces.len())))?;
+        let chosen = pieces.get(piece).ok_or_else(|| bad(cmd, format!("`{label}` leaves {} pieces unexplained, numbered from 0", pieces.len())))?;
         for &t in chosen {
             flags[t] = true;
         }

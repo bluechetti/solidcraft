@@ -173,7 +173,8 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Reconstruct) -> bool {
         let row = ui_kit::checkbox(ui, &label(app, &reading, step), ticked);
         crate::scenario::publish_handle(&step_handle(n, step), row.rect.center());
     }
-    if !k.selected && (!steps.is_empty() || reconstruct::is_built(&app.session, &found.scan)) {
+    let has_existing_models = !solidcraft_engine::cmd::scan::plan::selected_models(&app.session, &found.scan).is_empty();
+    if !k.selected && (!steps.is_empty() || reconstruct::is_built(&app.session, &found.scan) || has_existing_models) {
         let row = ui_kit::checkbox(ui, tr("ui.scan_reconstruct_rest"), &mut k.rest);
         crate::scenario::publish_handle("scan_reconstruct:rest", row.rect.center());
     }
@@ -193,7 +194,16 @@ pub fn commands(app: &SolveApp, k: &Reconstruct) -> Result<Vec<(String, Value)>,
         .collect();
     let mut chosen = chosen;
     if k.rest && !k.selected {
-        chosen.push(("scan.reconstruct_rest".to_string(), serde_json::json!({"body": found.scan})));
+        let mut rest_params = serde_json::json!({"body": found.scan});
+        let mut selected = solidcraft_engine::cmd::scan::plan::selected_models(&app.session, &found.scan);
+        if !selected.is_empty() {
+            let built = reconstruct::built_name(&found.scan);
+            if (!chosen.is_empty() || reconstruct::is_built(&app.session, &found.scan)) && !selected.iter().any(|n| n == &built) {
+                selected.push(built);
+            }
+            rest_params["models"] = serde_json::json!(selected);
+        }
+        chosen.push(("scan.reconstruct_rest".to_string(), rest_params));
     }
     if chosen.is_empty() {
         return Err(tr("ui.scan_reconstruct_none_ticked").into());

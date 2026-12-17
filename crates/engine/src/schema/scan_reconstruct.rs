@@ -117,6 +117,9 @@ pub struct ScanReconstructSelectionParams {
     /// The mesh body. Default: the one selected on.
     #[serde(default)]
     pub body: Option<String>,
+    /// Target solid body to propose cuts/holes/fillets against. Default: `<body Reconstructed>`.
+    #[serde(default)]
+    pub into: Option<String>,
     /// Read the selection as the plug that would fill it: a pocket the body has no room for,
     /// whose walls and floor face into the empty space, read as the prism of that space, and each
     /// prism proposed as a cut (`scan.extrude_it` with `plug` and `cut`). Default: false.
@@ -608,6 +611,15 @@ pub struct ScanRestParams {
     /// The mesh body. Default: the selected mesh body, else the design's only one.
     #[serde(default)]
     pub body: Option<String>,
+    /// Target solid body to build/join/cut into. Default: `<body Reconstructed>`, or the unique
+    /// closed solid in `models` when `<body Reconstructed>` does not exist.
+    #[serde(default)]
+    pub into: Option<String>,
+    /// Existing model bodies (solids and fitted faces/surfaces) to count as already modeled when
+    /// deciding what geometry is missing, judging each step's fit, and reading the final verdict.
+    /// Default when omitted (and `into` is omitted): selected non-mesh bodies, else `[solid]`.
+    #[serde(default)]
+    pub models: Option<Vec<String>>,
     /// How many pieces to read and build at most, 1 to 20. Default: 6.
     #[serde(default)]
     pub rounds: Option<u64>,
@@ -643,6 +655,10 @@ pub struct ScanRestResult {
     /// The scan and the body built on it.
     pub body: String,
     pub solid: String,
+    /// All model bodies counted together (solids and fitted faces) when more than one body is
+    /// measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     pub rounds: Vec<ScanRestRound>,
     /// How many steps were kept in all, and why it stopped.
     pub kept: usize,
@@ -841,6 +857,9 @@ pub struct ScanPatternItParams {
     /// The cut to repeat. Default: the one Cut Hole from Scan made for that hole.
     #[serde(default)]
     pub feature: Option<String>,
+    /// Target solid body. Default: `<body Reconstructed>`.
+    #[serde(default)]
+    pub into: Option<String>,
 }
 
 /// A round along an edge of the part that no profile Reconstruct sketches holds.

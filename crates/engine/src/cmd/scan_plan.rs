@@ -629,8 +629,9 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
     let mut next = Vec::new();
     for issue in &v.issues {
         let step = match issue.code {
-            "out_of_tolerance" if !multiple => {
-                Some(("scan.reconstruct_rest", "read and build what the model does not hold yet", json!({"body": scan})))
+            "out_of_tolerance" => {
+                let params = if multiple { json!({"body": scan, "models": models}) } else { json!({"body": scan}) };
+                Some(("scan.reconstruct_rest", "read and build what the model does not hold yet", params))
             }
             "face_off" => Some((
                 "parameters.list",

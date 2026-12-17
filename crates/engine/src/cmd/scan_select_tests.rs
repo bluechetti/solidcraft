@@ -273,3 +273,54 @@ fn shapes_like_the_one_clicked_are_selected_together() {
     let expected = 80.0 * 40.0 - std::f64::consts::PI * (3.0 * 9.0 + 25.0);
     assert!((top_area - expected).abs() < 0.05 * expected, "the top (and the bottom faces down, not taken): {top}");
 }
+
+/// Fitted faces (open surface bodies) count toward what is explained in `scan.select { unexplained }`
+/// without marking unmodeled scan geometry behind the open sheet as `"extra"`.
+#[test]
+fn unexplained_counts_fitted_faces_alongside_solids_without_flipping_missing_to_extra() {
+    let mut s = Session::default();
+    // Subdivide a 40 x 20 x 10 box so each face has plenty of triangles (>= LEAST_PIECE) with sharp edges.
+    let mut stl = String::from("solid box\n");
+    let mut tri = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+        stl.push_str(&format!(
+            "facet normal 0 0 0\n outer loop\n  vertex {} {} {}\n  vertex {} {} {}\n  vertex {} {} {}\n endloop\nendfacet\n",
+            a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]
+        ));
+    };
+    let n = 10usize;
+    let quad = |tri: &mut dyn FnMut([f64; 3], [f64; 3], [f64; 3]), p: &dyn Fn(f64, f64) -> [f64; 3]| {
+        for i in 0..n {
+            for j in 0..n {
+                let (u0, u1) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
+                let (v0, v1) = (j as f64 / n as f64, (j + 1) as f64 / n as f64);
+                tri(p(u0, v0), p(u1, v0), p(u1, v1));
+                tri(p(u0, v0), p(u1, v1), p(u0, v1));
+            }
+        }
+    };
+    quad(&mut tri, &|u, v| [40.0 * u, 20.0 * v, 10.0]); // top (+Z)
+    quad(&mut tri, &|u, v| [40.0 * u, 20.0 * (1.0 - v), 0.0]); // bottom (-Z)
+    quad(&mut tri, &|u, v| [40.0 * u, 0.0, 10.0 * v]); // front (-Y)
+    quad(&mut tri, &|u, v| [40.0 * (1.0 - u), 20.0, 10.0 * v]); // back (+Y)
+    quad(&mut tri, &|u, v| [0.0, 20.0 * (1.0 - u), 10.0 * v]); // left (-X)
+    quad(&mut tri, &|u, v| [40.0, 20.0 * u, 10.0 * v]); // right (+X)
+    stl.push_str("endsolid box\n");
+    let dir = std::env::temp_dir().join(format!("solidcraft-scan-select-fitted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("box.stl");
+    std::fs::write(&path, stl).unwrap();
+    run(&mut s, "file.insert_mesh", json!({"path": path.to_string_lossy()}));
+    let scan = s.model.state().bodies.iter().find(|b| b.body.is_mesh()).unwrap().name.clone();
+    let fit = run(&mut s, "scan.fit_plane", json!({"body": scan, "point": [20.0, 10.0, 10.0], "make": "face"}));
+    let face = fit["face"]["surface"].as_str().expect("fitted plane surface").to_owned();
+    let alone = run(&mut s, "scan.select", json!({"body": scan, "unexplained": {"models": [face]}}));
+    let pieces = alone["pieces"].as_array().expect("pieces");
+    assert!(!pieces.is_empty(), "the remaining 5 faces are still unexplained: {alone}");
+    assert!(
+        pieces.iter().all(|p| p["side"] == "missing"),
+        "open fitted face has no interior, so missing geometry behind it must never be `extra`: {alone}"
+    );
+    // Top face area (800 mm²) is excluded: unexplained area is ~2000 mm² (5 faces), not 2800 mm².
+    let area: f64 = pieces.iter().filter_map(|p| p["area"].as_f64()).sum();
+    assert!(area < 2300.0 && area > 1600.0, "expected ~2000 mm² unexplained after top fitted face, got {area}: {alone}");
+}

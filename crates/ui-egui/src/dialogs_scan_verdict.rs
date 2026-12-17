@@ -119,6 +119,7 @@ pub(crate) fn open_step(app: &mut SolveApp, id: &str, params: &Value) {
         .into_iter()
         .filter_map(|key| params.get(key).and_then(Value::as_str))
         .chain(params.get("bodies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str))
+        .chain(params.get("models").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str))
         .collect();
     let state = app.session.model.state();
     let items: Vec<Value> = names

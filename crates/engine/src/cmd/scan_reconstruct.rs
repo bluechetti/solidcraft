@@ -777,8 +777,8 @@ pub(super) fn read_scan(s: &mut Session, p: &Value) -> Result<Value> {
     let view = view(s, p, cmd, true)?;
     let found = &view.found;
     let reading = view.reading();
-    let built = built_name(&found.scan);
-    let built = s.model.state().body(&built).is_some().then_some(built);
+    let built = str_(p, "into").filter(|b| !b.trim().is_empty()).map_or_else(|| built_name(&found.scan), str::to_owned);
+    let built = s.model.state().body(&built).is_some_and(|b| !b.body.is_mesh() && !b.is_surface()).then_some(built);
     // How each prism's outline repeats round its middle (a gear's teeth), read off its profile.
     // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
     let measures = view.shape_measures(s);
@@ -1337,6 +1337,9 @@ fn into_params(s: &Session, scan: &str, p: &Value, cmd: &str) -> Result<(Value, 
         if body.body.is_mesh() {
             return Err(bad(cmd, format!("`{target}` is a mesh: cut a solid body")));
         }
+        if body.is_surface() {
+            return Err(bad(cmd, format!("`{target}` is a surface body: cut a solid body (pass fitted faces in `models` instead)")));
+        }
         return Ok((json!({"operation": "cut", "targets": [target]}), target, "cut"));
     }
     match named {
@@ -1344,6 +1347,9 @@ fn into_params(s: &Session, scan: &str, p: &Value, cmd: &str) -> Result<(Value, 
             let body = state.body(&into).ok_or_else(|| bad(cmd, format!("no body `{into}` to join")))?;
             if body.body.is_mesh() {
                 return Err(bad(cmd, format!("`{into}` is a mesh: join a solid body")));
+            }
+            if body.is_surface() {
+                return Err(bad(cmd, format!("`{into}` is a surface body: join a solid body (pass fitted faces in `models` instead)")));
             }
             Ok((json!({"operation": "join", "targets": [into]}), into, "join"))
         }
@@ -3047,7 +3053,8 @@ fn straight_openings(
 fn built_body(s: &Session, scan: &str, p: &Value, cmd: &str) -> Result<String> {
     let name = str_(p, "into").filter(|b| !b.trim().is_empty()).map_or_else(|| built_name(scan), str::to_owned);
     match s.model.state().body(&name) {
-        Some(b) if !b.body.is_mesh() => Ok(name),
+        Some(b) if !b.body.is_mesh() && !b.is_surface() => Ok(name),
+        Some(b) if b.is_surface() => Err(bad(cmd, format!("`{name}` is a surface body: cut a solid body"))),
         Some(_) => Err(bad(cmd, format!("`{name}` is a mesh: cut a solid body"))),
         None => Err(bad(cmd, format!("there is no `{name}` yet: build it first with Extrude from Scan or Revolve from Scan"))),
     }
@@ -3468,7 +3475,7 @@ pub(super) fn pattern_it(s: &mut Session, p: &Value) -> Result<Value> {
                 s.doc.features.iter().rev().find(|f| f.name == name || f.name == old).map(|f| f.name.clone())
             })
             .ok_or_else(|| bad(cmd, format!("there is no `{name}`: extrude prism {k} first with Extrude from Scan")))?;
-        let solid = built_body(s, &found.scan, &json!({}), cmd)?;
+        let solid = built_body(s, &found.scan, p, cmd)?;
         let count = repeat.places;
         let feature = repeat_feature(s, cmd, &feature_name, count, &repeat.layout)?;
         return reply(ScanBuildResult {
@@ -3508,7 +3515,7 @@ pub(super) fn pattern_it(s: &mut Session, p: &Value) -> Result<Value> {
     if !s.doc.features.iter().any(|f| f.name == feature_name) {
         return Err(bad(cmd, format!("there is no `{feature_name}`: cut the hole first with Cut Hole from Scan")));
     }
-    let solid = built_body(s, &found.scan, &json!({}), cmd)?;
+    let solid = built_body(s, &found.scan, p, cmd)?;
     // The distances this step reads the scan by, each for its own question ([`View::shape_measures`]).
     let measures = view.shape_measures(s);
     let layout = parallel_to_the_bore(s, &solid, hole.mouth, hole.radius, layout, measures.form);

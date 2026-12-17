@@ -4437,3 +4437,55 @@ fn revolve_it_keeps_the_spoke_whose_section_the_scan_lies_closest_to() {
     assert_eq!(made["count"].as_u64(), Some(5), "five windows cut: {made}");
     let _ = scan;
 }
+
+/// Reconstruct the Rest counts fitted faces alongside solids:
+/// 1) When a custom-named solid + fitted plane face already explain everything except an uncut hole,
+///    it skips the fitted face, cuts only the hole into the custom solid, keeps the fitted face
+///    separate, and finishes with a multi-body `met` verdict.
+/// 2) When only fitted faces exist (no solid yet), it skips the fitted face, builds the missing
+///    geometry into `<scan> Reconstructed`, and finishes with a multi-body verdict.
+/// 3) Passing a fitted surface body as `into` is refused cleanly.
+#[test]
+fn reconstruct_rest_counts_fitted_faces_alongside_solids_and_alone() {
+    // Part: 60 x 40 x 20 block with a through hole Ø 10 at (45, 20).
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Part"}));
+    run(&mut part, "solid.cylinder", json!({"base": [45, 20, -1], "radius": 5, "height": 22, "operation": "cut", "targets": ["Part"]}));
+    let (mut s, scan) = scanned_with_noise(&part, "Part", 0.02, "rest-fitted-faces");
+    run(&mut s, "scan.find_all", json!({}));
+
+    // Fit the top face as a surface body, and build a custom-named solid "Base" covering the block
+    // without the hole. Select both and run Reconstruct the Rest with no explicit `models`.
+    let fit = run(&mut s, "scan.fit_plane", json!({"body": scan, "point": [15.0, 20.0, 20.0], "make": "face"}));
+    let face = fit["face"]["surface"].as_str().expect("fitted plane").to_owned();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "body_name": "Base"}));
+
+    // Passing the fitted surface body as `into` must be refused cleanly.
+    let err = run_err(&mut s, "scan.reconstruct_rest", json!({"body": scan, "into": face}));
+    assert!(err.contains("surface body"), "expected surface-body refusal: {err}");
+
+    // Select both "Base" and the fitted face: Reconstruct the Rest resolves them from selection,
+    // cuts the hole into "Base", leaves the fitted face separate, and returns a multi-body verdict.
+    run(&mut s, "select.set", json!({"items": [{"type": "body", "name": "Base"}, {"type": "body", "name": face}]}));
+    let rest = run(&mut s, "scan.reconstruct_rest", json!({"body": scan}));
+    assert_eq!(rest["solid"].as_str(), Some("Base"), "{rest}");
+    assert!(rest["kept"].as_u64().unwrap_or(0) >= 1, "hole should be cut into Base: {rest}");
+    assert_eq!(rest["verdict"]["verdict"].as_str(), Some("met"), "{rest}");
+    let rest_models: Vec<&str> = rest["models"].as_array().expect("multi-body models").iter().filter_map(Value::as_str).collect();
+    assert!(rest_models.contains(&"Base") && rest_models.contains(&face.as_str()), "{rest_models:?}");
+    assert!(s.model.state().body(&face).is_some_and(|b| b.is_surface()), "fitted face stays separate");
+
+    // Case 2: fitted faces ONLY (no solid yet) covering a flat face of a stepped block + missing boss.
+    let mut part2 = Session::default();
+    run(&mut part2, "solid.box", json!({"length": 40, "width": 20, "height": 10, "body_name": "Part"}));
+    let (mut s2, scan2) = scanned_with_noise(&part2, "Part", 0.02, "rest-fitted-only");
+    run(&mut s2, "scan.find_all", json!({}));
+    let fit2 = run(&mut s2, "scan.fit_plane", json!({"body": scan2, "point": [20.0, 10.0, 10.0], "make": "face"}));
+    let face2 = fit2["face"]["surface"].as_str().expect("fitted plane").to_owned();
+    let rest2 = run(&mut s2, "scan.reconstruct_rest", json!({"body": scan2, "models": [face2]}));
+    assert!(rest2["kept"].as_u64().unwrap_or(0) >= 1, "builds the rest into <scan> Reconstructed: {rest2}");
+    let built2 = format!("{scan2} Reconstructed");
+    assert!(s2.model.state().body(&built2).is_some(), "created target solid: {rest2}");
+    assert!(s2.model.state().body(&face2).is_some_and(|b| b.is_surface()), "fitted face preserved");
+    assert_eq!(rest2["verdict"]["verdict"].as_str(), Some("met"), "{rest2}");
+}

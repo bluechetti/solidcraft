@@ -20,49 +20,135 @@ const TRIES: usize = 3;
 pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "scan.reconstruct_rest";
     let scan = super::super::mesh_body_name(s, crate::params::str_(p, "body").filter(|b| !b.trim().is_empty()), cmd)?;
-    let solid = built_name(&scan);
-    if s.model.state().body(&solid).is_none() {
-        return Err(bad(cmd, format!("there is no `{solid}` yet: build the part first with the steps Reconstruct proposes")));
+    let explicit_into = crate::params::str_(p, "into").filter(|b| !b.trim().is_empty()).map(str::to_owned);
+    if let Some(ref into) = explicit_into {
+        if *into == scan {
+            return Err(bad(cmd, "`into` names the solid to build into, not the scan itself"));
+        }
+        if let Some(body) = s.model.state().body(into) {
+            if body.body.is_mesh() {
+                return Err(bad(cmd, format!("`{into}` is a mesh: pass a solid body in `into`")));
+            }
+            if body.is_surface() {
+                return Err(bad(
+                    cmd,
+                    format!("`{into}` is a surface body: cannot build solid features into a fitted face (pass it in `models` instead)"),
+                ));
+            }
+        }
+    }
+    let default_solid = built_name(&scan);
+    let mut models = match p.get("models").filter(|v| !v.is_null()) {
+        Some(list) => list
+            .as_array()
+            .and_then(|arr| arr.iter().map(|n| n.as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned)).collect::<Option<Vec<_>>>())
+            .filter(|arr| !arr.is_empty())
+            .ok_or_else(|| bad(cmd, "`models` must name at least one model body"))?,
+        None if explicit_into.is_none() => {
+            let picked = super::super::models::selected_brep_models(s, &scan);
+            if picked.is_empty() { vec![default_solid.clone()] } else { picked }
+        }
+        None => explicit_into.iter().cloned().collect(),
+    };
+    if let Some(ref into) = explicit_into
+        && s.model.state().body(into).is_some()
+        && !models.iter().any(|m| m == into)
+    {
+        models.push(into.clone());
+    }
+    models.sort_unstable();
+    models.dedup();
+    if models.iter().any(|m| m == &scan) {
+        return Err(bad(cmd, "the scan cannot also be a model body in `models`"));
+    }
+    let solid = {
+        let state = s.model.state();
+        if let Some(into) = explicit_into {
+            into
+        } else {
+            let is_closed_solid = |name: &str| state.body(name).is_some_and(|b| !b.body.is_mesh() && !b.is_surface());
+            let closed_in_models: Vec<&String> = models.iter().filter(|m| is_closed_solid(m)).collect();
+            if is_closed_solid(&default_solid) && (models.iter().any(|m| m == &default_solid) || closed_in_models.is_empty()) {
+                default_solid.clone()
+            } else if closed_in_models.len() == 1 {
+                closed_in_models[0].clone()
+            } else {
+                default_solid.clone()
+            }
+        }
+    };
+    // Validate that every referenced model exists and is a B-Rep body (solid or fitted face).
+    {
+        let state = s.model.state();
+        if models.len() == 1 && models[0] == solid && state.body(&solid).is_none() {
+            return Err(bad(cmd, format!("there is no `{solid}` yet: build the part first with the steps Reconstruct proposes")));
+        }
+        for name in &models {
+            let Some(body) = state.body(name) else {
+                return Err(bad(cmd, format!("there is no body `{name}`")));
+            };
+            if body.body.is_mesh() {
+                return Err(bad(cmd, format!("`{name}` is a mesh: pass solids or fitted faces in `models`")));
+            }
+        }
     }
     let rounds = match p.get("rounds").filter(|v| !v.is_null()) {
         Some(v) => v.as_u64().filter(|n| (1..=MOST_ROUNDS).contains(n)).ok_or_else(|| bad(cmd, format!("`rounds` is 1 to {MOST_ROUNDS}")))?,
         None => ROUNDS,
     };
+    let accompanying: Vec<String> = models.iter().filter(|m| *m != &solid).cloned().collect();
+    let acc_cache = super::super::step_fit::AccompanyingCache::build(s, &scan, &accompanying, cmd)?;
     let mut done = Vec::new();
     let mut kept_all = 0;
     let mut skip = 0usize;
     let mut stop = "rounds".to_string();
     for _ in 0..rounds {
-        let selected = run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 2}}));
+        let has_solid = s.model.state().body(&solid).is_some_and(|b| !b.body.is_mesh() && !b.is_surface());
+        let mut active_solids = Vec::new();
+        if has_solid {
+            active_solids.push(solid.clone());
+        }
+        if let Some(cache) = acc_cache.as_ref() {
+            active_solids.extend(cache.other_solids.iter().cloned());
+        }
+        let fitted_tri = acc_cache.as_ref().and_then(|c| c.fitted_tri());
+        let selected = super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 2, cmd);
         // A scan that cannot be read against the body (the body will not mesh, the scan is gone)
         // is a failure, said as one: it read as "nothing left the scan shows that the body does
         // not explain", a success (scan audit of 2026-12-02).
-        let selected = match selected {
-            Ok(selected) => selected,
+        let (flags, pieces) = match selected {
+            Ok((flags, pieces, _)) => (flags, pieces),
             Err(e) => {
                 stop = format!("the scan could not be read against the body: {e}");
                 break;
             }
         };
-        let pieces = selected.get("pieces").and_then(Value::as_array).cloned().unwrap_or_default();
-        if pieces.is_empty() || selected.get("triangles").and_then(Value::as_u64).unwrap_or(0) == 0 {
+        let selected_count = flags.iter().filter(|on| **on).count();
+        if pieces.is_empty() || selected_count == 0 {
             stop = "the body explains the scan".into();
             break;
         }
-        let area = pieces.get(skip).and_then(|k| k.get("area")).and_then(Value::as_f64).unwrap_or(0.0);
+        let _ = super::super::select::set_flags(s, &scan, flags, cmd);
+        let area = pieces.get(skip).map_or(0.0, |k| k.area);
         // Scan inside the body that the piece's own reading builds nothing from (a pocket the
         // body fills: its walls and floor face into its empty space, which reads as no prism) is
         // read again as the plug that would fill it, and that cut. A hole inside the body reads
         // as a hole as it is, and is cut as one.
-        let side = pieces.get(skip).and_then(|k| k.get("side")).and_then(Value::as_str);
-        let inside = side == Some("extra");
+        let side = pieces.get(skip).map(|k| k.side.as_str());
+        let inside = side == Some("extra") && has_solid;
         // The scan out past the body (`missing`): only material added brings the body to it.
-        let read = |s: &mut Session, plug: bool| match run(s, "scan.reconstruct_selection", json!({"body": scan, "plug": plug})) {
-            Ok(read) => (
-                read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
-                read.get("note").and_then(Value::as_str).map(str::to_owned),
-            ),
-            Err(e) => (Vec::new(), Some(e.to_string())),
+        let read = |s: &mut Session, plug: bool| {
+            let mut req = json!({"body": scan, "plug": plug});
+            if let Some(obj) = req.as_object_mut() {
+                obj.insert("into".into(), json!(solid));
+            }
+            match run(s, "scan.reconstruct_selection", req) {
+                Ok(read) => (
+                    read.get("proposals").and_then(Value::as_array).cloned().unwrap_or_default(),
+                    read.get("note").and_then(Value::as_str).map(str::to_owned),
+                ),
+                Err(e) => (Vec::new(), Some(e.to_string())),
+            }
         };
         let read_both = |s: &mut Session| {
             let (proposals, note) = read(s, false);
@@ -77,13 +163,24 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
         let (mut proposals, mut note) = read_both(s);
         // Grown, the piece takes in a ring of the face it stands on, which reads as a floor its
         // prism cannot stand on: read again as it is.
-        if proposals.is_empty() && run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 0}})).is_ok() {
+        if proposals.is_empty()
+            && let Ok((ungrown, _, _)) =
+                super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
+        {
+            let _ = super::super::select::set_flags(s, &scan, ungrown, cmd);
             (proposals, note) = read_both(s);
         }
         let mut round = ScanRestRound { piece: skip, area, proposed: Vec::new(), kept: Vec::new(), note, taken_back: Vec::new() };
+        let mut cached_before = None;
         for step in proposals {
             let Some(command) = step.get("command").and_then(Value::as_str).map(str::to_owned) else { continue };
-            tried(s, &mut round, command, step.get("params").cloned().unwrap_or(json!({})), side)?;
+            let mut step_params = step.get("params").cloned().unwrap_or(json!({}));
+            if s.model.state().body(&solid).is_some()
+                && let Some(obj) = step_params.as_object_mut()
+            {
+                obj.insert("into".into(), json!(solid));
+            }
+            tried(s, &mut round, command, step_params, side, &solid, acc_cache.as_ref(), &mut cached_before)?;
         }
         // Scan inside the body that nothing was built from: a flat face of the scan with the body
         // standing over it (a body 2 mm taller than its scan, a step in the part the body fills)
@@ -91,9 +188,11 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
         // rank 6). The body is cut back to that face, over the piece as it is, not grown.
         if round.kept.is_empty()
             && inside
-            && run(s, "scan.select", json!({"body": scan, "unexplained": {"body": solid, "piece": skip, "grow": 0}})).is_ok()
+            && let Ok((ungrown, _, _)) =
+                super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
         {
-            tried(s, &mut round, "scan.cut_back_it".to_owned(), json!({"body": scan}), side)?;
+            let _ = super::super::select::set_flags(s, &scan, ungrown, cmd);
+            tried(s, &mut round, "scan.cut_back_it".to_owned(), json!({"body": scan, "into": solid}), side, &solid, acc_cache.as_ref(), &mut cached_before)?;
         }
         kept_all += round.kept.len();
         let added = !round.kept.is_empty();
@@ -110,15 +209,49 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // The selection the rounds made is theirs, not the user's.
     let _ = run(s, "scan.select", json!({"body": scan, "none": true}));
-    // Whether the body is done: an automatic route ends saying so, not with `ok` alone.
-    let verdict = run(s, "scan.verdict", json!({"body": scan, "model": solid})).ok();
+    let mut final_models = models;
+    if s.model.state().body(&solid).is_some() && !final_models.iter().any(|m| m == &solid) {
+        final_models.push(solid.clone());
+    }
+    final_models.sort_unstable();
+    final_models.dedup();
+    // Whether the body/model is done: an automatic route ends saying so, not with `ok` alone.
+    let verdict = if final_models.len() > 1 {
+        run(s, "scan.verdict", json!({"body": scan, "models": final_models})).ok()
+    } else if let Some(one) = final_models.first() {
+        run(s, "scan.verdict", json!({"body": scan, "model": one})).ok()
+    } else {
+        None
+    };
+    let result_models = if final_models.len() > 1 { final_models } else { Vec::new() };
     let note = (kept_all == 0).then(|| nothing_kept(&done, &stop));
-    reply(ScanRestResult { body: scan, solid, changed: kept_all > 0, note, rounds: done, kept: kept_all, stop, verdict, param_warnings: Vec::new() })
+    reply(ScanRestResult {
+        body: scan,
+        solid,
+        models: result_models,
+        changed: kept_all > 0,
+        note,
+        rounds: done,
+        kept: kept_all,
+        stop,
+        verdict,
+        param_warnings: Vec::new(),
+    })
 }
 
 /// One step of a round, run and judged: kept when its fit is the first or better, else taken
 /// back and said why.
-fn tried(s: &mut Session, round: &mut ScanRestRound, command: String, params: Value, side: Option<&str>) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn tried(
+    s: &mut Session,
+    round: &mut ScanRestRound,
+    command: String,
+    params: Value,
+    side: Option<&str>,
+    solid: &str,
+    acc_cache: Option<&super::super::step_fit::AccompanyingCache>,
+    cached_before: &mut Option<crate::schema::scan_reconstruct::ScanFitSample>,
+) -> Result<()> {
     round.proposed.push(command.clone());
     // A cut takes material away, and where the scan lies out past the body nothing taken
     // away comes nearer it: a block's pocket cut too deep read as a hole and was cut
@@ -129,10 +262,35 @@ fn tried(s: &mut Session, round: &mut ScanRestRound, command: String, params: Va
             .push(ScanRestTakenBack { command, why: "not tried: a cut takes material away, and here the scan lies out past the body".into() });
         return Ok(());
     }
+    if let Some(cache) = acc_cache
+        && cached_before.is_none()
+    {
+        *cached_before = cache.sample_with(s, solid);
+    }
     let mark = s.checkpoint();
     let done = run(s, &command, params);
-    let verdict = done.as_ref().ok().and_then(|r| r.get("fit").and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned));
-    match done.as_ref().is_ok_and(|r| super::super::step_fit::keeps(r.get("fit"), false)) {
+    let (keep, verdict) = match (&done, acc_cache) {
+        (Ok(_), Some(cache)) => {
+            let after = cache.sample_with(s, solid);
+            match after {
+                Some(after) => {
+                    let v = super::super::step_fit::verdict(cached_before.as_ref(), &after);
+                    let keep = matches!(v, "first" | "better");
+                    if keep {
+                        *cached_before = Some(after);
+                    }
+                    (keep, Some(v.to_owned()))
+                }
+                None => (false, None),
+            }
+        }
+        (Ok(r), None) => {
+            let v = r.get("fit").and_then(|f| f.get("verdict")).and_then(Value::as_str).map(str::to_owned);
+            (super::super::step_fit::keeps(r.get("fit"), false), v)
+        }
+        (Err(_), _) => (false, None),
+    };
+    match keep {
         true => round.kept.push(command),
         // Refused, or no closer: taken back, and said why.
         false => {
@@ -573,7 +731,10 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
         stage("Scan to CAD: building what is left");
     }
     let mut rest = (built && rest > 0)
-        .then(|| run(s, "scan.reconstruct_rest", json!({"body": scan, "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()})));
+        .then(|| {
+            run(s, "scan.reconstruct_rest", json!({"body": scan, "models": [solid], "rounds": rest}))
+                .unwrap_or_else(|e| json!({"error": e.to_string()}))
+        });
     // The other feature route. Which route a part takes is read off Find All's shapes, and a cast
     // part near the line falls either side of it by a few faces read or not (a cast bracket read
     // with no prism was stacked and held 93 % of the scan; with its flat faces found, prisms were

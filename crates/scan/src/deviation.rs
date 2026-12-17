@@ -41,6 +41,36 @@ pub fn measure_over(points: &[Vec3], model: &std::sync::Arc<Mesh>, tolerance: f6
     measure_with(points, model, &TriangleTree::over(model.clone()), tolerance, reach)
 }
 
+/// Unsigned nearest distance of each point in `points` to an already-built `tree`, or `NaN` when
+/// farther than `reach`. Used for open surface bodies (fitted faces), which have no interior.
+pub fn measure_unsigned_with(points: &[Vec3], tree: &TriangleTree, reach: f64) -> Vec<f32> {
+    crate::par::map(points.len(), |i| {
+        let Some(&p) = points.get(i) else { return f32::NAN };
+        let Some((distance, _)) = tree.nearest(p) else { return f32::NAN };
+        if distance <= reach { distance as f32 } else { f32::NAN }
+    })
+}
+
+/// Distance of `points` to closed `solids` (signed: negative inside) combined with open `fitted`
+/// surface bodies (unsigned: never marks points behind an open sheet as interior/extra).
+pub fn measure_hybrid(points: &[Vec3], solids: Option<&Mesh>, fitted: Option<&Mesh>, tolerance: f64, reach: f64) -> Vec<f32> {
+    match (solids, fitted) {
+        (Some(s), None) => measure(points, s, tolerance, reach).values,
+        (None, Some(f)) => measure_unsigned_with(points, &TriangleTree::new(f), reach),
+        (Some(s), Some(f)) => {
+            let solid_d = measure(points, s, tolerance, reach).values;
+            let fitted_d = measure_unsigned_with(points, &TriangleTree::new(f), reach);
+            let tol = tolerance as f32;
+            solid_d
+                .into_iter()
+                .zip(fitted_d)
+                .map(|(ds, df)| cad_geom::deviation::hybrid_distance(Some(ds), df, tol))
+                .collect()
+        }
+        (None, None) => vec![f32::NAN; points.len()],
+    }
+}
+
 /// A model to measure scans against, its tree built once: [`measure_on`] and [`facing_on`] both
 /// search it. A tree for the one and 26 more for the other, each way the faces face a tree of
 /// its own, were the model's triangles sorted twice and their boxes held twice (of a model meshed
@@ -1205,5 +1235,41 @@ mod tests {
         assert_eq!(banded(1.0, 4), 1.0);
         assert_eq!(banded(0.37, 0), 0.37, "no bands: smooth");
         assert!(banded(f64::NAN, 3).is_nan());
+    }
+
+    #[test]
+    fn measure_hybrid_keeps_open_sheet_missing_positive_and_solid_interior_negative() {
+        let solid = box_mesh(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        // Open sheet lying on z = 10 over x in [10, 20] (top of a missing right-hand wing).
+        let open_up = Mesh {
+            positions: vec![
+                Vec3::new(10.0, 0.0, 10.0),
+                Vec3::new(20.0, 0.0, 10.0),
+                Vec3::new(20.0, 10.0, 10.0),
+                Vec3::new(10.0, 10.0, 10.0),
+            ],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            ..Default::default()
+        };
+        let mut open_down = open_up.clone();
+        for t in &mut open_down.triangles {
+            t.swap(1, 2);
+        }
+        let pts = vec![
+            Vec3::new(15.0, 5.0, 10.0), // on open sheet -> covered (~0)
+            Vec3::new(15.0, 5.0, 0.0),  // unmodeled underside behind open sheet -> positive (missing!)
+            Vec3::new(5.0, 5.0, 5.0),   // inside closed solid -> negative (extra!)
+            Vec3::new(5.0, 5.0, 15.0),  // above closed solid -> positive (missing!)
+        ];
+        for sheet in [&open_up, &open_down] {
+            let d = measure_hybrid(&pts, Some(&solid), Some(sheet), 0.2, f64::INFINITY);
+            assert!(d[0].abs() < 1e-5, "covered by sheet: {d:?}");
+            assert!(d[1] > 4.9, "behind open sheet must be positive (missing), not negative: {d:?}");
+            assert!(d[2] < -4.9, "inside closed solid must stay negative (extra): {d:?}");
+            assert!(d[3] > 4.9, "outside solid must be positive (missing): {d:?}");
+            // Open sheet alone (no solid): every point is non-negative.
+            let alone = measure_hybrid(&pts, None, Some(sheet), 0.2, f64::INFINITY);
+            assert!(alone[0].abs() < 1e-5 && alone[1] > 9.9 && alone[2] > 4.9 && alone[3] > 4.9, "{alone:?}");
+        }
     }
 }

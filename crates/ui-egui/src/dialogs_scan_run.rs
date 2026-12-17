@@ -337,7 +337,21 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     let inputs = match id {
         // Remesh's second input: a click on the scan, for its area.
         "scan.remesh" | "scan.remove_and_fill" => vec![input("Body", false, the_scan()), SelInput::new("Point", crate::selection::FACES, false)],
-        "scan.repair" | "scan.tidy_rim" | "scan.reconstruct_rest" | "scan.to_cad" => vec![input("Body", false, the_scan())],
+        "scan.repair" | "scan.tidy_rim" | "scan.to_cad" => vec![input("Body", false, the_scan())],
+        "scan.reconstruct_rest" => {
+            let scan = the_scan();
+            let other_models = models(app);
+            let mut picked_models: Vec<String> = picked.iter().filter(|n| other_models.contains(n)).cloned().collect();
+            if picked_models.is_empty()
+                && let Some(ref sc) = scan
+            {
+                let built = solidcraft_engine::cmd::scan::reconstruct::built_name(sc);
+                if other_models.iter().any(|n| n == &built) {
+                    picked_models.push(built);
+                }
+            }
+            vec![input("Body", false, scan), input("Models", true, picked_models)]
+        }
         // The cloud is the design's only one; there is nothing to choose yet.
         "scan.mesh_from_points" => Vec::new(),
         "scan.combine" | "scan.align_all" => {
@@ -593,8 +607,10 @@ fn placed_on_copy(s: &solidcraft_engine::Session, id: &str, p: &Value, rgb: [u8;
     let reply = prepared.steps().last().map(|(_, _, reply)| reply.clone()).unwrap_or(Value::Null);
     let copy = prepared.computed();
     let laying = PLACING.contains(&id) && id != "scan.combine";
-    let named =
-        || -> Vec<String> { ["body", "surface"].iter().find_map(|k| reply.get(*k).and_then(Value::as_str)).map(str::to_owned).into_iter().collect() };
+    let named = || -> Vec<String> {
+        let keys: &[&str] = if id == "scan.reconstruct_rest" { &["solid", "surface", "body"] } else { &["body", "surface"] };
+        keys.iter().find_map(|k| reply.get(*k).and_then(Value::as_str)).map(str::to_owned).into_iter().collect()
+    };
     let moved: Vec<String> = if !laying {
         named()
     } else {
@@ -911,7 +927,15 @@ pub fn commands(app: &SolveApp, k: &ScanRun, inputs: &[SelInput]) -> Result<Vec<
             p["fair"] = json!(k.fair);
             p
         }
-        "scan.reconstruct_rest" => json!({"body": need(0, "ui.scan_run_pick_scan")?, "rounds": k.rounds}),
+        "scan.reconstruct_rest" => {
+            let scan = need(0, "ui.scan_run_pick_scan")?;
+            let mut p = json!({"body": scan, "rounds": k.rounds});
+            let chosen_models: Vec<String> = items(inputs, 1).body_names().into_iter().filter(|n| n != &scan).collect();
+            if !chosen_models.is_empty() {
+                p["models"] = json!(chosen_models);
+            }
+            p
+        }
         "scan.to_cad" => {
             let mut params = json!({"body": need(0, "ui.scan_run_pick_scan")?, "clean": k.clean, "rest": k.rounds});
             // The best of the two is not sent: the engine then takes the plan's kind, when it keeps one.

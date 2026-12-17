@@ -110,9 +110,9 @@ pub struct ScanSelectParams {
     /// cloud's typical distance between neighbouring points.
     #[serde(default)]
     pub step: Option<Value>,
-    /// The part of the scan a solid built from it does not explain yet: the solid's name, or
-    /// `{body, piece?, grow?}` (`piece`: which piece, 0 the largest, the default; `grow`: rings
-    /// of triangles added round it, 0 to 1000).
+    /// The part of the scan a solid or fitted faces built from it do not explain yet: a body's
+    /// name, or `{body | models, piece?, grow?}` (`piece`: which piece, 0 the largest, the
+    /// default; `grow`: rings of triangles added round it, 0 to 1000).
     #[serde(default)]
     pub unexplained: Option<Value>,
     /// Select a point cloud's points instead of a scan's triangles: its name or id. Then give one

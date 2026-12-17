@@ -8,7 +8,7 @@
 
 use cad_geom::det::DetMath as _;
 use serde_json::{Value, json};
-use solidcraft_geom::{MeshGeom as _, Vec3Geom as _};
+use solidcraft_geom::Vec3Geom as _;
 use solidcraft_scan::Scan;
 use solidcraft_scan::base::{self, Base};
 /// The arc of a round Radius from Scan read, for the view to draw.
@@ -1549,32 +1549,8 @@ fn read_deviation(s: &mut Session, p: &Value, clearance: bool, models: &[String]
     }
     let chord = tolerance * CHORD_OF_TOLERANCE;
     let (model, surface, meshed_off) = if models.len() > 1 {
-        let world = s.world_state()?;
-        let mut combined = solidcraft_geom::Mesh::default();
-        let mut off = Vec::new();
-        let mut face_offset = 0u32;
-        for name in models {
-            if *name == mesh.body {
-                return Err(bad(cmd, "measure the scan against another body, not itself"));
-            }
-            let body = world.body(name).ok_or_else(|| bad(cmd, format!("no body `{name}`")))?;
-            let (surface, sag) = deviation_mesh(body, chord, cmd)?;
-            let mut part = solidcraft_geom::Mesh {
-                positions: surface.positions.clone(),
-                triangles: surface.triangles.clone(),
-                tri_face: surface.tri_face.clone(),
-                ..Default::default()
-            };
-            part.tri_face.resize(part.triangles.len(), 0);
-            let face_count = part.tri_face.iter().copied().max().unwrap_or(0).saturating_add(1);
-            off.extend(sag.into_iter().map(|mut face| {
-                face.face = face.face.saturating_add(face_offset);
-                face
-            }));
-            combined.append(&part, face_offset);
-            face_offset = face_offset.saturating_add(face_count);
-        }
-        (None, std::sync::Arc::new(combined), off)
+        let built = models::build(s, &mesh.body, models, chord, true, cmd)?;
+        (None, built.all, built.meshed_off)
     } else {
         let model = state.body(&model_name).ok_or_else(|| bad(cmd, format!("no body `{model_name}`")))?;
         let (surface, off) = deviation_mesh(model, chord, cmd)?;
@@ -1791,7 +1767,7 @@ const CLEARANCE_EXACT: usize = 32;
 const CLEARANCE_FAR: usize = 2_000;
 
 /// Use a model mesh as imported, or tessellate a CAD body at the measurement chord.
-fn deviation_mesh(
+pub(super) fn deviation_mesh(
     body: &solidcraft_doc::ModelBody,
     chord: f64,
     cmd: &str,
@@ -2821,6 +2797,9 @@ pub mod mating;
 
 #[path = "scan_mesh.rs"]
 pub mod mesh;
+
+#[path = "scan_models.rs"]
+pub(super) mod models;
 
 #[path = "scan_network_edit.rs"]
 pub mod network_edit;

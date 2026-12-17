@@ -176,6 +176,161 @@ pub(super) fn sample(s: &Session, scan: &str, solid: &str) -> Option<ScanFitSamp
     })
 }
 
+/// Precomputed measurements of accompanying model bodies (fitted faces and/or other solids beside
+/// the target solid) that stay unchanged throughout a `scan.reconstruct_rest` run. Building this
+/// once before round 1 avoids re-tessellating fitted faces and avoids thrashing solidcore's 8-entry
+/// mesh cache on every candidate step.
+pub(super) struct AccompanyingCache {
+    scan_mesh: std::sync::Arc<solidcraft_geom::Mesh>,
+    points: Vec<cad_values::Vec3>,
+    areas: Vec<f64>,
+    total: f64,
+    tolerance: f64,
+    limit: f64,
+    chord: f64,
+    reach: f64,
+    /// Unsigned distance from each scan sample point to the accompanying models.
+    acc_sample_d: Vec<f32>,
+    /// Precomputed area totals of accompanying models' `borne_out`: (within, checked, beyond, all).
+    borne_totals: (f64, f64, f64, f64),
+    /// Precomputed unsigned per-triangle distances for accompanying open fitted faces (plus mesh fingerprint).
+    fitted_tri: Option<((usize, usize, u64), Vec<f32>)>,
+    /// Accompanying closed solid names (excluding `target_solid`), if any.
+    pub(super) other_solids: Vec<String>,
+}
+
+impl AccompanyingCache {
+    /// Build a cache for `accompanying` (all models in `reconstruct_rest` other than `target_solid`).
+    /// Returns `None` when `accompanying` is empty or cannot be sampled.
+    pub(super) fn build(s: &Session, scan: &str, accompanying: &[String], cmd: &str) -> Result<Option<Self>> {
+        if accompanying.is_empty() {
+            return Ok(None);
+        }
+        use solidcraft_scan::deviation;
+        let budget = tolerance::budget(s, scan);
+        let (tol, limit, chord, reach) = (budget.tolerance, budget.explained(), budget.chord(), budget.reach());
+        let built = super::models::build(s, scan, accompanying, chord, false, cmd)?;
+        let Some(scan_mesh) = super::shown_mesh(s, scan) else { return Ok(None) };
+        let (points, areas): (Vec<_>, Vec<f64>) = deviation::places(&scan_mesh, SAMPLE).into_iter().filter(|(p, _)| p.is_finite()).unzip();
+        let total: f64 = areas.iter().sum();
+        if points.is_empty() || !(total > 0.0) {
+            return Ok(None);
+        }
+        let acc_tree = solidcraft_geom::compare::TriangleTree::over(built.all.clone());
+        let acc_sample_d = deviation::measure_unsigned_with(&points, &acc_tree, reach);
+        let borne_totals = {
+            let places = deviation::places(&built.all, SAMPLE);
+            let all_a: f64 = places.iter().map(|(_, a)| *a).sum();
+            if places.is_empty() || !(all_a > 0.0) {
+                (0.0, 0.0, 0.0, 0.0)
+            } else {
+                let b = super::select::borne_out(&scan_mesh, &places, tol, limit, reach);
+                let checked_a = all_a * (1.0 - b.unchecked);
+                (b.within * checked_a, checked_a, b.beyond * all_a, all_a)
+            }
+        };
+        let fitted_tri = if let Some(fitted_mesh) = built.fitted.as_ref() {
+            let topo = super::select::topology(s, scan, cmd)?;
+            let middles: Vec<cad_values::Vec3> = (0..topo.triangle_count()).map(|t| topo.middle(t)).collect();
+            let fitted_tree = if built.solid_names.is_empty() {
+                acc_tree
+            } else {
+                solidcraft_geom::compare::TriangleTree::over(fitted_mesh.clone())
+            };
+            let d = deviation::measure_unsigned_with(&middles, &fitted_tree, f64::INFINITY);
+            let fp = cad_geom::deviation::mesh_fingerprint(fitted_mesh);
+            Some((fp, d))
+        } else {
+            None
+        };
+        Ok(Some(Self {
+            scan_mesh,
+            points,
+            areas,
+            total,
+            tolerance: tol,
+            limit,
+            chord,
+            reach,
+            acc_sample_d,
+            borne_totals,
+            fitted_tri,
+            other_solids: built.solid_names,
+        }))
+    }
+
+    pub(super) fn fitted_tri(&self) -> Option<((usize, usize, u64), &[f32])> {
+        self.fitted_tri.as_ref().map(|(fp, d)| (*fp, d.as_slice()))
+    }
+
+    /// Sample `{target_solid?} ∪ accompanying` using cached accompanying measurements.
+    /// When `target_solid` does not exist yet (fitted-faces-only round 1), measures the
+    /// accompanying fitted faces alone (`volume: None`, `faces: Some(0)`) so round 1's first solid
+    /// must genuinely improve coverage over the fitted faces rather than being accepted blindly.
+    pub(super) fn sample_with(&self, s: &Session, target_solid: &str) -> Option<ScanFitSample> {
+        use solidcraft_scan::deviation;
+        let model = {
+            let state = s.model.state();
+            state.body(target_solid).filter(|b| !b.body.is_mesh()).map(|b| b.body.clone())
+        };
+        let (values, borne_s, volume, faces) = match model {
+            Some(model) => {
+                let surface = model.mesh(&solidcraft_kernel::MeshTolerance::chord(self.chord)).ok()?;
+                let solid_d = deviation::measure(&self.points, &surface, self.tolerance, self.reach).values;
+                let tol = self.tolerance as f32;
+                let combined: Vec<f32> = solid_d
+                    .into_iter()
+                    .zip(self.acc_sample_d.iter().copied())
+                    .map(|(ds, df)| cad_geom::deviation::hybrid_distance(Some(ds), df, tol))
+                    .collect();
+                let borne_s = {
+                    let places = deviation::places(&surface, SAMPLE);
+                    let all_s: f64 = places.iter().map(|(_, a)| *a).sum();
+                    if places.is_empty() || !(all_s > 0.0) {
+                        (0.0, 0.0, 0.0, 0.0)
+                    } else {
+                        let b = super::select::borne_out(&self.scan_mesh, &places, self.tolerance, self.limit, self.reach);
+                        let checked_s = all_s * (1.0 - b.unchecked);
+                        (b.within * checked_s, checked_s, b.beyond * all_s, all_s)
+                    }
+                };
+                let volume = model.volume_at(self.tolerance).filter(|v| v.is_finite());
+                let faces = Some(model.face_count());
+                (combined, borne_s, volume, faces)
+            }
+            None => (self.acc_sample_d.clone(), (0.0, 0.0, 0.0, 0.0), None, Some(0)),
+        };
+        let share = |most: f64| {
+            values.iter().zip(&self.areas).filter(|(v, _)| v.is_finite() && f64::from(v.abs()) <= most).map(|(_, a)| a).sum::<f64>() / self.total
+        };
+        let (squares, reached) = values.iter().zip(&self.areas).filter(|(v, _)| v.is_finite()).fold((0.0, 0.0), |(sq, ar), (v, a)| {
+            let v = f64::from(*v);
+            (sq + v * v * a, ar + a)
+        });
+        let rms = if reached > 0.0 { cad_geom::det::sqrt(squares / reached) } else { 0.0 };
+        let (model_on, added) = cad_geom::deviation::combine_borne_totals(
+            borne_s.0,
+            borne_s.1,
+            borne_s.2,
+            borne_s.3,
+            self.borne_totals.0,
+            self.borne_totals.1,
+            self.borne_totals.2,
+            self.borne_totals.3,
+        );
+        Some(ScanFitSample {
+            within: share(self.tolerance),
+            explained: share(self.limit),
+            added,
+            model_on,
+            rms,
+            points: self.points.len(),
+            volume,
+            faces,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

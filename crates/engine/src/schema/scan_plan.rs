@@ -255,7 +255,7 @@ mod tests {
             input_schema_for::<ScanPlanRegionParams>(),
             &["at", "body", "feature", "hold", "hold_at", "name", "reason", "role", "scan", "selected", "state"],
         );
-        assert_keys(input_schema_for::<ScanVerdictParams>(), &["body", "form", "model", "scan", "tolerance"]);
+        assert_keys(input_schema_for::<ScanVerdictParams>(), &["body", "form", "model", "models", "scan", "tolerance"]);
     }
 }
 
