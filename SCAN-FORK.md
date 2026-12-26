@@ -1,8 +1,9 @@
 # Scan to CAD: a work-in-progress fork of SolidCraft
 
-This branch is [SolidCraft](https://github.com/tangency-labs/solidcraft) v0.48.1 with a Scan workspace
-added on top: tools that turn a 3D scan (a mesh or point cloud) into CAD. It is shared so it can be built and tried. It is not an upstream release,
-and nothing here is endorsed by the SolidCraft maintainers.
+This branch is [SolidCraft](https://github.com/tangency-labs/solidcraft), merged up to v0.51.2, with a
+Scan workspace added on top: tools that turn a 3D scan (a mesh or point cloud) into CAD. It is shared
+so it can be built and tried. It is not an upstream release, and nothing here is endorsed by the
+SolidCraft maintainers.
 
 ## Build and run
 
@@ -32,8 +33,15 @@ curves on the scan, deviation maps and a verdict against the scan, and a report.
 
 ## Where it stands
 
+Measured results and known failures, with how they were measured, are in
+[SCAN-RESEARCH.md](SCAN-RESEARCH.md); the synthetic benchmark is in
+[docs/parity/report.md](docs/parity/report.md).
+
 Works well:
-- Machined parts from synthetic noisy scans: 9–10 exact faces within 0.007 mm of the true part.
+- Machined parts from synthetic scans: in the benchmark made on macOS arm64 at `6c0c29140d`
+  (with uncommitted changes), 28 of 42 runs pass and none passes while wrong. Of the rest, 6 fail (4
+  with surface missing from the scan, 2 at 0.3 mm of noise), 7 are built right but not passed by
+  Scan Deviation, and in 1 what falls short was never scanned.
 - Wrap Scan on a real industrial part scan: 99.9 % of the surface within 0.2 mm, volume off by
   0.04 %.
 - Large scans: tens of millions of triangles import and display (28M triangles: 7 s, 3.2 GB).
@@ -42,18 +50,24 @@ Works well:
   true part, both ways.
 
 Not there yet:
-- Organic parts with many details: a car rim reaches 97.8 % within 0.2 mm (other tools reach
-  99.5 % at the same patch count); bodies above ~40,000 patches cannot be saved yet.
-- Some scans are refused (a water pump with an edge shared by three faces).
+- Organic parts with many details: a car rim reaches 98.75 % within 0.2 mm at 9,716 patches (other
+  tools reach 99.5 %). A water pump scan, once refused, wraps at the default settings
+  into one closed solid, but only 27.7 % of it is within 0.1 mm at 11,592 patches (25 minutes, 17 GB
+  of memory at the peak).
+- Large wraps are slow to reopen if saved too soon: Wrap Scan lays at most 60,000 patches, and a
+  58,770-patch wrap opens in 1.6 s once saved after its background check, 38 s if saved before it.
 - Wrapped surfaces are freeform patches, not editable features.
-- The click count from scan to STEP is high (18), and the verdict is not shown in the window.
+- The click count from scan to STEP was high (18) when last counted, before Scan to CAD and Scan
+  Verdict were put on the Scan tab.
+- More failures on real scans: "Real parts, as people use them" in SCAN-RESEARCH.md.
 
 ## Differences from upstream you may notice
 
 - Scans, point clouds and designs have no size limit on the desktop.
 - Fit Curves to Mesh Section on a mesh body uses the Scan workspace's section fit (within a scan's
-  noise), not upstream's STL section fit (#20659). Upstream's test for that is listed in
-  `tests/KNOWN_FAILING_TESTS`.
+  noise), not upstream's STL section fit (#20659). Four tests that fail on this path are listed in
+  `tests/KNOWN_FAILING_TESTS`: three expect upstream's fit, and in one a moved component's mesh is
+  cut in the wrong frame.
 - A large mesh (over 50,000 triangles) is highlighted on the GPU rather than copied.
 
 ## Credits
