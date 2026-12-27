@@ -48,6 +48,7 @@ pub mod planar_offset;
 pub mod quad_cage;
 pub mod spiral;
 pub mod srf_adv;
+pub mod srf_attach;
 pub mod srf_basic;
 pub mod srf_common;
 pub mod srf_deviation;

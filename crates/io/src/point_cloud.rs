@@ -21,13 +21,7 @@ pub const MAX_SCANNER_POINTS: usize = 200_000_000;
 /// Is this a point cloud file we read (`.ply`, `.pcd`, `.xyz`, `.pts`, `.asc`, `.ptx`, `.e57`,
 /// `.las`, `.laz`, any case)?
 pub fn is_point_cloud_path(path: &str) -> bool {
-    has_extension(path, &["ply", "pcd", "e57", "xyz", "pts", "asc"]) || has_extension(path, &crate::point_cloud_formats::EXTENSIONS)
-}
-
-/// The scanner format of `file` (one of [`crate::point_cloud_formats::EXTENSIONS`]), lower case.
-fn scanner_format(file: &str) -> Option<String> {
-    let ext = std::path::Path::new(file).extension()?.to_str()?.to_ascii_lowercase();
-    crate::point_cloud_formats::EXTENSIONS.contains(&ext.as_str()).then_some(ext)
+    crate::formats::target_of(path) == Some(crate::formats::ImportTarget::PointCloud)
 }
 
 /// Is this a PLY file (`.ply`, any case)?
@@ -94,48 +88,20 @@ impl Keep {
 /// whatever its name) whose lengths are `scale` millimetres each, keeping at most `max_points`
 /// points.
 pub fn read_point_cloud(bytes: &[u8], file: &str, scale: f64, max_points: usize) -> Result<CloudFile> {
-    // No size limit on the desktop (the Scan workspace fork); the browser keeps upstream's.
-    crate::limits::check(crate::limits::Kind::PointCloud, bytes.len() as u64).map_err(IoError::Invalid)?;
-    if !(scale.is_finite() && scale > 0.0 && scale <= 1e6) {
-        return Err(IoError::Invalid("the point cloud's scale must be positive".into()));
-    }
+    crate::formats::read_cloud(bytes, file, &crate::formats::ReadOptions { mm_per_unit: scale, max_points, ..Default::default() })
+}
+
+/// Reads the points of a file, with their properties beside them, keeping at most so many.
+pub(crate) type CloudTable = fn(&[u8], usize) -> Result<crate::ply_complex::PlyCloud>;
+
+/// The cloud of a file whose lengths are `scale` millimetres each, at most `max_points` of it:
+/// its points as `table` reads them, or lines of numbers without one.
+pub(crate) fn read_with(bytes: &[u8], scale: f64, max_points: usize, table: Option<CloudTable>) -> Result<CloudFile> {
     let max = max_points.clamp(1, MAX_POINTS);
     let mut keep = Keep { scale, origin: None, out: CloudFile::default(), colored: false, bad: 0, max };
-    let ply = crate::ply::is_ply(bytes) || (is_ply_path(file) && !bytes.is_empty());
-    // A PLY, PCD or E57 file gives its points with their properties beside them.
-    let table = if ply {
-        Some(crate::ply_complex::read_ply_cloud(bytes, max)?)
-    } else if has_extension(file, &["pcd"]) {
-        Some(crate::pcd::read_pcd_cloud(bytes, max)?)
-    } else if has_extension(file, &["e57"]) {
-        Some(crate::e57::read_e57_cloud(bytes, max)?)
-    } else {
-        None
-    };
+    let table = table.map(|read| read(bytes, max)).transpose()?;
     let stride;
-    if let Some(ext) = scanner_format(file).filter(|_| !ply) {
-        let read = crate::point_cloud_formats::read(bytes, &ext, MAX_SCANNER_POINTS)?;
-        let count = read.points.len();
-        keep.out.source_points = count as u64;
-        keep.colored = read.colors.is_some();
-        let every = count.div_ceil(max).max(1);
-        for i in (0..count).step_by(every) {
-            keep.push(read.points[i], read.colors.as_ref().and_then(|c| c.get(i).copied()));
-        }
-        let every = every as u64;
-        let mut out = keep.out;
-        if out.points.is_empty() {
-            return Err(IoError::Invalid("the file has no points SolidCraft can read".into()));
-        }
-        if keep.bad > 0 {
-            out.warnings.push(format!("{} point(s) could not be read and were left out", keep.bad));
-        }
-        if every > 1 {
-            out.warnings.push(format!("{} of the file's {} points kept (one in {every})", out.points.len() / 3, out.source_points));
-        }
-        out.origin = keep.origin.unwrap_or(Vec3::ZERO);
-        return Ok(out);
-    } else if let Some(r) = table {
+    if let Some(r) = table {
         // Points without a position were left out before thinning: they count as unread.
         keep.bad += r.skipped;
         stride = r.vertices.saturating_sub(r.skipped).div_ceil(r.positions.len().max(1) as u64).max(1);
@@ -163,6 +129,27 @@ pub fn read_point_cloud(bytes: &[u8], file: &str, scale: f64, max_points: usize)
     } else {
         stride = read_xyz(bytes, &mut keep)?;
     }
+    finished(keep, stride)
+}
+
+/// The cloud of a scanner's file ([`crate::point_cloud_formats`], `ext` its extension), read in
+/// whole and thinned evenly to at most `max_points`.
+pub(crate) fn read_scanner(bytes: &[u8], ext: &str, scale: f64, max_points: usize) -> Result<CloudFile> {
+    let max = max_points.clamp(1, MAX_POINTS);
+    let mut keep = Keep { scale, origin: None, out: CloudFile::default(), colored: false, bad: 0, max };
+    let read = crate::point_cloud_formats::read(bytes, ext, MAX_SCANNER_POINTS)?;
+    let count = read.points.len();
+    keep.out.source_points = count as u64;
+    keep.colored = read.colors.is_some();
+    let every = count.div_ceil(max).max(1);
+    for (i, point) in read.points.iter().enumerate().step_by(every) {
+        keep.push(*point, read.colors.as_ref().and_then(|c| c.get(i).copied()));
+    }
+    finished(keep, every as u64)
+}
+
+/// What was kept of a file, one point in `stride`, with what its user should know.
+fn finished(keep: Keep, stride: u64) -> Result<CloudFile> {
     let mut out = keep.out;
     if out.points.is_empty() {
         return Err(IoError::Invalid("the file has no points SolidCraft can read".into()));

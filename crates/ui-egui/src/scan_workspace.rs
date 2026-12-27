@@ -480,6 +480,7 @@ mod tests {
                         ("scan.reconstruct", "ca"),
                         ("scan.reconstruct", "cs"),
                         ("scan.reconstruct", "de"),
+                        ("scan.reconstruct", "ka"),
                         ("scan.reconstruct", "pl"),
                         ("scan.square_to_symmetry", "de"),
                     ];
