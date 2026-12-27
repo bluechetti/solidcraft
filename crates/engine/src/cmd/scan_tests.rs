@@ -2436,7 +2436,7 @@ fn inside_a_curve_selects_the_points_of_a_cloud_it_surrounds() {
     };
     let first = inside(&mut s, json!({})).expect("selects")["points"].as_u64().unwrap();
     assert!((81..=121).contains(&first), "{first}");
-    let held = super::select::cloud::selected(&s, 1, points.len()).expect("held on the cloud");
+    let held = super::select::cloud::selected(&s, solidcraft_doc::ids::ObjectId::numbered(1), points.len()).expect("held on the cloud");
     for (p, on) in points.iter().zip(held.selected.iter()) {
         let inner = (11.0..=19.0).contains(&p.x) && (11.0..=19.0).contains(&p.y) && p.z == 0.0;
         let square = (10.0..=20.0).contains(&p.x) && (10.0..=20.0).contains(&p.y) && p.z == 0.0;
@@ -2509,10 +2509,10 @@ fn a_cloud_selection_made_on_a_copy_is_brought_back() {
         s.accept_commands(prepared).unwrap();
     };
     adopt(&mut s, json!({"cloud": 1, "box": {"min": [0, -1, -1], "max": [9.5, 1, 1]}}));
-    let first = super::select::cloud::selected(&s, 1, 100).expect("the selection made on the copy");
+    let first = super::select::cloud::selected(&s, solidcraft_doc::ids::ObjectId::numbered(1), 100).expect("the selection made on the copy");
     assert_eq!(first.count, 10);
     adopt(&mut s, json!({"cloud": 1, "none": true}));
-    assert!(super::select::cloud::selected(&s, 1, 100).is_none(), "the selection cleared on the copy");
+    assert!(super::select::cloud::selected(&s, solidcraft_doc::ids::ObjectId::numbered(1), 100).is_none(), "the selection cleared on the copy");
 }
 
 /// Compare Bodies with a scan (an open mesh) among them says to measure it with Scan Deviation.
@@ -4234,6 +4234,15 @@ fn a_surface_made_from_a_scan_moves_with_it() {
     assert!(alone.get("carried").is_none(), "{alone}");
     assert!(before.iter().zip(net(&s)).all(|(a, b)| (b - *a).len() < 1e-9));
 
+    // Picked by the feature that made it, the scan takes its surface along too.
+    let maker = s.doc.features.iter().find(|f| f.body_names.iter().any(|n| *n == scan)).map(|f| f.id).unwrap();
+    let (before, scan_before) = (net(&s), lo(&s, &scan));
+    let by_feature = run(&mut s, "solid.move", json!({"body_features": [maker], "translate": [2, 3, 0]}));
+    assert_eq!(by_feature["carried"], json!(["Surface1"]), "{by_feature}");
+    let shift = Vec3::new(2.0, 3.0, 0.0);
+    assert!((lo(&s, &scan) - scan_before - shift).len() < STL);
+    assert!(before.iter().zip(net(&s)).all(|(a, b)| (b - *a - shift).len() < 1e-9), "the surface moved as the scan");
+
     // Renamed, the scan still takes its surface along.
     run(&mut s, "body.rename", json!({"body": scan, "name": "Part scan"}));
     let renamed = run(&mut s, "solid.move", json!({"bodies": ["Part scan"], "translate": [1, 0, 0]}));
@@ -5289,7 +5298,7 @@ fn session_with_a_cloud(points: &[Vec3]) -> Session {
     let flat: Vec<f32> = points.iter().flat_map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect();
     let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
     s.doc_mut().point_clouds.push(PointCloud {
-        id: 1,
+        id: solidcraft_doc::ids::ObjectId::numbered(1),
         name: "Capture".into(),
         file: "capture.ply".into(),
         origin: Vec3::ZERO,

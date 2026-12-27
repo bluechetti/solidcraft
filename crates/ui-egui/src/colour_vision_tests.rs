@@ -379,6 +379,7 @@ fn groups(t: &Tokens) -> Vec<Group> {
             &[
                 ("body", t.body),
                 ("sel_face", t.sel_face),
+                ("sel_face_kept", t.sel_face_kept),
                 ("body_selected", t.body_selected),
                 ("hover_face_lift", lift(t.body)),
                 ("preview_add", t.preview_add),
@@ -938,6 +939,7 @@ fn each_mode_changes_only_its_table() {
         "preview_sketch",
         "form_success_fill",
         "sketch_conflict",
+        "sel_face_kept",
     ];
     let mut red_green_light =
         red_green_both.into_iter().filter(|name| !["surface_accent", "mesh_accent", "form_accent"].contains(name)).collect::<Vec<_>>();
@@ -970,6 +972,7 @@ fn each_mode_changes_only_its_table() {
                 "analysis.deviation",
                 "analysis.deviation_unmeasured",
                 "analysis.hatch",
+                "sel_face_kept",
             ]),
         ),
         (
@@ -995,6 +998,7 @@ fn each_mode_changes_only_its_table() {
                 "analysis.deviation",
                 "analysis.deviation_unmeasured",
                 "analysis.hatch",
+                "sel_face_kept",
             ]),
         ),
     ] {

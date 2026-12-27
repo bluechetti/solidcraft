@@ -176,6 +176,8 @@ impl StraightPreview {
             stopped: None,
             mirror_meets: None,
             points: Vec::new(),
+            directions: Vec::new(),
+            axes: Vec::new(),
             placed: None,
             centrelines: Vec::new(),
             routes: None,

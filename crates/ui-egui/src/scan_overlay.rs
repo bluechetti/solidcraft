@@ -51,9 +51,10 @@ pub(crate) enum Overlay {
 }
 
 impl Overlay {
-    /// The id the viewport keeps this overlay's cloud under.
-    pub(crate) const fn id(self) -> u64 {
-        u64::MAX - self as u64
+    /// The id the viewport keeps this overlay's cloud under: the top of the numbered ids, which no
+    /// design counts up to, and never one of a design's random ids (their version bits are set).
+    pub(crate) const fn id(self) -> u128 {
+        (u64::MAX - self as u64) as u128
     }
 }
 
@@ -68,7 +69,7 @@ mod tests {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            if text.lines().any(|l| l.trim_start().starts_with("const ") && l.contains("u64 = u64::MAX - ")) {
+            if text.lines().any(|l| l.trim_start().starts_with("const ") && ["= u64::MAX - ", "= u128::MAX - "].iter().any(|by| l.contains(by))) {
                 by_hand.push(path.display().to_string());
             }
         }

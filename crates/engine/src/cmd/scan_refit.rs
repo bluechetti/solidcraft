@@ -60,8 +60,7 @@ fn scan_moved_since(s: &Session, scan: &str, since: u64, cmd: &str) -> Result<Op
     let Some(from) = s.doc.features.iter().position(|f| f.id == since) else { return Ok(None) };
     let mut all: Option<solidcraft_doc::Mat> = None;
     for f in s.doc.features.iter().take(limit).skip(from + 1).filter(|f| !f.suppressed) {
-        let solidcraft_doc::FeatureKind::Move { bodies, copy: false, .. } = &f.kind else { continue };
-        if !bodies.iter().any(|b| b.0 == scan) {
+        if !matches!(&f.kind, solidcraft_doc::FeatureKind::Move { copy: false, .. }) || !super::made_from::moves_body(s, &f.kind, scan) {
             continue;
         }
         let by = super::made_from::world_move(s, f.id)

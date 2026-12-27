@@ -13,6 +13,7 @@ use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::scan::curve as engine_curve;
 use solidcraft_engine::cmd::scan::select as engine_select;
+use solidcraft_engine::doc::ids::ObjectId;
 use solidcraft_engine::geom::prelude::*;
 
 use crate::SolveApp;
@@ -92,8 +93,8 @@ pub struct ScanSelect {
     stroked: bool,
     /// With no scan mesh in the design, the point cloud brushed last (its id) and the one the
     /// stroke being drawn is on.
-    cloud: Option<u64>,
-    stroke_cloud: Option<u64>,
+    cloud: Option<ObjectId>,
+    stroke_cloud: Option<ObjectId>,
     /// A command asked for by a button, run on the next frame.
     asked: Option<(String, Value)>,
     /// Shape clicked on a scan Find All has not read: what to select once Find All, started for
@@ -140,7 +141,7 @@ fn tr(id: &'static str) -> &'static str {
 /// The point cloud the dialog selects the points of: only when the design holds no scan mesh to
 /// select on. The one brushed last, else one with points selected, else the first shown: its id,
 /// name and how many points it has.
-fn cloud_target(app: &SolveApp, k: &ScanSelect) -> Option<(u64, String, usize)> {
+fn cloud_target(app: &SolveApp, k: &ScanSelect) -> Option<(ObjectId, String, usize)> {
     if app.session.model.state().bodies.iter().any(|b| b.body.is_mesh()) {
         return None;
     }
@@ -154,7 +155,7 @@ fn cloud_target(app: &SolveApp, k: &ScanSelect) -> Option<(u64, String, usize)> 
 }
 
 /// The point of a cloud under `at` on the screen: its id and place.
-fn cloud_at(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) -> Option<(u64, Vec3)> {
+fn cloud_at(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) -> Option<(ObjectId, Vec3)> {
     crate::viewport::pick_cached(app, proj, at).into_iter().find_map(|h| match h {
         crate::viewport::Hit::PointCloudPoint { cloud, point, .. } => Some((cloud, point)),
         _ => None,
@@ -360,7 +361,7 @@ fn polygon_buttons(ui: &mut egui::Ui, k: &mut ScanSelect) {
 
 /// The dialog for a point cloud: the brush, what it does to what is selected, and the buttons that
 /// take all of it, none, the other points, or a ring of points more or fewer.
-fn cloud_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanSelect, id: u64, points: usize) -> bool {
+fn cloud_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut ScanSelect, id: ObjectId, points: usize) -> bool {
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     if !CLOUD_TOOLS.contains(&k.tool) {
         k.tool = REGION;
@@ -479,7 +480,7 @@ pub struct Hovered {
 static HOVER_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The hover preview's id among the clouds the viewport draws.
-const HOVER_ID: u64 = crate::scan_overlay::Overlay::SelectHover.id();
+const HOVER_ID: u128 = crate::scan_overlay::Overlay::SelectHover.id();
 
 /// Work out what a Region click at `at` on `body` would take, unless the pointer is still in the
 /// region already lit (moving within it costs nothing; only a new region is grown and painted).
@@ -1118,7 +1119,7 @@ mod tests {
             }
         }
         std::fs::write(&path, xyz).unwrap();
-        let id = h.app.run("pointcloud.insert", json!({"path": path.to_string_lossy()})).unwrap()["cloud"].as_u64().unwrap();
+        let id = ObjectId::from_json(&h.app.run("pointcloud.insert", json!({"path": path.to_string_lossy()})).unwrap()["cloud"]).unwrap();
         h.step(&json!({"view_anim": "top"})).unwrap();
         h.app.start("scan.select");
         h.frames(2);
@@ -1203,7 +1204,7 @@ mod tests {
             }
         }
         std::fs::write(&path, xyz).unwrap();
-        let id = h.app.run("pointcloud.insert", json!({"path": path.to_string_lossy()})).unwrap()["cloud"].as_u64().unwrap();
+        let id = ObjectId::from_json(&h.app.run("pointcloud.insert", json!({"path": path.to_string_lossy()})).unwrap()["cloud"]).unwrap();
         h.step(&json!({"view_anim": "top"})).unwrap();
         h.app.start("scan.select");
         h.frames(2);

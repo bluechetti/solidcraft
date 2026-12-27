@@ -261,7 +261,7 @@ temporary file by the app and read back by the server, so both must run on the s
 ### Parameter checking
 
 Commands with a typed parameter contract (every new command, and more of the older ones as they
-are converted; `describe_command {id, schema: true}` shows a command's schemas) can be checked as they are called.
+are converted; `describe_command {id, schemas: true}` shows a command's schemas) can be checked as they are called.
 `--param-check off|warn|strict` sets the level for a headless session, including a script or
 recipe given with `--in`, and for calls bridged to the app; the default is `warn` (`off`
 changes nothing, as before). `warn` runs the call and adds `param_warnings` to its result, such as ``unknown key
@@ -858,8 +858,8 @@ pretty-printed.
 | Tool | Arguments | What it does |
 |---|---|---|
 | `version` | none | The SolidCraft build answering the call: `{version, commit, mode}`. Connected sessions report the app's version and commit with `mode: "app"`; headless sessions report their own build with `mode: "headless"`. `commit` is `"unknown"` when unavailable, including builds without Git. This reads metadata without opening Help or returning diagnostics. Call it on its own, outside a batch. |
-| `list_commands` | `filter?`, `prefix?`, `panel?`, `compact?`, `fields?`, `limit?`, `offset?` | The command catalog: id, label, tab/panel, shortcut, parameter docs, enabled now. `filter` matches id, label, tab and panel; only when it matches none of those does it look in the parameter docs instead, so a word for what a command does (`"visible"`) still finds the command (`browser.visibility`) while a command id finds that command. `prefix` keeps the ids that start with it (`"sketch."`) and `panel` the commands of one whole toolbar panel or tab (`"Modify"`), both ignoring case. `compact: true` keeps only `id` and `label` of each entry, about an eighth of the size; `fields` keeps the keys it lists instead. `limit` and `offset` page the matches, and the reply becomes `{commands, total, offset, next_offset}` (`next_offset` is null on the last page). With none of these the reply is the whole catalog, about 350 KB. |
-| `describe_command` | `id`, `schema?` (default false) | One command's parameter docs (`params`). With `schema: true`, for commands with a typed contract (every new command, and more of the older ones as they are converted), also the JSON Schemas (2020-12) of its parameters (`input`) and of a successful result (`output`); `null` for the others. Without it the schemas are left out and `schemas` says how to get them: they were 87 % of what this tool returned to agents. `execute` `engine.describe {command}` and a `describe_command` step in `batch` give everything. |
+| `list_commands` | `filter?`, `prefix?`, `panel?`, `compact?`, `fields?`, `limit?`, `offset?` | The command catalog: id, label, tab/panel, shortcut, parameter docs, enabled now. `filter` matches id, label, tab and panel; only when it matches none of those does it look in the parameter docs instead, so a word for what a command does (`"visible"`) still finds the command (`browser.visibility`) while a command id finds that command. `prefix` keeps the ids that start with it (`"sketch."`) and `panel` the commands of one whole toolbar panel or tab (`"Modify"`), both ignoring case. `compact: true` keeps only `id` and `label` of each entry; `fields` keeps the keys it lists instead. `limit` and `offset` page the matches, and the reply becomes `{commands, total, offset, next_offset}` (`next_offset` is null on the last page). With none of these the reply defaults to a compact id-only list (`[{id}, ...]`, about 37 KB); pass `compact: false` for the full unfiltered catalog (about 1 MB). |
+| `describe_command` | `id`, `schemas?` (default false) | One command's parameter docs (`params`) and, for commands with a typed contract, a compact typed `input` signature and `types` map by default. Pass `schemas: true` for the full JSON Schemas (2020-12) of `input` and `output` (the same as `execute` `engine.describe {command}`). |
 | `find_commands` | `query`, `limit?` (default 5, at most 25), `detail?` | The commands that best match the query's words, each with its parameters as a short signature (see [Core tools](#core-tools)). |
 | `call_command` | `id`, `params?`, `delta?` (default false, true in [step mode](#step-mode)) | Run any command, its params checked against its schema first; a mismatch is refused naming the field and nothing runs. `delta` as for `execute`. |
 | `execute` | `command`, `params?`, `verbose?` (default true), `expect?`, `delta?` (default false, true in [step mode](#step-mode)) | Run any command with JSON parameters (`list_commands` shows them). Failures leave the design unchanged. A feature command replies with the feature (`feature`, `name`), every body (`bodies`) and the bodies it created, changed and removed (`created_bodies`, `changed_bodies`, `removed_bodies`). `verbose: false` uses the same compact reply as `batch`. `expect` checks the design after the command, as it does for `batch` (see below). `delta: true` adds what the command did (see **`delta`** below). |
@@ -1046,7 +1046,7 @@ volume, mass and body count; check `ok` and `diagnostics` before applying any ca
 ```
 
 Apply the selected values separately with `parameters.change {changes}` if you intend to
-edit the design. Use `describe_command {id, schema: true}` for the input and output schemas.
+edit the design. Use `describe_command {id, schemas: true}` for the input and output schemas.
 
 ### Body labels in screenshots
 

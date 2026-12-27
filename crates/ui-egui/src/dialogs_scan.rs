@@ -28,10 +28,10 @@ use crate::selection::{FACES, PLANES, SelInput};
 use crate::ui_kit::{self, choice_row};
 
 /// The marks' id among the clouds the viewport draws, and Symmetry's colouring by mismatch.
-const CLOUD_ID: u64 = crate::scan_overlay::Overlay::Marks.id();
-const MISMATCH_ID: u64 = crate::scan_overlay::Overlay::Mismatch.id();
+const CLOUD_ID: u128 = crate::scan_overlay::Overlay::Marks.id();
+const MISMATCH_ID: u128 = crate::scan_overlay::Overlay::Mismatch.id();
 /// What Complete by Mirroring would add, shown before OK.
-const FILL_ID: u64 = crate::scan_overlay::Overlay::Fill.id();
+const FILL_ID: u128 = crate::scan_overlay::Overlay::Fill.id();
 
 /// A mark's size on screen, in pixels.
 const DOT_PIXELS: f32 = 3.0;

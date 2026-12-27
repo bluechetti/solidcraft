@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use cad_values::Vec3;
 use serde_json::{Value, json};
+use solidcraft_doc::ids::ObjectId;
 
 use super::{MOST_PLACES, MOST_RINGS, Mode, NEXT_STAMP, mode, points};
 use crate::params::bad;
@@ -50,7 +51,7 @@ fn indexed(s: &mut Session, key: &CloudKey, places: &[Vec3]) -> Arc<CloudCache> 
 #[derive(Debug)]
 pub struct CloudSelected {
     /// The cloud's id, and its name.
-    pub id: u64,
+    pub id: ObjectId,
     pub cloud: String,
     /// One flag a point.
     pub selected: Arc<Vec<bool>>,
@@ -60,7 +61,7 @@ pub struct CloudSelected {
 }
 
 /// What is selected on the cloud `id` of `points` points now, if it is of the cloud as it is.
-pub fn selected(s: &Session, id: u64, points: usize) -> Option<Arc<CloudSelected>> {
+pub fn selected(s: &Session, id: ObjectId, points: usize) -> Option<Arc<CloudSelected>> {
     s.cloud_selection.clone().filter(|k| k.id == id && k.selected.len() == points)
 }
 

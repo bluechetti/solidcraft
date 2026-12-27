@@ -216,7 +216,7 @@ fn placeable(s: &Session, f: &solidcraft_doc::Feature) -> bool {
             let by_numbers = match kind {
                 FeatureKind::ConstructionPlane { plane: PlaneRef::ThreePoints { a, b, c } } => numbers(vec![&**a, &**b, &**c]),
                 FeatureKind::ConstructionPlane { plane } => fixed(plane),
-                FeatureKind::ConstructionAxis { def } => numbers(def.refs()),
+                FeatureKind::ConstructionAxis { def, .. } => numbers(def.refs()),
                 FeatureKind::ConstructionPoint { def } => numbers(def.refs()),
                 _ => false,
             };
@@ -234,6 +234,13 @@ fn fixed(plane: &PlaneRef) -> bool {
         PlaneRef::AtAngle { base, line: None, pivot: None, .. } => fixed(base),
         _ => false,
     }
+}
+
+/// Whether the Move feature `kind` moves the body `name`, picked by its name or by a feature that
+/// made it. `false` for any other feature.
+pub(crate) fn moves_body(s: &Session, kind: &FeatureKind, name: &str) -> bool {
+    let FeatureKind::Move { bodies, body_features, .. } = kind else { return false };
+    bodies.iter().any(|b| b.0 == name) || super::super::features::resolved_body_names(s, &[], body_features).iter().any(|b| b == name)
 }
 
 /// The move a Move feature made, in the world: its turn and shift in its component's frame,
