@@ -40,14 +40,15 @@ pub struct Pulled {
     pub off: Option<(f64, f64)>,
 }
 
-/// The scan as faces pulled out of an edge follow it: a place is put on it by going out to the
-/// place from the edge a step at a time, each step staying on scan that faces about as it did at the
-/// last. The scan's nearest place alone would jump to the other side of a thin wall, where a long
-/// pull round a curve cuts the corner by more than half the wall.
+/// The scan as faces pulled out of an edge follow it, or a new face from its corners: a place is
+/// put on it by going out to the place from the edge or corner a step at a time, each step staying
+/// on scan that faces about as it did at the last. The scan's nearest place alone would jump to the
+/// other side of a thin wall, where a long pull or a wide face round a curve cuts the corner by
+/// more than half the wall.
 #[derive(Debug)]
 pub struct Follow<'a> {
     on: &'a Projector,
-    /// Places along the edges, and the way the scan faces there.
+    /// Places along the edges, or the corners, and the way the scan faces there.
     from: Vec<(Vec3, Vec3)>,
 }
 
@@ -72,6 +73,11 @@ impl<'a> Follow<'a> {
             })
             .collect();
         Follow { on, from }
+    }
+
+    /// The scan as a face over `corners` follows it: each clicked on the side of it the face is for.
+    pub fn from_corners(on: &'a Projector, corners: [Vec3; 4]) -> Follow<'a> {
+        Follow { on, from: corners.into_iter().filter_map(|c| Some((c, on.normal(c)?))).collect() }
     }
 
     /// How far `faces` are from the scan on the side the edges are on, root mean square and

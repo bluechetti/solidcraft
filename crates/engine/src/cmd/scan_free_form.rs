@@ -87,7 +87,8 @@ pub fn make(s: &Session, body: Option<&str>, corners: [Vec3; 4], fit: Fit, fitti
     }
     let (scan, on) = super::curve::projector(s, body, cmd)?;
     let reach = reach.unwrap_or(f64::INFINITY);
-    let snap = |ps: &[Vec3], along: Option<Vec3>| ps.iter().map(|p| snapped(&on, *p, along, reach)).collect::<Vec<_>>();
+    let follow = pull::Follow::from_corners(&on, corners);
+    let snap = |ps: &[Vec3], along: Option<Vec3>| ps.iter().map(|p| follow.place(*p, along, reach)).collect::<Vec<_>>();
     let fitting = Fitting { count, overall: fit == Fit::Overall, ..fitting };
     let (fitted, bow) = if fit == Fit::Flat {
         let flat = free_form::flattened(corners, &fitting, snap).ok_or_else(|| {
@@ -108,12 +109,6 @@ pub fn make(s: &Session, body: Option<&str>, corners: [Vec3; 4], fit: Fit, fitti
     let surface = free_form::facing_the_scan(fitted.surface, |p| on.normal(p));
     let (rms, max) = scan_distance(s, &scan, &surface, fitted.rms, cmd);
     Ok(Made { scan: Some(scan), surface, places: fitted.places, met: fitted.met, kept: fitted.kept, rms, max, bow })
-}
-
-/// `p` put on the scan no farther than `reach`: along `along` where that line meets the scan,
-/// else at the scan's nearest place.
-fn snapped(on: &solidcraft_scan::curve::Projector, p: Vec3, along: Option<Vec3>, reach: f64) -> Option<Vec3> {
-    along.and_then(|d| on.along(p, d)).or_else(|| on.nearest(p)).filter(|(_, d)| *d <= reach).map(|(q, _)| q)
 }
 
 /// The corners: four points [x, y, z], in order round the face.
@@ -298,7 +293,8 @@ pub fn added_face(
     let joins = solidcraft_scan::network::joins(faces).map_err(|e| bad(cmd, e.to_string()))?;
     let (scan, on) = super::curve::projector(s, body, cmd)?;
     let reach = reach.unwrap_or(f64::INFINITY);
-    let snap = |ps: &[Vec3], along: Option<Vec3>| ps.iter().map(|p| snapped(&on, *p, along, reach)).collect::<Vec<_>>();
+    let follow = pull::Follow::new(&on, faces, &[(face, side)]);
+    let snap = |ps: &[Vec3], along: Option<Vec3>| ps.iter().map(|p| follow.place(*p, along, reach)).collect::<Vec<_>>();
     let made = solidcraft_scan::network::with_face(faces, &joins, face, side, far, rows, snap).map_err(|e| bad(cmd, e.to_string()))?;
     Ok((scan, made))
 }

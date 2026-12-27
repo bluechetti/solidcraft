@@ -2676,6 +2676,52 @@ fn free_form_makes_a_surface_on_the_scan_and_its_net_changes() {
     assert!(refused.contains("four points"), "{refused}");
 }
 
+/// New Free Form on a tube 6 mm thick, its corners so far apart that the straight lines between
+/// them run 9 mm under the outside, nearer the inside: the face lies on the side its corners were
+/// clicked on, whole, and so do a flat fit's places and the face Add Face puts beside it. (A
+/// wheel's barrel, 2026-12-27: 3 mm off, blamed on a spike in the scan.)
+#[test]
+fn free_form_on_a_thin_wall_stays_on_the_side_it_was_clicked_on() {
+    let (outside, inside) = (215.0, 209.0);
+    let at = |r: f64, a: f64, z: f64| Vec3::new(r * a.det_cos(), r * a.det_sin(), z);
+    let mut triangles = Vec::new();
+    for (r, out) in [(outside, true), (inside, false)] {
+        for i in 0..150 {
+            for j in 0..30 {
+                let (a0, a1) = (0.01 * f64::from(i), 0.01 * f64::from(i + 1));
+                let (z0, z1) = (3.0 * f64::from(j), 3.0 * f64::from(j + 1));
+                let [a, b, c, d] = [at(r, a0, z0), at(r, a1, z0), at(r, a1, z1), at(r, a0, z1)];
+                triangles.extend(if out { [[a, b, c], [a, c, d]] } else { [[a, c, b], [a, d, c]] });
+            }
+        }
+    }
+    let p = |r: f64, a: f64, z: f64| json!([r * a.det_cos(), r * a.det_sin(), z]);
+    for r in [outside, inside] {
+        let (mut s, _) = session_with_triangles("free-form-thin-wall", &triangles);
+        run(&mut s, "scan.tolerance", json!({"tolerance": 0.2}));
+        let corners = json!([p(r, 0.2, 20.0), p(r, 0.8, 20.0), p(r, 0.8, 70.0), p(r, 0.2, 70.0)]);
+        let made = run(&mut s, "scan.free_form", json!({"corners": corners}));
+        assert!(made.get("warning").is_none() && made["max"].as_f64().unwrap() < 0.2, "radius {r}: {made}");
+        let added = run(&mut s, "scan.add_face", json!({"edge": [p(r, 0.8, 20.0), p(r, 0.8, 70.0)], "far": [p(r, 1.4, 20.0), p(r, 1.4, 70.0)]}));
+        let target = super::surface::editable(&s, None, "test").unwrap();
+        assert_eq!(target.faces.len(), 2, "{added}");
+        for (f, face) in target.faces.iter().enumerate() {
+            for k in 0..=80 {
+                let q = face.eval(f64::from(k % 9) / 8.0, f64::from(k / 9) / 8.0).unwrap();
+                let off = Vec3::new(q.x, q.y, 0.0).len() - r;
+                assert!(off.abs() < 0.3, "radius {r}, face {f}: {off} mm off at {q:?}");
+            }
+        }
+        let flat = run(&mut s, "scan.free_form", json!({"corners": corners, "fit": "flat"}));
+        let plane = super::surface::editable(&s, flat["surface"].as_str(), "test").unwrap().surface;
+        let mid = plane.eval(0.5, 0.5).unwrap();
+        let depth = r - Vec3::new(mid.x, mid.y, 0.0).len();
+        // The plane nearest an arc of 0.6 radians lies r (1 - sin 0.3 / 0.3) under its middle.
+        let want = r * (1.0 - 0.3f64.det_sin() / 0.3);
+        assert!((depth - want).abs() < 0.5, "radius {r}: the flat face {depth} under the wall, wanted {want}");
+    }
+}
+
 /// New Free Form over a sharp edge (two flats meeting square, no round): no net of points one face
 /// can have follows it, so the reply says how far the face bows off the scan and to make a face
 /// each side; over the dome it lies on the scan and says nothing. Overall Shape is not warned.
