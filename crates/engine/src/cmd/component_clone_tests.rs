@@ -848,8 +848,9 @@ fn corners(s: &Session, part: u64) -> Vec<Vec<f64>> {
 /// Lifts the first of the three bodies by 20 and the second by 50, as two features of the active
 /// component.
 fn lift_two(s: &mut Session, bodies: [&str; 3]) {
-    run(s, "solid.move", json!({"bodies":[bodies[0]],"translate":[0,0,20],"name":"Lift first"}));
-    run(s, "solid.move", json!({"bodies":[bodies[1]],"translate":[0,0,50],"name":"Lift second"}));
+    // Each `alone`: the meshes of one file are linked scans, which move together.
+    run(s, "solid.move", json!({"bodies":[bodies[0]],"translate":[0,0,20],"alone":true,"name":"Lift first"}));
+    run(s, "solid.move", json!({"bodies":[bodies[1]],"translate":[0,0,50],"alone":true,"name":"Lift second"}));
 }
 
 const LIFTED: [[f64; 3]; 3] = [[0.0, 0.0, 20.0], [30.0, 0.0, 50.0], [60.0, 0.0, 0.0]];
@@ -2801,6 +2802,44 @@ fn paste_new_recovers_positional_face_name_on_frozen_body() {
     assert_eq!(copied_faces.len(), 1, "{copied_faces:?}");
     assert_eq!(copied_faces[0].look.color, [0x00, 0xff, 0x00]);
     assert!(copied_faces[0].name.is_some());
+}
+
+#[test]
+fn a_component_of_seven_small_spheres_copies() {
+    let mut s = Session::default();
+    let id = component(&mut s, "Balls");
+    for i in 0..7 {
+        let name = format!("Ball{i}");
+        run(&mut s, "solid.sphere", json!({"radius": 4, "center": [10 * i, 0, 0], "operation": "new", "body_name": name}));
+    }
+    let before = volume(&mut s, id);
+    let copied = copy(&mut s, id);
+    near(volume(&mut s, copied["component"].as_u64().unwrap()), before);
+}
+
+#[test]
+fn a_component_of_forty_small_spheres_copies() {
+    // The check's budget is per body: forty spheres went far past the old component-wide sum.
+    let mut s = Session::default();
+    let id = component(&mut s, "Balls");
+    for i in 0..40 {
+        let name = format!("Ball{i}");
+        run(&mut s, "solid.sphere", json!({"radius": 4, "center": [10 * (i % 8), 10 * (i / 8), 0], "operation": "new", "body_name": name}));
+    }
+    let before = volume(&mut s, id);
+    let started = std::time::Instant::now();
+    let copied = copy(&mut s, id);
+    eprintln!("forty-sphere copy: {:?}", started.elapsed());
+    near(volume(&mut s, copied["component"].as_u64().unwrap()), before);
+}
+
+#[test]
+fn one_body_too_fine_to_check_is_refused_by_name() {
+    // 200 million probes over 756 per triangle: 264 550 triangles of source and copy together.
+    assert!(super::proof_work(132_275, 132_275).is_ok());
+    let refused = super::proof_work(132_276, 132_275).unwrap_err().to_string();
+    assert!(refused.contains("geometry verification exceeds copy work limit"), "{refused}");
+    assert!(super::proof_work(usize::MAX, usize::MAX).is_err());
 }
 
 #[test]

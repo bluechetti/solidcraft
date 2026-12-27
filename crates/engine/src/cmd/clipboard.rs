@@ -1130,9 +1130,10 @@ mod tests {
 
     /// Lifts the first of the three bodies of the import by 20 and the second by 50 (two features),
     /// copies the import with both and pastes them: the copies must be lifted, the originals once.
+    /// Each is moved `alone`: the meshes of one file are linked scans, which move together.
     fn paste_import_with_two_lifts(s: &mut Session, import: &Value, bodies: [&str; 3]) {
-        run(s, "solid.move", json!({"bodies": [bodies[0]], "translate": [0, 0, 20], "name": "Lift first"}));
-        run(s, "solid.move", json!({"bodies": [bodies[1]], "translate": [0, 0, 50], "name": "Lift second"}));
+        run(s, "solid.move", json!({"bodies": [bodies[0]], "translate": [0, 0, 20], "alone": true, "name": "Lift first"}));
+        run(s, "solid.move", json!({"bodies": [bodies[1]], "translate": [0, 0, 50], "alone": true, "name": "Lift second"}));
         run(s, "timeline.copy", json!({"features": [import, "Lift first", "Lift second"]}));
         let r = run(s, "timeline.paste", json!({}));
         assert_eq!(r["errors"].as_array().map(Vec::len), Some(0), "{r}");

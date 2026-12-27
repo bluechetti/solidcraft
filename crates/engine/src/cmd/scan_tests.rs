@@ -4249,6 +4249,43 @@ fn a_surface_made_from_a_scan_moves_with_it() {
     assert_eq!(renamed["carried"], json!(["Surface1"]), "{renamed}");
 }
 
+/// A solid made from a scan and welded to another part: a Move of the scan takes the solid, and
+/// the part welded to it comes along in the same feature, so the weld is not pulled apart.
+#[test]
+fn a_part_welded_to_a_solid_made_from_a_scan_moves_with_the_scan() {
+    let (mut s, scan) = session_with_a_plate_and_boss("made-from-welded");
+    for (name, p) in [
+        ("Plate", json!({"length": 100, "width": 60, "height": 8, "corner": [-50, -30, -8]})),
+        ("Stem", json!({"length": 100, "width": 8, "height": 40, "corner": [-50, -4, 0]})),
+    ] {
+        let mut p = p;
+        p["operation"] = json!("new");
+        p["body_name"] = json!(name);
+        run(&mut s, "solid.box", p);
+    }
+    let plate = s.doc.features.iter().find(|f| f.body_names.iter().any(|n| n == "Plate")).map(|f| f.id).unwrap();
+    s.doc_mut().feature_mut(plate).unwrap().made_from = vec![scan.clone()];
+    let state = s.world_state().unwrap();
+    let face = |name: &str, n: [f64; 3], p: [f64; 3]| {
+        let body = &state.body(name).unwrap().body;
+        let index =
+            (0..body.face_count()).find(|&f| body.face_square_level(f, n.into(), p.into()).unwrap().is_some_and(|l| l.level.abs() < 1e-9)).unwrap();
+        json!({"face": p, "body": name, "index": index})
+    };
+    let line = [face("Plate", [0.0, 0.0, 1.0], [0.0, -20.0, 0.0]), face("Stem", [0.0, -1.0, 0.0], [0.0, -4.0, 20.0])];
+    run(&mut s, "weld.create", json!({"weld_type": "fillet", "size": {"a": 4}, "picks": {"line": line}}));
+
+    let lo = |s: &Session, body: &str| s.world_state().unwrap().body(body).unwrap().body.exact_bounds().unwrap().min;
+    let before = [scan.as_str(), "Plate", "Stem"].map(|b| lo(&s, b));
+    let moved = run(&mut s, "solid.move", json!({"bodies": [scan], "translate": [5, 0, 3]}));
+    assert_eq!(moved["carried"], json!(["Plate"]), "{moved}");
+    assert!(moved["note"].as_str().is_some_and(|n| n.contains("`Stem` (W1)")), "{moved}");
+    for (body, was) in [scan.as_str(), "Plate", "Stem"].into_iter().zip(before) {
+        let by = lo(&s, body) - was;
+        assert!((by - Vec3::new(5.0, 0.0, 3.0)).len() < STL, "{body} moved by {by:?}");
+    }
+}
+
 /// A plane fitted to a scan and a curve drawn on it go with the scan as the surface does: a turned
 /// and shifted Move of the scan places the plane and the curve's points again by exactly the move
 /// the scan's own points made, in the same undo step.

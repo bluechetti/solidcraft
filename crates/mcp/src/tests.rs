@@ -1286,6 +1286,10 @@ fn measure_summary_keeps_only_the_check_fields() {
     assert_eq!(r["results"][0], m, "{r}");
     assert_eq!(r["results"][1], full, "{r}");
     assert_eq!(raw_tool(&mut s, "measure", json!({"summary": "yes"}))["error"]["code"], -32602);
+
+    // A reply that says bodies are left out of its totals still says so (#34440).
+    let said = json!({"body_count": 0, "bodies": [], "total": {"volume_mm3": 0.0}, "warnings": ["left out"]});
+    assert_eq!(crate::tools::measure_summary(said.clone()), said);
 }
 
 #[test]
@@ -2837,6 +2841,10 @@ fn tool_unknown_commands_suggest_equivalent_verbs() {
         ("parameters.create", "parameters.add"),
         ("render.lights.create", "render.lights.add"),
         ("render.lights.delete", "render.lights.remove"),
+        // The design file's namespaces: `doc.open` and `file.save` are both real.
+        ("doc.save", "file.save"),
+        ("doc.export", "file.export"),
+        ("file.open", "doc.open"),
     ] {
         for name in ["describe_command", "execute", "batch"] {
             let step = json!({"command": id, "params": {}});
@@ -3088,9 +3096,9 @@ fn list_commands_falls_back_to_the_parameter_docs() {
     let ids = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).map(str::to_owned).collect() };
     let names = ids(&tool(&mut s, "list_commands", json!({"filter": "visibility"})));
     assert!(names.contains(&"browser.visibility".to_string()), "{names:?}");
-    let docs = ids(&tool(&mut s, "list_commands", json!({"filter": "visible"})));
+    let docs = ids(&tool(&mut s, "list_commands", json!({"filter": "hidden_by_folder"})));
     assert!(docs.contains(&"browser.visibility".to_string()), "found in its parameter docs: {docs:?}");
-    let paged = tool(&mut s, "list_commands", json!({"filter": "visible", "prefix": "browser.", "limit": 50}));
+    let paged = tool(&mut s, "list_commands", json!({"filter": "hidden_by_folder", "prefix": "browser.", "limit": 50}));
     assert!(ids(&paged["commands"]).iter().all(|id| id.starts_with("browser.")), "{paged}");
     assert_eq!(tool(&mut s, "list_commands", json!({"filter": "zzqqxx"})), json!([]));
 }
@@ -3781,6 +3789,27 @@ fn screenshot_puts_several_views_in_one_picture() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `fit: true` frames the whole model from where a camera looks: from far away and from close by
+/// in the same direction, the fitted pictures are the same; without it the far one stays far.
+#[test]
+fn screenshot_fit_frames_the_model_from_the_cameras_direction() {
+    if !renders() {
+        return;
+    }
+    let mut s = server();
+    tool(&mut s, "execute", json!({"command": "solid.box", "params": {"length": 40, "width": 20, "height": 10}}));
+    let shot = |s: &mut Server, distance: f64, fit: bool| {
+        let camera = json!({"target": [20, 10, 5], "yaw": 0.5, "pitch": -0.6, "distance": distance});
+        let img = tool(s, "screenshot", json!({"camera": camera, "fit": fit, "width": 96, "height": 64}));
+        img["data"].as_str().unwrap_or_default().to_string()
+    };
+    let far = shot(&mut s, 5000.0, false);
+    let far_fitted = shot(&mut s, 5000.0, true);
+    assert!(far_fitted.starts_with("iVBORw0KGgo"), "not a PNG");
+    assert_ne!(far_fitted, far, "fit left the far camera where it was");
+    assert_eq!(shot(&mut s, 60.0, true), far_fitted, "fit depends on how far the camera was");
+}
+
 /// The ground grid lies on Z 0 and cuts through a part that straddles it: `grid: false` and
 /// `axes: false` leave it and the origin's axes out of the render. An axis hidden with
 /// `browser.visibility` stays out whatever `axes` says.
@@ -3973,6 +4002,43 @@ fn bridged_screenshot_checks_for_labels_before_moving_the_view_or_writing() {
             assert_eq!(std::fs::read(&path).unwrap(), b"existing picture");
             assert!(reply["content"][0]["text"].as_str().unwrap().contains("does not advertise body labels"), "{reply}");
         }
+    }
+}
+
+/// `fit: true` asks the app for one fit after the view it turns to: also after `home`, which keeps
+/// a saved home camera as it is, never twice after a standard view, which already fits.
+#[test]
+fn bridged_screenshot_fit_fits_once_after_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shot.png");
+    let views = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = views.clone();
+    let (addr, _) = scripted_app(move |req| match req["method"].as_str() {
+        Some("ui.view") => {
+            log.lock().unwrap().push(req["params"]["view"].as_str().unwrap_or_default().to_string());
+            json!({"ok": true, "result": {}})
+        }
+        Some("ui.render") => {
+            std::fs::write(req["params"]["path"].as_str().unwrap(), b"\x89PNG").unwrap();
+            json!({"ok": true, "result": {}})
+        }
+        _ => json!({"ok": true, "result": {}}),
+    });
+    let mut remote = crate::Remote::connect_with_token(&addr, Some("0123456789abcdef0123456789abcdef")).unwrap();
+    for (args, want) in [
+        (json!({"view": "home", "fit": true}), &["home", "fit"][..]),
+        (json!({"view": "home"}), &["home"][..]),
+        (json!({"view": "top", "fit": true}), &["top", "fit"][..]),
+        (json!({"fit": true}), &["fit"][..]),
+        (json!({"fit": false}), &[][..]),
+    ] {
+        views.lock().unwrap().clear();
+        let mut args = args;
+        args["source"] = json!("model");
+        args["path"] = json!(path);
+        let reply = crate::tools::call_tool(&mut remote, "screenshot", &args);
+        assert_ne!(reply["isError"], true, "{args}: {reply}");
+        assert_eq!(*views.lock().unwrap(), want, "{args}");
     }
 }
 
@@ -6600,14 +6666,14 @@ fn what_agents_read_first_stays_small() {
         "instructions {instructions}, tools/list {tools}, describe scan.reconstruct {reconstruct}, solid.fillet {fillet}, scan contents {contents}"
     );
     // About a tenth over each size on v0.48.1 (3394, 46429, 1239, 3760, 756). tools/list follows
-    // upstream's own listing: v0.68.0's is 77,378 (v0.67.1's 76,612; the tools array of its
+    // upstream's own listing: v0.69.2's is 78,004 (v0.68.0's 77,378; the tools array of its
     // `tool_definitions_with(Options::default())` as compact JSON), and the fork may add 400 at
-    // most (it adds 201): 77,378 + 400 = 77,778. The instructions follow upstream's own text:
-    // v0.68.0's INSTRUCTIONS is 7,151 characters (v0.67.1's 5,828), and the backend line about 50;
+    // most (it adds 201): 78,004 + 400 = 78,404. The instructions follow upstream's own text:
+    // v0.69.2's INSTRUCTIONS is 7,151 bytes, as v0.68.0's, and the backend line about 50;
     // the fork may add 400 at most (its scan sentence is 288): 7,151 + 50 + 400 = 7,601. Re-derive
     // from upstream's text when it changes.
     assert!(instructions <= 7_601, "{sizes}");
-    assert!(tools <= 77_778, "{sizes}");
+    assert!(tools <= 78_404, "{sizes}");
     assert!(reconstruct <= 6_000 && fillet <= 6_000, "docs only, no schemas: {sizes}");
     assert!(contents <= 1_500, "{sizes}");
 }

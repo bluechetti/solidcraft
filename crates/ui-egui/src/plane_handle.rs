@@ -127,7 +127,7 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
     let drag = drag?;
     // The release's own place (#8265): the last frame may be behind where the pointer let go.
     let pointer = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
-    let step = crate::canvas::snap_step(app.cam.half_height());
+    let step = crate::canvas::snap_step(app.cam.half_height(), crate::canvas::grid_draw_context(app, proj));
     let reached = pointer.and_then(at).map(|g| {
         let raw = drag.start + (g - drag.grabbed);
         if crate::tool_modifiers::manipulator_free() { raw } else { (raw / step).round() * step }

@@ -520,7 +520,10 @@ pub fn end(app: &mut SolveApp) {
     if from.as_array().is_some_and(|f| !f.is_empty()) {
         params["from"] = from;
     }
-    let _ = app.run("joint.reach", params);
+    let result = app.run("joint.reach", params.clone());
+    // The reach is `continuous` like the frames, which the journal skips: the release is the
+    // drag's one command, so it is written down.
+    crate::issue_report::ticket::record_released(app, "joint.reach", &params, &result);
 }
 
 /// Whether Escape cancels the drag under way: one whose frames are shown. A drag whose frames run
@@ -1179,7 +1182,10 @@ mod tests {
         let shown_y = shown_arm_reach(&h);
         assert!((shown_y - 60.0).abs() < 0.5, "the view shows the arm turned a quarter round: {shown_y}");
         let target = shown(&h).and_then(|sh| sh.last.as_ref().map(|l| l.1.to)).expect("a frame");
+        let reaches = |h: &Harness| h.app.issue_report.steps.iter().filter(|s| s["command"] == "joint.reach").count();
+        assert_eq!(reaches(&h), 0, "the frames of a drag are not steps");
         release(&mut h, b);
+        assert_eq!(reaches(&h), 1, "the release is written down once, as the drag's one command");
         assert!(h.app.session.drag_preview.is_none());
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step for the drag");
         assert!((shown_arm_reach(&h) - shown_y).abs() < 1e-6, "the design ends where the last frame showed it");
@@ -1337,6 +1343,58 @@ mod tests {
     /// The slot of body `name` in the motion table (0: none).
     fn slot_of(h: &Harness, name: &str) -> u32 {
         h.app.viewport.palette.lock().unwrap().slots(name).map_or(0, |s| s.motion)
+    }
+
+    /// W73: a weld bead on a dragged part keeps its texture. The frames of the drag move the arm's
+    /// bodies on the GPU without building the scene again, so each triangle of the bead's picture
+    /// names the bead's own slot in the motion table, which the drag moves.
+    #[test]
+    fn a_drag_moves_a_weld_bead_s_texture_with_its_part() {
+        let (mut h, _, a, b) = hinged_arm();
+        run(&mut h, "assemble.finish", json!({}));
+        let arm = h.app.session.doc.find_component("Arm").expect("the arm");
+        run(&mut h, "component.activate", json!({"component": arm}));
+        run(&mut h, "solid.box", json!({"length": 30, "width": 2, "height": 10, "corner": [10, -1, 10], "operation": "new", "body_name": "Rib"}));
+        let state = h.app.session.world_state().unwrap();
+        // The arm's top and the rib's side: the fillet weld lies between them.
+        let face = |n: [f64; 3], p: [f64; 3]| {
+            let mut faces = state.bodies.iter().flat_map(|b| (0..b.body.face_count()).map(move |f| (b, f)));
+            let (body, index) = faces
+                .find(|(b, f)| b.body.face_square_level(*f, n.into(), p.into()).unwrap().is_some_and(|l| l.level.abs() < 1e-9))
+                .expect("the face");
+            json!({"face": p, "body": body.name, "index": index})
+        };
+        let line = [face([0.0, 0.0, 1.0], [25.0, -2.0, 10.0]), face([0.0, -1.0, 0.0], [25.0, -1.0, 15.0])];
+        run(&mut h, "weld.create", json!({"weld_type": "fillet", "process": "135", "size": {"a": 1}, "picks": {"line": line}}));
+        // As a body, the bead can be one of the arm's.
+        let made = run(&mut h, "weld.to_bodies", json!({}));
+        let bead = made["converted"][0]["body"].as_str().expect("the bead's body").to_string();
+        run(&mut h, "component.move_bodies", json!({"bodies": [bead], "component": arm}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        run(&mut h, "assemble.begin", json!({}));
+        h.app.viewport.gpu = Some(crate::gpu::GpuTarget {
+            format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm,
+            depth: None,
+            samples: 1,
+            tess: false,
+            oit: false,
+            edges: false,
+        });
+        h.app.viewport.suspend_refinement = true;
+        h.frames(2);
+        let slots = |h: &Harness| -> Vec<u32> {
+            crate::viewport::build_scene(&h.app).images.iter().filter(|i| i.tiled).flat_map(|i| i.moved_by.clone()).collect()
+        };
+        let slot = slot_of(&h, &bead);
+        assert_ne!(slot, 0, "the bead has a slot in the motion table");
+        let named = slots(&h);
+        assert!(!named.is_empty() && named.iter().all(|s| *s == slot), "every triangle of its picture names it: {named:?}, not {slot}");
+        press_and_move(&mut h, a, b);
+        h.frames(1);
+        let motions = crate::viewport::joint_motions::motions(&h.app);
+        assert_eq!(motions.len(), 3, "the arm, the rib and the bead move on the GPU");
+        assert_ne!(motions.of(slot), solidcraft_viewport_gpu::view::UNMOVED, "the bead, and its picture with it");
+        release(&mut h, b);
     }
 
     /// #6325: on a GPU viewport the frames of a drag move the arm on the GPU. The world shown

@@ -79,10 +79,10 @@ pub(crate) struct Draft {
 }
 
 pub(crate) use imp::{
-    body_from_record, curve, curve_tolerance, cylinder, extrude, extrude_drafted_with_holes, extrusion_sources, face_section, loft, loft_centerline,
-    loft_curves, loft_joined, loft_joined_end_frames, loft_many_rails, loft_to_point, loft_to_point_tangent, loft_to_point_with_rails,
-    nearest_on_chain, path_curve, project_onto_face, rail_curves, railed_skin, revolve, screw, screw_holds_axis, screw_radial, sheet_curves,
-    skin_sections, sphere, sweep, sweep_controlled, torus,
+    body_from_record, curve, curve_tolerance, cylinder, edge_curve, extrude, extrude_drafted_with_holes, extrusion_sources, face_section, loft,
+    loft_centerline, loft_curves, loft_joined, loft_joined_end_frames, loft_many_rails, loft_to_point, loft_to_point_tangent,
+    loft_to_point_with_rails, nearest_on_chain, path_curve, project_onto_face, rail_curves, railed_skin, revolve, screw, screw_holds_axis,
+    screw_radial, sheet_curves, skin_sections, sphere, sweep, sweep_controlled, torus,
 };
 #[cfg(feature = "backend-occt")]
 pub(crate) use imp::{
@@ -837,11 +837,21 @@ mod imp {
         let c = curves(&base, pieces)?;
         let top = plane.offset(from + sign.signum() * distance);
         let edges = seeds(&base, pieces, |q| q);
+        let foot = draft.map_or(0.0, |d| d.foot);
         if let Some(d) = draft.filter(|d| d.foot > 0.0) {
             // A straight foot, then the walls sloping from its top to the far end the taper gives
             // from the base, joined face to face where they meet.
-            let knee = plane.offset(from + sign.signum() * d.foot);
-            let body = body_of(drafted_loop(plane, pieces, from, distance, sign, d)?, "extrude")?;
+            if !(foot < distance) {
+                return Err(KernelError::Invalid(format!("taper foot = {foot}")));
+            }
+            let knee = plane.offset(from + sign.signum() * foot);
+            let lean = -(distance * d.taper.det_tan() / (distance - foot)).det_atan();
+            let prism = Brep::extrude(&c, p(dir), foot, 0.0, DraftCorner::default(), true).map_err(|e| failed("extrude", e))?;
+            let slope =
+                Brep::extrude(&curves(&knee, pieces)?, p(dir), distance - foot, lean, corner(d.corner), true).map_err(|e| failed("extrude", e))?;
+            let brep = prism.boolean(&slope, solidcraft_smlib::BooleanOp::Union).map_err(|e| failed("extrude", e))?;
+            let brep = brep.ok_or_else(|| failed("extrude", "nothing is left"))?;
+            let body = body_of(brep, "extrude")?;
             // The caps and the foot's walls from the base; the sloping walls (and the foot's again)
             // from the edges at the knee, which both stand on.
             let low = roles(&body, &base, Some(&top), &edges, &[], false)?;
@@ -860,10 +870,10 @@ mod imp {
                 .collect();
             return with_history(body, &roles, pieces);
         }
-        let brep = match draft {
-            Some(d) => drafted_loop(plane, pieces, from, distance, sign, d)?,
-            None => Brep::extrude(&c, p(dir), distance, 0.0, DraftCorner::default(), true).map_err(|e| failed("extrude", e))?,
-        };
+        // SMLib's draft is positive inward; the kernel's taper grows the profile.
+        let lean = draft.map_or(0.0, |d| -d.taper);
+        let rule = draft.map_or(DraftCorner::default(), |d| corner(d.corner));
+        let brep = Brep::extrude(&c, p(dir), distance, lean, rule, true).map_err(|e| failed("extrude", e))?;
         // A straight prism over a region proven simple is a valid solid by construction.
         let certified = draft.is_none() && region.is_some_and(|r| cad_geom::simple_region::prism_proven(r, distance));
         let body = if certified { body_of_certified(brep, "extrude")? } else { body_of(brep, "extrude")? };
@@ -961,27 +971,7 @@ mod imp {
     /// The solid `pieces` (one closed loop) on `plane` sweep, moved `from` along its normal and
     /// drafted `d` over `distance` along `sign` × the normal, as [`extrude`] builds it, without
     /// its roles.
-    ///
-    /// The walls are built on the plane z = 0 with its x and y, and the solid then moved onto
-    /// `plane`: SMLib's draft extrusion makes a line's wall a plane and an arc's a cone only
-    /// when the profile lies square to z, and fits B-splines to them on any other plane, even
-    /// one turned 1e-6 rad off it, whose seams then fail SMLib's check (a 2 deg draft of a
-    /// rounded rectangle 1e-4 rad off XY: vertex gaps of 8.4e-5 against 2e-5) or whose shell
-    /// does (degenerate trims). A rigid move keeps the plane and cone walls what they are.
     fn drafted_loop(plane: &Plane, pieces: &[Piece], from: f64, distance: f64, sign: f64, d: Draft) -> Result<Brep> {
-        let square = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y };
-        if *plane == square {
-            return drafted_loop_on(plane, pieces, from, distance, sign, d);
-        }
-        let n = plane.x.cross(plane.y).normalized().ok_or_else(|| KernelError::Invalid("profile plane".into()))?;
-        let (x, y, o) = (plane.x, plane.y, plane.origin);
-        // Column-major, as SMLib takes it: the images of x, y and z, then the translation.
-        let onto = [[x.x, x.y, x.z, 0.0], [y.x, y.y, y.z, 0.0], [n.x, n.y, n.z, 0.0], [o.x, o.y, o.z, 1.0]];
-        drafted_loop_on(&square, pieces, from, distance, sign, d)?.transformed(&onto).map_err(|e| failed("extrude", e))
-    }
-
-    /// [`drafted_loop`] as SMLib builds it on `plane` itself.
-    fn drafted_loop_on(plane: &Plane, pieces: &[Piece], from: f64, distance: f64, sign: f64, d: Draft) -> Result<Brep> {
         let base = plane.offset(from);
         let n = profile_normal(plane)?;
         let dir = n * sign.signum();
@@ -1162,6 +1152,26 @@ mod imp {
             roles(&body, plane, end.as_ref(), &edges, &inside, false)?
         };
         with_history(body, &roles, &walls)
+    }
+
+    /// Record curve `c` over `interval` as ONE SMLib curve, exactly: its path pieces
+    /// ([`crate::point_path::curve_path`]: a line, a circle's arc, a polyline's lines, an
+    /// ellipse's or a spline's rational Bézier spans), each as SMLib's curve ([`path_curve`]), and
+    /// several joined as the one B-spline they are ([`joined`]; a line as the degree-1 Bézier it
+    /// is). One edge in, one curve out: a cut along it makes one edge, as the edge was, where its
+    /// pieces would make one edge each (a circle read back as its four quarter spans, #34058).
+    pub(crate) fn edge_curve(c: &solidcore_record::brep::Curve, interval: [f64; 2]) -> Result<Curve> {
+        let pieces = crate::point_path::curve_path(c, interval)?.iter().map(path_curve).collect::<Result<Vec<_>>>()?;
+        if pieces.len() == 1 {
+            return pieces.into_iter().next().ok_or_else(|| KernelError::Invalid("an edge with no curve".into()));
+        }
+        let bezier = |c: Curve| match c {
+            Curve::Line { start: [ax, ay, az], end: [bx, by, bz] } => {
+                Curve::Nurbs { degree: 1, points: vec![[ax, ay, az, 1.0], [bx, by, bz, 1.0]], knots: vec![0.0, 0.0, 1.0, 1.0] }
+            }
+            c => c,
+        };
+        joined(pieces.into_iter().map(bezier).collect())
     }
 
     /// A path segment as SMLib's curve, exactly.
