@@ -92,7 +92,9 @@ const OP: &str = "offset::construction::sheets";
 pub const MAX_ROUNDS: usize = 14;
 /// The most spans in either direction of a certified offset.
 pub const MAX_SPANS: usize = 2048;
-/// The most patches [`certify_regular`] examines.
+/// The most patches [`certify_regular`] examines past the surface's own Bezier patches: the
+/// splits its search may make, whatever the size of the net (each of its patches is examined
+/// once whole; an imported loft of 869 × 515 points has 446,152 of them).
 pub const MAX_REGULARITY_PATCHES: usize = 20_000;
 
 /// The degree of a certified offset in both directions.
@@ -3672,7 +3674,7 @@ pub fn certify_regular(
     certify_regular_on_within(k, s, d, uv_box, &WholeBox, None, MAX_REGULARITY_PATCHES)
 }
 
-/// [`certify_regular`] examining at most `budget` subdivided patches (at most
+/// [`certify_regular`] making at most `budget` splits past the surface's own patches (at most
 /// [`MAX_REGULARITY_PATCHES`]): past it, [`Regularity::NotCertified`]. For a caller that mends
 /// what is not certified (a patch laid again more simply), where a surface whose normal comes
 /// near vanishing is worth no more time than one whose normal does vanish.
@@ -3800,7 +3802,7 @@ pub fn certify_regular_on(
     certify_regular_on_within(k, s, d, uv_box, face, least, MAX_REGULARITY_PATCHES)
 }
 
-/// [`certify_regular_on`] examining at most `budget` subdivided patches (at most
+/// [`certify_regular_on`] making at most `budget` splits past the surface's own patches (at most
 /// [`MAX_REGULARITY_PATCHES`]): past it, [`Regularity::NotCertified`] (this fork's budget, which
 /// [`certify_regular_within`] gives to a caller that mends what is not certified).
 ///
@@ -3902,6 +3904,10 @@ fn certify_regular_budgeted(
         ));
         region.push((patch, inside));
     }
+    // the search's budget: each of the surface's patches whole, and the caller's splits past them
+    let budget = (*examined)
+        .saturating_add(stack.len())
+        .saturating_add(budget);
     // the face's net, for the fold witness (none: no fold is proved)
     let net = witness_net(s).ok();
     // the point of the face where a fold is proved

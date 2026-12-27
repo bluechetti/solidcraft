@@ -28,6 +28,12 @@ use crate::topology::brep::p8::FaceBuildEnv;
 use crate::topology::topology_traverser::Marks;
 use crate::topology::{Brep, BrepId, EdgeId, FaceId};
 
+/// The turn (degrees) of a skin's section curves across a knot below which the walls on either
+/// side are one: the kernel's own first-derivative tolerance ([`crate::math::EFF_ZERO_SQRT`], as
+/// an angle), rounding between spans of one curve and no more.
+pub(crate) const SKIN_CORNER_ANGLE_DEG: f64 =
+    crate::math::EFF_ZERO_SQRT * (180.0 / core::f64::consts::PI);
+
 /// Topology adapters used by primitive construction. Contexts, record ids and
 /// resolver identities are shared with `SweepAccess`; construction tails never
 /// replace upstream's topological edits with arena-only approximations.
@@ -146,15 +152,32 @@ pub trait PrimitiveAccess: SweepAccess {
         domain: Extent2d,
         faces: &mut Vec<FaceId>,
     ) -> Result<()> {
-        self.surface_faces_recording_collapsed(brep, surface, domain, faces, None)
+        faces.clear();
+        let made = with_face_env(self, brep, |kernel, model, fenv| {
+            crate::topology::brep::p8::create_faces_from_surface(
+                kernel,
+                model,
+                Some(surface),
+                &domain,
+                ContinuityType::G1,
+                fenv,
+            )
+        })?;
+        faces.extend(made);
+        Ok(())
     }
-    /// [`PrimitiveAccess::surface_faces`], also collecting any curve-collapsed sub-patches
-    /// omitted from `faces` into `collapsed` so capped skins keep their end-cap curves.
-    fn surface_faces_recording_collapsed(
+    /// A skin wall retains the ordinary continuity splits, and also splits at drawn
+    /// section vertices whose turn exceeds [`SKIN_CORNER_ANGLE_DEG`]. `vertices` contains
+    /// the exact line-to-line loop breaks mapped to the surface's V parameters; fitted
+    /// span joints and knots across sections must not introduce additional walls. Curve-collapsed
+    /// sub-patches left out of `faces` go into `collapsed`, so capped skins keep their end-cap
+    /// curves.
+    fn skin_faces(
         &mut self,
         brep: BrepId,
         surface: Surface,
         domain: Extent2d,
+        vertices: &[f64],
         faces: &mut Vec<FaceId>,
         collapsed: Option<&mut Vec<(Surface, Extent2d)>>,
     ) -> Result<()> {
@@ -166,6 +189,8 @@ pub trait PrimitiveAccess: SweepAccess {
                 Some(surface),
                 &domain,
                 ContinuityType::G1,
+                Some(SKIN_CORNER_ANGLE_DEG),
+                vertices,
                 fenv,
                 collapsed,
             )

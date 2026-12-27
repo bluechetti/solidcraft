@@ -5405,12 +5405,10 @@ mod tests {
         h.app.start("scan.edit_surface");
         h.frames(3);
         let before = kind(&h).shown_dots.clone();
-        let k = before
-            .iter()
-            .enumerate()
-            .min_by(|a, b| a.1.at.dist(Vec3::new(30.0, 30.0, 0.0)).total_cmp(&b.1.at.dist(Vec3::new(30.0, 30.0, 0.0))))
-            .map(|(i, _)| i)
-            .unwrap();
+        // Of the four points round the middle, one nearer the viewer: from the front the ones behind
+        // it are on the same pixel, and the drag takes the nearer.
+        let near = Vec3::new(26.0, 26.0, 8.0);
+        let k = before.iter().enumerate().min_by(|a, b| a.1.at.dist(near).total_cmp(&b.1.at.dist(near))).map(|(i, _)| i).unwrap();
         let (from, to) = (before[k].at, before[k].at + Vec3::new(0.0, 0.0, 6.0));
         h.step(&json!({"drag": [{"world": [from.x, from.y, from.z]}, {"world": [to.x, to.y, to.z]}], "steps": 6})).unwrap();
         h.frames(2);

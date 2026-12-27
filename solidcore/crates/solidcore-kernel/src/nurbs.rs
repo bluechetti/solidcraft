@@ -43,6 +43,7 @@ pub mod net_check;
 pub mod network;
 pub mod nurbs_crv;
 pub mod nurbs_srf;
+pub mod offset_field;
 pub mod planar_offset;
 pub mod quad_cage;
 pub mod spiral;

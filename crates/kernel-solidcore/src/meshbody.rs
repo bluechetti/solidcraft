@@ -23,12 +23,9 @@ use sides::*;
 use weld::*;
 pub use weld::{weld_exact, weld_exact_with};
 
-/// Most triangles in one mesh body, and most vertices a mesh file may give one: far above any
-/// scan's (a 28-million-triangle statue takes about 10 GB to work with) and well within the
-/// `u32` indices of its triangles. What keeps the memory a file can ask for in check is the
-/// largest file read (`--max-file-size`), which the readers never allocate past.
-pub const MAX_TRIANGLES: usize = 250_000_000;
-pub const MAX_VERTICES: usize = 250_000_000;
+/// Most triangles in one mesh body, and most vertices a mesh file may give one: kernel-api's, so
+/// every build names them.
+pub use solidcraft_kernel_api::op_values::{MAX_TRIANGLES, MAX_VERTICES};
 
 /// Indexed triangles with shared vertices, wound counter-clockwise seen from outside.
 #[derive(Clone, Debug, Default)]

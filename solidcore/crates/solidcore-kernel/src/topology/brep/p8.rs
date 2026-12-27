@@ -418,19 +418,45 @@ pub fn create_faces_from_surface(
     continuity: ContinuityType,
     fenv: &mut FaceBuildEnv<'_, '_>,
 ) -> Result<Vec<FaceId>> {
-    create_faces_from_surface_recording_collapsed(k, b, surface, uv_domain, continuity, fenv, None)
+    create_faces_from_surface_within(k, b, surface, uv_domain, continuity, None, &[], fenv)
 }
 
-/// [`create_faces_from_surface`], skipping split sub-patches that collapse to a curve or point
-/// when at least one sibling sub-patch has area (e.g. a wedge loft whose sections share an edge),
-/// and optionally recording each curve-collapsed sub-patch and its domain in `collapsed` so a
-/// caller can still cap the boundary curve it carried.
+/// Not upstream: [`create_faces_from_surface`] with, for `Some(angle_deg)`, the surface's
+/// tangent directions at the given section `vertices` in V taken as one only where they
+/// differ by no more than `angle_deg` degrees. Other knots retain the ordinary continuity
+/// rule, including every knot in U (across sections).
+///
+/// # Errors
+///
+/// Those of [`create_faces_from_surface`].
+pub fn create_faces_from_surface_within(
+    k: &mut Kernel,
+    b: &mut Brep,
+    surface: Option<Surface>,
+    uv_domain: &Extent2d,
+    continuity: ContinuityType,
+    angle_deg: Option<f64>,
+    vertices: &[f64],
+    fenv: &mut FaceBuildEnv<'_, '_>,
+) -> Result<Vec<FaceId>> {
+    create_faces_from_surface_recording_collapsed(
+        k, b, surface, uv_domain, continuity, angle_deg, vertices, fenv, None,
+    )
+}
+
+/// [`create_faces_from_surface_within`], skipping split sub-patches that collapse to a curve or
+/// point when at least one sibling sub-patch has area (e.g. a wedge loft whose sections share an
+/// edge), and optionally recording each curve-collapsed sub-patch and its domain in `collapsed` so
+/// a caller can still cap the boundary curve it carried.
+#[allow(clippy::too_many_arguments)] // those of `create_faces_from_surface_within` and the record
 pub(crate) fn create_faces_from_surface_recording_collapsed(
     k: &mut Kernel,
     b: &mut Brep,
     surface: Option<Surface>,
     uv_domain: &Extent2d,
     continuity: ContinuityType,
+    angle_deg: Option<f64>,
+    vertices: &[f64],
     fenv: &mut FaceBuildEnv<'_, '_>,
     collapsed: Option<&mut Vec<(Surface, Extent2d)>>,
 ) -> Result<Vec<FaceId>> {
@@ -440,7 +466,14 @@ pub(crate) fn create_faces_from_surface_recording_collapsed(
 
     with_editing(b, |b| {
         // find surface knots where continuity is less than or equal to the given one
-        let (u_knots, v_knots) = surface.find_knots_by_max_continuity(k, continuity, false)?;
+        let (u_knots, mut v_knots) = surface.find_knots_by_max_continuity(k, continuity, false)?;
+        if !vertices.is_empty() {
+            let (_, corners) =
+                surface.find_knots_by_max_continuity_within(k, continuity, false, angle_deg)?;
+            v_knots.extend(corners.into_iter().filter(|v| vertices.contains(v)));
+            v_knots.sort_by(f64::total_cmp);
+            v_knots.dedup();
+        }
 
         let mut splitted: Vec<Surface> = Vec::new();
         if u_knots.is_empty() {
