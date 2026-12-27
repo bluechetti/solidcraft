@@ -26,6 +26,7 @@ use solidcraft_geom::prelude::*;
 
 use crate::merge::SIDES;
 pub use crate::merge::Side;
+use crate::merge::unit_knots;
 use crate::surface::{cholesky_back, cholesky_factor, clamped_knots};
 use crate::surface_edit::{basis, foot_from, frame, greville_places, points, samples, with_points};
 
@@ -95,6 +96,8 @@ pub struct Joins {
     /// held in a line.
     pub smooth: Vec<Across>,
     pub corners: Vec<Corner>,
+    /// The points of smooth seams creased by hand on their own ([`without_point_tangency`]).
+    pub loose: Vec<usize>,
 }
 
 impl Joins {
@@ -335,7 +338,7 @@ pub fn joins(faces: &[NurbsSurface]) -> Result<Joins, NetworkError> {
             smooth.extend(held);
         }
     }
-    Ok(Joins { of, at, seams, open, smooth, corners })
+    Ok(Joins { of, at, seams, open, smooth, corners, loose: Vec::new() })
 }
 
 /// The network's points, each once, read from the faces (a point's own place).
@@ -432,22 +435,45 @@ pub fn open_side_near(faces: &[NurbsSurface], joins: &Joins, a: Vec3, b: Vec3) -
 
 /// Whether every face is joined to every other by seams (one piece).
 pub fn connected(faces: &[NurbsSurface], joins: &Joins) -> bool {
-    if faces.len() <= 1 {
-        return true;
-    }
-    let mut reached = vec![false; faces.len()];
-    let mut stack = vec![0];
-    reached[0] = true;
-    while let Some(f) = stack.pop() {
-        for seam in joins.seams.iter().filter(|s| s.a == f || s.b == f) {
-            let other = if seam.a == f { seam.b } else { seam.a };
-            if !reached[other] {
-                reached[other] = true;
-                stack.push(other);
+    pieces(faces, joins).len() <= 1
+}
+
+/// The faces of each piece, a piece the faces joined to each other by seams: the piece of the first
+/// face first, each piece's faces in order.
+pub fn pieces(faces: &[NurbsSurface], joins: &Joins) -> Vec<Vec<usize>> {
+    pieces_without(faces, joins, &[])
+}
+
+/// Connected groups after the named seams have been cut. The faces and their exact geometry stay
+/// unchanged; each group can then be kept as its own surface body.
+pub fn pieces_without(faces: &[NurbsSurface], joins: &Joins, cut: &[usize]) -> Vec<Vec<usize>> {
+    let mut beside: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
+    for (_, seam) in joins.seams.iter().enumerate().filter(|(index, _)| !cut.contains(index)) {
+        for (from, to) in [(seam.a, seam.b), (seam.b, seam.a)] {
+            if let Some(list) = beside.get_mut(from) {
+                list.push(to);
             }
         }
     }
-    reached.iter().all(|r| *r)
+    let mut reached = vec![false; faces.len()];
+    let mut found = Vec::new();
+    for first in 0..faces.len() {
+        let mut piece = Vec::new();
+        let mut stack = vec![first];
+        while let Some(f) = stack.pop() {
+            if reached.get(f).copied().unwrap_or(true) {
+                continue;
+            }
+            reached[f] = true;
+            piece.push(f);
+            stack.extend(beside.get(f).into_iter().flatten());
+        }
+        if !piece.is_empty() {
+            piece.sort_unstable();
+            found.push(piece);
+        }
+    }
+    found
 }
 
 /// A place on a face put where it goes: the surface of `face` at `(u, v)` drawn toward `to`, as
@@ -618,7 +644,7 @@ pub fn moved(faces: &[NurbsSurface], joins: &Joins, moves: &Moves) -> Option<Vec
 /// normals at it, each turned to agree with the first's), `places` the network's points.
 fn corner_planes(faces: &[NurbsSurface], joins: &Joins, places: &[Vec3], held: &std::collections::HashSet<usize>) -> Vec<(usize, Vec<usize>, Vec3)> {
     let mut out = Vec::new();
-    for c in joins.corners.iter().filter(|c| c.irregular() && !c.border) {
+    for c in joins.corners.iter().filter(|c| c.irregular() && !c.border && !joins.loose.contains(&c.point)) {
         let mut next = Vec::new();
         let mut all_held = true;
         for (index, seam) in joins.seams.iter().enumerate() {
@@ -858,7 +884,7 @@ const PAINT_LIFT: f64 = 0.05;
 
 /// The scan under the faces, at most `limit` points (the middles of its triangles, thinned evenly):
 /// each on the face nearest it, its foot inside that face and within `reach` of it, facing the way
-/// the face does (within 45°, on the side most of that face's points are, so neither a wall a
+/// the face does (within 45°, on the side the nearest of that face's points are, so neither a wall a
 /// face's edge comes near nor the far side of a thin part counts). One look over the scan for all
 /// the faces.
 pub fn shade(scan: &crate::Scan, faces: &[NurbsSurface], reach: f64, limit: usize) -> Shade {
@@ -880,21 +906,21 @@ pub fn shade(scan: &crate::Scan, faces: &[NurbsSurface], reach: f64, limit: usiz
     let all = vec![true; faces.len()];
     let found = feet(faces, &middles, reach, &all);
     // Each foot's facing: the triangle's normal against the face's there.
-    let mut facing: Vec<(Under, f64)> = Vec::with_capacity(found.len());
+    let mut facing: Vec<(Under, f64, f64)> = Vec::with_capacity(found.len());
     let by_place: HashMap<[u64; 3], Vec3> = near.iter().map(|(m, n)| ([m.x.to_bits(), m.y.to_bits(), m.z.to_bits()], *n)).collect();
     for g in found {
         let Some(n) = by_place.get(&[g.to.x.to_bits(), g.to.y.to_bits(), g.to.z.to_bits()]) else { continue };
-        let Some((_, su, sv)) = frame(&faces[g.face], &nets[g.face], g.u, g.v) else { continue };
+        let Some((foot, su, sv)) = frame(&faces[g.face], &nets[g.face], g.u, g.v) else { continue };
         let Some(normal) = su.cross(sv).normalized() else { continue };
         let along = n.dot(normal);
         if along.abs() >= std::f64::consts::FRAC_1_SQRT_2 {
-            facing.push((Under { at: g.to, face: g.face, u: g.u, v: g.v }, along));
+            facing.push((Under { at: g.to, face: g.face, u: g.u, v: g.v }, along, crate::surface_edit::side_weight(foot.dist(g.to), reach)));
         }
     }
     let outside: Vec<f64> = (0..faces.len())
-        .map(|f| if facing.iter().filter(|(u, _)| u.face == f).map(|(_, a)| a.signum()).sum::<f64>() < 0.0 { -1.0 } else { 1.0 })
+        .map(|f| if facing.iter().filter(|(u, ..)| u.face == f).map(|(_, a, w)| a.signum() * w).sum::<f64>() < 0.0 { -1.0 } else { 1.0 })
         .collect();
-    let kept: Vec<Under> = facing.into_iter().filter(|(u, a)| a.signum() == outside[u.face]).map(|(u, _)| u).collect();
+    let kept: Vec<Under> = facing.into_iter().filter(|(u, a, _)| a.signum() == outside[u.face]).map(|(u, ..)| u).collect();
     let points = crate::thinned(&kept, limit);
     // Each shade point stands for this many of the scan's triangles round it.
     let share = (boxed.len() as f64 / near.len().max(1) as f64) * (kept.len() as f64 / points.len().max(1) as f64);
@@ -1090,8 +1116,38 @@ pub fn dots_moved(
     moved(faces, joins, &Moves { free: &free, goals: &goals, tangent: 40.0, even, bend: 0.0, also_smooth: &[] })
 }
 
+/// The network with each dot of `moves` put exactly where it goes and every other left as near where
+/// it was as that allows: only the points under the dots moved change, and across a smooth seam
+/// the points that keep the faces tangent there. For points placed as a group (turned, scaled, lined up),
+/// where [`dots_moved`]'s wider ring would carry their neighbours along.
+pub fn dots_put(faces: &[NurbsSurface], joins: &Joins, moves: &[(usize, Vec3)]) -> Option<Vec<NurbsSurface>> {
+    let all = dots(faces, joins);
+    let to: HashMap<usize, Vec3> = moves.iter().filter(|m| m.0 < joins.len() && m.1.is_finite()).copied().collect();
+    let mut free = vec![false; joins.len()];
+    for p in to.keys() {
+        free[*p] = true;
+    }
+    for t in &joins.smooth {
+        if [t.e, t.a, t.b].iter().any(|p| to.contains_key(p)) {
+            for p in [t.e, t.a, t.b] {
+                free[p] = true;
+            }
+        }
+    }
+    let places: Vec<Vec<(f64, f64)>> = faces.iter().map(dot_places).collect();
+    let mut goals = Vec::new();
+    for (p, dot) in all.iter().enumerate() {
+        let place = to.get(&p).copied().unwrap_or(dot.at);
+        for &(f, k) in &joins.at[p] {
+            let (u, v) = places.get(f).and_then(|at| at.get(k)).copied().unwrap_or((dot.u, dot.v));
+            goals.push(Goal { face: f, u, v, to: place, weight: if to.contains_key(&p) { 1e6 } else { 1.0 } });
+        }
+    }
+    moved(faces, joins, &Moves { free: &free, goals: &goals, tangent: 40.0, even: 1e-6, bend: 0.0, also_smooth: &[] })
+}
+
 /// The network without face `face`, the rest as they were. Refused for the last face, and for one
-/// whose going would leave the others in two pieces.
+/// whose going would leave the others in more pieces than before.
 pub fn without_face(faces: &[NurbsSurface], face: usize) -> Result<Vec<NurbsSurface>, NetworkError> {
     if face >= faces.len() {
         return Err(NetworkError::Failed);
@@ -1100,8 +1156,7 @@ pub fn without_face(faces: &[NurbsSurface], face: usize) -> Result<Vec<NurbsSurf
         return Err(NetworkError::LastFace);
     }
     let rest: Vec<NurbsSurface> = faces.iter().enumerate().filter(|(i, _)| *i != face).map(|(_, f)| f.clone()).collect();
-    let joins = joins(&rest)?;
-    if !connected(&rest, &joins) {
+    if pieces(&rest, &joins(&rest)?).len() > pieces(faces, &joins(faces)?).len() {
         return Err(NetworkError::WouldSplit);
     }
     Ok(rest)
@@ -1196,7 +1251,7 @@ pub const CONTINUES_DEGREES: f64 = 25.0;
 
 /// A face corner whose two sides meet within this of a straight line (or doubled back on each
 /// other), degrees, is flat: refused.
-const FLAT_DEGREES: f64 = 5.0;
+pub(crate) const FLAT_DEGREES: f64 = 5.0;
 
 /// The network with a face added on its open side `side` of `face`, out to the far corners `far`
 /// (in either order), `rows` points across it: its near side the side it is added on (one with it),
@@ -1236,10 +1291,8 @@ pub fn with_face(
     let far = if first.dist(far[0]) + last.dist(far[1]) <= first.dist(far[1]) + last.dist(far[0]) { far } else { [far[1], far[0]] };
     // The far corners on the scan, unless one is a point of the network already (it is welded).
     let snapped = snap(&far, None);
-    let far: [Vec3; 2] = std::array::from_fn(|k| {
-        let on_net = places.iter().find(|p| p.dist(far[k]) <= 1e-9 * (1.0 + first.dist(last)));
-        on_net.copied().or_else(|| snapped.get(k).copied().flatten()).unwrap_or(far[k])
-    });
+    let on_net = far.map(|q| places.iter().find(|p| p.dist(q) <= 1e-9 * (1.0 + first.dist(last))).copied());
+    let far: [Vec3; 2] = std::array::from_fn(|k| on_net[k].or_else(|| snapped.get(k).copied().flatten()).unwrap_or(far[k]));
     if far[0].dist(first) <= 1e-9 || far[1].dist(last) <= 1e-9 {
         return Err(NetworkError::Failed);
     }
@@ -1252,16 +1305,32 @@ pub fn with_face(
             net[r * m + k] = edge[k] + (out - edge[k]) * t;
         }
     }
-    let make = |net: &[Vec3]| NurbsSurface::new([3, 3], [clamped_knots(m), clamped_knots(rows)], net, &vec![1.0; net.len()]).ok();
-    // Facing the way the face it grows from does.
+    // On the knots of the edge it grows from, and across on those of an open side it will run along,
+    // so that each shared side is one curve and not only the same points.
     let grows_from = &faces[face];
-    let (facing_from, facing_new) = (side_normal(grows_from, side), make(&net).and_then(|s| side_normal(&s, Side::FirstRow)));
+    let close = |p: Vec3, q: Vec3| p.dist(q) <= 1e-9 * (1.0 + first.dist(last));
+    let across = [(first, far[0]), (last, far[1])].into_iter().find_map(|(near, out)| {
+        joins.open.iter().filter(|o| **o != (face, side)).find_map(|&(f, os)| {
+            let ids = joins.side(faces, f, os);
+            let (a, b) = (*places.get(*ids.first()?)?, *places.get(*ids.last()?)?);
+            let turned = if close(a, near) && close(b, out) { false } else { (close(a, out) && close(b, near)).then_some(true)? };
+            (ids.len() == rows).then(|| unit_knots(&faces[f], os.along(), turned))
+        })
+    });
+    let across = across.unwrap_or_else(|| clamped_knots(rows));
+    let mut turned = false;
+    let make = |net: &[Vec3], turned: bool| {
+        NurbsSurface::new([3, 3], [unit_knots(grows_from, side.along(), turned), across.clone()], net, &vec![1.0; net.len()]).ok()
+    };
+    // Facing the way the face it grows from does.
+    let (facing_from, facing_new) = (side_normal(grows_from, side), make(&net, false).and_then(|s| side_normal(&s, Side::FirstRow)));
     if let (Some(a), Some(b)) = (facing_from, facing_new)
         && a.dot(b) < 0.0
     {
         for r in 0..rows {
             net[r * m..(r + 1) * m].reverse();
         }
+        turned = true;
     }
     // The ruled net put on the scan at its nearest places, its edge row kept: the sides it runs
     // out along and its far side start where the scan is square under them (a sphere's great
@@ -1269,11 +1338,14 @@ pub fn with_face(
     // through a part that curves round, which the fit along the face's own normals then keeps.
     let found = snap(&net[m..], None);
     for (p, q) in net[m..].iter_mut().zip(found) {
-        if let Some(q) = q {
+        // A far corner that is a point of the network stays on it, on the scan or not.
+        if let Some(q) = q
+            && !on_net.iter().flatten().any(|c| c == p)
+        {
             *p = q;
         }
     }
-    let new = make(&net).ok_or(NetworkError::Failed)?;
+    let new = make(&net, turned).ok_or(NetworkError::Failed)?;
     // Its other sides one with open sides of the network that run between the same points.
     let mut held = vec![false; m * rows];
     for k in Side::FirstRow.indices([m, rows]) {
@@ -1284,7 +1356,6 @@ pub fn with_face(
         let (a, b) = (net[mine[0]], net[mine[mine.len() - 1]]);
         let found = joins.open.iter().filter(|o| **o != (face, side)).find_map(|&(f, os)| {
             let theirs: Vec<Vec3> = joins.side(faces, f, os).iter().map(|p| places[*p]).collect();
-            let close = |p: Vec3, q: Vec3| p.dist(q) <= 1e-9 * (1.0 + first.dist(last));
             (theirs.len() == mine.len()).then_some(())?;
             if close(theirs[0], a) && close(theirs[theirs.len() - 1], b) {
                 Some(theirs)
@@ -1416,7 +1487,7 @@ fn snapped_places(all: &[NurbsSurface], which: &[usize], snap: &impl Fn(&[Vec3],
 }
 
 /// The normal of `s` at `t` (0 to 1) along its side `side`.
-fn normal_along(s: &NurbsSurface, side: Side, t: f64) -> Option<Vec3> {
+pub(crate) fn normal_along(s: &NurbsSurface, side: Side, t: f64) -> Option<Vec3> {
     let net = points(s);
     let [[u0, u1], [v0, v1]] = s.domain();
     let (u, v) = match side {
@@ -1692,7 +1763,114 @@ pub fn without_tangency(joins: &Joins, seam: usize) -> Joins {
 pub fn with_tangency(faces: &[NurbsSurface], joins: &Joins, seam: usize) -> Joins {
     let mut j = without_tangency(joins, seam);
     j.smooth.extend(across_seam(faces, joins, seam));
+    // Smooth all along: the points on it creased on their own are smooth again too.
+    if let Some(s) = joins.seams.get(seam) {
+        for p in joins.side(faces, s.a, s.a_side) {
+            if j.loose.contains(&p) {
+                j = with_point_tangency(faces, &j, p);
+            }
+        }
+    }
     j
+}
+
+/// Whether point `p` of a shared side is creased on its own (`Some(true)`), or held smooth and may be
+/// (`Some(false)`); `None` for a point on no smooth seam.
+pub fn point_crease(joins: &Joins, p: usize) -> Option<bool> {
+    if joins.loose.contains(&p) { Some(true) } else { joins.smooth.iter().any(|t| t.e == p).then_some(false) }
+}
+
+/// `joins` with the seams through point `p` a crease there alone: the faces no longer held tangent
+/// at `p`, and still held at the points either side. The angle they can meet at is widest by `p`
+/// and fades to none along the seam, over the two spans either side of it (a control point of a
+/// cubic reaches no further).
+pub fn without_point_tangency(joins: &Joins, p: usize) -> Joins {
+    let mut j = joins.clone();
+    if point_crease(joins, p) == Some(false) {
+        j.smooth.retain(|t| t.e != p);
+        j.loose.push(p);
+        j.loose.sort_unstable();
+    }
+    j
+}
+
+/// `joins` with point `p` smooth again: the faces held tangent there across every seam through it
+/// that is not a crease as a whole.
+pub fn with_point_tangency(faces: &[NurbsSurface], joins: &Joins, p: usize) -> Joins {
+    let mut j = joins.clone();
+    j.loose.retain(|q| *q != p);
+    let creased = creased(joins);
+    for (i, s) in joins.seams.iter().enumerate() {
+        if !joins.side(faces, s.a, s.a_side).contains(&p) {
+            continue;
+        }
+        let across = across_seam(faces, joins, i);
+        // A seam loosened point by point until none was held is still no crease as a whole.
+        let by_points = across.iter().all(|t| joins.loose.contains(&t.e));
+        if creased.get(i).copied().unwrap_or(true) && !by_points {
+            continue;
+        }
+        j.smooth.retain(|t| t.seam != i || t.e != p);
+        j.smooth.extend(across.into_iter().filter(|t| t.e == p));
+    }
+    j
+}
+
+/// `joins` without a point creased on its own where every seam through it is a crease as a whole:
+/// for after an edge is creased from end to end, its points' own creases with it.
+pub fn loose_settled(faces: &[NurbsSurface], joins: &Joins) -> Joins {
+    let mut j = joins.clone();
+    let creased = creased(joins);
+    j.loose.retain(|p| joins.seams.iter().zip(&creased).any(|(s, sharp)| !sharp && joins.side(faces, s.a, s.a_side).contains(p)));
+    j
+}
+
+/// The point on a smooth shared side whose place on the surface is nearest `near`, and how far it is:
+/// one that can be creased on its own, or is.
+pub fn crease_point_near(faces: &[NurbsSurface], joins: &Joins, near: Vec3) -> Option<(usize, f64)> {
+    dots(faces, joins)
+        .iter()
+        .enumerate()
+        .filter(|(p, _)| point_crease(joins, *p).is_some())
+        .map(|(p, d)| (p, d.at.dist(near)))
+        .filter(|(_, off)| off.is_finite())
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// The point on a shared side nearest `near`, when it is nearer than half way to the next point
+/// along that side: which point a crease kept by its place is on, also after rows were put in
+/// beside it (which draws the net's points a little nearer the surface).
+fn seam_point_at(faces: &[NurbsSurface], joins: &Joins, places: &[Vec3], near: Vec3) -> Option<usize> {
+    let mut best: Option<(usize, f64, f64)> = None;
+    for s in &joins.seams {
+        let ids = joins.side(faces, s.a, s.a_side);
+        for (n, &p) in ids.iter().enumerate() {
+            let Some(at) = places.get(p) else { continue };
+            let beside = [n.checked_sub(1), Some(n + 1)].into_iter().flatten().filter_map(|m| places.get(*ids.get(m)?)).map(|q| q.dist(*at));
+            let gap = beside.fold(f64::INFINITY, f64::min);
+            let off = at.dist(near);
+            if best.is_none_or(|(_, d, _)| off < d) {
+                best = Some((p, off, gap));
+            }
+        }
+    }
+    best.filter(|(_, off, gap)| *off <= 0.5 * gap).map(|(p, _, _)| p)
+}
+
+/// `joins` with the points `creases` names creased on their own: a crease whose two ends are one
+/// place is a crease at that point alone. The others (whole seams) are left to [`joins_keeping`].
+pub fn with_loose_points(faces: &[NurbsSurface], joins: Joins, creases: &[(Vec3, Vec3)]) -> Joins {
+    let alone: Vec<Vec3> = creases.iter().filter(|(a, b)| a == b && a.is_finite()).map(|e| e.0).collect();
+    if alone.is_empty() {
+        return joins;
+    }
+    let places = network_points(faces, &joins);
+    alone
+        .into_iter()
+        .filter_map(|near| seam_point_at(faces, &joins, &places, near))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .fold(joins, |j, p| without_point_tangency(&j, p))
 }
 
 /// The ends of seam `seam`: its first and last point.
@@ -1748,8 +1926,20 @@ pub fn refit_near_seam(faces: &[NurbsSurface], joins: &Joins, seam: usize, scan:
     if faces.len() != joins.of.len() || !(reach.is_finite() && reach > 0.0) {
         return None;
     }
-    let on = joins.side(faces, s.a, s.a_side);
-    let mut free = region(faces, joins, &on, CREASE_RING);
+    refit_near(faces, joins, &joins.side(faces, s.a, s.a_side), scan, reach, held)
+}
+
+/// As [`refit_near_seam`], the points near point `p` alone: for a crease at a point
+/// ([`without_point_tangency`]), or its removal.
+pub fn refit_near_point(faces: &[NurbsSurface], joins: &Joins, p: usize, scan: &[Vec3], reach: f64, held: &[bool]) -> Option<Vec<NurbsSurface>> {
+    if p >= joins.len() || faces.len() != joins.of.len() || !(reach.is_finite() && reach > 0.0) {
+        return None;
+    }
+    refit_near(faces, joins, &[p], scan, reach, held)
+}
+
+fn refit_near(faces: &[NurbsSurface], joins: &Joins, on: &[usize], scan: &[Vec3], reach: f64, held: &[bool]) -> Option<Vec<NurbsSurface>> {
+    let mut free = region(faces, joins, on, CREASE_RING);
     for c in joins.corners.iter().filter(|c| c.irregular() || (c.border && c.faces == 1)) {
         if let Some(f) = free.get_mut(c.point) {
             *f = false;
@@ -1828,7 +2018,7 @@ pub fn joins_keeping(faces: &[NurbsSurface], creases: &[(Vec3, Vec3)], smooths: 
             joins = with_tangency(faces, &joins, i);
         }
     }
-    Ok(joins)
+    Ok(with_loose_points(faces, joins, creases))
 }
 
 /// The seams whose join `joins` holds otherwise than the faces' angle reads it ([`joins`]), each by
@@ -1848,6 +2038,9 @@ pub fn held_by_hand(faces: &[NurbsSurface], joins: &Joins) -> (Vec<(Vec3, Vec3)>
             _ => {}
         }
     }
+    // A point creased on its own, by its place given twice.
+    let places = network_points(faces, joins);
+    creases.extend(joins.loose.iter().filter_map(|p| places.get(*p)).map(|p| (*p, *p)));
     (creases, smooths)
 }
 
@@ -1973,7 +2166,7 @@ fn mean_normal(s: &NurbsSurface) -> Option<Vec3> {
 }
 
 /// The way `s` faces at the middle of `side`.
-fn side_normal(s: &NurbsSurface, side: Side) -> Option<Vec3> {
+pub(crate) fn side_normal(s: &NurbsSurface, side: Side) -> Option<Vec3> {
     let net = points(s);
     let [[u0, u1], [v0, v1]] = s.domain();
     let (u, v) = match side {
@@ -2029,7 +2222,11 @@ mod tests {
     fn a_large_solve_gives_the_same_points_every_time() {
         let n = DENSE + 100;
         let mut rows: Vec<Row> = (0..n - 1)
-            .map(|i| Row { cols: vec![(i, 1.0), (i + 1, -1.0)], to: Vec3::new(1.0 + 0.001 * i as f64, 0.3, -0.7), weight: 1.0 + 0.01 * (i % 7) as f64 })
+            .map(|i| Row {
+                cols: vec![(i, 1.0), (i + 1, -1.0)],
+                to: Vec3::new(1.0 + 0.001 * i as f64, 0.3, -0.7),
+                weight: 1.0 + 0.01 * (i % 7) as f64,
+            })
             .collect();
         rows.push(Row { cols: vec![(0, 1.0)], to: Vec3::new(0.1, 0.2, 0.3), weight: 100.0 });
         rows.push(Row { cols: vec![(n / 2, 1.0), (n / 3, 0.5), (n - 1, -0.25)], to: Vec3::new(2.0, -1.0, 0.5), weight: 3.0 });
@@ -2480,6 +2677,15 @@ mod tests {
         let two = without_face(&three, 2).unwrap();
         assert_eq!(two, three[..2].to_vec());
         assert_eq!(without_face(&two[..1], 0), Err(NetworkError::LastFace));
+        // Two pieces, one of a single face: any face goes but the one that would split a piece.
+        let apart = [three[0].clone(), three[1].clone(), three[2].clone(), square(200.0, 0.0)];
+        assert_eq!(pieces(&apart, &joins(&apart).unwrap()), vec![vec![0, 1, 2], vec![3]]);
+        let joined = joins(&three).unwrap();
+        assert_eq!(pieces_without(&three, &joined, &[0]), vec![vec![0], vec![1, 2]], "a cut separates the first face without moving it");
+        assert_eq!(pieces_without(&three, &joined, &[usize::MAX]), vec![vec![0, 1, 2]], "an unknown cut changes nothing");
+        assert_eq!(without_face(&apart, 3).unwrap(), three.to_vec());
+        assert_eq!(without_face(&apart, 0).unwrap().len(), 3);
+        assert_eq!(without_face(&apart, 1), Err(NetworkError::WouldSplit));
 
         let wavy = [square(0.0, 1.0)];
         let j = joins(&wavy).unwrap();
@@ -2623,6 +2829,93 @@ mod tests {
     /// In a grid of three by three squares the seam through the middle runs on across the grid's
     /// corners to the edge both ways; in an L of three squares it stops at the corner where three
     /// faces meet.
+    /// How far from tangent the two faces of seam 0 meet at the place `y` along it (degrees).
+    fn kink_at(faces: &[NurbsSurface], y: f64) -> f64 {
+        let normal = |f: &NurbsSurface, u: f64| {
+            let (_, su, sv) = frame(f, &points(f), u, y / 30.0)?;
+            su.cross(sv).normalized()
+        };
+        let (a, b) = (normal(&faces[0], 1.0).unwrap(), normal(&faces[1], 0.0).unwrap());
+        a.dot(b).clamp(-1.0, 1.0).det_acos().to_degrees()
+    }
+
+    /// A crease at one point of a shared side: the faces may meet at an angle by it, which fades to
+    /// none along the side; kept by the point's place, also when rows are put in; smooth again after.
+    #[test]
+    fn a_crease_at_a_point_fades_along_the_edge() {
+        let mut flat: Vec<NurbsSurface> = vec![square_at(0.0, 0.0, 0.0), square_at(30.0, 0.0, 0.0)];
+        for _ in 0..2 {
+            flat = refined(&flat).unwrap();
+        }
+        let j = joins(&flat).unwrap();
+        let side = j.side(&flat, j.seams[0].a, j.seams[0].a_side);
+        let p = side[side.len() / 2];
+        assert_eq!(point_crease(&j, p), Some(false));
+        let loose = without_point_tangency(&j, p);
+        assert_eq!((point_crease(&loose, p), creased(&loose)), (Some(true), vec![false]), "the edge is no crease");
+        // The points beside it on one side lifted: a peak by the edge.
+        let lift = |joins: &Joins| {
+            let t = j.smooth.iter().find(|t| t.e == p).unwrap();
+            let mut places = network_points(&flat, joins);
+            places[t.a] += Vec3::new(0.0, 0.0, 2.0);
+            let faces = with_network_points(&flat, joins, &places).unwrap();
+            let free: Vec<bool> = (0..joins.len()).map(|q| q != t.a && j.smooth.iter().any(|s| s.a == q || s.b == q)).collect();
+            moved(&faces, joins, &Moves { free: &free, goals: &[], tangent: 40.0, even: 0.0, bend: 0.0, also_smooth: &[] }).unwrap()
+        };
+        let (peaked, smooth) = (lift(&loose), lift(&j));
+        let y = network_points(&flat, &j)[p].y;
+        assert!(kink_at(&smooth, y) < 0.5, "held smooth before: {}", kink_at(&smooth, y));
+        assert!(kink_at(&peaked, y) > 5.0, "sharp by the point: {}", kink_at(&peaked, y));
+        assert!(kink_at(&peaked, 1.0) < 0.1 && kink_at(&peaked, 29.0) < 0.1, "none at the edge's ends");
+        assert!(kink_at(&peaked, y + 5.0) < kink_at(&peaked, y), "less further along");
+        // Kept as one place given twice, and found again, also with twice the rows.
+        let (creases, smooths) = held_by_hand(&flat, &loose);
+        assert_eq!((creases.len(), smooths.len(), creases[0].0), (1, 0, creases[0].1));
+        assert_eq!(joins_keeping(&flat, &creases, &[], 1e-6).unwrap().loose, vec![p]);
+        let finer = refined(&flat).unwrap();
+        let again = joins_keeping(&finer, &creases, &[], 1e-6).unwrap();
+        let [q] = again.loose.as_slice() else { panic!("one point: {:?}", again.loose) };
+        assert!(network_points(&finer, &again)[*q].dist(creases[0].0) < 0.5);
+        // Smooth again: by itself, or with the whole edge.
+        let sorted = |mut j: Joins| {
+            j.smooth.sort_by_key(|t| (t.seam, t.e));
+            j
+        };
+        assert_eq!(sorted(with_point_tangency(&flat, &loose, p)), sorted(j.clone()));
+        assert_eq!(sorted(with_tangency(&flat, &loose, 0)), sorted(j.clone()));
+        // The whole edge creased: the point's own crease goes with it.
+        assert_eq!(loose_settled(&flat, &loose), loose);
+        assert!(loose_settled(&flat, &without_tangency(&loose, 0)).loose.is_empty());
+        assert_eq!(crease_point_near(&flat, &loose, dots(&flat, &loose)[p].at).map(|c| c.0), Some(p));
+        // No crease at a point off every shared side, or that is not there.
+        let inside = (0..j.len()).find(|q| !j.on_seam(*q)).unwrap();
+        assert_eq!((point_crease(&j, inside), point_crease(&j, 99_999)), (None, None));
+        assert_eq!(without_point_tangency(&j, inside), j);
+        assert!(refit_near_point(&flat, &loose, 99_999, &[], 1.0, &[]).is_none());
+        assert!(refit_near_point(&flat, &loose, p, &[], 1.0, &[]).is_some());
+    }
+
+    /// Dots put where they go land there exactly, the others hardly move, the faces stay tangent.
+    #[test]
+    fn dots_put_land_where_they_go() {
+        let mut flat: Vec<NurbsSurface> = vec![square_at(0.0, 0.0, 0.0), square_at(30.0, 0.0, 0.0)];
+        flat = refined(&flat).unwrap();
+        let j = joins(&flat).unwrap();
+        let was = dots(&flat, &j);
+        let picked: Vec<usize> = (0..was.len()).filter(|i| was[*i].at.dist(Vec3::new(30.0, 15.0, 0.0)) < 9.0).collect();
+        assert!(picked.len() > 2);
+        let moves: Vec<(usize, Vec3)> = picked.iter().map(|&i| (i, was[i].at + Vec3::new(0.0, 0.0, 0.1 * (was[i].at.y - 15.0)))).collect();
+        let made = dots_put(&flat, &j, &moves).unwrap();
+        let now = dots(&made, &j);
+        for (i, to) in &moves {
+            assert!(now[*i].at.dist(*to) < 0.02, "{} mm off", now[*i].at.dist(*to));
+        }
+        let strayed = (0..was.len()).filter(|i| !picked.contains(i)).map(|i| now[i].at.dist(was[i].at)).fold(0.0, f64::max);
+        assert!(strayed < 0.6, "the others: {strayed}");
+        assert!(worst_kink(&made, &j) < 1.5, "{}", worst_kink(&made, &j));
+        assert!(dots_put(&flat, &j, &[]).is_none() && dots_put(&flat, &j, &[(99_999, Vec3::ZERO)]).is_none());
+    }
+
     #[test]
     fn a_crease_chain_runs_on_through_grid_corners() {
         let grid: Vec<NurbsSurface> = (0..3).flat_map(|j| (0..3).map(move |i| square_at(30.0 * f64::from(i), 30.0 * f64::from(j), 0.0))).collect();
@@ -2632,6 +2925,7 @@ mod tests {
         let chain = crease_chain(&grid, &j, middle);
         assert_eq!(chain.len(), 3, "the line y = 30 all the way across: {chain:?}");
         assert_eq!(chain[0], middle);
+        assert_eq!(pieces_without(&grid, &j, &chain), vec![vec![0, 1, 2], vec![3, 4, 5, 6, 7, 8]], "one chain cuts two rows apart");
         for &s in &chain {
             let (a, b) = seam_ends(&grid, &j, s).unwrap();
             assert!((a.y - 30.0).abs() < 1e-9 && (b.y - 30.0).abs() < 1e-9, "{a:?} {b:?}");

@@ -35,7 +35,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ScanCompleteParams>(), &["body", "guide", "plane", "reach"]);
     assert_keys(input_schema_for::<ScanFloatingParams>(), &["below", "body", "in_place", "keep", "remove"]);
     assert_keys(input_schema_for::<ScanFreeFormParams>(), &["body", "corners", "count", "curves", "fit", "plane", "reach", "stiffness"]);
-    assert_keys(input_schema_for::<ScanEditNetParams>(), &["after", "distance", "in", "line", "op", "surface"]);
+    assert_keys(input_schema_for::<ScanEditNetParams>(), &["after", "at", "distance", "in", "line", "op", "surface"]);
     assert_keys(
         input_schema_for::<ScanWrapSurfaceParams>(),
         &["arc", "axis", "body", "details", "grow", "point", "reach", "saved", "stiffness", "triangles"],
@@ -60,6 +60,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(
         input_schema_for::<ScanEditSurfaceParams>(),
         &[
+            "arrange",
             "brush",
             "crease",
             "delete_face",
@@ -79,6 +80,7 @@ fn schemas_and_the_key_check_agree() {
             "scan",
             "slide",
             "smooth",
+            "split_edges",
             "surface",
             "symmetry",
             "uncrease",

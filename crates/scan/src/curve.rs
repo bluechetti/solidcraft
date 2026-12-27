@@ -33,6 +33,14 @@ pub fn default_tolerance(scan: &Scan) -> f64 {
     crate::mirror_fill::typical_edge(scan).min(scan.extent() / 1000.0).max(LEAST_TOLERANCE)
 }
 
+/// Scan facing more than 120 degrees away from the way asked for (the cosine) is another side of
+/// the part, not the same surface going on round a corner.
+const AGAINST: f64 = -0.5;
+
+/// How many times as far as the scan's nearest place a place along a normal may be: past this the
+/// normal leans more than 70° from the scan's.
+const OBLIQUE: f64 = 3.0;
+
 /// The scan, for the nearest place of it to a point.
 pub struct Projector {
     tree: std::sync::Arc<TriangleTree>,
@@ -76,10 +84,43 @@ impl Projector {
     /// on a smooth scan). `None` where the line runs along the scan (it grazes it) or settles off it,
     /// as over a hole: the scan's nearest place is the better guess there.
     pub fn along(&self, p: Vec3, dir: Vec3) -> Option<(Vec3, f64)> {
+        self.settled(p, dir, |x| self.nearest_and_normal(x))
+    }
+
+    /// [`Projector::along`], looking only at the scan that faces `way` ([`Projector::nearest_facing`]).
+    pub fn along_facing(&self, p: Vec3, dir: Vec3, way: Vec3) -> Option<(Vec3, f64)> {
+        self.settled(p, dir, |x| self.nearest_facing(x, way))
+    }
+
+    /// Where the line through `p` along `normal` (either way) meets the scan, on the side of it nearer
+    /// `p`, and how far that is: straight down onto the scan. `None` where that is over
+    /// [`OBLIQUE`] times as far as the scan is (the normal runs along it), and over a hole, where a snap to the
+    /// nearest place would go to the hole's rim.
+    pub fn along_normal(&self, p: Vec3, normal: Vec3) -> Option<(Vec3, f64)> {
+        let found = [normal, -normal].into_iter().filter_map(|way| self.along_facing(p, normal, way)).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let nearest = self.nearest(p)?.1;
+        (found.1 <= OBLIQUE * nearest + 1e-9).then_some(found)
+    }
+
+    /// The scan's nearest place to `p` of the scan that faces `way` or not far from against it, and
+    /// its unit normal: of a thin wall the side that faces that way, never the one behind it, while
+    /// a corner square to `way` is still found.
+    pub fn nearest_facing(&self, p: Vec3, way: Vec3) -> Option<(Vec3, Vec3)> {
+        let way = way.normalized()?;
+        let normal = |[a, b, c]: [Vec3; 3]| (b - a).cross(c - a).normalized();
+        let (_, t) = self.tree.nearest_within_matching(p, f64::INFINITY, |_, tri| normal(tri).is_some_and(|n| n.dot(way) > AGAINST))?;
+        let tri = self.mesh.triangles.get(t as usize)?;
+        let at = |i: u32| self.mesh.positions.get(i as usize).copied();
+        let [a, b, c] = [at(tri[0])?, at(tri[1])?, at(tri[2])?];
+        Some((closest_on_triangle(p, a, b, c), normal([a, b, c])?))
+    }
+
+    /// Where the line through `p` along `dir` settles on the scan `near` finds the nearest place of.
+    fn settled(&self, p: Vec3, dir: Vec3, near: impl Fn(Vec3) -> Option<(Vec3, Vec3)>) -> Option<(Vec3, f64)> {
         let n = dir.normalized()?;
         let mut x = p;
         for _ in 0..8 {
-            let (q, m) = self.nearest_and_normal(x)?;
+            let (q, m) = near(x)?;
             let c = n.dot(m);
             if c.abs() < 0.25 {
                 return None;
@@ -91,7 +132,7 @@ impl Projector {
                 break;
             }
         }
-        let (_, off) = self.nearest(x)?;
+        let off = near(x)?.0.dist(x);
         (off <= 0.25 * self.edge.max(1e-9) + 1e-9).then(|| (x, x.dist(p)))
     }
 
@@ -305,6 +346,22 @@ mod tests {
             .flat_map(|j| (0..w).flat_map(move |i| [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]]))
             .collect();
         (positions, triangles)
+    }
+
+    /// Along the normal, either way, a point goes straight onto the scan; over a hole it goes nowhere,
+    /// where the nearest place would be the hole's rim.
+    #[test]
+    fn along_the_normal_a_point_goes_straight_down_and_not_to_a_holes_rim() {
+        let (p, mut t) = strip(20, 20, 1.0);
+        t.retain(|t| !t.iter().all(|i| p[*i as usize].dist(Vec3::new(10.0, 10.0, 0.0)) < 4.0));
+        let on = Projector::new(&Scan::new(&p, &t));
+        for z in [2.0, -2.0] {
+            let (q, d) = on.along_normal(Vec3::new(3.0, 4.0, z), Vec3::new(0.0, 0.0, 1.0)).unwrap();
+            assert!(q.dist(Vec3::new(3.0, 4.0, 0.0)) < 1e-9 && (d - 2.0).abs() < 1e-9, "{q:?}");
+        }
+        let hole = Vec3::new(10.0, 10.0, 1.0);
+        assert!(on.along_normal(hole, Vec3::Z).is_none() && on.nearest(hole).is_some());
+        assert!(on.along_normal(hole, Vec3::ZERO).is_none());
     }
 
     /// The default tolerance is as fine as the scan's triangles, no coarser than a thousandth of

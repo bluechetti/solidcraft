@@ -1,0 +1,74 @@
+{
+  "en": {
+    "cmd.ui.scan_edit_finished": "Show Finished Surface",
+    "ui.scan_edit_finished": "Show Finished Surface",
+    "ui.scan_edit_row_here": "Add Row Here",
+    "ui.scan_edit_split_edge": "Split at Edge",
+    "ui.scan_edit_split_edge_hint": "Click a shared edge. The cut follows it to the boundary; OK keeps each side as its own surface.",
+    "ui.scan_edit_split_lost": "An edge marked for splitting changed. Choose the edge again.",
+    "ui.scan_edit_split_not_separate": "That edge does not divide the surface. Choose an edge that reaches its boundary."
+  },
+  "de": {
+    "cmd.ui.scan_edit_finished": "Fertige Fläche anzeigen",
+    "ui.scan_edit_finished": "Fertige Fläche anzeigen",
+    "ui.scan_edit_row_here": "Reihe hier einfügen",
+    "ui.scan_edit_split_edge": "An Kante teilen",
+    "ui.scan_edit_split_edge_hint": "Klicken Sie auf eine gemeinsame Kante. Der Schnitt folgt ihr bis zum Rand. Mit OK wird jede Seite als eigene Fläche gespeichert.",
+    "ui.scan_edit_split_lost": "Eine zum Teilen markierte Kante hat sich geändert. Wählen Sie sie erneut.",
+    "ui.scan_edit_split_not_separate": "Diese Kante teilt die Fläche nicht. Wählen Sie eine Kante, die den Rand erreicht."
+  },
+  "ja": {
+    "cmd.ui.scan_edit_finished": "完成したサーフェスを表示",
+    "ui.scan_edit_finished": "完成したサーフェスを表示",
+    "ui.scan_edit_row_here": "ここに列を追加",
+    "ui.scan_edit_split_edge": "端で分割",
+    "ui.scan_edit_split_edge_hint": "共有された端をクリックします。切れ目は境界まで続きます。OK を押すと両側が別々のサーフェスになります。",
+    "ui.scan_edit_split_lost": "分割対象の端が変わりました。もう一度選択してください。",
+    "ui.scan_edit_split_not_separate": "この端ではサーフェスを分割できません。境界まで続く端を選んでください。"
+  },
+  "ko": {
+    "cmd.ui.scan_edit_finished": "완성된 서피스 표시",
+    "ui.scan_edit_finished": "완성된 서피스 표시",
+    "ui.scan_edit_row_here": "여기에 행 추가",
+    "ui.scan_edit_split_edge": "모서리에서 분할",
+    "ui.scan_edit_split_edge_hint": "공유 모서리를 클릭합니다. 절단선은 경계까지 이어집니다. 확인을 누르면 양쪽이 별도 서피스로 저장됩니다.",
+    "ui.scan_edit_split_lost": "분할 대상으로 표시한 모서리가 바뀌었습니다. 다시 선택하세요.",
+    "ui.scan_edit_split_not_separate": "이 모서리로는 서피스가 나뉘지 않습니다. 경계까지 이어지는 모서리를 선택하세요."
+  },
+  "zh": {
+    "cmd.ui.scan_edit_finished": "显示完成的曲面",
+    "ui.scan_edit_finished": "显示完成的曲面",
+    "ui.scan_edit_row_here": "在此处添加一行",
+    "ui.scan_edit_split_edge": "沿边拆分",
+    "ui.scan_edit_split_edge_hint": "单击共享边。切口会沿该边延伸到边界。单击“确定”后，两侧分别保存为曲面。",
+    "ui.scan_edit_split_lost": "标记为拆分的边已改变。请重新选择。",
+    "ui.scan_edit_split_not_separate": "这条边无法拆分曲面。请选择延伸到边界的边。"
+  },
+  "ar": {
+    "cmd.ui.scan_edit_finished": "إظهار السطح النهائي",
+    "ui.scan_edit_finished": "إظهار السطح النهائي",
+    "ui.scan_edit_row_here": "إضافة صف هنا",
+    "ui.scan_edit_split_edge": "تقسيم عند الحافة",
+    "ui.scan_edit_split_edge_hint": "انقر حافة مشتركة. يمتد القطع على طولها إلى الحد. يحفظ «موافق» كل جانب كسطح مستقل.",
+    "ui.scan_edit_split_lost": "تغيّرت حافة معلّمة للتقسيم. اخترها مرة أخرى.",
+    "ui.scan_edit_split_not_separate": "هذه الحافة لا تقسّم السطح. اختر حافة تصل إلى الحد."
+  },
+  "he": {
+    "cmd.ui.scan_edit_finished": "הצגת המשטח המוגמר",
+    "ui.scan_edit_finished": "הצגת המשטח המוגמר",
+    "ui.scan_edit_row_here": "הוספת שורה כאן",
+    "ui.scan_edit_split_edge": "פיצול בקצה",
+    "ui.scan_edit_split_edge_hint": "לחצו על קצה משותף. החיתוך נמשך לאורכו עד לשפה. אישור ישמור כל צד כמשטח נפרד.",
+    "ui.scan_edit_split_lost": "קצה שסומן לפיצול השתנה. בחרו אותו שוב.",
+    "ui.scan_edit_split_not_separate": "הקצה הזה אינו מחלק את המשטח. בחרו קצה שמגיע לשפה."
+  },
+  "vi": {
+    "cmd.ui.scan_edit_finished": "Hiện bề mặt hoàn chỉnh",
+    "ui.scan_edit_finished": "Hiện bề mặt hoàn chỉnh",
+    "ui.scan_edit_row_here": "Thêm hàng tại đây",
+    "ui.scan_edit_split_edge": "Tách tại cạnh",
+    "ui.scan_edit_split_edge_hint": "Nhấp vào cạnh chung. Đường tách theo cạnh đến ranh giới. Nhấn OK để giữ mỗi bên thành một bề mặt riêng.",
+    "ui.scan_edit_split_lost": "Cạnh được đánh dấu để tách đã thay đổi. Hãy chọn lại cạnh.",
+    "ui.scan_edit_split_not_separate": "Cạnh này không chia bề mặt. Hãy chọn cạnh kéo dài đến ranh giới."
+  }
+}

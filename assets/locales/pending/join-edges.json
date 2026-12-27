@@ -1,0 +1,50 @@
+{
+  "en": {
+    "cmd.scan_join_edges": "Join Edges",
+    "ui.scan_edit_join_edges": "Join Edges",
+    "ui.scan_edit_join_first": "Click an open edge, then another: a face joins them, on the scan where there is some. You can also let an edge's arrow go on another edge, or drag a whole chosen edge onto another to make the two one.",
+    "ui.scan_edit_join_second": "Click the other open edge. Click the same one again to let it go."
+  },
+  "de": {
+    "cmd.scan_join_edges": "Kanten verbinden",
+    "ui.scan_edit_join_edges": "Kanten verbinden",
+    "ui.scan_edit_join_first": "Eine offene Kante anklicken, dann eine zweite: Eine Fläche verbindet sie, auf dem Scan, wo es ihn gibt. Auch der Pfeil einer Kante lässt sich auf einer anderen loslassen, oder eine ganz gewählte Kante auf eine andere ziehen, damit beide eine werden.",
+    "ui.scan_edit_join_second": "Die andere offene Kante anklicken. Ein weiterer Klick auf dieselbe lässt sie los."
+  },
+  "ja": {
+    "cmd.scan_join_edges": "端をつなぐ",
+    "ui.scan_edit_join_edges": "端をつなぐ",
+    "ui.scan_edit_join_first": "開いた端をクリックし、次に別の端をクリックすると、間を面でつなぎます。スキャンがある所ではスキャンに沿います。端の矢印を別の端の上で離しても同じです。端全体を選んで別の端へドラッグすると、二つが一つの端になります。",
+    "ui.scan_edit_join_second": "もう一方の開いた端をクリックします。同じ端をもう一度クリックすると選択を解除します。"
+  },
+  "ko": {
+    "cmd.scan_join_edges": "모서리 잇기",
+    "ui.scan_edit_join_edges": "모서리 잇기",
+    "ui.scan_edit_join_first": "열린 모서리를 클릭한 다음 다른 모서리를 클릭하면 그 사이를 면으로 잇습니다. 스캔이 있는 곳에서는 스캔을 따릅니다. 모서리의 화살표를 다른 모서리 위에 놓아도 되고, 전체를 선택한 모서리를 다른 모서리로 끌면 둘이 하나가 됩니다.",
+    "ui.scan_edit_join_second": "다른 열린 모서리를 클릭합니다. 같은 모서리를 다시 클릭하면 선택이 풀립니다."
+  },
+  "zh": {
+    "cmd.scan_join_edges": "连接边",
+    "ui.scan_edit_join_edges": "连接边",
+    "ui.scan_edit_join_first": "先单击一条开放边，再单击另一条：两者之间会生成一个面，有扫描处贴合扫描。也可以把边的箭头拖到另一条边上松开，或把整条选中的边拖到另一条边上，使两者合为一条。",
+    "ui.scan_edit_join_second": "单击另一条开放边。再次单击同一条边可取消选择。"
+  },
+  "ar": {
+    "cmd.scan_join_edges": "وصل الحواف",
+    "ui.scan_edit_join_edges": "وصل الحواف",
+    "ui.scan_edit_join_first": "انقر حافة مفتوحة ثم حافة أخرى: يصل بينهما وجه، على المسح حيث يوجد. يمكنك أيضًا إفلات سهم حافة فوق حافة أخرى، أو سحب حافة مختارة بكاملها إلى أخرى لتصبحا حافة واحدة.",
+    "ui.scan_edit_join_second": "انقر الحافة المفتوحة الأخرى. انقر الحافة نفسها مرة أخرى لتركها."
+  },
+  "he": {
+    "cmd.scan_join_edges": "חיבור קצוות",
+    "ui.scan_edit_join_edges": "חיבור קצוות",
+    "ui.scan_edit_join_first": "לחצו על קצה פתוח ואז על קצה אחר: פאה תחבר ביניהם, על הסריקה היכן שהיא קיימת. אפשר גם לשחרר את החץ של קצה מעל קצה אחר, או לגרור קצה שנבחר כולו אל קצה אחר כדי שהשניים יהפכו לאחד.",
+    "ui.scan_edit_join_second": "לחצו על הקצה הפתוח השני. לחיצה נוספת על אותו קצה משחררת אותו."
+  },
+  "vi": {
+    "cmd.scan_join_edges": "Nối cạnh",
+    "ui.scan_edit_join_edges": "Nối cạnh",
+    "ui.scan_edit_join_first": "Nhấp một cạnh hở, rồi một cạnh khác: một mặt sẽ nối hai cạnh, bám theo bản quét ở nơi có bản quét. Bạn cũng có thể thả mũi tên của một cạnh lên cạnh khác, hoặc kéo cả một cạnh đã chọn lên cạnh khác để hai cạnh thành một.",
+    "ui.scan_edit_join_second": "Nhấp cạnh hở còn lại. Nhấp lại cùng cạnh đó để bỏ chọn."
+  }
+}

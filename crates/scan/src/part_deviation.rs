@@ -120,8 +120,15 @@ pub fn tilts(scan: &Scan, values: &[f32], faces: &[u32], offs: &[FaceOff], shape
         // Which way the scan's distances run along the model's normal.
         let lean: f64 = on.iter().map(|(p, v)| v * (*p - point).dot(n)).sum();
         let sense = if lean < 0.0 { -1.0 } else { 1.0 };
-        let reach = on.iter().map(|(p, _)| { let d = *p - pivot; (d - n * d.dot(n)).len() }).fold(0.0, f64::max);
-        let mut tilt = Tilt { face: off.face, normal: n, pivot, tilted: b, degrees, span: 0.0, area: off.read.area, reach, sense, unsure: off.read.unsure };
+        let reach = on
+            .iter()
+            .map(|(p, _)| {
+                let d = *p - pivot;
+                (d - n * d.dot(n)).len()
+            })
+            .fold(0.0, f64::max);
+        let mut tilt =
+            Tilt { face: off.face, normal: n, pivot, tilted: b, degrees, span: 0.0, area: off.read.area, reach, sense, unsure: off.read.unsure };
         tilt.span = on.iter().map(|(p, _)| tilt.delta(*p).abs()).fold(0.0, f64::max);
         if tilt.span > MOST_SPAN * tolerance {
             continue;
@@ -150,7 +157,9 @@ pub fn agreeing(tilts: &[Tilt], tolerance: f64) -> Vec<Tilt> {
     let agree = |a: &Tilt, b: &Tilt| {
         let apart = (a.turn() - b.turn()).len();
         let seen = AGREE_SHARE * tolerance / a.reach.max(b.reach).max(1e-9);
-        let unsure = Some(AGREE_SIGMAS * (a.turn_unsure() * a.turn_unsure() + b.turn_unsure() * b.turn_unsure()).sqrt()).filter(|u| u.is_finite()).unwrap_or(0.0);
+        let unsure = Some(AGREE_SIGMAS * (a.turn_unsure() * a.turn_unsure() + b.turn_unsure() * b.turn_unsure()).sqrt())
+            .filter(|u| u.is_finite())
+            .unwrap_or(0.0);
         apart <= seen.max(unsure)
     };
     let mut best: Vec<Tilt> = Vec::new();

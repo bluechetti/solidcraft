@@ -12,11 +12,14 @@ use solidcraft_geom::prelude::*;
 use solidcraft_scan::free_form;
 pub use solidcraft_scan::free_form::{Fitting, flat_plane};
 pub use solidcraft_scan::merge::{Merged, Seam};
+pub use solidcraft_scan::pull::{self, Pull, Pulled};
 pub use solidcraft_scan::wrap::{Cylinder, Wrap};
 
 use super::length;
 use crate::params::bad;
-use crate::schema::scan::{ScanAddFaceResult, ScanFreeFormResult, ScanMergeSurfacesResult, ScanMirrorFreeFormResult, ScanWrapSurfaceResult};
+use crate::schema::scan::{
+    ScanAddFaceResult, ScanFreeFormResult, ScanMergeSurfacesResult, ScanMirrorFreeFormResult, ScanPullEdgesResult, ScanWrapSurfaceResult,
+};
 use crate::{EngineError, Result, Session};
 
 /// How a new face meets the scan.
@@ -298,6 +301,133 @@ pub fn added_face(
     let snap = |ps: &[Vec3], along: Option<Vec3>| ps.iter().map(|p| snapped(&on, *p, along, reach)).collect::<Vec<_>>();
     let made = solidcraft_scan::network::with_face(faces, &joins, face, side, far, rows, snap).map_err(|e| bad(cmd, e.to_string()))?;
     Ok((scan, made))
+}
+
+/// The faces with one pulled out of each of `edges` (open ones) at once, as Pull Edges
+/// (`scan.pull_edges`) and Edit Surface's edge grip make them: by an offset, fitted to the scan
+/// `body` (or the selected or only one), or straight on, which needs no scan. `mirror`: the plane
+/// the faces are kept a mirror image in, and how near it a point is put onto it. Also the scan's
+/// name, when one was used.
+pub fn pulled_faces(
+    s: &Session,
+    body: Option<&str>,
+    faces: &[NurbsSurface],
+    edges: &[pull::Edge],
+    how: Pull,
+    mirror: Option<(solidcraft_scan::symmetric::MirrorPlane, f64)>,
+    reach: Option<f64>,
+) -> Result<(Option<String>, Pulled)> {
+    let cmd = "scan.pull_edges";
+    let made = match how {
+        Pull::Straight(_) => pull::pulled(faces, edges, how, mirror, |ps, _| vec![None; ps.len()]).map(|made| (None, made)),
+        Pull::By(_) => {
+            let (scan, on) = super::curve::projector(s, body, cmd)?;
+            let reach = reach.unwrap_or(f64::INFINITY);
+            let follow = pull::Follow::new(&on, faces, edges);
+            let snap = |ps: &[Vec3], along: Option<Vec3>| ps.iter().map(|p| follow.place(*p, along, reach)).collect::<Vec<_>>();
+            pull::pulled(faces, edges, how, mirror, snap).map(|mut made| {
+                made.off = follow.off(made.added.iter().filter_map(|f| made.faces.get(*f)));
+                (Some(scan), made)
+            })
+        }
+    };
+    made.map_err(|e| bad(cmd, e.to_string()))
+}
+
+/// The faces [`pulled_faces`] would add, not fitted, to show while a drag goes.
+pub fn pulled_draft(
+    s: &Session,
+    body: Option<&str>,
+    faces: &[NurbsSurface],
+    joins: &solidcraft_scan::network::Joins,
+    edges: &[pull::Edge],
+    how: Pull,
+    reach: Option<f64>,
+) -> Vec<NurbsSurface> {
+    let on = match how {
+        Pull::Straight(_) => None,
+        Pull::By(_) => super::curve::projector(s, body, "scan.pull_edges").ok(),
+    };
+    let reach = reach.unwrap_or(f64::INFINITY);
+    let follow = on.as_ref().map(|(_, on)| pull::Follow::new(on, faces, edges));
+    pull::draft(faces, joins, edges, how, |ps, along| match &follow {
+        Some(follow) => ps.iter().map(|p| follow.place(*p, along, reach)).collect(),
+        None => vec![None; ps.len()],
+    })
+}
+
+/// The open edge of `faces` at the point `v` (`[x, y, z]`, on it or near).
+pub(super) fn open_edge_near(faces: &[NurbsSurface], joins: &solidcraft_scan::network::Joins, v: &Value, cmd: &str) -> Result<pull::Edge> {
+    let q = crate::params::vec3(v).ok_or_else(|| bad(cmd, "a point of `edges` must be [x, y, z] of numbers"))?;
+    let (edge, off) = pull::edge_near(faces, joins, q).ok_or_else(|| bad(cmd, "the surface has no open edge"))?;
+    let ends = faces.get(edge.0).and_then(|f| edge.1.at(f, 0.0).zip(edge.1.at(f, 1.0)));
+    // Near enough: off by less than half the edge's length.
+    if !ends.is_some_and(|(a, b)| off <= 0.5 * a.dist(b)) {
+        return Err(bad(cmd, format!("[{}, {}, {}] is not near an open edge of the surface: give a point on each edge", q.x, q.y, q.z)));
+    }
+    Ok(edge)
+}
+
+pub(super) fn pull_edges(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "scan.pull_edges";
+    let given = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
+    let how = match (given("by"), given("straight")) {
+        (true, false) => {
+            let by = p.get("by").and_then(crate::params::vec3).ok_or_else(|| bad(cmd, "`by` must be [x, y, z] of numbers: which way and how far"))?;
+            Pull::By(by)
+        }
+        (false, true) => Pull::Straight(length(s, p, "straight", 1.0, cmd)?),
+        _ => return Err(bad(cmd, "give `by` ([x, y, z], onto the scan) or `straight` (a length, on the way the surface runs), one of the two")),
+    };
+    let far_enough = match how {
+        Pull::By(by) => by.is_finite() && by.len() > 1e-9,
+        Pull::Straight(length) => length.is_finite() && length > 0.0,
+    };
+    if !far_enough {
+        return Err(bad(cmd, "the edges must be pulled some way: `by` not zero, `straight` above 0"));
+    }
+    let reach = match crate::params::expr(p, "reach") {
+        Some(_) => Some(length(s, p, "reach", 1.0, cmd)?),
+        None => None,
+    };
+    let target = super::surface::editable(s, crate::params::str_(p, "surface"), cmd)?;
+    let joins = solidcraft_scan::network::joins(&target.faces).map_err(|e| bad(cmd, e.to_string()))?;
+    let at = p
+        .get("edges")
+        .and_then(Value::as_array)
+        .filter(|l| !l.is_empty())
+        .ok_or_else(|| bad(cmd, "`edges` must be points [x, y, z], each on an open edge"))?;
+    let mut edges: Vec<pull::Edge> = Vec::new();
+    for v in at {
+        let edge = open_edge_near(&target.faces, &joins, v, cmd)?;
+        if !edges.contains(&edge) {
+            edges.push(edge);
+        }
+    }
+    // With Symmetry (given, or the plane the design keeps) the faces' mirror images come too.
+    let before = super::network_edit::joins_for(s, &target, &target.faces, cmd)?;
+    let (pairs, symmetry) = super::network_edit::edit_pairs(s, &target, &before, p, cmd)?;
+    let gap = target.faces.iter().map(super::surface::default_reach).fold(1.0, f64::max);
+    let mirror = pairs.as_ref().map(|pairs| (pairs.plane, gap));
+    let (scan, made) = pulled_faces(s, crate::params::str_(p, "body"), &target.faces, &edges, how, mirror, reach)?;
+    let symmetry = if mirror.is_some() && !made.mirrored { Some(None) } else { symmetry };
+    super::surface::write_faces(s, &target, &made.faces, cmd)?;
+    let joins = super::network_edit::joins_for(s, &target, &made.faces, cmd)?;
+    super::network_edit::keep(s, &target, &made.faces, &joins, symmetry);
+    let reply = ScanPullEdgesResult {
+        surface: target.body,
+        faces: made.faces.len(),
+        twins: made.faces.len().saturating_sub(target.faces.len() + made.added.len()),
+        added: made.added,
+        body: scan,
+        rms: made.off.map(|f| f.0),
+        max: made.off.map(|f| f.1),
+        kink: solidcraft_scan::network::worst_kink(&made.faces, &joins),
+        irregular: joins.irregular().count(),
+        feature: target.feature,
+        param_warnings: Vec::new(),
+    };
+    serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
 }
 
 /// A plane to mirror in, from `v`: `YZ`, `XZ` or `XY` (through the origin), a construction plane's

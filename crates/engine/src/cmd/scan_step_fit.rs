@@ -232,11 +232,7 @@ impl AccompanyingCache {
         let fitted_tri = if let Some(fitted_mesh) = built.fitted.as_ref() {
             let topo = super::select::topology(s, scan, cmd)?;
             let middles: Vec<cad_values::Vec3> = (0..topo.triangle_count()).map(|t| topo.middle(t)).collect();
-            let fitted_tree = if built.solid_names.is_empty() {
-                acc_tree
-            } else {
-                solidcraft_geom::compare::TriangleTree::over(fitted_mesh.clone())
-            };
+            let fitted_tree = if built.solid_names.is_empty() { acc_tree } else { solidcraft_geom::compare::TriangleTree::over(fitted_mesh.clone()) };
             let d = deviation::measure_unsigned_with(&middles, &fitted_tree, f64::INFINITY);
             let fp = cad_geom::deviation::mesh_fingerprint(fitted_mesh);
             Some((fp, d))

@@ -176,7 +176,7 @@ fn dir(d: usize) -> Dir {
 }
 
 /// The knots of `s` along `d` on 0 to 1, turned round when `reversed`.
-fn unit_knots(s: &NurbsSurface, d: usize, reversed: bool) -> Vec<f64> {
+pub(crate) fn unit_knots(s: &NurbsSurface, d: usize, reversed: bool) -> Vec<f64> {
     let k = &s.knots()[d];
     let (lo, hi) = (k.first().copied().unwrap_or(0.0), k.last().copied().unwrap_or(1.0));
     let span = if hi > lo { hi - lo } else { 1.0 };
@@ -185,7 +185,7 @@ fn unit_knots(s: &NurbsSurface, d: usize, reversed: bool) -> Vec<f64> {
 }
 
 /// The inner knots of `want` that `have` lacks, as many times as it lacks them.
-fn missing(have: &[f64], want: &[f64]) -> Vec<f64> {
+pub(crate) fn missing(have: &[f64], want: &[f64]) -> Vec<f64> {
     let mut out = Vec::new();
     let mut k = 0;
     while k < want.len() {

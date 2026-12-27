@@ -560,11 +560,11 @@ impl CleanStep {
             CleanStep::Split { other, slab, .. } if [other, slab].into_iter().flatten().any(|n| n.trim().is_empty()) => {
                 bad("names the other side's scan and the slab's by a name that is not empty")
             }
-            CleanStep::Split { envelope, .. } if !(envelope.is_finite() && *envelope >= 0.0) => bad("needs an envelope that is a length of 0 or more"),
-            CleanStep::Split { facing: Some(f), .. } if !unit_ish(f) => bad("needs a facing that is a direction"),
-            CleanStep::MirrorFill { point, normal, .. } if !(finite(point) && unit_ish(normal)) => {
-                bad("needs a plane of a point and a direction")
+            CleanStep::Split { envelope, .. } if !(envelope.is_finite() && *envelope >= 0.0) => {
+                bad("needs an envelope that is a length of 0 or more")
             }
+            CleanStep::Split { facing: Some(f), .. } if !unit_ish(f) => bad("needs a facing that is a direction"),
+            CleanStep::MirrorFill { point, normal, .. } if !(finite(point) && unit_ish(normal)) => bad("needs a plane of a point and a direction"),
             CleanStep::MirrorFill { reach: Some(r), .. } if !(r.is_finite() && *r > 0.0) => bad("needs a reach that is a length above 0"),
             CleanStep::Split { cutter, .. } if !cutter.ok() => {
                 bad("needs a plane of a point and a direction, or a curve of 2 to 10000 points with a facing and a reach above 0")
@@ -972,8 +972,13 @@ fn work(step: &CleanStep, scan: &Body, with: &[&Body]) -> Result<Cleaned, Refuse
                 let (Some(a), Some(b), Some(c)) = (a, b, c) else { return Err(Refused::Failed("the scan has too many points".into())) };
                 t.push([a, b, c]);
             }
-            let report =
-                Report::MirrorFill { pieces: fill.pieces, added_triangles: fill.triangles.len(), area: fill.area, joined: fill.joined, reach: fill.reach };
+            let report = Report::MirrorFill {
+                pieces: fill.pieces,
+                added_triangles: fill.triangles.len(),
+                area: fill.area,
+                joined: fill.joined,
+                reach: fill.reach,
+            };
             made(&p, &t, report)
         }
         CleanStep::TidyRim { ears, rows, even, holes } => {
@@ -1222,11 +1227,32 @@ mod tests {
             CleanStep::Split { cutter: plane.clone(), keep: 0, envelope: 0.0, facing: None, other: None, slab: None },
             CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: f64::NAN, facing: None, other: None, slab: None },
             CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: 0.0, facing: Some([0.0, 0.0, 0.0]), other: None, slab: None },
-            CleanStep::Split { cutter: SplitCutter::Plane { point: [f64::INFINITY, 0.0, 0.0], normal: [0.0, 0.0, 1.0] }, keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
-            CleanStep::Split { cutter: SplitCutter::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1e-12] }, keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split {
+                cutter: SplitCutter::Plane { point: [f64::INFINITY, 0.0, 0.0], normal: [0.0, 0.0, 1.0] },
+                keep: 1,
+                envelope: 0.0,
+                facing: None,
+                other: None,
+                slab: None,
+            },
+            CleanStep::Split {
+                cutter: SplitCutter::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1e-12] },
+                keep: 1,
+                envelope: 0.0,
+                facing: None,
+                other: None,
+                slab: None,
+            },
             CleanStep::Split { cutter: curve(vec![[0.0; 3]], 1.0), keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
             CleanStep::Split { cutter: curve(vec![[0.0; 3], [1.0, 0.0, 0.0]], 0.0), keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
-            CleanStep::Split { cutter: curve(vec![[0.0; 3]; MAX_CURVE_POINTS + 1], 1.0), keep: 1, envelope: 0.0, facing: None, other: None, slab: None },
+            CleanStep::Split {
+                cutter: curve(vec![[0.0; 3]; MAX_CURVE_POINTS + 1], 1.0),
+                keep: 1,
+                envelope: 0.0,
+                facing: None,
+                other: None,
+                slab: None,
+            },
             CleanStep::Split { cutter: plane.clone(), keep: -1, envelope: 0.0, facing: None, other: Some("b".into()), slab: None },
             CleanStep::Split { cutter: plane.clone(), keep: 1, envelope: 0.0, facing: None, other: Some(" ".into()), slab: None },
             CleanStep::MirrorFill { point: [f64::NAN, 0.0, 0.0], normal: [1.0, 0.0, 0.0], reach: None },

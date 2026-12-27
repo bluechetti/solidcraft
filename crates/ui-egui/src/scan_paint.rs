@@ -129,8 +129,14 @@ fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
 }
 
 /// Changes whenever a level is painted.
-fn generation() -> u64 {
+pub(crate) fn generation() -> u64 {
     with_store(|s| s.generation).unwrap_or(0)
+}
+
+/// Levels were made for a scan already drawn painted: they are to be painted too, so the scene is
+/// built again rather than given them bare (the colouring went a few seconds after a tool opened).
+pub(crate) fn levels_made() {
+    with_store(|s| s.generation = s.generation.wrapping_add(1));
 }
 
 /// Levels are being painted (keep frames coming to pick them up).

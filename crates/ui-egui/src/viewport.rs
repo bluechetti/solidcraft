@@ -1995,8 +1995,10 @@ fn at_display_key(key: u64, display: f64) -> u64 {
 }
 
 /// What a body's display opacity changes in the scenes and picks ([`SolveApp::display_opacity`]).
-fn display_opacity_key(app: &SolveApp) -> Option<&solidcraft_engine::doc::display_opacity::DisplayOpacity> {
-    Some(&*app.session.visibility.opacity).filter(|set| !set.is_empty() && !crate::render_workspace::active(app))
+fn display_opacity_key(app: &SolveApp) -> Option<(&solidcraft_engine::doc::display_opacity::DisplayOpacity, Option<&str>)> {
+    let see_through = crate::dialogs_scan_surface::group::see_through_scan(app);
+    let set = &*app.session.visibility.opacity;
+    ((!set.is_empty() || see_through.is_some()) && !crate::render_workspace::active(app)).then_some((set, see_through))
 }
 
 /// Is the Frame Member dialog open with Ghost Frame Members ticked (#15705)?
@@ -4003,6 +4005,16 @@ fn publish_levels(app: &mut SolveApp) -> bool {
         return false;
     }
     let Some(mut sc) = app.viewport.last_scene.lock().ok().and_then(|last| last.clone()) else { return false };
+    // A painted scan's levels need their colours: the scene is built again with them.
+    let painted = |at: usize| sc.instanced.get(at).is_some_and(|m| m.paint.is_some());
+    let before = ready.len();
+    ready.retain(|(at, _)| !painted(*at));
+    if ready.len() < before {
+        crate::scan_paint::levels_made();
+    }
+    if ready.is_empty() {
+        return false;
+    }
     for (at, levels) in ready {
         if let Some(m) = sc.instanced.get_mut(at) {
             m.levels = levels.as_ref().clone();
@@ -12306,7 +12318,11 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             app.viewport.build_ms = crate::now_ms() - t0;
             crate::frame_watch::step(app, "model scene");
         } else if !layered {
+            let painted = crate::scan_paint::generation();
             publish_levels(app);
+            if crate::scan_paint::generation() != painted {
+                ui.ctx().request_repaint();
+            }
         }
         refresh_sketch_scene_with_key(app, &proj, key, Some(ui.ctx()));
         if app.viewport.wireframe.busy() {
@@ -13193,10 +13209,17 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 // A centreline of the Frame Member being made: its Remove Tube menu (#15705).
             } else if crate::loft_handles::open_menu(app, p) {
                 // A section's outline in a loft dialog: its Add Connector menu (#16528).
+            } else if crate::dialogs_scan_surface::editing(app) {
+                // Edit Surface's point and edge menu is built below using the shared menu host.
             } else if app.preferences.right_click_confirms {
                 crate::dialogs::right_click(app);
             }
         }
+    }
+    // Outside the block above: with the pointer over the open menu nothing here is hovered, and a
+    // menu whose owner stops drawing it closes.
+    if crate::dialogs_scan_surface::editing(app) {
+        crate::dialogs_scan_surface::context_menu(app, &proj, &resp);
     }
     // Dragging a sketch point of the active sketch moves it; the solver keeps the constraints.
     if app.tool.is_none()
@@ -13648,7 +13671,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             && resp.dragged_by(egui::PointerButton::Primary)
             && let Some(p) = hover
         {
-            crate::dialogs_scan_surface::drag_to(app, &proj, p);
+            crate::dialogs_scan_surface::drag_to(app, &proj, p, mods);
         }
         if resp.drag_stopped() || !primary_down {
             crate::dialogs_scan_surface::release(app);
@@ -21334,6 +21357,29 @@ mod tests {
         assert!(publish_levels(&mut app));
         assert_eq!(app.viewport.scenes_built, 1, "filled in, not built again");
         assert!(!published(&app).instanced[0].levels.is_empty());
+    }
+
+    /// Levels made for a scan drawn painted are not put into the scene bare, which took the
+    /// colouring away: the scene's key changes, so it is built again and they are painted.
+    #[test]
+    fn a_painted_scans_levels_are_painted_not_filled_in_bare() {
+        let mut app = single_folded_reference_grid(100);
+        app.ui.visual_style = 1;
+        let key = scene_key(&app);
+        publish_model_scene(&mut app, key);
+        if let Some(sc) = app.viewport.last_scene.lock().unwrap().as_mut() {
+            assert!(sc.instanced[0].levels.is_empty());
+            sc.instanced[0].paint = Some(std::sync::Arc::new(solidcraft_viewport_gpu::view::InstancePaint { levels: Vec::new() }));
+        }
+        let began = std::time::Instant::now();
+        while app.viewport.mesh_lods.busy() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(60), "levels finish off the window thread");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let before = scene_key(&app);
+        assert!(!publish_levels(&mut app), "not filled in");
+        assert!(app.viewport.last_scene.lock().unwrap().as_ref().unwrap().instanced[0].levels.is_empty());
+        assert_ne!(scene_key(&app), before, "the scene is built again");
     }
 
     /// Completing one view's mesh levels republishes that view's scene. A parked view with a

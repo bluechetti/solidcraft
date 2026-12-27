@@ -10,6 +10,7 @@ use serde_json::Value;
 use solidcraft_doc::free_form::{FreeFormKeep, KeptPlane, MAX_FREE_FORMS};
 use solidcraft_geom::Vec3Geom as _;
 use solidcraft_geom::bspline::NurbsSurface;
+use solidcraft_scan::arrange::{self, Arrange};
 use solidcraft_scan::network::{self, Joins};
 use solidcraft_scan::symmetric::{self, MirrorPlane, Pairs};
 
@@ -197,6 +198,90 @@ pub(super) fn smoothed(s: &mut Session, target: &EditableSurface, v: &Value, p: 
     write_faces(s, target, &faces, cmd)?;
     keep(s, target, &faces, &joins, symmetry);
     faces_reply(s, target, &faces, &joins, 0, cmd)
+}
+
+/// Points on the surface turned, scaled or lined up together (Edit Surface's Turn, Scale and Line
+/// Up): each put where the change takes it, the others left as near where they are as that allows.
+pub(super) fn arranged(s: &mut Session, target: &EditableSurface, v: &Value, p: &Value, cmd: &str) -> Result<Value> {
+    let given = |key: &str| v.get(key).filter(|x| !x.is_null());
+    let joins = joins_for(s, target, &target.faces, cmd)?;
+    let dots = network::dots(&target.faces, &joins);
+    let list = given("points")
+        .and_then(Value::as_array)
+        .filter(|a| (2..=10_000).contains(&a.len()))
+        .ok_or_else(|| bad(cmd, "`arrange.points` must list 2 to 10000 points [x, y, z] on the surface"))?;
+    let mut ids: Vec<usize> = Vec::with_capacity(list.len());
+    for (k, at) in list.iter().enumerate() {
+        let near = crate::params::vec3(at).ok_or_else(|| bad(cmd, format!("`arrange.points[{k}]` must be a point [x, y, z] of numbers")))?;
+        let id = (0..dots.len())
+            .min_by(|a, b| dots[*a].at.dist(near).total_cmp(&dots[*b].at.dist(near)))
+            .ok_or_else(|| bad(cmd, "the surface has no points"))?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() < 2 {
+        return Err(bad(cmd, "`arrange.points` must name at least two different points of the surface"));
+    }
+    let places: Vec<Vec3> = ids.iter().filter_map(|i| dots.get(*i)).map(|d| d.at).collect();
+    let centre = match given("centre") {
+        Some(_) => place(v, "centre", cmd, "arrange.centre")?,
+        None => arrange::middle(&places).ok_or_else(|| bad(cmd, "the points have no middle"))?,
+    };
+    let axis_of = |x: &Value| match x.as_str().map(str::to_ascii_lowercase).as_deref() {
+        Some("x") => Some(0usize),
+        Some("y") => Some(1),
+        Some("z") => Some(2),
+        _ => None,
+    };
+    let change = match (given("turn"), given("scale"), given("line_up")) {
+        (Some(_), None, None) => {
+            let e = crate::params::expr(v, "turn").ok_or_else(|| bad(cmd, "`arrange.turn` must be an angle"))?;
+            let e = s.doc.with_design_unit(e.as_str(), solidcraft_doc::expr::Kind::Angle);
+            let angle = s.doc.eval(&e, solidcraft_doc::expr::Kind::Angle).map_err(|e| bad(cmd, format!("arrange.turn: {e}")))?;
+            let axis = match given("about") {
+                None => None,
+                Some(x) if x.as_str().is_some_and(|n| n.eq_ignore_ascii_case("normal")) => None,
+                Some(x) => Some(match axis_of(x) {
+                    Some(i) => [Vec3::X, Vec3::Y, Vec3::Z][i],
+                    None => crate::params::vec3(x)
+                        .filter(|d| d.normalized().is_some())
+                        .ok_or_else(|| bad(cmd, "`arrange.about` must be x, y, z, normal or a direction [x, y, z]"))?,
+                }),
+            };
+            let facing = || {
+                let normals: Vec<Vec3> = ids.iter().filter_map(|i| network::dot_normal(&target.faces, dots.get(*i)?)).collect();
+                arrange::facing(&normals).ok_or_else(|| bad(cmd, "the surface faces no one way over those points: give `about`"))
+            };
+            Arrange::Turn { centre, axis: axis.map_or_else(facing, Ok)?, angle }
+        }
+        (None, Some(x), None) => {
+            let factor = x
+                .as_f64()
+                .filter(|f| f.is_finite() && *f > 0.0 && *f <= 1000.0)
+                .ok_or_else(|| bad(cmd, "`arrange.scale` must be above 0 and at most 1000 (1 leaves the points as they are)"))?;
+            Arrange::Scale { centre, factor }
+        }
+        (None, None, Some(x)) => {
+            let axis = axis_of(x).ok_or_else(|| bad(cmd, "`arrange.line_up` must be x, y or z"))?;
+            Arrange::LineUp { axis, at: [centre.x, centre.y, centre.z][axis] }
+        }
+        _ => return Err(bad(cmd, "`arrange` needs one of `turn` (an angle), `scale` (a factor) or `line_up` (x, y or z)")),
+    };
+    let to = change.places(&places).ok_or_else(|| bad(cmd, "the points cannot be arranged so"))?;
+    let mut moves: Vec<(usize, Vec3)> = ids.into_iter().zip(to).collect();
+    let (pairs, symmetry) = edit_pairs(s, target, &joins, p, cmd)?;
+    if let Some(pairs) = &pairs {
+        moves = pairs.moves(&moves);
+    }
+    let made = network::dots_put(&target.faces, &joins, &moves).ok_or_else(|| bad(cmd, "the points could not be moved there"))?;
+    let made = match &pairs {
+        Some(pairs) => pairs.kept(&made, &joins).unwrap_or(made),
+        None => made,
+    };
+    write_faces(s, target, &made, cmd)?;
+    keep(s, target, &made, &joins, symmetry);
+    faces_reply(s, target, &made, &joins, moves.len(), cmd)
 }
 
 /// The face of `faces` nearest `at`: the one whose surface comes closest to it.

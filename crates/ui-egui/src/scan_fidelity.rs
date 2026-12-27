@@ -212,7 +212,9 @@ pub(crate) fn fit_within_row(app: &SolveApp, ui: &mut egui::Ui, value: &mut f64)
     let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
     let tip = solidcraft_ui_text::tr("ui.fit_within_tip");
     ui_kit::with_row_label_tooltip(ui, tip, |ui| {
-        form_row(ui, solidcraft_ui_text::tr("ui.fit_within"), |ui| ui_kit::length_field(ui, value, &units, decimals.max(3)).backing_on_hover_text(tip))
+        form_row(ui, solidcraft_ui_text::tr("ui.fit_within"), |ui| {
+            ui_kit::length_field(ui, value, &units, decimals.max(3)).backing_on_hover_text(tip)
+        })
     })
 }
 

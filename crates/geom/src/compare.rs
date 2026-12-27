@@ -673,9 +673,7 @@ impl TriangleTree {
             return None;
         }
         let limit2 = if reach.is_finite() { reach * reach * (1.0 + 1e-12) } else { f64::INFINITY };
-        self.search(p, ANY, limit2, &mut keep)
-            .map(|(d2, i)| (cad_geom::det::sqrt(d2), i))
-            .filter(|(d, _)| *d <= reach)
+        self.search(p, ANY, limit2, &mut keep).map(|(d2, i)| (cad_geom::det::sqrt(d2), i)).filter(|(d, _)| *d <= reach)
     }
 
     /// The nearest triangle of the kinds `want` no farther than `limit2` (squared): its squared

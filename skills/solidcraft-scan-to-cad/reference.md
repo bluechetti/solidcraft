@@ -124,6 +124,9 @@ The origin and axes every sketch and dimension is measured from are set here. Wh
 | `scan.curve_on_scan {}` | a 3D spline laid on the scan through points |
 | `scan.fit_patches {"point": [x,y,z], "radius": 30}` | a smooth surface over a region; `layout` grid, blocks or quads |
 | `scan.free_form {"corners": [[…],[…],[…],[…]]}` | an editable surface face; grow it with `scan.add_face {}`, edit with `scan.edit_surface {}` |
+| `scan.edit_surface {"surface": "<surface>", "split_edges": [{"edge": [[…],[…]]}]}` | cut a shared edge and its continuing chain to the boundary; each side becomes a separate editable surface body (`pieces` names the added bodies) |
+| `scan.edit_surface {"arrange": {"points": [[…],[…]], "turn": "10 deg"}}` | points on the surface turned together (or `scale`, or `line_up`: x, y or z), the faces staying tangent |
+| `scan.edit_surface {"crease": [{"point": [x,y,z]}]}` | a shared edge creased at one point alone, fading out along it; `uncrease` smooths it again |
 | `scan.wrap_surface {}`, `scan.merge_surfaces {}`, `scan.slice_surface {}`, `scan.close_surface {}` | wrap round a tube-like part, join faces into one Free Form, slice into a solid, close an open surface |
 | `scan.complete_by_mirroring {}` | the missing half filled from its mirror image; read its `warning` |
 | `scan.flat_template {"outline":"scan"}` | a wall's outline and cut-outs as a sketch; `panel` for a straight sheet-cut panel |

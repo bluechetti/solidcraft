@@ -2931,6 +2931,104 @@ fn crease_makes_a_shared_edge_follow_a_ridge_and_uncrease_makes_it_smooth_again(
     assert!(one.contains("is one face"), "{one}");
 }
 
+/// Points on a Free Form turned, scaled and lined up as a group land where the change takes them, the
+/// faces staying tangent; each one undo step, bad ones refused in words.
+#[test]
+fn points_on_a_free_form_are_turned_scaled_and_lined_up() {
+    use solidcraft_scan::network;
+    let (mut s, _) = session_with_triangles("arrange", &ridge_triangles(60));
+    run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 6], [30, 10, 10], [30, 50, 10], [10, 50, 6]], "count": 5}));
+    run(&mut s, "scan.add_face", json!({"edge": [[30, 10, 10], [30, 50, 10]], "far": [[50, 10, 6], [50, 50, 6]], "rows": 5}));
+    let dots = |s: &Session| {
+        let faces = super::surface::editable(s, Some("FreeForm1"), "test").unwrap().faces;
+        let joins = network::joins(&faces).unwrap();
+        network::dots(&faces, &joins).iter().map(|d| d.at).collect::<Vec<Vec3>>()
+    };
+    let was = dots(&s);
+    let picked: Vec<Vec3> = was.iter().copied().filter(|p| (p.x - 30.0).abs() < 8.0 && (p.y - 30.0).abs() < 12.0).collect();
+    assert!(picked.len() >= 6, "{}", picked.len());
+    let points: Vec<[f64; 3]> = picked.iter().map(|p| [p.x, p.y, p.z]).collect();
+    let middle = solidcraft_scan::arrange::middle(&picked).unwrap();
+    let near = |all: &[Vec3], p: Vec3| all.iter().map(|q| q.dist(p)).fold(f64::INFINITY, f64::min);
+    let turned = run(&mut s, "scan.edit_surface", json!({"arrange": {"points": points, "turn": "10 deg", "about": "x"}}));
+    assert_eq!(turned["moved"].as_u64(), Some(picked.len() as u64), "{turned}");
+    let (sin, cos) = 10f64.to_radians().sin_cos();
+    let now = dots(&s);
+    for p in &picked {
+        let d = *p - middle;
+        let to = middle + Vec3::new(d.x, d.y * cos - d.z * sin, d.y * sin + d.z * cos);
+        assert!(near(&now, to) < 0.1, "{p:?} is {} mm from where the turn takes it", near(&now, to));
+    }
+    run(&mut s, "edit.undo", json!({}));
+    assert!(dots(&s).iter().zip(&was).all(|(a, b)| a.dist(*b) < 1e-6), "one undo step");
+    run(&mut s, "scan.edit_surface", json!({"arrange": {"points": points, "scale": 1.1}}));
+    let now = dots(&s);
+    assert!(picked.iter().all(|p| near(&now, middle + (*p - middle) * 1.1) < 0.1));
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "scan.edit_surface", json!({"arrange": {"points": points, "line_up": "Z"}}));
+    let now = dots(&s);
+    assert!(picked.iter().all(|p| near(&now, Vec3::new(p.x, p.y, middle.z)) < 0.1), "level");
+    run(&mut s, "edit.undo", json!({}));
+    for (arrange, words) in [
+        (json!({"points": points}), "needs one of"),
+        (json!({"points": points, "turn": 5, "scale": 2}), "needs one of"),
+        (json!({"points": points, "scale": 0}), "above 0"),
+        (json!({"points": points, "scale": -1}), "above 0"),
+        (json!({"points": points, "line_up": "up"}), "x, y or z"),
+        (json!({"points": points, "turn": 5, "about": [0, 0, 0]}), "a direction"),
+        (json!({"points": [points[0]], "scale": 2}), "2 to 10000"),
+        (json!({"points": [points[0], points[0]], "scale": 2}), "two different"),
+        (json!({"points": [["x", 0, 0], points[0]], "scale": 2}), "numbers"),
+    ] {
+        let refused = s.execute("scan.edit_surface", &json!({"arrange": arrange})).unwrap_err().to_string();
+        assert!(refused.contains(words), "{arrange}: {refused}");
+    }
+    assert!(s.execute("scan.edit_surface", &json!({"arrange": {"points": points, "scale": 2}, "smooth": true})).is_err());
+}
+
+/// One point of a shared edge creased: the design keeps it (the edge itself stays smooth), also through
+/// saving and opening, a later edit still has it, and `uncrease` makes it smooth again.
+#[test]
+fn a_crease_at_one_point_is_kept_in_the_design() {
+    use solidcraft_scan::network;
+    let (mut s, _) = session_with_triangles("point_crease", &ridge_triangles(60));
+    run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 6], [30, 10, 10], [30, 50, 10], [10, 50, 6]], "count": 5}));
+    run(&mut s, "scan.add_face", json!({"edge": [[30, 10, 10], [30, 50, 10]], "far": [[50, 10, 6], [50, 50, 6]], "rows": 5}));
+    let loose = |s: &Session| {
+        let target = super::surface::editable(s, Some("FreeForm1"), "test").unwrap();
+        let joins = super::network_edit::joins_for(s, &target, &target.faces, "test").unwrap();
+        (joins.loose.len(), network::creased(&joins))
+    };
+    assert_eq!(loose(&s), (0, vec![false]));
+    let made = run(&mut s, "scan.edit_surface", json!({"crease": [{"point": [30, 30, 10]}]}));
+    assert_eq!(made["creases"].as_u64(), Some(0), "the edge is no crease: {made}");
+    assert_eq!(loose(&s), (1, vec![false]));
+    let kept = s.doc.free_forms.first().unwrap().creases.clone();
+    assert_eq!((kept.len(), kept[0][0]), (1, kept[0][1]), "one place, given twice");
+    // Kept by a later edit elsewhere, and by a saved design.
+    run(&mut s, "scan.edit_surface", json!({"dots": [{"at": [12, 12, 6], "along": "0.2 mm"}]}));
+    assert_eq!(loose(&s).0, 1);
+    let path = std::env::temp_dir().join(format!("solidcraft-point-crease-{}.sc", std::process::id()));
+    run(&mut s, "file.save", json!({"path": path}));
+    let mut opened = Session::new(solidcraft_doc::Document::default());
+    run(&mut opened, "doc.open", json!({"path": path}));
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(loose(&opened), (1, vec![false]));
+    run(&mut s, "scan.edit_surface", json!({"uncrease": [{"point": [30, 30, 10]}]}));
+    assert_eq!(loose(&s), (0, vec![false]));
+    assert!(s.doc.free_forms.is_empty(), "nothing left to keep");
+    for (params, words) in [
+        (json!({"crease": [{"point": [30, 30, 10], "at": [30, 30, 10]}]}), "without at, edge or chain"),
+        (json!({"crease": [{"point": [30, 30, 10]}, {"point": [30, 30, 10]}]}), "already named"),
+        (json!({"crease": [{"point": [0, 0, 500]}]}), "more than the reach"),
+        (json!({"crease": [{"point": ["x", 0, 0]}]}), "numbers"),
+        (json!({"split_edges": [{"point": [30, 30, 10]}]}), "split_edges"),
+    ] {
+        let refused = s.execute("scan.edit_surface", &params).unwrap_err().to_string();
+        assert!(refused.contains(words), "{params}: {refused}");
+    }
+}
+
 /// A point on a Free Form pushed up off the dome is brushed back down: the smoothing brush evens
 /// the points under it out and keeps them on the scan; with `snap` off it fairs the surface
 /// instead. One undo step. Hostile brushes are refused in words.
@@ -3129,6 +3227,93 @@ fn a_crease_set_by_hand_is_kept_by_the_design_and_smooth_evens_the_surface() {
     let sent = run(&mut s, "scan.edit_surface", json!({"faces": all, "kept_edges": {}}));
     assert_eq!(sent["creases"].as_u64(), Some(read as u64), "as the faces' angle reads them: {sent}");
     assert!(s.doc.free_forms.is_empty(), "nothing held by hand any more");
+}
+
+/// Every face sent back with one that shares no side with the rest: it is kept as a surface of its
+/// own, in the same undo step, and the first piece stays the surface edited.
+#[test]
+fn faces_in_two_pieces_are_kept_as_two_surfaces() {
+    let (mut s, _) = session_with_triangles("free-form-pieces", &dome_triangles(40));
+    run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 0], [24, 10, 0], [24, 24, 0], [10, 24, 0]], "count": 5}));
+    run(&mut s, "scan.add_face", json!({"edge": [[24, 10, 0], [24, 24, 0]], "far": [[34, 10, 0], [34, 24, 0]], "rows": 5}));
+    let apart = |x: f64| {
+        let corners = [[x, 38.0, 0.0], [x + 10.0, 38.0, 0.0], [x + 10.0, 50.0, 0.0], [x, 50.0, 0.0]].map(|[x, y, z]| Vec3::new(x, y, z));
+        let fitting = super::free_form::Fitting { count: 5, ..Default::default() };
+        super::free_form::make(&s, None, corners, super::free_form::Fit::Follow, fitting, None).unwrap().surface
+    };
+    let mut faces = super::surface::editable(&s, Some("FreeForm1"), "test").unwrap().faces;
+    faces.push(apart(12.0));
+    let net_of = |f: &solidcraft_geom::bspline::NurbsSurface| {
+        let points: Vec<[f64; 3]> = solidcraft_scan::surface_edit::points(f).iter().map(|p| [p.x, p.y, p.z]).collect();
+        json!({"count": f.count(), "knots": [f.knots()[0].clone(), f.knots()[1].clone()], "degree": f.degree(), "points": points})
+    };
+    let nets: Vec<Value> = faces.iter().map(net_of).collect();
+    let r = run(&mut s, "scan.edit_surface", json!({"surface": "FreeForm1", "faces": nets}));
+    assert_eq!((r["faces"].as_u64(), r["pieces"].clone()), (Some(2), json!(["FreeForm2"])), "{r}");
+    let count = |s: &Session, name: &str| super::surface::editable(s, Some(name), "test").map(|t| t.faces.len()).ok();
+    assert_eq!((count(&s, "FreeForm1"), count(&s, "FreeForm2")), (Some(2), Some(1)));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!((count(&s, "FreeForm1"), count(&s, "FreeForm2")), (Some(2), None), "one undo step");
+}
+
+/// Splitting at a shared edge keeps the same exact faces in two editable bodies, in one undo step.
+#[test]
+fn split_edges_keeps_both_sides_as_surfaces_and_undoes_together() {
+    let (mut s, _) = session_with_triangles("free-form-split", &dome_triangles(40));
+    run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 0], [24, 10, 0], [24, 24, 0], [10, 24, 0]], "count": 5}));
+    run(&mut s, "scan.add_face", json!({"edge": [[24, 10, 0], [24, 24, 0]], "far": [[34, 10, 0], [34, 24, 0]], "rows": 5}));
+    let before = super::surface::editable(&s, Some("FreeForm1"), "test").unwrap().faces;
+    let joins = solidcraft_scan::network::joins(&before).unwrap();
+    let (a, b) = solidcraft_scan::network::seam_ends(&before, &joins, 0).unwrap();
+    let edge = [[a.x, a.y, a.z], [b.x, b.y, b.z]];
+    let split = run(&mut s, "scan.edit_surface", json!({"surface": "FreeForm1", "split_edges": [{"edge": edge}]}));
+    assert_eq!(split["pieces"], json!(["FreeForm2"]), "{split}");
+    let read = |s: &Session, name: &str| super::surface::editable(s, Some(name), "test").ok().map(|t| t.faces);
+    assert_eq!(read(&s, "FreeForm1"), Some(vec![before[0].clone()]));
+    assert_eq!(read(&s, "FreeForm2"), Some(vec![before[1].clone()]));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(read(&s, "FreeForm1"), Some(before));
+    assert!(read(&s, "FreeForm2").is_none());
+    let refused =
+        s.execute("scan.edit_surface", &json!({"surface": "FreeForm1", "split_edges": [{"at": [1000, 1000, 1000]}]})).unwrap_err().to_string();
+    assert!(refused.contains("split_edges"), "{refused}");
+}
+
+/// Split with `at` puts a row in right across a Free Form of several faces, from a place on an edge,
+/// and leaves the surface where it was; one undo step. Far from any edge, or with `line`, refused.
+#[test]
+fn a_net_is_split_from_a_place_on_an_edge() {
+    let (mut s, _) = session_with_triangles("free-form-row", &dome_triangles(40));
+    run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 0], [24, 10, 0], [24, 24, 0], [10, 24, 0]], "count": 5}));
+    run(&mut s, "scan.add_face", json!({"edge": [[24, 10, 0], [24, 24, 0]], "far": [[34, 10, 0], [34, 24, 0]], "rows": 5}));
+    let faces = |s: &Session| super::surface::editable(s, Some("FreeForm1"), "test").unwrap().faces;
+    let before = faces(&s);
+    let seam = solidcraft_scan::network::joins(&before).unwrap().seams[0];
+    let p = seam.a_side.at(&before[seam.a], 0.3).unwrap();
+    run(&mut s, "scan.edit_net", json!({"op": "split", "at": [p.x, p.y, p.z]}));
+    let after = faces(&s);
+    let points = |f: &[solidcraft_geom::bspline::NurbsSurface]| f.iter().map(|f| f.count()[0] * f.count()[1]).sum::<usize>();
+    assert_eq!((points(&before), points(&after)), (50, 60), "a row of five in each face");
+    assert_eq!(solidcraft_scan::network::joins(&after).unwrap().seams.len(), 1);
+    // Measured to the nearest face: the design may keep the faces in another order or turned round.
+    for f in &before {
+        for (u, v) in [(0.1, 0.1), (0.4, 0.6), (0.5, 0.5), (0.9, 0.3), (0.3, 0.95)] {
+            let q = f.eval(u, v).unwrap();
+            let off =
+                after.iter().filter_map(|g| solidcraft_scan::surface_edit::foot(g, q)).map(|foot| foot.point.dist(q)).fold(f64::INFINITY, f64::min);
+            assert!(off < 1e-6, "the surface as it was: {off} mm at {u} {v}");
+        }
+    }
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(faces(&s), before, "one undo step");
+    for params in [
+        json!({"op": "split", "at": [900, 0, 0]}),
+        json!({"op": "refine", "at": [p.x, p.y, p.z]}),
+        json!({"op": "split", "at": [p.x, p.y, p.z], "line": {"row": 1}}),
+        json!({"op": "split", "at": "here"}),
+    ] {
+        assert!(s.execute("scan.edit_net", &params).is_err(), "{params}");
+    }
 }
 
 /// A corner on a Free Form's edge dropped on another's: the corner is one point with it, and the
@@ -4631,6 +4816,90 @@ fn thicken_makes_a_free_form_network_of_curved_faces_a_solid() {
         std::f64::consts::PI * 100.0 * 60.0 - 2.0 * std::f64::consts::PI / 3.0 * (45f64.det_powi(3) - (45f64.det_powi(2) - 100.0).det_powf(1.5));
     let v = volume(&s);
     assert!((v - v5 - boss).abs() < 0.02 * boss, "the boss up to the curved face: {} against {boss}", v - v5);
+}
+
+/// Pull Edges: two edges of a Free Form in a row pulled at once are two faces sharing a side, on
+/// the scan with `by` and straight on, off it, with `straight`; one undo step; with the design's
+/// symmetry plane the mirror images come too. What cannot be is refused and changes nothing.
+#[test]
+fn pull_edges_pulls_a_run_of_edges_out_at_once() {
+    let (mut s, _) = session_with_triangles("pull-edges", &dome_triangles(40));
+    run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 0], [25, 10, 0], [25, 30, 0], [10, 30, 0]], "count": 5}));
+    let one = run(&mut s, "scan.pull_edges", json!({"edges": [[17, 30, 6]], "by": [0, 20, 0]}));
+    assert_eq!((one["faces"].as_u64(), &one["added"]), (Some(2), &json!([1])), "{one}");
+    let both = run(&mut s, "scan.pull_edges", json!({"edges": [[25, 20, 7], [25, 40, 7]], "by": [12, 0, 0]}));
+    assert_eq!((both["faces"].as_u64(), &both["added"], both["irregular"].as_u64()), (Some(4), &json!([2, 3]), Some(0)), "{both}");
+    assert!(both["rms"].as_f64().unwrap() < 0.05 && both["kink"].as_f64().unwrap() < 0.5, "on the dome and tangent: {both}");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(super::surface::editable(&s, Some("FreeForm1"), "test").unwrap().faces.len(), 2, "one undo step");
+    let on = run(&mut s, "scan.pull_edges", json!({"edges": [[25, 20, 7], [25, 40, 7], [25, 21, 7]], "straight": "12 mm"}));
+    assert_eq!((on["faces"].as_u64(), on.get("body")), (Some(4), None), "an edge given twice once, no scan used: {on}");
+    assert!(on["kink"].as_f64().unwrap() < 0.05, "{on}");
+    let faces = super::surface::editable(&s, Some("FreeForm1"), "test").unwrap().faces;
+    for (params, want) in [
+        (json!({"edges": [[25, 20, 7]]}), "one of the two"),
+        (json!({"edges": [[37, 20, 7]], "by": [5, 0, 0], "straight": 5}), "one of the two"),
+        (json!({"edges": [[37, 20, 7]], "by": [0, 0, 0]}), "some way"),
+        (json!({"edges": [[37, 20, 7]], "straight": -2}), ""),
+        (json!({"edges": [], "straight": 5}), "edges"),
+        (json!({"edges": [[400, 20, 7]], "straight": 5}), "not near an open edge"),
+    ] {
+        let refused = s.execute("scan.pull_edges", &params).unwrap_err().to_string();
+        assert!(refused.contains(want), "{params}: {refused}");
+    }
+    assert_eq!(super::surface::editable(&s, Some("FreeForm1"), "test").unwrap().faces, faces, "refusals change nothing");
+    // Mirrored in x = 30 the far edges meet on the plane; the ones along y = 10 are pulled as pairs.
+    run(&mut s, "scan.pull_edges", json!({"edges": [[10, 20, 6]], "by": [-6, 0, 0]}));
+    run(&mut s, "scan.mirror_free_form", json!({"plane": {"point": [50, 0, 0], "normal": [1, 0, 0]}, "gap": 20}));
+    let before = super::surface::editable(&s, Some("FreeForm1"), "test").unwrap().faces.len();
+    let pair = run(&mut s, "scan.pull_edges", json!({"edges": [[17, 10, 6]], "by": [0, -6, 0]}));
+    assert_eq!((pair["faces"].as_u64(), pair["twins"].as_u64()), (Some(before as u64 + 2), Some(1)), "{pair}");
+}
+
+/// Join Edges: two open edges facing each other across a gap in a Free Form get a face between them
+/// on the scan, or the first is put on the second with no new face; one undo step each. What cannot
+/// be is refused and changes nothing.
+#[test]
+fn join_edges_puts_a_face_between_two_or_makes_them_one() {
+    // Two legs of two faces, 8 mm apart, and a row across their tops.
+    let (mut s, _) = session_with_triangles("join-edges", &dome_triangles(40));
+    run(&mut s, "scan.free_form", json!({"corners": [[10, 10, 0], [24, 10, 0], [24, 22, 0], [10, 22, 0]], "count": 5}));
+    for (edge, by) in [
+        ([17, 22, 6], [0, 12, 0]),
+        ([17, 34, 7], [0, 12, 0]),
+        ([24, 40, 7], [8, 0, 0]),
+        ([32, 40, 7], [14, 0, 0]),
+        ([39, 34, 7], [0, -12, 0]),
+        ([39, 22, 7], [0, -12, 0]),
+    ] {
+        run(&mut s, "scan.pull_edges", json!({"edges": [edge], "by": by}));
+    }
+    let faces = |s: &Session| super::surface::editable(s, Some("FreeForm1"), "test").unwrap().faces;
+    let before = faces(&s);
+    assert_eq!(before.len(), 7);
+    // The two lower faces' edges, facing each other over the gap between the legs.
+    let edges = json!([[24, 16, 7], [32, 16, 7]]);
+    let made = run(&mut s, "scan.join_edges", json!({"edges": edges}));
+    assert_eq!((made["faces"].as_u64(), made["added"].as_u64(), made["sewn"].as_u64()), (Some(8), Some(7), Some(0)), "{made}");
+    assert!((made["gap"].as_f64().unwrap() - 8.0).abs() < 1.0, "{made}");
+    assert!(made["max"].as_f64().unwrap() < 0.1 && made["kink"].as_f64().unwrap() < 1.0, "on the dome and tangent: {made}");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(faces(&s), before, "one undo step");
+    let one = run(&mut s, "scan.join_edges", json!({"edges": edges, "how": "together"}));
+    assert_eq!((one["faces"].as_u64(), one.get("added"), one["sewn"].as_u64()), (Some(7), None, Some(1)), "{one}");
+    run(&mut s, "edit.undo", json!({}));
+    for (params, want) in [
+        (json!({"edges": [[24, 16, 7]]}), "two points"),
+        (json!({"edges": edges, "how": "glue"}), "face or together"),
+        (json!({"edges": [[24, 16, 7], [400, 16, 7]]}), "not near an open edge"),
+        (json!({"edges": [[24, 16, 7], [24, 17, 7]]}), ""),
+        (json!({"edges": [[24, 16, 7], [17, 10, 7]]}), ""),
+        (json!({"edges": edges, "reach": -1}), ""),
+    ] {
+        let refused = s.execute("scan.join_edges", &params).unwrap_err().to_string();
+        assert!(refused.contains(want), "{params}: {refused}");
+    }
+    assert_eq!(faces(&s), before, "refusals change nothing");
 }
 
 /// A Free Form faces out of the scan it is made on, whichever way round its corners are clicked or

@@ -3539,6 +3539,10 @@ impl SolveApp {
             dialogs::confirm(self);
             return;
         }
+        if id == "ui.scan_edit_finished" {
+            dialogs_scan_surface::toggle_finished(self);
+            return;
+        }
         // A tool or dialog started, for usage statistics (`usage_stats`), even if it is cancelled.
         #[cfg(feature = "usage-stats")]
         if self.session.count_usage
@@ -5017,12 +5021,17 @@ impl SolveApp {
     /// at 0% that the open dialog takes its source from is drawn so too.
     #[inline]
     pub(crate) fn display_opacity(&self, name: &str) -> f64 {
-        if self.session.visibility.opacity.is_empty() || render_workspace::active(self) {
+        if render_workspace::active(self) {
             return 1.0;
         }
+        // Edit Surface's See-through Scan, for as long as it is open.
+        let see_through = dialogs_scan_surface::group::see_through(self, name);
+        if self.session.visibility.opacity.is_empty() {
+            return see_through;
+        }
         match self.session.display_opacity(name) {
-            shown if shown <= 0.0 && self.edits_source(name) => 1.0,
-            shown => shown,
+            shown if shown <= 0.0 && self.edits_source(name) => see_through,
+            shown => shown.min(see_through),
         }
     }
 

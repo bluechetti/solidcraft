@@ -1336,8 +1336,14 @@ pub struct ScanEditSurfaceParams {
     #[serde(default)]
     pub neighbours: Option<String>,
     /// Every face of the surface as it now is (a Free Form's network, faces added), given alone.
+    /// Faces that share no side with the rest are kept as surfaces of their own (`pieces`).
     #[serde(default)]
     pub faces: Option<Vec<ScanNet>>,
+    /// Shared edges to cut when keeping `faces` (or the current faces). Each edge may be named by
+    /// a nearby point or its ends; by default the cut follows through regular corners to the
+    /// boundary. The separated pieces become separate surface bodies.
+    #[serde(default)]
+    pub split_edges: Option<Vec<ScanEdgePick>>,
     /// Shared edges of a Free Form of several faces made sharp: the faces are no longer held
     /// tangent across each, and the points near it are fitted to the scan again, so they take the
     /// scan's edge there. The design keeps a crease where the faces still meet smoothly. Given alone, or with
@@ -1365,6 +1371,9 @@ pub struct ScanEditSurfaceParams {
     /// from each other). Given alone.
     #[serde(default)]
     pub weld: Option<ScanWeld>,
+    /// Points on the surface turned, scaled or lined up together. Given alone.
+    #[serde(default)]
+    pub arrange: Option<ScanArrange>,
     /// Symmetry turned off keeping one half: the faces on the far side of the plane taken away.
     /// Given alone.
     #[serde(default)]
@@ -1446,7 +1455,31 @@ pub struct ScanBrush {
     pub snap: Option<bool>,
 }
 
-/// A shared edge of a Free Form: by a point near it, or by its two ends.
+/// Points on a surface moved as a group: one of `turn`, `scale` or `line_up`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanArrange {
+    /// The points, two or more: for each place, the point on the surface nearest it.
+    pub points: Vec<Point3>,
+    /// What they turn about or scale from. Default: the middle of them.
+    #[serde(default)]
+    pub centre: Option<Point3>,
+    /// Turned by this angle, the way a right hand's fingers curl round `about`.
+    #[serde(default)]
+    pub turn: Option<AngleExpr>,
+    /// With `turn`: `x`, `y`, `z`, a direction `[x, y, z]`, or `normal` (the default), the way the
+    /// surface faces over the points.
+    #[serde(default)]
+    pub about: Option<Value>,
+    /// Each this many times as far from the centre as it was (above 0, at most 1000).
+    #[serde(default)]
+    pub scale: Option<f64>,
+    /// `x`, `y` or `z`: all given the centre's X, Y or Z (`z` makes them level).
+    #[serde(default)]
+    pub line_up: Option<String>,
+}
+
+/// A shared edge of a Free Form: by a point near it, or by its two ends. For a crease, one point of it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ScanEdgePick {
@@ -1456,9 +1489,13 @@ pub struct ScanEdgePick {
     /// Or: the edge whose ends are these (either way round).
     #[serde(default)]
     pub edge: Option<[Point3; 2]>,
+    /// Or, with `crease` and `uncrease`: the point on a smooth shared edge nearest this place,
+    /// creased there alone. The faces may meet at an angle by it, which fades to none along the edge.
+    #[serde(default)]
+    pub point: Option<Point3>,
     /// The edge and the edges it runs on into, through the corners where four faces meet as a
     /// grid's do, to the Free Form's edge or a corner of other than four faces (a double-click in
-    /// Edit Surface). Default: false.
+    /// Edit Surface). Default: false for creasing, true for `split_edges`.
     #[serde(default)]
     pub chain: Option<bool>,
 }
@@ -1597,6 +1634,130 @@ pub struct ScanAddFaceResult {
     /// The sides the new face shares that are left creases: where the scan turns sharply, it is not
     /// held tangent to the face there.
     pub sharp: usize,
+    /// The Import feature that keeps the surface.
+    pub feature: u64,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// `scan.join_edges` (Join Edges): two open edges of a Free Form joined, by a new face between them
+/// or by the first put on the second. One undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanJoinEdgesParams {
+    /// The Free Form. Default: the selected one, else the one made last.
+    #[serde(default)]
+    pub surface: Option<String>,
+    /// Two points in mm, one on (or near) each of the two open edges.
+    pub edges: Vec<Point3>,
+    /// `face` (default): a new face between the two, tangent to the faces it joins where they go on
+    /// from each other. `together`: the first edge is put on the second, which stays, with no new
+    /// face.
+    #[serde(default)]
+    pub how: Option<String>,
+    /// With `face`: the scan met no farther than this from the way across. Default: a quarter of
+    /// how far apart the edges are. Where there is no scan the face spans smoothly.
+    #[serde(default)]
+    pub reach: Option<LengthExpr>,
+    /// The scan. Default: the selected mesh body, else the design's only one; none is needed.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The plane the Free Form is kept a mirror image in (`YZ`, `XZ`, `XY`, a construction plane's
+    /// name, `{point, normal}`, or `none`): the edges' mirror images are joined too. Default: the
+    /// plane the design keeps for the Free Form, if any.
+    #[serde(default)]
+    pub symmetry: Option<Value>,
+}
+
+/// What `scan.join_edges` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanJoinEdgesResult {
+    /// The Free Form, and how many faces it has now.
+    pub surface: String,
+    pub faces: usize,
+    /// With `face`: the new face (its place among the faces, from 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<usize>,
+    /// With Symmetry: how many mirror images of it were added too (0 when it is its own).
+    pub twins: usize,
+    /// With `together`: how many pairs of edges became one.
+    pub sewn: usize,
+    /// How far apart the two edges were, mm.
+    pub gap: f64,
+    /// With `face`: the scan, and how far the new face is from it where there is scan under it (root
+    /// mean square and largest, mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// How far from tangent the faces meet at worst where they are held tangent, in degrees.
+    pub kink: f64,
+    /// Corners where other than four faces meet (inside) or more than three (on the edge).
+    pub irregular: usize,
+    /// The Import feature that keeps the surface.
+    pub feature: u64,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// `scan.pull_edges` (Pull Edges): a face pulled out of each of several open edges of a Free Form
+/// at once, those out of edges that meet sharing a side: onto the scan, or straight on the way the
+/// surface runs, off the scan. One undo step.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanPullEdgesParams {
+    /// The Free Form. Default: the selected one, else the one made last.
+    #[serde(default)]
+    pub surface: Option<String>,
+    /// A point on (or near) each open edge to pull, in mm. At least one.
+    pub edges: Vec<Point3>,
+    /// Which way and how far the edges go, `[x, y, z]` in mm: the faces are then fitted to the
+    /// scan. This or `straight`.
+    #[serde(default)]
+    pub by: Option<Point3>,
+    /// How far the faces go straight on from the surface, leaving the scan alone (to reach past it
+    /// for a trim). This or `by`.
+    #[serde(default)]
+    pub straight: Option<LengthExpr>,
+    /// With `by`: the scan met no farther than this from a place. Default: no limit.
+    #[serde(default)]
+    pub reach: Option<LengthExpr>,
+    /// With `by`: the scan. Default: the selected mesh body, else the design's only one.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The plane the Free Form is kept a mirror image in (`YZ`, `XZ`, `XY`, a construction plane's
+    /// name, `{point, normal}`, or `none`): the faces' mirror images are added too. Default: the
+    /// plane the design keeps for the Free Form, if any.
+    #[serde(default)]
+    pub symmetry: Option<Value>,
+}
+
+/// What `scan.pull_edges` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanPullEdgesResult {
+    /// The Free Form, and how many faces it has now.
+    pub surface: String,
+    pub faces: usize,
+    /// The new faces (their places among the faces, from 0), without their mirror images.
+    pub added: Vec<usize>,
+    /// With Symmetry: how many mirror images were added too.
+    pub twins: usize,
+    /// With `by`: the scan, and how far the new faces are from it (root mean square and largest,
+    /// mm), on the side of a thin wall they follow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// How far from tangent the faces meet at worst where they are held tangent, in degrees.
+    pub kink: f64,
+    /// Corners where other than four faces meet (inside) or more than three (on the edge).
+    pub irregular: usize,
     /// The Import feature that keeps the surface.
     pub feature: u64,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
@@ -1932,6 +2093,10 @@ pub struct ScanEditNetParams {
     /// The line the change is at (all but refine).
     #[serde(default)]
     pub line: Option<ScanNetLine>,
+    /// split, in place of `line`: a point in mm on (or near) an edge of a face. The new row runs
+    /// from there right across the net, through every face in its way.
+    #[serde(default)]
+    pub at: Option<Point3>,
     /// duplicate: the copy after the line (default) or before it.
     #[serde(default)]
     pub after: Option<bool>,
@@ -1991,6 +2156,9 @@ pub struct ScanEditSurfaceResult {
     /// `weld`: how many pairs of open sides were sewn into shared edges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sewn: Option<usize>,
+    /// `faces` in several pieces: the surface bodies the pieces besides the first were kept as.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<String>,
     /// The Import feature that keeps the surface.
     pub feature: u64,
     /// In the warn parameter-check mode: what the call's parameters got wrong.

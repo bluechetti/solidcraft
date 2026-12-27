@@ -16,7 +16,9 @@ use crate::vec_geom::Vec3Geom;
 /// Unit normal of a triangle, or `None` when degenerate or non-finite.
 #[must_use]
 pub fn triangle_normal(corners: [Vec3; 3]) -> Option<Vec3> {
-    (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalized()
+    (corners[1] - corners[0])
+        .cross(corners[2] - corners[0])
+        .normalized()
 }
 
 /// Centroid of a triangle.
@@ -69,7 +71,12 @@ pub fn tri_overlaps_box(corners: [Vec3; 3], min: Vec3, max: Vec3) -> bool {
         corners[0].y.max(corners[1].y).max(corners[2].y),
         corners[0].z.max(corners[1].z).max(corners[2].z),
     );
-    tmax.x >= min.x && tmin.x <= max.x && tmax.y >= min.y && tmin.y <= max.y && tmax.z >= min.z && tmin.z <= max.z
+    tmax.x >= min.x
+        && tmin.x <= max.x
+        && tmax.y >= min.y
+        && tmin.y <= max.y
+        && tmax.z >= min.z
+        && tmin.z <= max.z
 }
 
 /// Compute the padded AABB `[min - pad, max + pad]` of the triangles where `selected[t] == want`
@@ -265,6 +272,9 @@ mod tests {
         let (on, added) = combine_borne_totals(8.0, 10.0, 1.0, 10.0, 18.0, 20.0, 2.0, 20.0);
         assert!((on.unwrap() - 26.0 / 30.0).abs() < 1e-12);
         assert!((added.unwrap() - 3.0 / 30.0).abs() < 1e-12);
-        assert_eq!(combine_borne_totals(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), (None, None));
+        assert_eq!(
+            combine_borne_totals(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (None, None)
+        );
     }
 }

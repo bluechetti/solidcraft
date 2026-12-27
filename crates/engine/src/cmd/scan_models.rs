@@ -52,7 +52,10 @@ pub(crate) fn build(s: &Session, scan: &str, names: &[String], chord: f64, allow
         }
         let body = world.body(name).ok_or_else(|| bad(cmd, format!("there is no body `{name}`")))?;
         if !allow_meshes && body.body.is_mesh() {
-            return Err(bad(cmd, format!("`{name}` is a mesh: give the solid or fitted face built from the scan (Reconstruct builds `{scan} Reconstructed`)")));
+            return Err(bad(
+                cmd,
+                format!("`{name}` is a mesh: give the solid or fitted face built from the scan (Reconstruct builds `{scan} Reconstructed`)"),
+            ));
         }
         let (surface, sag) = super::deviation_mesh(body, chord, cmd)?;
         let next_offset = cad_geom::deviation::append_surface(&mut all, &surface, face_offset);
@@ -112,8 +115,5 @@ pub(crate) fn fingerprint(mesh: Option<&Mesh>) -> Option<(usize, usize, u64)> {
 /// Selected non-mesh B-Rep bodies (solids and fitted surface bodies) other than `scan`.
 pub(crate) fn selected_brep_models(s: &Session, scan: &str) -> Vec<String> {
     let state = s.model.state();
-    super::plan::selected_models(s, scan)
-        .into_iter()
-        .filter(|name| state.body(name).is_some_and(|b| !b.body.is_mesh()))
-        .collect()
+    super::plan::selected_models(s, scan).into_iter().filter(|name| state.body(name).is_some_and(|b| !b.body.is_mesh())).collect()
 }

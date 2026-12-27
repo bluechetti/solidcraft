@@ -13,7 +13,9 @@ use solidcraft_scan::deviation::NO_FACE;
 use solidcraft_scan::fit::Shape;
 use solidcraft_scan::form::FaceOff;
 
-use crate::schema::scan::{ScanForm, ScanFormDetail, ScanFormFace, ScanFormWeakKind, ScanModelSide, ScanModelSideFace, ScanModelSideFeature, ScanPartDeviation};
+use crate::schema::scan::{
+    ScanForm, ScanFormDetail, ScanFormFace, ScanFormWeakKind, ScanModelSide, ScanModelSideFace, ScanModelSideFeature, ScanPartDeviation,
+};
 use solidcraft_scan::part_deviation::{self, Tilt};
 
 /// The most faces a reply names.

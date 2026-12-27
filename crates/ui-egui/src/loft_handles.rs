@@ -598,7 +598,7 @@ fn reset_item(on: bool) -> Item {
 }
 
 /// A value shown beside a dragged or hovered arrow.
-fn readout(painter: &egui::Painter, at: Pos2, text: String) {
+pub(crate) fn readout(painter: &egui::Painter, at: Pos2, text: String) {
     let t = Tokens::get();
     let galley = painter.layout_no_wrap(text, egui::FontId::proportional(t.font_label), t.text);
     let rect = egui::Rect::from_min_size(at + vec2(12.0, -galley.size().y - 12.0), galley.size() + vec2(8.0, 4.0));

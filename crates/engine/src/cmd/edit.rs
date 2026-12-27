@@ -80,6 +80,14 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&DIALOG_OK_CONTRACT)
         .output(crate::schema::output_schema_for::<crate::schema::edit::DialogOkResult>)
         .params("Runs OK in the feature dialog open in the app, as Enter does; bind it to a key in Preferences. Only the app has a dialog: called here it is refused, and changes nothing"),
+    CommandSpec::new("ui.scan_edit_finished", "Show Finished Surface", crate::checked!("ui.scan_edit_finished", scan_edit_finished))
+        .icon("eye")
+        .key("Shift+F")
+        .noundo()
+        .doc_only()
+        .contract(&SCAN_EDIT_FINISHED_CONTRACT)
+        .output(crate::schema::output_schema_for::<crate::schema::edit::ScanEditFinishedResult>)
+        .params("Toggle the finished surface in Edit Surface, hiding its editing grid and handles. Headless calls are refused: they have no editor view"),
     CommandSpec::new("edit.undo", "Undo", crate::checked!("edit.undo", undo))
         .any_part()
         .icon("undo")
@@ -504,6 +512,12 @@ fn dialog_ok(_s: &mut Session, _p: &Value) -> Result<Value> {
     Err(EngineError::Other(
         "ui.dialog_ok runs OK in the dialog open in the app; a headless session has no dialog: run the dialog's command itself".into(),
     ))
+}
+
+const SCAN_EDIT_FINISHED_CONTRACT: crate::schema::TypedContract<crate::schema::edit::ScanEditFinishedParams> = crate::schema::TypedContract::new();
+
+fn scan_edit_finished(_s: &mut Session, _p: &Value) -> Result<Value> {
+    Err(EngineError::Other("ui.scan_edit_finished shows the editor's view in the app; a headless session has no editor".into()))
 }
 
 const REPEAT_CONTRACT: crate::schema::TypedContract<crate::schema::edit::RepeatParams> = crate::schema::TypedContract::new();

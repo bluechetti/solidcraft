@@ -205,7 +205,7 @@ pub use solidcraft_scan::network;
 /// Symmetry for a Free Form, as Edit Surface keeps it.
 pub use solidcraft_scan::symmetric;
 /// Shapes points are held to, refinement fixes and patterns, as Edit Surface offers them.
-pub use solidcraft_scan::{constrain, face_options, pattern};
+pub use solidcraft_scan::{arrange, constrain, face_options, pattern};
 
 /// The surface as STEP text: one face, the whole of it (its knots may be uneven or repeated).
 pub fn surface_step(surface: &NurbsSurface, cmd: &str) -> Result<String> {
@@ -386,20 +386,120 @@ pub fn faces_distance(s: &Session, scan: Option<&str>, faces: &[NurbsSurface], c
     Some((name?, count, (squares / count.max(1) as f64).sqrt(), max))
 }
 
-/// A whole network of faces, as `faces` gives it: each a net as `net` is, the faces one piece.
+/// A whole network of faces, as `faces` gives it: each a net as `net` is.
 fn faces_param(v: &Value, cmd: &str) -> Result<Vec<NurbsSurface>> {
     let list = v.as_array().filter(|a| !a.is_empty()).ok_or_else(|| bad(cmd, "`faces` must list the faces, each {count, knots, points, degree?}"))?;
     if list.len() > solidcraft_scan::network::MOST_FACES {
         return Err(bad(cmd, format!("`faces` lists at most {} faces", solidcraft_scan::network::MOST_FACES)));
     }
-    let faces: Vec<NurbsSurface> = list.iter().map(|f| net_param(f, cmd)).collect::<Result<_>>()?;
-    if faces.len() > 1 {
-        let joins = solidcraft_scan::network::joins(&faces).map_err(|e| bad(cmd, e.to_string()))?;
-        if !solidcraft_scan::network::connected(&faces, &joins) {
-            return Err(bad(cmd, "the faces must make one piece: each shares a whole side with another"));
+    list.iter().map(|f| net_param(f, cmd)).collect()
+}
+
+/// A Free Form's faces written back when they are in several pieces: the first face's piece stays
+/// the surface edited, and each other one is kept as a surface of its own, one feature each. Each
+/// keeps the edges creased by hand among its faces, and the symmetry plane when it is a mirror image
+/// in it by itself.
+fn write_pieces(
+    s: &mut Session,
+    target: &EditableSurface,
+    faces: &[NurbsSurface],
+    joins: &solidcraft_scan::network::Joins,
+    groups: &[Vec<usize>],
+    symmetry: Option<solidcraft_scan::symmetric::MirrorPlane>,
+    cmd: &str,
+) -> Result<Value> {
+    use solidcraft_scan::network;
+    let (creases, smooths) = network::held_by_hand(faces, joins);
+    let parts: Vec<(Vec<NurbsSurface>, network::Joins)> = groups
+        .iter()
+        .map(|piece| {
+            let part: Vec<NurbsSurface> = piece.iter().filter_map(|f| faces.get(*f).cloned()).collect();
+            let own = network::joins_keeping(&part, &creases, &smooths, network::ends_tolerance(&part)).map_err(|e| bad(cmd, e.to_string()))?;
+            Ok((part, own))
+        })
+        .collect::<Result<_>>()?;
+    let Some(((main, main_joins), others)) = parts.split_first() else { return Err(bad(cmd, "a surface needs a face")) };
+    let plane_of = |part: &[NurbsSurface], own: &network::Joins| symmetry.filter(|pl| super::network_edit::pairs_in(part, own, *pl).is_some());
+    // Every piece is made before the design changes.
+    let steps: Vec<String> = others
+        .iter()
+        .map(|(part, _)| match part.as_slice() {
+            [one] => surface_step(one, cmd),
+            many => network_step(many, cmd),
+        })
+        .collect::<Result<_>>()?;
+    write_faces(s, target, main, cmd)?;
+    super::network_edit::keep(s, target, main, main_joins, Some(plane_of(main, main_joins)));
+    let mut names = Vec::with_capacity(others.len());
+    for ((part, own), step) in others.iter().zip(steps) {
+        let (name, _) = keep_step(s, step, "FreeForm", "Free Form", "free form", None)?;
+        if part.len() > 1 {
+            let kept = editable(s, Some(&name), cmd)?;
+            super::network_edit::keep(s, &kept, part, own, Some(plane_of(part, own)));
+        }
+        names.push(name);
+    }
+    let mut reply = faces_reply(s, target, main, main_joins, 0, cmd)?;
+    reply["pieces"] = json!(names);
+    Ok(reply)
+}
+
+/// Shared seams cut as whole chains where a regular four-face corner carries the edge onward.
+/// A cut must separate a piece; an isolated slit would still be one surface body.
+fn split_groups(
+    faces: &[NurbsSurface],
+    joins: &solidcraft_scan::network::Joins,
+    picks: &Value,
+    plane: Option<solidcraft_scan::symmetric::MirrorPlane>,
+    cmd: &str,
+) -> Result<Vec<Vec<usize>>> {
+    use solidcraft_scan::network;
+    let list =
+        picks.as_array().filter(|a| !a.is_empty() && a.len() <= 256).ok_or_else(|| bad(cmd, "`split_edges` must list 1 to 256 shared edges"))?;
+    let reach = network::ends_tolerance(faces).max(1e-6);
+    let mut cut = Vec::new();
+    for (n, pick) in list.iter().enumerate() {
+        let seam = match (pick.get("at"), pick.get("edge")) {
+            (Some(at), None) => {
+                let point = crate::params::vec3(at).ok_or_else(|| bad(cmd, format!("`split_edges[{n}].at` must be a finite point")))?;
+                let (seam, off) = network::seam_near(faces, joins, point).ok_or_else(|| bad(cmd, "the surface has no shared edge"))?;
+                if off > faces.iter().map(default_reach).fold(1.0, f64::max) {
+                    return Err(bad(cmd, format!("`split_edges[{n}].at` is too far from a shared edge")));
+                }
+                seam
+            }
+            (None, Some(edge)) => {
+                let ends = edge.as_array().filter(|a| a.len() == 2).ok_or_else(|| bad(cmd, format!("`split_edges[{n}].edge` must have two ends")))?;
+                let (Some(a), Some(b)) = (ends.first().and_then(crate::params::vec3), ends.get(1).and_then(crate::params::vec3)) else {
+                    return Err(bad(cmd, format!("`split_edges[{n}].edge` needs two finite points")));
+                };
+                network::seam_between(faces, joins, a, b, reach).ok_or_else(|| bad(cmd, format!("`split_edges[{n}].edge` is not a shared edge")))?
+            }
+            _ => return Err(bad(cmd, format!("`split_edges[{n}]` needs either `at` or `edge`"))),
+        };
+        let chain = pick
+            .get("chain")
+            .map(Value::as_bool)
+            .unwrap_or(Some(true))
+            .ok_or_else(|| bad(cmd, format!("`split_edges[{n}].chain` must be true or false")))?;
+        let named = if chain { network::crease_chain(faces, joins, seam) } else { vec![seam] };
+        for i in named {
+            if !cut.contains(&i) {
+                cut.push(i);
+            }
+            if let (Some(pl), Some((a, b))) = (plane, network::seam_ends(faces, joins, i))
+                && let Some(twin) = network::seam_between(faces, joins, pl.reflect(a), pl.reflect(b), reach)
+                && !cut.contains(&twin)
+            {
+                cut.push(twin);
+            }
         }
     }
-    Ok(faces)
+    let groups = network::pieces_without(faces, joins, &cut);
+    if groups.len() <= network::pieces(faces, joins).len() {
+        return Err(bad(cmd, "the chosen edge does not separate the surface: choose an edge that runs to its boundary"));
+    }
+    Ok(groups)
 }
 
 /// The reply of an edit that wrote `faces` back, joined as `joins` says.
@@ -425,6 +525,7 @@ pub(super) fn faces_reply(
         faces: (faces.len() > 1).then_some(faces.len()),
         creases: (faces.len() > 1).then(|| solidcraft_scan::network::creased(joins).iter().filter(|c| **c).count()),
         sewn: None,
+        pieces: Vec::new(),
         feature: target.feature,
         param_warnings: Vec::new(),
     };
@@ -453,6 +554,7 @@ fn creased_edges(s: &mut Session, target: &EditableSurface, p: &Value, cmd: &str
     }
     let (pairs, symmetry) = super::network_edit::edit_pairs(s, target, &joins, p, cmd)?;
     let mut picks: Vec<(bool, usize)> = Vec::new();
+    let mut points: Vec<(bool, usize)> = Vec::new();
     for (key, crease) in [("crease", true), ("uncrease", false)] {
         let Some(list) = p.get(key).filter(|v| !v.is_null()) else { continue };
         let list = list
@@ -462,6 +564,31 @@ fn creased_edges(s: &mut Session, target: &EditableSurface, p: &Value, cmd: &str
         for (k, pick) in list.iter().enumerate() {
             let at = pick.get("at").filter(|v| !v.is_null());
             let edge = pick.get("edge").filter(|v| !v.is_null());
+            // One point of a shared edge alone, with its mirror image under Symmetry.
+            if let Some(v) = pick.get("point").filter(|v| !v.is_null()) {
+                if at.is_some() || edge.is_some() || pick.get("chain").is_some_and(|v| !v.is_null()) {
+                    return Err(bad(cmd, format!("`{key}[{k}].point` creases one point of an edge: give it without at, edge or chain")));
+                }
+                let near = crate::params::vec3(v).ok_or_else(|| bad(cmd, format!("`{key}[{k}].point` must be a point [x, y, z] of numbers")))?;
+                let (point, off) =
+                    network::crease_point_near(&faces, &joins, near).ok_or_else(|| bad(cmd, "the Free Form has no point on a smooth shared edge"))?;
+                if off > reach {
+                    return Err(bad(
+                        cmd,
+                        format!(
+                            "`{key}[{k}].point` is {off:.2} mm from the nearest point on a smooth shared edge, more than the reach ({reach:.2} mm)"
+                        ),
+                    ));
+                }
+                if points.iter().any(|(_, p)| *p == point) {
+                    return Err(bad(cmd, format!("`{key}[{k}]` names a point already named in this call")));
+                }
+                points.push((crease, point));
+                if let Some(twin) = pairs.as_ref().and_then(|p| p.twin.get(point).copied()).filter(|t| *t != point) {
+                    points.push((crease, twin));
+                }
+                continue;
+            }
             let seam = match (at, edge) {
                 (Some(at), None) => {
                     let near = crate::params::vec3(at).ok_or_else(|| bad(cmd, format!("`{key}[{k}].at` must be a point [x, y, z] of numbers")))?;
@@ -513,7 +640,7 @@ fn creased_edges(s: &mut Session, target: &EditableSurface, p: &Value, cmd: &str
             }
         }
     }
-    if picks.is_empty() {
+    if picks.is_empty() && points.is_empty() {
         return Err(bad(cmd, "`crease` or `uncrease` must name an edge"));
     }
     let scan: Vec<Vec3> = shade(s, str_(p, "scan"), &faces, cmd).map(|(_, sh)| sh.points.iter().map(|u| u.at).collect()).unwrap_or_default();
@@ -522,6 +649,16 @@ fn creased_edges(s: &mut Session, target: &EditableSurface, p: &Value, cmd: &str
     for (crease, seam) in picks {
         joins = if crease { network::without_tangency(&joins, seam) } else { network::with_tangency(&current, &joins, seam) };
         if let Some(next) = network::refit_near_seam(&current, &joins, seam, &scan, reach, &held) {
+            current = next;
+        }
+        if let Some(pairs) = &pairs {
+            current = pairs.kept(&current, &joins).unwrap_or(current);
+        }
+    }
+    joins = network::loose_settled(&current, &joins);
+    for (crease, point) in points {
+        joins = if crease { network::without_point_tangency(&joins, point) } else { network::with_point_tangency(&current, &joins, point) };
+        if let Some(next) = network::refit_near_point(&current, &joins, point, &scan, reach, &held) {
             current = next;
         }
         if let Some(pairs) = &pairs {
@@ -706,8 +843,8 @@ pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
     // The edits of a Free Form as a whole, each given alone.
-    const WHOLE: [&str; 6] = ["brush", "smooth", "delete_face", "weld", "keep_half", "crease"];
-    const POINTS: [&str; 8] = ["points", "moves", "hold", "net", "slide", "dots", "faces", "kept_edges"];
+    const WHOLE: [&str; 7] = ["brush", "smooth", "delete_face", "weld", "keep_half", "crease", "arrange"];
+    const POINTS: [&str; 9] = ["points", "moves", "hold", "net", "slide", "dots", "faces", "kept_edges", "split_edges"];
     let whole: Vec<&str> = WHOLE.iter().copied().filter(|k| given(k) || (*k == "crease" && given("uncrease"))).collect();
     if let Some(op) = whole.first()
         && (whole.len() > 1 || POINTS.iter().any(|k| given(k)) || str_(p, "refit").is_some_and(|r| r != "none"))
@@ -715,7 +852,7 @@ pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(
             cmd,
             format!(
-                "`{op}` edits a Free Form as a whole: give it alone (with `reach`, `scan` or `symmetry`), without points, moves, hold, net, slide, dots, faces or a refit, and without another of brush, smooth, delete_face, weld, keep_half or crease"
+                "`{op}` edits a Free Form as a whole: give it alone (with `reach`, `scan` or `symmetry`), without points, moves, hold, net, slide, dots, faces or a refit, and without another of brush, smooth, delete_face, weld, keep_half, crease or arrange"
             ),
         ));
     }
@@ -733,6 +870,9 @@ pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if let Some(v) = p.get("keep_half").filter(|v| !v.is_null()) {
         return super::network_edit::kept_half(s, &target, v, cmd);
+    }
+    if let Some(v) = p.get("arrange").filter(|v| !v.is_null()) {
+        return super::network_edit::arranged(s, &target, v, p, cmd);
     }
     // A smoothing brush dabbed on the surface.
     if let Some(v) = p.get("brush").filter(|v| !v.is_null()) {
@@ -781,9 +921,28 @@ pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
             Some(_) => Some(None),
             None => named.then_some(None),
         };
+        let groups = match p.get("split_edges").filter(|v| !v.is_null()) {
+            Some(cuts) => split_groups(&made, &joins, cuts, plane, cmd)?,
+            None => solidcraft_scan::network::pieces(&made, &joins),
+        };
+        if groups.len() > 1 {
+            let kept = symmetry.unwrap_or_else(|| super::network_edit::kept(s, &target).symmetry);
+            return write_pieces(s, &target, &made, &joins, &groups, kept, cmd);
+        }
         write_faces(s, &target, &made, cmd)?;
         super::network_edit::keep(s, &target, &made, &joins, symmetry);
         return faces_reply(s, &target, &made, &joins, 0, cmd);
+    }
+    if let Some(cuts) = p.get("split_edges").filter(|v| !v.is_null()) {
+        if ["points", "moves", "hold", "net", "slide", "dots", "kept_edges", "symmetry"].iter().any(|k| given(k))
+            || str_(p, "refit").is_some_and(|r| r != "none")
+        {
+            return Err(bad(cmd, "`split_edges` goes alone or with `faces` and `kept_edges`"));
+        }
+        let made = &target.faces;
+        let joins = super::network_edit::joins_for(s, &target, made, cmd)?;
+        let groups = split_groups(made, &joins, cuts, super::network_edit::kept(s, &target).symmetry, cmd)?;
+        return write_pieces(s, &target, made, &joins, &groups, super::network_edit::kept(s, &target).symmetry, cmd);
     }
     if let Some(list) = p.get("dots").filter(|v| !v.is_null()) {
         if ["points", "moves", "hold", "net", "slide"].iter().any(|k| given(k)) || str_(p, "refit").is_some_and(|r| r != "none") {
@@ -794,7 +953,7 @@ pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
     if given("symmetry") {
         return Err(bad(
             cmd,
-            "`symmetry` goes with an edit of a Free Form of several faces (`dots`, `faces`, `brush`, `smooth`, `crease`, `delete_face`, `weld`): the plane it is kept a mirror image in",
+            "`symmetry` goes with an edit of a Free Form of several faces (`dots`, `faces`, `brush`, `smooth`, `crease`, `delete_face`, `weld`, `arrange`): the plane it is kept a mirror image in",
         ));
     }
     if target.is_network() {
@@ -827,6 +986,7 @@ pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
             faces: None,
             creases: None,
             sewn: None,
+            pieces: Vec::new(),
             feature: target.feature,
             param_warnings: Vec::new(),
         };
@@ -992,6 +1152,7 @@ pub(super) fn edit_surface(s: &mut Session, p: &Value) -> Result<Value> {
         faces: None,
         creases: None,
         sewn: None,
+        pieces: Vec::new(),
         feature: target.feature,
         param_warnings: Vec::new(),
     };
@@ -1057,11 +1218,22 @@ pub(super) fn edit_net(s: &mut Session, p: &Value) -> Result<Value> {
     let need = |l: Option<Line>| l.ok_or_else(|| bad(cmd, format!("`{op}` needs `line`: {{row: j}} or {{column: i}}")));
     let target = editable(s, str_(p, "surface"), cmd)?;
     let fail = |e: solidcraft_scan::net::NetError| bad(cmd, e.to_string());
+    if let Some(v) = p.get("at").filter(|v| !v.is_null()) {
+        if op != "split" || line.is_some() {
+            return Err(bad(cmd, "`at` goes with split, in place of `line`: the place on an edge the new row runs across from"));
+        }
+        let at = crate::params::vec3(v).ok_or_else(|| bad(cmd, "`at` must be a point [x, y, z] of numbers"))?;
+        return row_from(s, target, at, cmd);
+    }
     if target.is_network() {
         if op != "refine" || str_(p, "in").is_some_and(|i| i != "both") {
             return Err(bad(
                 cmd,
-                format!("`{}` is a Free Form of {} faces: its net is changed as a whole (refine, both ways)", target.body, target.faces.len()),
+                format!(
+                    "`{}` is a Free Form of {} faces: its net is changed as a whole (refine, both ways) or split `at` a place on an edge",
+                    target.body,
+                    target.faces.len()
+                ),
             ));
         }
         let made = solidcraft_scan::network::refined(&target.faces).map_err(fail)?;
@@ -1111,6 +1283,32 @@ pub(super) fn edit_net(s: &mut Session, p: &Value) -> Result<Value> {
         controls: made.count(),
         line: new_line.map(line_reply),
         creases: net::creases(&made).into_iter().map(line_reply).collect(),
+        feature: target.feature,
+        param_warnings: Vec::new(),
+    };
+    serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+/// Split with `at`: a row of points across the whole net from the place on an edge nearest `at`, with
+/// its mirror image when the design keeps the Free Form one.
+fn row_from(s: &mut Session, target: EditableSurface, at: Vec3, cmd: &str) -> Result<Value> {
+    use solidcraft_scan::pattern;
+    let (side, t, off) = pattern::side_near(&target.faces, at).ok_or_else(|| bad(cmd, "the surface has no edge"))?;
+    let reach = target.faces.iter().map(default_reach).fold(1.0, f64::max);
+    if off > reach {
+        return Err(bad(cmd, format!("`at` is {off:.2} mm from the nearest edge, more than {reach:.2} mm: give a point on an edge of a face")));
+    }
+    let plane = super::network_edit::kept(s, &target).symmetry;
+    let made = pattern::row_across(&target.faces, side, t, plane).map_err(|e| bad(cmd, e.to_string()))?;
+    match made.as_slice() {
+        [one] => write_back(s, &target, one, cmd)?,
+        many => write_faces(s, &target, many, cmd)?,
+    };
+    let reply = ScanEditNetResult {
+        surface: target.body,
+        controls: made.get(side.0).map_or([0, 0], NurbsSurface::count),
+        line: None,
+        creases: Vec::new(),
         feature: target.feature,
         param_warnings: Vec::new(),
     };

@@ -1,0 +1,34 @@
+{
+  "en": {
+    "ui.scan_edit_new_piece": "New Piece",
+    "ui.scan_edit_new_piece_hint": "Click four corners round a new face on the scan, apart from the others. It can be pulled and shaped at once. OK keeps each piece that is not joined as a surface of its own."
+  },
+  "de": {
+    "ui.scan_edit_new_piece": "Neues Stück",
+    "ui.scan_edit_new_piece_hint": "Klicken Sie auf dem Scan vier Ecken rund um eine neue Fläche, getrennt von den anderen. Sie lässt sich sofort ziehen und formen. OK behält jedes nicht verbundene Stück als eigene Fläche."
+  },
+  "ja": {
+    "ui.scan_edit_new_piece": "新しいピース",
+    "ui.scan_edit_new_piece_hint": "スキャン上で、ほかの面から離れた新しい面の 4 つの角を順にクリックします。すぐに引き出したり形を整えたりできます。OK を押すと、つながっていないピースはそれぞれ別のサーフェスとして残ります。"
+  },
+  "ko": {
+    "ui.scan_edit_new_piece": "새 조각",
+    "ui.scan_edit_new_piece_hint": "스캔에서 다른 면과 떨어진 새 면의 네 모서리를 차례로 클릭합니다. 바로 끌어내고 다듬을 수 있습니다. 확인을 누르면 연결되지 않은 조각은 각각 별도의 서피스로 남습니다."
+  },
+  "zh": {
+    "ui.scan_edit_new_piece": "新建片",
+    "ui.scan_edit_new_piece_hint": "在扫描上依次单击新面的四个角，与其他面分开。新面可立即拉出和调整。单击“确定”后，未相连的每一片都保留为单独的曲面。"
+  },
+  "ar": {
+    "ui.scan_edit_new_piece": "قطعة جديدة",
+    "ui.scan_edit_new_piece_hint": "انقر أربع زوايا حول وجه جديد على المسح، بعيدًا عن الوجوه الأخرى. يمكن سحبه وتشكيله فورًا. يحفظ «موافق» كل قطعة غير متصلة كسطح مستقل."
+  },
+  "he": {
+    "ui.scan_edit_new_piece": "חלק חדש",
+    "ui.scan_edit_new_piece_hint": "לחצו על ארבע פינות סביב פאה חדשה על הסריקה, בנפרד מהאחרות. אפשר למשוך ולעצב אותה מיד. אישור שומר כל חלק שאינו מחובר כמשטח נפרד."
+  },
+  "vi": {
+    "ui.scan_edit_new_piece": "Mảnh mới",
+    "ui.scan_edit_new_piece_hint": "Nhấp bốn góc quanh một mặt mới trên bản quét, tách khỏi các mặt khác. Có thể kéo và chỉnh hình ngay. OK giữ mỗi mảnh không nối liền thành một bề mặt riêng."
+  }
+}

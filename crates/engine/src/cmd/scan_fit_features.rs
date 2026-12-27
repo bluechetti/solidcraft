@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::CommandSpec;
+use crate::doc::FeatureKind;
 use crate::params::{bad, num, str_};
 use crate::schema::scan_fit_features::{ScanFitChange, ScanFitFeaturesParams, ScanFitFeaturesResult, ScanFitShares};
 use crate::schema::{TypedContract, output_schema_for};
-use crate::doc::FeatureKind;
 use crate::{EngineError, Result, Session};
 
 const CONTRACT: TypedContract<ScanFitFeaturesParams> = TypedContract::new();
@@ -138,7 +138,6 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-
     /// `trials` searched from `now` (the shares as the design stands); the shares it leaves.
     fn values(&mut self, s: &mut Session, trials: &[&Trial], mut now: ScanFitShares) -> ScanFitShares {
         for t in trials {
@@ -196,7 +195,12 @@ impl Search<'_> {
                             match self.changed.iter_mut().find(|c| c.parameter == t.name) {
                                 Some(c) => c.to = kept,
                                 None => {
-                                    self.changed.push(ScanFitChange { feature: t.feature.clone(), parameter: t.name.clone(), from: t.value, to: kept });
+                                    self.changed.push(ScanFitChange {
+                                        feature: t.feature.clone(),
+                                        parameter: t.name.clone(),
+                                        from: t.value,
+                                        to: kept,
+                                    });
                                     self.angles.insert(t.name.clone(), t.angle);
                                 }
                             }
@@ -346,7 +350,9 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         let loop_number = name.rsplit(' ').next().filter(|k| k.parse::<u32>().is_ok()).map(|k| format!(" {k}."));
         let its_round = |f: &solidcraft_doc::Feature| {
             matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. })
-                && loop_number.as_ref().is_some_and(|k| f.name.rfind(k.as_str()).is_some_and(|at| f.name.get(at + k.len()..).is_some_and(|n| n.parse::<u32>().is_ok())))
+                && loop_number
+                    .as_ref()
+                    .is_some_and(|k| f.name.rfind(k.as_str()).is_some_and(|at| f.name.get(at + k.len()..).is_some_and(|n| n.parse::<u32>().is_ok())))
         };
         // A feature lofted through sections of its own ("Rib from Scan 5.1 Section 1"): the values
         // they name (its width, its crown), not each point's own dimension.
@@ -371,7 +377,21 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
-    let mut search = Search { scan: &scan, body: &body, tolerance, started, seconds, tried: 0, most_tries, longest: 0.0, too_big: std::collections::BTreeSet::new(), costly: BTreeMap::new(), failing: failing(s), changed: Vec::new(), angles: BTreeMap::new() };
+    let mut search = Search {
+        scan: &scan,
+        body: &body,
+        tolerance,
+        started,
+        seconds,
+        tried: 0,
+        most_tries,
+        longest: 0.0,
+        too_big: std::collections::BTreeSet::new(),
+        costly: BTreeMap::new(),
+        failing: failing(s),
+        changed: Vec::new(),
+        angles: BTreeMap::new(),
+    };
     // The values before the rounds first, with the timeline rolled back to just before the first
     // round after them: a value there rebuilt the bracket's 35 rounds on every try (9 s of 11).
     // Then all of it built again and judged as a whole: kept only where both sides agree better
@@ -380,7 +400,13 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
     // (Those built after the rounds, a boss's ribs, wait for the pass with every feature built.)
     let first = shapes.iter().map(|t| t.at).min();
     let first_round = first.and_then(|first| {
-        s.doc.features.iter().enumerate().skip(first + 1).find(|(_, f)| matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. })).map(|(k, _)| k)
+        s.doc
+            .features
+            .iter()
+            .enumerate()
+            .skip(first + 1)
+            .find(|(_, f)| matches!(f.kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. }))
+            .map(|(k, _)| k)
     });
     let early: Vec<&Trial> = shapes.iter().copied().filter(|t| first_round.is_none_or(|k| t.at < k)).collect();
     let mut now = before;
@@ -425,7 +451,9 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
                     search.changed.truncate(kept);
                     now = fitted;
                     if kept < found {
-                        first_pass = format!("; before the rounds {found} value(s) moved, {kept} kept: with the rest the design fitted worse or a feature failed");
+                        first_pass = format!(
+                            "; before the rounds {found} value(s) moved, {kept} kept: with the rest the design fitted worse or a feature failed"
+                        );
                     }
                 }
                 None => {
@@ -509,6 +537,15 @@ fn fit_features(s: &mut Session, p: &Value) -> Result<Value> {
         + stalled.as_str()
         + costly.as_str()
         + rebuilt.as_str();
-    serde_json::to_value(ScanFitFeaturesResult { scan: scan.clone(), body: body.clone(), before, after: now, changed, tried, seconds: started.elapsed().as_secs_f64(), note })
-        .map_err(|e| EngineError::Other(e.to_string()))
+    serde_json::to_value(ScanFitFeaturesResult {
+        scan: scan.clone(),
+        body: body.clone(),
+        before,
+        after: now,
+        changed,
+        tried,
+        seconds: started.elapsed().as_secs_f64(),
+        note,
+    })
+    .map_err(|e| EngineError::Other(e.to_string()))
 }

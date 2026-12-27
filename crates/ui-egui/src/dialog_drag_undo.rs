@@ -223,6 +223,7 @@ pub(crate) fn drop_placed(d: &mut Dialog) -> bool {
         Kind::ScanFreeForm(k) => k.drop_placed(),
         Kind::ScanCurve(k) => k.drop_placed(),
         Kind::ScanSelect(k) => k.drop_placed(),
+        Kind::ScanEditSurface(k) => crate::dialogs_scan_surface::drop_corners(k),
         _ => false,
     };
     if dropped {
@@ -266,7 +267,9 @@ pub(crate) fn keys(app: &mut SolveApp, ctx: &egui::Context) -> bool {
         // is Ctrl+Alt on Windows (#23867).
         let mods = if focus.is_some() { press.raw } else { press.modifiers };
         let commands = crate::keymap::commands_for(app, &crate::keymap::key_name(press.key, mods));
-        let done = (commands.contains(&"edit.undo") && step(app, true)) || (commands.contains(&"edit.redo") && step(app, false));
+        let done = (commands.contains(&"edit.undo") && step(app, true))
+            || (commands.contains(&"edit.redo") && step(app, false))
+            || (commands.contains(&"ui.scan_edit_finished") && crate::dialogs_scan_surface::toggle_finished(app));
         if done {
             ctx.input_mut(|i| i.consume_key(press.raw, press.key));
             return true;

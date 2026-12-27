@@ -360,6 +360,8 @@ mod tests {
             "scan.roll_onto_scan",
             "scan.fit_patches",
             "scan.add_face",
+            "scan.pull_edges",
+            "scan.join_edges",
             "scan.mirror_free_form",
             "scan.refit",
             "scan.tolerance",

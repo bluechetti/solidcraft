@@ -99,7 +99,7 @@ pub(super) fn invert(k: &mut EditSurface) {
 }
 
 /// The handles next to `ids` along the faces' grids (one step across or along), in every face that has them.
-fn next_to(k: &EditSurface, ids: &BTreeSet<usize>) -> BTreeSet<usize> {
+pub(super) fn next_to(k: &EditSurface, ids: &BTreeSet<usize>) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
     for &p in ids {
         for &(f, at) in k.joins.at.get(p).map_or(&[][..], Vec::as_slice) {

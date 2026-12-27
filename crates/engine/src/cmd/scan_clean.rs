@@ -243,8 +243,14 @@ pub(super) fn apply(s: &mut Session, p: &Value, body: &str, step: CleanStep, cmd
         (done, s.doc.model_body_component(scan))
     };
     let (vertices, count) = done.body.triangle_mesh().map_or((0, 0), |(p, t)| (p.len(), t.len()));
-    let applied =
-        |feature: u64, added: Option<Value>| Applied { report: done.report.clone(), triangle_count: count, vertices, feature: Some(feature), nothing: None, added };
+    let applied = |feature: u64, added: Option<Value>| Applied {
+        report: done.report.clone(),
+        triangle_count: count,
+        vertices,
+        feature: Some(feature),
+        nothing: None,
+        added,
+    };
     let kept_before = if !s.doc.scan_selections.is_empty() { super::select::kept_scans(s) } else { Vec::new() };
     let live_before = super::select::live_scan(s);
     if in_place(p) {

@@ -170,8 +170,7 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
             // Grown, the piece takes in a ring of the face it stands on, which reads as a floor its
             // prism cannot stand on: read again as it is.
             if proposals.is_empty()
-                && let Ok((ungrown, _, _)) =
-                    super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
+                && let Ok((ungrown, _, _)) = super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
             {
                 s.scan_work_region = super::super::select::make_work_region(s, &scan, ungrown, cmd)?;
                 (proposals, note) = read_both(s);
@@ -194,8 +193,7 @@ pub(super) fn reconstruct_rest(s: &mut Session, p: &Value) -> Result<Value> {
             // rank 6). The body is cut back to that face, over the piece as it is, not grown.
             if round.kept.is_empty()
                 && inside
-                && let Ok((ungrown, _, _)) =
-                    super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
+                && let Ok((ungrown, _, _)) = super::super::select::unexplained_for_models_cached(s, &scan, &active_solids, fitted_tri, skip, 0, cmd)
             {
                 s.scan_work_region = super::super::select::make_work_region(s, &scan, ungrown, cmd)?;
                 tried(
@@ -750,11 +748,9 @@ pub(super) fn to_cad(s: &mut Session, p: &Value) -> Result<Value> {
     if built && rest > 0 {
         stage("Scan to CAD: building what is left");
     }
-    let mut rest = (built && rest > 0)
-        .then(|| {
-            run(s, "scan.reconstruct_rest", json!({"body": scan, "models": [solid], "rounds": rest}))
-                .unwrap_or_else(|e| json!({"error": e.to_string()}))
-        });
+    let mut rest = (built && rest > 0).then(|| {
+        run(s, "scan.reconstruct_rest", json!({"body": scan, "models": [solid], "rounds": rest})).unwrap_or_else(|e| json!({"error": e.to_string()}))
+    });
     // The other feature route. Which route a part takes is read off Find All's shapes, and a cast
     // part near the line falls either side of it by a few faces read or not (a cast bracket read
     // with no prism was stacked and held 93 % of the scan; with its flat faces found, prisms were

@@ -55,6 +55,7 @@
 //!   plane, a cut-out for each part standing off it, and the scan's own edge to check against.
 
 pub mod align;
+pub mod arrange;
 pub mod base;
 pub mod bolt_pattern;
 pub mod boundary_face;
@@ -83,6 +84,7 @@ pub mod holes;
 mod hull;
 pub mod inserts;
 pub mod inspect_plan;
+pub mod join;
 pub mod loft;
 pub mod markers;
 pub mod mating;
@@ -104,6 +106,7 @@ pub mod plane_handle;
 pub mod poisson;
 pub mod profile;
 pub mod progress;
+pub mod pull;
 pub mod reconstruct;
 pub mod reduce;
 pub mod register;

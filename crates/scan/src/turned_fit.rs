@@ -261,7 +261,9 @@ const RIB_FACING: f64 = 0.7;
 /// round its foot (2026-12-11); a turned profile reads them as a foot that is no circle.
 #[allow(clippy::too_many_arguments)]
 pub fn ribs(scan: &Scan, origin: Vec3, axis: Vec3, u: Vec3, radius: f64, foot: f64, top: f64, tolerance: f64) -> Vec<Rib> {
-    let (Some(d), true) = (axis.normalized(), radius > 0.0 && tolerance > 0.0 && radius.is_finite() && tolerance.is_finite()) else { return Vec::new() };
+    let (Some(d), true) = (axis.normalized(), radius > 0.0 && tolerance > 0.0 && radius.is_finite() && tolerance.is_finite()) else {
+        return Vec::new();
+    };
     let Some(u) = (u - d * u.dot(d)).normalized() else { return Vec::new() };
     let v = d.cross(u);
     let up = if top >= foot { 1.0 } else { -1.0 };

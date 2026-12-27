@@ -366,20 +366,15 @@ fn build_carried_selected(s: &Session, scan: &str, flags: Arc<Vec<bool>>, lineag
     if count == 0 {
         return None;
     }
-    let area = topology(s, scan, "scan.select")
-        .map(|topo| flags.iter().enumerate().filter(|(_, f)| **f).map(|(t, _)| topo.area(t)).sum())
-        .unwrap_or(0.0);
+    let area =
+        topology(s, scan, "scan.select").map(|topo| flags.iter().enumerate().filter(|(_, f)| **f).map(|(t, _)| topo.area(t)).sum()).unwrap_or(0.0);
     let stamp = NEXT_STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Some(Arc::new(ScanSelected { scan: scan.to_owned(), selected: flags, count, area, stamp, lineage, key, held: Mutex::new(held) }))
 }
 
 /// Record a pre-carry live selection in `s.scan_selection_history` (bounded ring buffer).
 pub(crate) fn remember_live(s: &mut Session, sel: Arc<ScanSelected>) {
-    if let Some(slot) = s
-        .scan_selection_history
-        .iter_mut()
-        .find(|(lin, name, key, _)| *lin == sel.lineage && *name == sel.scan && *key == sel.key)
-    {
+    if let Some(slot) = s.scan_selection_history.iter_mut().find(|(lin, name, key, _)| *lin == sel.lineage && *name == sel.scan && *key == sel.key) {
         slot.3 = sel;
         return;
     }
@@ -399,11 +394,7 @@ pub(crate) fn live_scan(s: &Session) -> Option<(String, Arc<solidcraft_geom::Mes
 
 /// Carry the live [`Session::scan_selection`] across topology-changing operations (Reduce, Remesh,
 /// cleanup, timeline edits, and Undo/Redo) after `self.refresh_from` has updated `self.model`.
-pub(crate) fn carry_live(
-    s: &mut Session,
-    before: Option<(String, Arc<solidcraft_geom::Mesh>, Arc<ScanSelected>)>,
-    is_history_nav: bool,
-) {
+pub(crate) fn carry_live(s: &mut Session, before: Option<(String, Arc<solidcraft_geom::Mesh>, Arc<ScanSelected>)>, is_history_nav: bool) {
     // Restore a live selection that was dropped by a destructive cleanup when undoing/redoing it.
     if before.is_none() && is_history_nav && s.scan_selection.is_none() {
         let Some((lineage, scan)) = s.scan_selection_dropped.clone() else { return };
@@ -482,10 +473,7 @@ fn set(s: &mut Session, scan: &str, flags: Vec<bool>, cmd: &str) -> Result<Value
     // The same triangles selected again keep their stamp, so an open preview is not redone.
     let (stamp, lineage) = match before.as_ref().filter(|_| !changed) {
         Some(k) => (k.stamp, k.lineage),
-        None => (
-            NEXT_STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            NEXT_LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        ),
+        None => (NEXT_STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed), NEXT_LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
     };
     if changed {
         s.scan_selection_history.clear();
@@ -742,11 +730,7 @@ fn unexplained_inner(
     drop(_s_mesh);
     let solids_fp = super::models::fingerprint(solids_mesh.as_deref());
     let fitted_fp = precomputed_fitted.map(|(fp, _)| fp).or_else(|| super::models::fingerprint(fitted_mesh.as_deref()));
-    let label = if models.len() == 1 {
-        models[0].as_str()
-    } else {
-        "the model"
-    };
+    let label = if models.len() == 1 { models[0].as_str() } else { "the model" };
     let count = topology.triangle_count();
     // The scan's distances from the body/models and the pieces they leave, as last read where the
     // scan, the models' meshes (bit for bit) and the budget are those of then: the rest rounds ask
@@ -778,13 +762,9 @@ fn unexplained_inner(
                         }
                         None => fitted_d.to_vec(),
                     },
-                    _ => solidcraft_scan::deviation::measure_hybrid(
-                        &middles,
-                        solids_mesh.as_deref(),
-                        fitted_mesh.as_deref(),
-                        tolerance,
-                        f64::INFINITY,
-                    ),
+                    _ => {
+                        solidcraft_scan::deviation::measure_hybrid(&middles, solids_mesh.as_deref(), fitted_mesh.as_deref(), tolerance, f64::INFINITY)
+                    }
                 };
                 Arc::new(values)
             };

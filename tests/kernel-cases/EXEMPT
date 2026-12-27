@@ -625,6 +625,7 @@ scan.free_form                     tested in crates/doc/src/scan_recipe.rs and c
 scan.furring                       tested in crates/ui-egui/src/lib.rs
 scan.furring_proposals             tested in crates/scan/src/furring.rs (the proposals' maths; no engine test of the command)
 scan.hole_it                       tested in crates/ui-egui/src/dialogs_scan_reconstruct.rs and crates/engine/src/cmd/scan_reconstruct_tests.rs
+scan.join_edges                    tested in crates/scan/src/join.rs, crates/engine/src/cmd/scan_tests.rs and crates/ui-egui/src/dialogs_scan_surface.rs
 scan.keep_selection                tested in crates/ui-egui/src/deferred.rs and crates/engine/src/cmd/scan_tests.rs
 scan.known_size                    tested in crates/engine/src/cmd/scan_reconstruct_tests.rs
 scan.loft_it                       tested in crates/engine/src/cmd/scan_reconstruct_tests.rs
@@ -640,6 +641,7 @@ scan.pattern_it                    tested in crates/ui-egui/src/dialogs_scan_rec
 scan.pipe_it                       tested in crates/engine/src/cmd/scan_reconstruct_tests.rs
 scan.plan                          tested in crates/engine/src/cmd/scan_reconstruct_tests.rs
 scan.plan_region                   tested in crates/ui-egui/src/scan_regions.rs and crates/ui-egui/src/agent_chat/tests.rs
+scan.pull_edges                    tested in crates/scan/src/pull.rs, crates/engine/src/cmd/scan_tests.rs and crates/ui-egui/src/dialogs_scan_surface.rs
 scan.quick_align                   tested in crates/ui-egui/src/deferred.rs and crates/engine/src/cmd/scan_tests.rs
 scan.radius                        tested in crates/ui-egui/src/scan_radius.rs and crates/engine/src/cmd/scan_fillet_tests.rs
 scan.reconstruct                   tested in crates/mcp/src/tests.rs and crates/ui-egui/src/deferred.rs
@@ -913,6 +915,7 @@ ui.appBarReset                    the view: restores the app bar's default layou
 ui.assistant                      the view: camera, layout, display
 ui.dialog_ok                      the view: runs OK of the open feature dialog; tested in crates/engine/src/cmd/edit_tests.rs and crates/ui-egui/src/dialogs.rs
 ui.palette                        the view: the command search; tested in crates/ui-egui/src/keymap.rs
+ui.scan_edit_finished             the view: toggles Edit Surface's finished preview; tested in crates/ui-egui/src/dialogs_scan_surface.rs
 ui.toggle_visibility              the view: hides what the app has selected; tested in crates/ui-egui/src/keymap.rs
 view.ambient_occlusion            the view: camera, layout, display
 view.angle_readout                the view: camera, layout, display

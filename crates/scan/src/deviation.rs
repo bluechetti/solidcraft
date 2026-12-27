@@ -61,11 +61,7 @@ pub fn measure_hybrid(points: &[Vec3], solids: Option<&Mesh>, fitted: Option<&Me
             let solid_d = measure(points, s, tolerance, reach).values;
             let fitted_d = measure_unsigned_with(points, &TriangleTree::new(f), reach);
             let tol = tolerance as f32;
-            solid_d
-                .into_iter()
-                .zip(fitted_d)
-                .map(|(ds, df)| cad_geom::deviation::hybrid_distance(Some(ds), df, tol))
-                .collect()
+            solid_d.into_iter().zip(fitted_d).map(|(ds, df)| cad_geom::deviation::hybrid_distance(Some(ds), df, tol)).collect()
         }
         (None, None) => vec![f32::NAN; points.len()],
     }
@@ -1242,12 +1238,7 @@ mod tests {
         let solid = box_mesh(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
         // Open sheet lying on z = 10 over x in [10, 20] (top of a missing right-hand wing).
         let open_up = Mesh {
-            positions: vec![
-                Vec3::new(10.0, 0.0, 10.0),
-                Vec3::new(20.0, 0.0, 10.0),
-                Vec3::new(20.0, 10.0, 10.0),
-                Vec3::new(10.0, 10.0, 10.0),
-            ],
+            positions: vec![Vec3::new(10.0, 0.0, 10.0), Vec3::new(20.0, 0.0, 10.0), Vec3::new(20.0, 10.0, 10.0), Vec3::new(10.0, 10.0, 10.0)],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             ..Default::default()
         };

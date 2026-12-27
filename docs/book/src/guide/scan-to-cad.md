@@ -94,8 +94,30 @@ scan and refits round them. Each of these is kept as a **scan surface** (the Sca
 feature in the history), and double-clicking one there opens Edit Surface. Edit Surface opens with
 a dragged point staying on the scan under the pointer and the points round it following; its
 **Starts with** choice opens it with the other points staying put, lifted off the scan, or on the
-control net with snapping off, and is kept for next time. With its **Grow from Edge** on, dragging
-a point on an open edge pulls a new face out of that edge.
+control net with snapping off, and is kept for next time. An open edge under the pointer shows an
+arrow: drag it to pull a new face out of that edge onto the scan. Double-click an edge first to
+choose its whole run, and the arrow pulls all of it; hold Shift to go straight on, off the scan. **New Piece** starts
+another face anywhere on the scan while you edit: click its four corners, then pull and shape it
+like the rest. **Join Edges** closes a gap: click two open edges and a face joins them, on the scan
+where there is some and spanning smoothly over a hole in it; letting an edge's arrow go on the other
+edge does the same. Double-click an edge and drag it onto another to make the two one, with no new
+face. OK keeps each piece that is not joined to the others as a surface of its own.
+Right-click a point to fit the selection to the scan, or an edge (or a point on it) to add, join,
+crease or split it.
+**Add Row Here** on an edge puts one more row of points right across the net from that spot, for
+detail just where you need it; the surface stays as it is until you move them.
+**Split at Edge** follows a shared edge across regular corners to the boundary; the marked cut
+becomes separate surface bodies when you press OK, with no change to the faces' shape. **Show
+Finished Surface** (Shift+F) hides the editing grid and handles until you toggle it again.
+
+With several points chosen, drag the ring round them to turn them or the square beside it to scale
+them; the panel takes typed values and other axes. The guide lines through the choice move it along X,
+Y or Z, or along the way the surface faces. **Same X**, **Same Y** and **Same Z** in the right-click
+menu line the points up.
+Hold Alt once a drag has begun, or tick **Fine drag**, to move a tenth as far as the pointer. With
+**Snap to scan** set to **Straight along normal**, points drop straight onto the scan and those over a
+hole stay where they are. **Crease at Point** sharpens a shared edge at the chosen point alone, fading
+out along the edge. **See-through scan** shows the faces behind the scan while you edit.
 
 **7. Finish the surfaces.** The FREEFORM panel's drop-down also has **Trim**, **Stitch**, **Patch** and
 **Thicken**, the same commands as on the SURFACE tab, so a scan surface can be trimmed to a

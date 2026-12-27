@@ -152,7 +152,7 @@ pub fn foot(surface: &NurbsSurface, p: Vec3) -> Option<Foot> {
 
 /// The scan the surface covers, as the middles of its triangles: those whose foot is inside the
 /// surface, within `reach` of it, and facing the way the surface does there (within 45°, and on the
-/// side most of them face, so neither a wall the surface's edge comes near nor the far side of a
+/// side the nearest of them face, so neither a wall the surface's edge comes near nor the far side of a
 /// thin part counts), at most `limit` of them (thinned evenly).
 pub fn covered(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: usize) -> Vec<Vec3> {
     covered_facing(scan, surface, reach, limit).0
@@ -162,6 +162,14 @@ pub fn covered(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: usize) ->
 thread_local! {
     /// Counts the feet [`covered_facing`] looks for, when a test on this thread sets it.
     static FEET: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// How much a place of the scan `off` from a surface counts for which side of the scan the surface
+/// lies on, when scan within `reach` was looked at: the nearer the more, so the far side of a thin
+/// wall does not win by having more triangles. Within a fiftieth of the reach all count about alike.
+pub(crate) fn side_weight(off: f64, reach: f64) -> f64 {
+    let near = 1.0 + off / (reach / 50.0).max(1e-9);
+    1.0 / (near * near)
 }
 
 /// [`covered`], and which way the scan's outside is from the surface: 1 along the surface's own
@@ -187,7 +195,7 @@ pub fn covered_facing(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: us
     let feet = FEET.with(|f| f.borrow().clone());
     // Each foot is found on its own, so they are found side by side (crate::par, in order): one
     // by one, Edit Surface's command took 190 ms on a 180,000 triangle scan, 160 of it here.
-    let facing: Vec<(Vec3, f64)> = crate::par::map(near.len(), |k| {
+    let facing: Vec<(Vec3, f64, f64)> = crate::par::map(near.len(), |k| {
         let &(m, n) = near.get(k)?;
         #[cfg(test)]
         if let Some(feet) = &feet {
@@ -197,13 +205,13 @@ pub fn covered_facing(scan: &Scan, surface: &NurbsSurface, reach: f64, limit: us
         let f = foot_from(surface, &net, m, u, v).filter(|f| f.inside && f.point.dist(m) <= reach)?;
         let (_, su, sv) = frame(surface, &net, f.u, f.v)?;
         let along = n.dot(su.cross(sv).normalized()?);
-        (along.abs() >= std::f64::consts::FRAC_1_SQRT_2).then_some((m, along))
+        (along.abs() >= std::f64::consts::FRAC_1_SQRT_2).then_some((m, along, side_weight(f.point.dist(m), reach)))
     })
     .into_iter()
     .flatten()
     .collect();
-    let sign = facing.iter().map(|(_, d)| d.signum()).sum::<f64>().signum();
-    let kept: Vec<Vec3> = facing.into_iter().filter(|(_, d)| d.signum() == sign).map(|(m, _)| m).collect();
+    let sign = facing.iter().map(|(_, d, w)| d.signum() * w).sum::<f64>().signum();
+    let kept: Vec<Vec3> = facing.into_iter().filter(|(_, d, _)| d.signum() == sign).map(|(m, ..)| m).collect();
     (thinned(&kept, limit), if sign < 0.0 { -1.0 } else { 1.0 })
 }
 

@@ -1,0 +1,34 @@
+{
+  "en": {
+    "cmd.scan_pull_edges": "Pull Edges",
+    "ui.scan_edit_pull_hint": "Drag the arrow by an open edge to pull out a new face. Double-click an edge to choose its whole run and pull it together. Hold Shift to go straight on, off the scan."
+  },
+  "de": {
+    "cmd.scan_pull_edges": "Kanten herausziehen",
+    "ui.scan_edit_pull_hint": "Den Pfeil an einer offenen Kante ziehen, um eine neue Fläche herauszuziehen. Ein Doppelklick auf eine Kante wählt ihren ganzen Zug, der dann zusammen gezogen wird. Mit Umschalt geht es gerade weiter, weg vom Scan."
+  },
+  "ja": {
+    "cmd.scan_pull_edges": "端を引き出す",
+    "ui.scan_edit_pull_hint": "開いた端の矢印をドラッグすると、新しい面を引き出します。端をダブルクリックすると、ひと続きの端をまとめて選んで引き出せます。Shift を押している間は、スキャンに合わせずまっすぐ延ばします。"
+  },
+  "ko": {
+    "cmd.scan_pull_edges": "모서리 끌어내기",
+    "ui.scan_edit_pull_hint": "열린 모서리의 화살표를 끌어 새 면을 끌어냅니다. 모서리를 두 번 클릭하면 이어진 모서리 전체를 선택해 함께 끌 수 있습니다. Shift를 누르고 있으면 스캔에 맞추지 않고 곧게 이어집니다."
+  },
+  "zh": {
+    "cmd.scan_pull_edges": "拉出边",
+    "ui.scan_edit_pull_hint": "拖动开放边旁的箭头可拉出新面。双击一条边可选中整串相连的边并一起拉出。按住 Shift 则沿原方向笔直延伸，不贴合扫描。"
+  },
+  "ar": {
+    "cmd.scan_pull_edges": "سحب الحواف",
+    "ui.scan_edit_pull_hint": "اسحب السهم بجوار حافة مفتوحة لإخراج وجه جديد. انقر حافة نقرًا مزدوجًا لاختيار امتدادها كله وسحبه معًا. اضغط Shift مطولًا للمتابعة باستقامة بعيدًا عن المسح."
+  },
+  "he": {
+    "cmd.scan_pull_edges": "משיכת קצוות",
+    "ui.scan_edit_pull_hint": "גררו את החץ שליד קצה פתוח כדי למשוך פאה חדשה. לחיצה כפולה על קצה בוחרת את כל הרצף שלו למשיכה יחד. החזיקו Shift כדי להמשיך ישר, בלי להיצמד לסריקה."
+  },
+  "vi": {
+    "cmd.scan_pull_edges": "Kéo cạnh",
+    "ui.scan_edit_pull_hint": "Kéo mũi tên cạnh một cạnh hở để kéo ra một mặt mới. Nhấp đúp một cạnh để chọn cả chuỗi cạnh liền nhau và kéo cùng lúc. Giữ Shift để đi thẳng tiếp, không bám theo bản quét."
+  }
+}

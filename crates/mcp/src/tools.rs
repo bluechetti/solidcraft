@@ -987,7 +987,8 @@ fn joints_word(a: &Map<String, Value>) -> Result<(), String> {
 }
 
 /// `inspect_design`'s `bodies` argument without compact output.
-const BODIES_ARG: &str = "true (default): every body as `measure` says; a list: those; \"names\": only the body names, nothing measured; false: no bodies";
+const BODIES_ARG: &str =
+    "true (default): every body as `measure` says; a list: those; \"names\": only the body names, nothing measured; false: no bodies";
 
 /// A tool result: content blocks plus the error flag. JSON is never pretty-printed, whatever
 /// the options: an agent pays for every byte, and the whitespace was a third of what agents read

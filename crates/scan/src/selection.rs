@@ -1636,9 +1636,7 @@ fn carried_impl(
         None
     } else if let Some(mesh) = was_mesh {
         match window.as_ref() {
-            Some((_, _, local)) if !local.is_empty() && local.len() * 4 < was_n && !complement => {
-                Some(TriangleTree::over_some(mesh.clone(), local))
-            }
+            Some((_, _, local)) if !local.is_empty() && local.len() * 4 < was_n && !complement => Some(TriangleTree::over_some(mesh.clone(), local)),
             _ => Some(TriangleTree::over(mesh.clone())),
         }
     } else {
@@ -1695,10 +1693,7 @@ fn carried_impl(
                 return false;
             }
             let n_now = cad_geom::deviation::triangle_normal(corners);
-            cad_geom::deviation::sample_points_seven(corners)
-                .into_iter()
-                .skip(1)
-                .any(|p| on(p, n_now) == Some(true))
+            cad_geom::deviation::sample_points_seven(corners).into_iter().skip(1).any(|p| on(p, n_now) == Some(true))
         });
         for (slot, hit) in out.iter_mut().zip(recovered) {
             if hit {

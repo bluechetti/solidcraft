@@ -15,10 +15,11 @@ use cad_values::Vec3;
 use solidcraft_geom::bspline::{Dir, NurbsSurface};
 use solidcraft_geom::prelude::*;
 
-use crate::merge::Side;
+use crate::merge::{Side, missing, unit_knots};
 use crate::net::MOST;
 use crate::network::{Joins, MOST_FACES, NetworkError, connected, joins, network_points, with_network_points};
 use crate::surface_edit::{points, with_points};
+use crate::symmetric::MirrorPlane;
 
 /// The most copies (the original included) a pattern makes.
 pub const MOST_COPIES: usize = 64;
@@ -165,54 +166,130 @@ fn dir_of(d: usize) -> Dir {
     if d == 0 { Dir::S } else { Dir::T }
 }
 
-/// The middle of the widest span of `s` along `d`, 0 to 1 along its domain.
-fn widest_middle(s: &NurbsSurface, d: usize) -> Option<f64> {
-    let (p, n, k) = (*s.degree().get(d)?, *s.count().get(d)?, s.knots().get(d)?);
-    let (lo, hi) = (*k.get(p)?, *k.get(n)?);
-    if !(hi > lo) {
-        return None;
-    }
-    let mut best: Option<(f64, f64)> = None;
-    for i in p..n {
-        let (a, b) = (*k.get(i)?, *k.get(i + 1)?);
-        if b > a && best.is_none_or(|(w, _)| b - a > w) {
-            best = Some((b - a, 0.5 * (a + b)));
-        }
-    }
-    best.map(|(_, m)| (m - lo) / (hi - lo))
-}
-
 fn insert_at(s: &NurbsSurface, d: usize, t: f64) -> Option<NurbsSurface> {
     let (p, n, k) = (*s.degree().get(d)?, *s.count().get(d)?, s.knots().get(d)?);
     let (lo, hi) = (*k.get(p)?, *k.get(n)?);
     s.insert_knot(dir_of(d), lo + (hi - lo) * t.clamp(0.0, 1.0)).ok()
 }
 
-/// The faces with the two open sides made to have as many points: the one with fewer has knots
-/// put in (its shape exactly as it was). Every face across a seam that runs the same way gets the
-/// same knots, and so on along the strip, so the seams keep their counts. The knots go in the
-/// widest spans of the face with fewer points, which are the same places on the faces beside it.
+/// The faces with the two open sides made to have as many points, on the same knots, so that one
+/// put on the other is one curve with it: each has the knots it lacks put in, taken the way the two
+/// run beside each other (its shape exactly as it was). Every face across a seam that runs the same
+/// way gets the same knots, and so on along the strip, so the seams stay seams.
 pub fn match_counts(faces: &[NurbsSurface], a: (usize, Side), b: (usize, Side)) -> Result<Vec<NurbsSurface>, PatternError> {
     let before = joins(faces)?;
     if !before.open.contains(&a) || !before.open.contains(&b) {
         return Err(PatternError::NotOpen);
     }
-    let count_of = |(f, s): (usize, Side)| faces.get(f).and_then(|face| face.count().get(s.along()).copied()).ok_or(PatternError::NotOpen);
-    let (ca, cb) = (count_of(a)?, count_of(b)?);
-    if ca == cb {
-        return Ok(faces.to_vec());
+    let ends = |(f, side): (usize, Side)| faces.get(f).and_then(|s| side.at(s, 0.0).zip(side.at(s, 1.0))).ok_or(PatternError::NotOpen);
+    let ((a0, a1), (b0, b1)) = (ends(a)?, ends(b)?);
+    let reversed = a0.dist(b1) + a1.dist(b0) < a0.dist(b0) + a1.dist(b1);
+    let (strip_a, strip_b) = (strip(&before, a), strip(&before, b));
+    let mut made = faces.to_vec();
+    // Again while either gains one: the two may be on one strip, where a knot put in for one side
+    // is the other's too.
+    for _ in 0..MATCH_ROUNDS {
+        let knots = |made: &[NurbsSurface], (f, side): (usize, Side), turned: bool| {
+            made.get(f).map(|s| unit_knots(s, side.along(), turned)).ok_or(PatternError::NotOpen)
+        };
+        let lacks_a = missing(&knots(&made, a, false)?, &knots(&made, b, reversed)?);
+        for t in &lacks_a {
+            insert_along(&mut made, &strip_a, *t)?;
+        }
+        let lacks_b = missing(&knots(&made, b, reversed)?, &knots(&made, a, false)?);
+        for t in &lacks_b {
+            insert_along(&mut made, &strip_b, if reversed { 1.0 - t } else { *t })?;
+        }
+        if lacks_a.is_empty() && lacks_b.is_empty() {
+            let after = joins(&made)?;
+            let (na, nb) = (count_of_in(&made, a), count_of_in(&made, b));
+            if after.seams.len() != before.seams.len() || na.is_none() || na != nb {
+                return Err(PatternError::Failed);
+            }
+            return Ok(made);
+        }
     }
-    let ((rep, side), extra) = if ca < cb { (a, cb - ca) } else { (b, ca - cb) };
-    let d = side.along();
-    // The strip: every (face, direction) whose points along it must be as many, and whether its
-    // parameter runs the other way from the first's.
-    let mut strip: HashMap<(usize, usize), bool> = HashMap::new();
+    Err(PatternError::Failed)
+}
+
+/// The place on a face's side nearest `p`, 0 to 1 along it, over every side of every face, and how far
+/// off `p` is.
+pub fn side_near(faces: &[NurbsSurface], p: Vec3) -> Option<((usize, Side), f64, f64)> {
+    const SAMPLES: usize = 48;
+    let mut best: Option<((usize, Side), f64, f64)> = None;
+    for (f, face) in faces.iter().enumerate() {
+        for side in crate::merge::SIDES {
+            let off = |t: f64| side.at(face, t).map_or(f64::INFINITY, |q| q.dist(p));
+            let step = 1.0 / SAMPLES as f64;
+            let Some(near) = (0..=SAMPLES).map(|k| k as f64 * step).min_by(|a, b| off(*a).total_cmp(&off(*b))) else { continue };
+            let (mut lo, mut hi) = ((near - step).max(0.0), (near + step).min(1.0));
+            for _ in 0..40 {
+                let (a, b) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+                if off(a) <= off(b) { hi = b } else { lo = a }
+            }
+            let t = 0.5 * (lo + hi);
+            if off(t).is_finite() && best.is_none_or(|(_, _, d)| off(t) < d) {
+                best = Some(((f, side), t, off(t)));
+            }
+        }
+    }
+    best
+}
+
+/// `faces` with a row of points more, from the place `t` (0 to 1) along the side `side` of a face right
+/// across the net: through its face, those across a seam from it, and so on to the open edge. The
+/// surface stays exactly as it was. With `mirror` the mirror image of the row is put in too. The place
+/// is kept clear of the rows there are, so the new one lies between two of them.
+pub fn row_across(faces: &[NurbsSurface], side: (usize, Side), t: f64, mirror: Option<MirrorPlane>) -> Result<Vec<NurbsSurface>, PatternError> {
+    let before = joins(faces)?;
+    let face = faces.get(side.0).ok_or(PatternError::NotOpen)?;
+    if !t.is_finite() {
+        return Err(PatternError::BadPlacement);
+    }
+    let at = between_rows(&unit_knots(face, side.1.along(), false), t).ok_or(PatternError::Failed)?;
+    let image = mirror.zip(side.1.at(face, at)).map(|(plane, p)| plane.reflect(p));
+    let mut made = faces.to_vec();
+    insert_along(&mut made, &strip(&before, side), at)?;
+    if let Some(p) = image
+        && let Some((twin, t, off)) = side_near(&made, p)
+        && let Some(face) = made.get(twin.0)
+        && off <= 1e-3 * twin.1.length(face)
+        // The row that crosses the plane is its own mirror image.
+        && !unit_knots(face, twin.1.along(), false).iter().any(|k| (k - t).abs() < 1e-3)
+    {
+        insert_along(&mut made, &strip(&before, twin), t)?;
+    }
+    if joins(&made)?.seams.len() != before.seams.len() {
+        return Err(PatternError::Failed);
+    }
+    Ok(made)
+}
+
+/// `t` moved no nearer than a quarter of the span it lies in to the knots at its ends.
+fn between_rows(knots: &[f64], t: f64) -> Option<f64> {
+    let t = t.clamp(0.0, 1.0);
+    knots.windows(2).filter_map(|w| Some((*w.first()?, *w.get(1)?))).find(|(a, b)| b - a > 1e-9 && t >= *a && t <= *b).map(|(a, b)| {
+        let clear = 0.25 * (b - a);
+        t.clamp(a + clear, b - clear)
+    })
+}
+
+/// Rounds of putting in the knots one side has and the other lacks.
+const MATCH_ROUNDS: usize = 8;
+
+/// A face and one of its two directions, and whether its parameter that way runs the other way from
+/// that of the side a [`strip`] is of.
+type Member = ((usize, usize), bool);
+
+/// The strip of `side`: every (face, direction) whose points along it must be as many as the side's.
+fn strip(joins: &Joins, (face, side): (usize, Side)) -> Vec<Member> {
+    let mut found: HashMap<(usize, usize), bool> = HashMap::new();
     let mut queue = VecDeque::new();
-    strip.insert((rep, d), false);
-    queue.push_back((rep, d));
+    found.insert((face, side.along()), false);
+    queue.push_back((face, side.along()));
     while let Some((f, dir)) = queue.pop_front() {
-        let flip = strip.get(&(f, dir)).copied().unwrap_or(false);
-        for seam in &before.seams {
+        let flip = found.get(&(f, dir)).copied().unwrap_or(false);
+        for seam in &joins.seams {
             let mut sides = Vec::new();
             if seam.a == f && seam.a_side.along() == dir {
                 sides.push((seam.b, seam.b_side.along()));
@@ -221,35 +298,28 @@ pub fn match_counts(faces: &[NurbsSurface], a: (usize, Side), b: (usize, Side)) 
                 sides.push((seam.a, seam.a_side.along()));
             }
             for next in sides {
-                if let std::collections::hash_map::Entry::Vacant(e) = strip.entry(next) {
+                if let std::collections::hash_map::Entry::Vacant(e) = found.entry(next) {
                     e.insert(flip != seam.reversed);
                     queue.push_back(next);
                 }
             }
         }
     }
-    let mut made = faces.to_vec();
-    for &(f, dir) in strip.keys() {
-        let n = faces.get(f).and_then(|s| s.count().get(dir).copied()).ok_or(PatternError::Failed)?;
-        if n + extra > MOST {
+    let mut members: Vec<Member> = found.into_iter().collect();
+    members.sort_unstable();
+    members
+}
+
+/// A knot put in at `t` (0 to 1 along the side the strip is of) on every face of the strip.
+fn insert_along(faces: &mut [NurbsSurface], strip: &[Member], t: f64) -> Result<(), PatternError> {
+    for &((f, dir), flip) in strip {
+        let slot = faces.get_mut(f).ok_or(PatternError::Failed)?;
+        if slot.count().get(dir).is_none_or(|n| *n >= MOST) {
             return Err(PatternError::TooMany);
         }
+        *slot = insert_at(slot, dir, if flip { 1.0 - t } else { t }).ok_or(PatternError::Failed)?;
     }
-    let mut members: Vec<((usize, usize), bool)> = strip.into_iter().collect();
-    members.sort_unstable();
-    for _ in 0..extra {
-        let t = made.get(rep).and_then(|s| widest_middle(s, d)).ok_or(PatternError::Failed)?;
-        for &((f, dir), flip) in &members {
-            let slot = made.get_mut(f).ok_or(PatternError::Failed)?;
-            *slot = insert_at(slot, dir, if flip { 1.0 - t } else { t }).ok_or(PatternError::Failed)?;
-        }
-    }
-    let after = joins(&made)?;
-    let (na, nb) = (count_of_in(&made, a), count_of_in(&made, b));
-    if after.seams.len() != before.seams.len() || na.is_none() || na != nb {
-        return Err(PatternError::Failed);
-    }
-    Ok(made)
+    Ok(())
 }
 
 fn count_of_in(faces: &[NurbsSurface], (f, s): (usize, Side)) -> Option<usize> {
@@ -444,6 +514,55 @@ mod tests {
         // Equal counts: nothing to do. A side that is not open: an error.
         assert_eq!(match_counts(&made, (0, Side::LastColumn), (1, Side::FirstColumn)).unwrap(), made);
         assert_eq!(match_counts(&made, (0, Side::LastRow), (0, Side::LastColumn)), Err(PatternError::NotOpen));
+    }
+
+    /// 5 points beside 6: their knots are at a half and at thirds, so both get all three, and the
+    /// two sides are one curve wherever one is put on the other, not only at its points.
+    #[test]
+    fn sides_with_knots_in_different_places_get_the_same_ones() {
+        let right = {
+            let c = [Vec3::new(12.0, 10.0, 0.0), Vec3::new(12.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0), Vec3::new(20.0, 10.0, 0.0)];
+            surface(&net_over(c, 6), 6).unwrap()
+        };
+        let faces = [square(0.0, 0.0, 10.0, 5), right];
+        // The right face's first row runs down, beside the left's last column running up.
+        let made = match_counts(&faces, (0, Side::LastColumn), (1, Side::FirstRow)).unwrap();
+        assert_eq!((made[0].count(), made[1].count()), ([5, 7], [7, 6]));
+        let (up, down) = (unit_knots(&made[0], 1, false), unit_knots(&made[1], 0, true));
+        assert!(up.iter().zip(&down).all(|(x, y)| (x - y).abs() < 1e-12), "{up:?} {down:?}");
+        for (f, g) in faces.iter().zip(&made) {
+            assert!(f.eval(0.3, 0.7).unwrap().dist(g.eval(0.3, 0.7).unwrap()) < 1e-9, "the shape as it was");
+        }
+    }
+
+    /// A row put in at a place on an edge runs right across the net from there, and leaves the shape,
+    /// the seams and the faces beside the strip as they were.
+    #[test]
+    fn a_row_runs_across_the_net_from_the_place_on_an_edge() {
+        let faces = [square(0.0, 0.0, 10.0, 5), square(10.0, 0.0, 10.0, 5), square(0.0, 10.0, 10.0, 5)];
+        let (side, t, off) = side_near(&faces, Vec3::new(10.0, 3.5, 0.1)).unwrap();
+        let there = side.1.at(&faces[side.0], t).unwrap();
+        assert!(there.dist(Vec3::new(10.0, 3.5, 0.0)) < 1e-6 && (off - 0.1).abs() < 1e-6 && side.0 < 2, "{side:?} {t} {off}");
+        let made = row_across(&faces, side, t, None).unwrap();
+        assert_eq!([made[0].count(), made[1].count(), made[2].count()], [[5, 6], [5, 6], [5, 5]]);
+        assert_eq!(joins(&made).unwrap().seams.len(), 2);
+        for (f, g) in faces.iter().zip(&made) {
+            assert!(f.eval(0.3, 0.7).unwrap().dist(g.eval(0.3, 0.7).unwrap()) < 1e-9, "the shape as it was");
+        }
+        // On a row there is already, or at a corner: put between, never on it.
+        for t in [0.0, 0.5, 1.0] {
+            let made = row_across(&faces, side, t, None).unwrap();
+            let knots = unit_knots(&made[0], 1, false);
+            assert!(knots.windows(2).all(|w| w[1] - w[0] < 1e-12 || w[1] - w[0] > 0.1), "{t}: {knots:?}");
+        }
+        assert_eq!(row_across(&faces, side, f64::NAN, None), Err(PatternError::BadPlacement));
+        assert!(row_across(&faces, (9, side.1), 0.5, None).is_err());
+        assert!(side_near(&[], Vec3::ZERO).is_none());
+        // Mirrored in y = 5: the image goes in too; right on the plane the row is its own.
+        let plane = MirrorPlane::new(Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, 1.0, 0.0)).unwrap();
+        let pair = [square(0.0, 0.0, 10.0, 4), square(10.0, 0.0, 10.0, 4)];
+        assert_eq!(row_across(&pair, side, 0.3, Some(plane)).unwrap()[1].count(), [4, 6]);
+        assert_eq!(row_across(&pair, side, 0.5, Some(plane)).unwrap()[1].count(), [4, 5]);
     }
 
     #[test]

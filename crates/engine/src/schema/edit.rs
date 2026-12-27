@@ -69,6 +69,15 @@ pub struct DialogOkParams {}
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct DialogOkResult {}
 
+/// `ui.scan_edit_finished` takes nothing: it toggles the finished view of Edit Surface.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ScanEditFinishedParams {}
+
+/// Never produced: a headless session has no editor view.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScanEditFinishedResult {}
+
 /// `edit.repeat` takes no parameters: it starts the last tool with its defaults.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]

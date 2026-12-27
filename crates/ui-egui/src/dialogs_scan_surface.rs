@@ -20,6 +20,8 @@
 //!   whole line across the faces to the edge, and a drag on a line moves it like a point.
 //! - Guides: X, Y and Z through the middle of the points chosen, in the origin axes' colours; a
 //!   drag on one moves the choice along that axis only.
+//!   A fourth runs the way the surface faces there. With several points chosen a ring round them
+//!   turns them and a square beside it scales them ([`group`]).
 //! - Control net: a handle at each control point, moved in the plane of the screen or onto the
 //!   scan, with Refit, a Falloff (a soft selection) and Slide along the surface, and the net tools
 //!   on a row or column of one face.
@@ -41,6 +43,7 @@ use std::sync::Arc;
 
 use cad_values::Vec3;
 use serde_json::{Value, json};
+use solidcraft_engine::cmd::scan::free_form::{Fit, Fitting};
 use solidcraft_engine::cmd::scan::network_edit;
 use solidcraft_engine::cmd::scan::surface::network::{self, Dot, Joins, Side};
 use solidcraft_engine::cmd::scan::surface::symmetric::{self, MirrorPlane};
@@ -53,7 +56,10 @@ use crate::SolveApp;
 use crate::dialogs::{Kind, form_row};
 use crate::ui_kit::{self, choice_row};
 
+pub(crate) mod group;
 mod guides;
+mod join;
+mod pull;
 mod select;
 mod shape;
 
@@ -71,6 +77,13 @@ const GRAB: f32 = 10.0;
 
 /// How near the pointer must be to an open edge to take it for Add Face, in pixels.
 const EDGE_GRAB: f32 = 24.0;
+
+#[derive(Clone, Copy, Debug)]
+enum MenuTarget {
+    Point,
+    Seam(usize),
+    Open(usize, Side),
+}
 
 /// The smoothing brush's circle to start with, and its least and most, in points.
 const BRUSH_SIZE: f32 = 60.0;
@@ -195,7 +208,8 @@ pub struct EditSurface {
     /// What the handles are: [`HANDLES_DOTS`] or [`HANDLES_NET`].
     pub handles: usize,
     /// Where a dragged point goes: free in the plane of the screen ([`SNAP_OFF`]), onto the scan
-    /// under the pointer ([`SNAP_POINTER`]) or onto the scan's nearest place ([`SNAP_NEAREST`]).
+    /// under the pointer ([`SNAP_POINTER`]) or onto the scan's nearest place ([`SNAP_NEAREST`]), or along the way the
+    /// surface faces there ([`SNAP_NORMAL`]).
     pub snap: usize,
     /// The scan is met no farther than this from where a point is dragged (mm; 0, no limit), so a
     /// point dragged over an opening stays where it is put.
@@ -255,6 +269,25 @@ pub struct EditSurface {
     /// The scan under the surface is coloured by how far it is from it (on by default); off, the
     /// scan is drawn as it is, so nothing sits under the points but the scan itself.
     pub colours: bool,
+    /// The scan under the surface drawn see-through, so the faces under it show.
+    pub see_through: bool,
+    /// Fine Drag: what is dragged goes a tenth as far as the pointer.
+    pub fine: bool,
+    pace: group::Pace,
+    /// The typed Turn and Scale.
+    group: Box<group::State>,
+    /// Show the finished faces alone while editing (the shortcut toggles back to the net).
+    finished_only: bool,
+    /// Split at Edge is taking a shared edge.
+    splitting: bool,
+    /// Face pairs whose shared seams will be cut on OK. Face numbers survive moving points.
+    cuts: Vec<(usize, usize)>,
+    menu_target: Option<MenuTarget>,
+    /// How far along its edge (0 to 1) the menu was opened: where Add Row Here puts the row.
+    menu_along: f64,
+    /// The menu was opened on a point: Fit Selected is offered, above the edge's actions if the point
+    /// lies on one.
+    menu_point: bool,
     /// Surface Check on each face shown.
     check: Vec<edit::SurfaceCheck>,
     /// The drag going on (boxed: the dialog's values stay small).
@@ -269,9 +302,6 @@ pub struct EditSurface {
     /// The Smoothing Brush is on: a drag evens out the points under its circle, and a stroke is
     /// going (one step of Undo Last Change for the whole stroke).
     brushing: bool,
-    /// Grow from Edge is on: a dot of an open edge dragged pulls a new face out of that edge
-    /// (controls audit 2026-12-10: it was Alt-drag, and Alt also takes points off the choice).
-    growing: bool,
     stroke: bool,
     /// The last crease click: the edge, and how many edits the history had after it (a
     /// double-click on it takes it back and creases its whole chain instead).
@@ -317,6 +347,7 @@ struct Before {
     reshaped: bool,
     creases: Vec<(Vec3, Vec3)>,
     smooths: Vec<(Vec3, Vec3)>,
+    cuts: Vec<(usize, usize)>,
 }
 
 /// How many edits Undo Last Change goes back, at most.
@@ -324,7 +355,7 @@ const HISTORY: usize = 100;
 
 /// Whether the faces were edited here: points moved or the net reshaped, which OK has not kept yet.
 pub(crate) fn edited(k: &EditSurface) -> bool {
-    k.reshaped || k.moved.iter().any(|m| *m)
+    k.reshaped || !k.cuts.is_empty() || k.moved.iter().any(|m| *m)
 }
 
 impl Default for EditSurface {
@@ -366,13 +397,22 @@ impl Default for EditSurface {
             keep_tolerance: None,
             keep_for_scan: false,
             colours: true,
+            see_through: false,
+            fine: false,
+            pace: group::Pace::default(),
+            group: Box::default(),
+            finished_only: false,
+            splitting: false,
+            cuts: Vec::new(),
+            menu_target: None,
+            menu_along: 0.5,
+            menu_point: false,
             check: Vec::new(),
             drag: None,
             adding: None,
             deleting: false,
             creasing: None,
             brushing: false,
-            growing: false,
             stroke: false,
             last_crease: None,
             brush_size: BRUSH_SIZE,
@@ -404,12 +444,14 @@ struct Loaded {
     revision: u64,
 }
 
-/// Add Face as it goes: the open edge taken (a face and its side), the far corners clicked, and
-/// the new face's points across.
+/// Add Face as it goes: the open edge taken (a face and its side) and the far corners clicked; or
+/// New Piece: four corners clicked round a face of its own; or Join Edges: the first edge taken.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Adding {
     side: Option<(usize, Side)>,
     corners: Vec<Vec3>,
+    piece: bool,
+    join: bool,
 }
 
 /// The scan under the faces: where each point lies on them, how far it is, and the coloured dots.
@@ -447,16 +489,18 @@ struct Drag {
     /// Where every dot (or network point) was when the drag began: a soft selection moves those
     /// near the points dragged from there.
     start: Arc<Vec<Vec3>>,
-    /// A dot on an open edge dragged with Grow from Edge on: the open edges it is on (a face grows
-    /// from the one the drag leaves most squarely), and where the pointer has taken it.
-    grow: Vec<(usize, Side)>,
-    to: Option<Vec3>,
+    /// Open edges pulled by an edge's grip, and the faces that would come of it.
+    pull: Option<pull::Pulling>,
     /// A corner on the network's edge dragged over another such corner: that corner, which it is
     /// welded to when let go.
     weld: Option<usize>,
-    /// Dragging along a guide: the axis (0 X, 1 Y, 2 Z) and where along it the press was, from
-    /// `from`.
-    axis: Option<(usize, f64)>,
+    /// A whole open edge dragged over another: the two, the first put on the second when let go.
+    onto: Option<(pull::Edge, pull::Edge)>,
+    /// Dragging along a guide: which (0 X, 1 Y, 2 Z, 3 the way the surface faced as the drag
+    /// began), its direction, and where along it the press was, from `from`.
+    axis: Option<(usize, Vec3, f64)>,
+    /// Turning or scaling the choice about `from`.
+    group: Option<group::Held>,
     /// Taken by a line of the grid, not a handle: `from` is the place on the line pressed, and
     /// no one point goes to the pointer.
     on_line: bool,
@@ -474,6 +518,7 @@ struct SlideFrom {
 pub const SNAP_OFF: usize = 0;
 pub const SNAP_POINTER: usize = 1;
 pub const SNAP_NEAREST: usize = 2;
+pub const SNAP_NORMAL: usize = 3;
 
 pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::SelInput>)> {
     match id {
@@ -813,6 +858,14 @@ pub(crate) fn colours_row(ui: &mut egui::Ui, on: &mut bool) {
     });
 }
 
+/// A row with a tick box, `target` its name for the tests.
+fn check_row(ui: &mut egui::Ui, label: &'static str, target: &str, on: &mut bool) {
+    form_row(ui, tr(label), |ui| {
+        let response = ui_kit::checkbox(ui, "", on);
+        crate::scenario::publish_target(target, response.rect);
+    });
+}
+
 /// How much wider than its core a mark's dark casing is (both sides together), in points.
 const CASING: f32 = 2.0;
 
@@ -1025,11 +1078,13 @@ fn joins_of(k: &EditSurface, faces: &[NurbsSurface]) -> Joins {
             joins = network::with_tangency(faces, &joins, i);
         }
     }
-    joins
+    network::with_loose_points(faces, joins, &k.creases)
 }
 
 /// The dialog started again from `faces`: nothing moved, nothing chosen, no crease but the faces' own.
 fn reset_to(k: &mut EditSurface, faces: Vec<NurbsSurface>) {
+    k.cuts.clear();
+    k.splitting = false;
     k.creases.clear();
     k.smooths.clear();
     k.creasing = None;
@@ -1066,6 +1121,7 @@ fn remember(k: &mut EditSurface) {
         reshaped: k.reshaped,
         creases: k.creases.clone(),
         smooths: k.smooths.clone(),
+        cuts: k.cuts.clone(),
     });
 }
 
@@ -1075,6 +1131,7 @@ fn undo_last(k: &mut EditSurface) {
     let restudy = before.faces.len() != k.faces.len();
     k.creases = before.creases;
     k.smooths = before.smooths;
+    k.cuts = before.cuts;
     k.joins = Arc::new(joins_of(k, &before.faces));
     k.net = network::network_points(&before.faces, &k.joins);
     k.moved = before.moved;
@@ -1136,6 +1193,7 @@ fn refresh_mirror(k: &mut EditSurface, plane: Option<MirrorPlane>) {
             show_faces(k, faces, false, None);
             k.faces = k.shown.clone();
             k.net = k.shown_net.clone();
+            group::keep_points(k);
         }
         Err(_) => {
             k.mirror = None;
@@ -1243,7 +1301,6 @@ fn symmetry_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) {
             k.deleting = false;
             k.creasing = None;
             k.brushing = false;
-            k.growing = false;
             select::clear(k);
         }
     }
@@ -1594,6 +1651,200 @@ fn seam_at(k: &EditSurface, proj: &crate::viewport::Proj, at: egui::Pos2) -> Opt
         .map(|(i, _)| i)
 }
 
+/// Seams queued for a cut, found again after the faces move.
+fn cut_seams(k: &EditSurface, cuts: &[(usize, usize)]) -> Vec<usize> {
+    k.joins
+        .seams
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| cuts.iter().any(|&(a, b)| (s.a == a && s.b == b) || (s.a == b && s.b == a)).then_some(i))
+        .collect()
+}
+
+/// Cut the chosen seam and the edge chain it continues along. A slit that leaves one connected
+/// surface is refused; OK will keep the separated pieces as distinct bodies.
+fn split_click(k: &mut EditSurface, seam: usize) {
+    let mut cuts = k.cuts.clone();
+    for i in network::crease_chain(&k.faces, &k.joins, seam) {
+        let mut named = vec![i];
+        if let (Some(pairs), Some((a, b))) = (&k.mirror, network::seam_ends(&k.faces, &k.joins, i))
+            && let Some(twin) = network::seam_between(&k.faces, &k.joins, pairs.plane.reflect(a), pairs.plane.reflect(b), 1e-6)
+        {
+            named.push(twin);
+        }
+        for n in named {
+            if let Some(s) = k.joins.seams.get(n) {
+                let pair = (s.a.min(s.b), s.a.max(s.b));
+                if !cuts.contains(&pair) {
+                    cuts.push(pair);
+                }
+            }
+        }
+    }
+    if cuts == k.cuts {
+        return;
+    }
+    let cut = cut_seams(k, &cuts);
+    if network::pieces_without(&k.faces, &k.joins, &cut).len() <= network::pieces(&k.faces, &k.joins).len() {
+        k.note = Some(tr("ui.scan_edit_split_not_separate").to_owned());
+        return;
+    }
+    remember(k);
+    k.cuts = cuts;
+    k.splitting = false;
+    k.note = None;
+}
+
+/// The face and side the menu's edge is.
+fn menu_side(k: &EditSurface, on: MenuTarget) -> Option<(usize, Side)> {
+    match on {
+        MenuTarget::Seam(i) => k.joins.seams.get(i).map(|s| (s.a, s.a_side)),
+        MenuTarget::Open(f, side) => Some((f, side)),
+        MenuTarget::Point => None,
+    }
+}
+
+/// Whether `p` on the screen lies on the menu's edge.
+fn on_menu_edge(k: &EditSurface, proj: &crate::viewport::Proj, on: MenuTarget, p: egui::Pos2) -> bool {
+    let Some((face, side)) = menu_side(k, on) else { return false };
+    let curve = k.shown.get(face).map(|s| side_on_screen(proj, s, side)).unwrap_or_default();
+    curve.windows(2).any(|w| distance_to_segment(p, w[0], w[1]) <= HANDLE)
+}
+
+/// How far along `side` of `s` (0 to 1) the place nearest `at` on the screen is.
+fn along_side(proj: &crate::viewport::Proj, s: &NurbsSurface, side: Side, at: egui::Pos2) -> f64 {
+    const PLACES: usize = 200;
+    let off = |t: f64| side.at(s, t).and_then(|p| proj.to_screen(p)).map_or(f32::INFINITY, |p| p.distance(at));
+    (0..=PLACES).map(|n| n as f64 / PLACES as f64).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0.5)
+}
+
+/// Add Row Here: a row of points right across the net from the place `t` along `side`, with its mirror
+/// image while Symmetry is on. The surface stays as it is; one step of Undo Last Change.
+fn add_row(k: &mut EditSurface, side: (usize, Side), t: f64) {
+    match solidcraft_engine::cmd::scan::surface::pattern::row_across(&k.shown, side, t, k.mirror.as_ref().map(|m| m.plane)) {
+        Ok(faces) => {
+            reshaped_to(k, faces);
+            k.note = None;
+        }
+        Err(e) => k.note = Some(e.to_string()),
+    }
+}
+
+/// The cuts waiting for OK after the faces `gone` were taken away: those of the faces left, by their
+/// numbers now.
+fn cuts_without(cuts: &[(usize, usize)], gone: &[usize]) -> Vec<(usize, usize)> {
+    let now = |f: usize| (!gone.contains(&f)).then(|| f - gone.iter().filter(|g| **g < f).count());
+    cuts.iter().filter_map(|&(a, b)| now(a).zip(now(b))).collect()
+}
+
+/// The shared menu over Edit Surface's points and edges. Its target is remembered while the
+/// pointer moves into the menu, so a picked action still acts on the place right-clicked.
+pub(crate) fn context_menu(app: &mut SolveApp, proj: &crate::viewport::Proj, response: &egui::Response) {
+    use crate::ui_kit::{Item, Menu};
+    let Some(k) = dialog(app) else { return };
+    if k.finished_only {
+        return;
+    }
+    if response.secondary_clicked() {
+        k.menu_target = response.interact_pointer_pos().and_then(|at| {
+            let edge = seam_at(k, proj, at).map(MenuTarget::Seam).or_else(|| open_edge_at(k, proj, at).map(|(f, s)| MenuTarget::Open(f, s)));
+            // A point on an edge covers it, so its menu has the edge's actions too; a point beside
+            // the edge has its own alone.
+            let point = handle_at(k, proj, at).and_then(|i| proj.to_screen(select::handle_place(k, i)?));
+            k.menu_point = point.is_some();
+            match point {
+                Some(p) => Some(edge.filter(|on| on_menu_edge(k, proj, *on, p)).unwrap_or(MenuTarget::Point)),
+                None => edge,
+            }
+        });
+        if let (Some(at), Some(face)) = (response.interact_pointer_pos(), k.menu_target.and_then(|on| menu_side(k, on)))
+            && let Some(s) = k.shown.get(face.0)
+        {
+            k.menu_along = along_side(proj, s, face.1, at);
+        }
+        if k.menu_point
+            && let Some(i) = response.interact_pointer_pos().and_then(|at| handle_at(k, proj, at))
+            && !k.picked.contains(&i)
+        {
+            select::pick_many(k, &[i], select::How::Replace);
+        }
+    }
+    let mut items = match k.menu_target {
+        Some(MenuTarget::Seam(i)) => {
+            let crease = network::creased(&k.joins).get(i).copied().unwrap_or(false);
+            vec![
+                Item::action("ui.scan_edit_row_here", tr("ui.scan_edit_row_here"), ""),
+                Item::action("ui.scan_edit_split_edge", tr("ui.scan_edit_split_edge"), ""),
+                Item::action("ui.scan_edit_crease_toggle", tr(if crease { "ui.scan_edit_uncrease_edge" } else { "ui.scan_edit_crease_edge" }), ""),
+            ]
+        }
+        Some(MenuTarget::Open(_, _)) => vec![
+            Item::action("ui.scan_edit_row_here", tr("ui.scan_edit_row_here"), ""),
+            Item::action("ui.scan_edit_add_face", tr("ui.scan_edit_add_face"), ""),
+            Item::action("ui.scan_edit_join_edges", tr("ui.scan_edit_join_edges"), ""),
+        ],
+        _ => Vec::new(),
+    };
+    if k.menu_point && k.menu_target.is_some() && loaded(k).is_some_and(|l| l.covered.is_some()) {
+        if !items.is_empty() {
+            items.insert(0, Item::sep());
+        }
+        items.insert(0, Item::action("ui.scan_edit_fit_selected", tr("ui.scan_edit_fit_selected"), ""));
+    }
+    if k.menu_point
+        && k.menu_target.is_some()
+        && let Some(crease) = group::point_action(k)
+    {
+        let id = if crease { "ui.scan_edit_crease_point" } else { "ui.scan_edit_smooth_point" };
+        items.insert(1.min(items.len()), Item::action(id, tr(id), ""));
+    }
+    // Several points chosen: line them up.
+    if k.menu_point && k.menu_target.is_some() && k.picked.len() > 1 {
+        items.push(Item::sep());
+        items.extend(group::LINE_UP.map(|id| Item::action(id, tr(id), "")));
+    }
+    let picked = Menu::context_items(response, &items);
+    let Some(item) = picked else { return };
+    let Some(k) = dialog(app) else { return };
+    match (item.id.as_str(), k.menu_target) {
+        ("ui.scan_edit_fit_selected", Some(_)) => {
+            if let Err(why) = fit_all(k) {
+                k.note = Some(why);
+            }
+        }
+        (id, Some(_)) if group::LINE_UP.contains(&id) => {
+            if let Some(axis) = group::LINE_UP.iter().position(|l| *l == id) {
+                group::level(k, axis);
+            }
+        }
+        ("ui.scan_edit_crease_point", Some(_)) => group::crease_points(k, true),
+        ("ui.scan_edit_smooth_point", Some(_)) => group::crease_points(k, false),
+        ("ui.scan_edit_split_edge", Some(MenuTarget::Seam(i))) => split_click(k, i),
+        ("ui.scan_edit_row_here", Some(on)) => {
+            if let Some(side) = menu_side(k, on) {
+                add_row(k, side, k.menu_along);
+            }
+        }
+        ("ui.scan_edit_crease_toggle", Some(MenuTarget::Seam(i))) => {
+            let crease = network::creased(&k.joins).get(i).copied().unwrap_or(false);
+            crease_click(k, i, !crease);
+        }
+        ("ui.scan_edit_add_face", Some(MenuTarget::Open(f, side))) => {
+            k.splitting = false;
+            k.adding = Some(Adding { side: Some((f, side)), ..Adding::default() });
+        }
+        ("ui.scan_edit_join_edges", Some(MenuTarget::Open(f, side))) => {
+            k.splitting = false;
+            join::begin(k, true);
+            if let Some(a) = k.adding.as_mut() {
+                a.side = Some((f, side));
+            }
+        }
+        _ => {}
+    }
+    k.menu_target = None;
+}
+
 /// Seam `seam` creased (`crease`), or made smooth again: the faces held tangent across it or not
 /// from now on, and the points near it fitted to the scan again, so they take the scan's edge
 /// there, or round it over. One step of Undo Last Change.
@@ -1661,12 +1912,13 @@ fn crease_seams(k: &mut EditSurface, seams: &[usize], crease: bool) -> bool {
             faces = next;
         }
     }
-    k.joins = Arc::new(joins);
+    k.joins = Arc::new(network::loose_settled(&faces, &joins));
     show_faces(k, faces, false, None);
     // Remembered with the creases as they were, so Undo Last Change puts the tangency back too.
     commit(k, &[]);
     k.creases = creases;
     k.smooths = smooths;
+    group::keep_points(k);
     k.note = None;
     true
 }
@@ -1714,6 +1966,7 @@ fn commit(k: &mut EditSurface, by_hand: &[usize]) {
             *m = true;
         }
     }
+    group::keep_points(k);
 }
 
 fn tr(id: &'static str) -> &'static str {
@@ -1756,13 +2009,11 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
         k.adding = None;
         k.creasing = None;
         k.brushing = false;
-        k.growing = false;
     }
-    grow_row(ui, k);
     let dots = k.handles != HANDLES_NET;
     symmetry_rows(app, ui, k);
     if l.covered.is_some() {
-        let snaps = [tr("ui.scan_edit_snap_off"), tr("ui.scan_edit_snap_pointer"), tr("ui.scan_edit_snap_nearest")];
+        let snaps = [tr("ui.scan_edit_snap_off"), tr("ui.scan_edit_snap_pointer"), tr("ui.scan_edit_snap_nearest"), tr("ui.scan_edit_snap_normal")];
         choice_row(ui, tr("ui.scan_edit_snap"), "scan_edit_snap", &mut k.snap, &snaps);
         if k.snap != SNAP_OFF {
             form_row(ui, tr("ui.scan_edit_snap_reach"), |ui| ui_kit::length_field(ui, &mut k.snap_reach, &units, decimals));
@@ -1788,6 +2039,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
         let modes = [tr("ui.scan_edit_drag_move"), tr("ui.scan_edit_drag_slide")];
         choice_row(ui, tr("ui.scan_edit_drag"), "scan_edit_drag", &mut k.drag_mode, &modes);
     }
+    ui_kit::with_row_label_tooltip(ui, tr("ui.scan_edit_fine_tip"), |ui| check_row(ui, "ui.scan_edit_fine", "dialog:scan_edit_fine", &mut k.fine));
     form_row(ui, tr("ui.scan_edit_falloff"), |ui| ui_kit::length_field(ui, &mut k.falloff, &units, decimals));
     k.falloff = if k.falloff.is_finite() { k.falloff.max(0.0) } else { 0.0 };
     select::rows(ui, k);
@@ -1800,6 +2052,9 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
             &[("rms", &crate::prefs::show_mm(app, rms, 1)), ("max", &crate::prefs::show_mm(app, max, 1))],
         );
         ui_kit::text(ui, &format!("{}: {fit}", tr("ui.scan_edit_distance")), ui_kit::Text::Note("scan_edit_distance"));
+    }
+    if l.covered.is_some() {
+        check_row(ui, "ui.scan_edit_see_through", "dialog:scan_edit_see_through", &mut k.see_through);
     }
     if k.shade.is_some() {
         colours_row(ui, &mut k.colours);
@@ -1825,7 +2080,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
             ui_kit::text(ui, tr("ui.scan_edit_folds_hint"), ui_kit::Text::Hint("scan_edit_folds_hint"));
         }
     }
-    let edited = k.moved.iter().any(|m| *m) || k.reshaped || k.faces != l.target.faces || kept_changed(k, &l);
+    let edited = k.moved.iter().any(|m| *m) || k.reshaped || !k.cuts.is_empty() || k.faces != l.target.faces || kept_changed(k, &l);
     let can_undo = !k.history.is_empty();
     if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_undo"), ui_kit::Button::Enabled(can_undo))).clicked() && can_undo {
         undo_last(k);
@@ -1851,10 +2106,12 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
     let hint = match (&k.adding, dots) {
         _ if k.keeping_half => tr("ui.scan_edit_keep_half_hint"),
         _ if k.deleting => tr("ui.scan_edit_delete_face_hint"),
+        _ if k.splitting => tr("ui.scan_edit_split_edge_hint"),
         _ if k.brushing => tr("ui.scan_edit_brush_hint"),
-        _ if k.growing => tr("ui.scan_edit_grow_hint"),
         _ if k.creasing == Some(true) => tr("ui.scan_edit_crease_hint"),
         _ if k.creasing == Some(false) => tr("ui.scan_edit_uncrease_hint"),
+        (Some(a), _) if a.piece => tr("ui.scan_edit_new_piece_hint"),
+        (Some(a), _) if a.join => tr(if a.side.is_none() { "ui.scan_edit_join_first" } else { "ui.scan_edit_join_second" }),
         (Some(a), _) if a.side.is_none() => tr("ui.scan_edit_add_face_edge"),
         (Some(_), _) => tr("ui.scan_edit_add_face_corners"),
         (None, true) => tr("ui.scan_edit_hint_dots"),
@@ -1862,30 +2119,14 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) -> bool 
     };
     ui_kit::text(ui, hint, ui_kit::Text::Hint("scan_edit_hint"));
     ui_kit::text(ui, tr("ui.scan_edit_select_hint"), ui_kit::Text::Hint("scan_edit_select_hint"));
+    if !k.joins.open.is_empty() && !k.brushing && k.adding.is_none() && !k.deleting && k.creasing.is_none() && !k.keeping_half {
+        ui_kit::text(ui, tr("ui.scan_edit_pull_hint"), ui_kit::Text::Hint("scan_edit_pull_hint"));
+    }
     // The Smoothing Brush on Ctrl+Shift (Preferences › Tools), with the points on the surface.
     if dots && app.preferences.edit_surface_brush_keys && !k.brushing && k.adding.is_none() && !k.deleting && k.creasing.is_none() {
         ui_kit::text(ui, tr("ui.scan_edit_brush_keys_hint"), ui_kit::Text::Hint("scan_edit_brush_keys_hint"));
     }
     false
-}
-
-/// Grow from Edge, on points on the surface: a dot of an open edge dragged pulls out a face. Under
-/// Starts with and Handles, the modes, so that it shows without scrolling in a 1280 × 720 window
-/// (below Add Face, the long panel hid it).
-fn grow_row(ui: &mut egui::Ui, k: &mut EditSurface) {
-    if k.handles != HANDLES_DOTS || k.joins.open.is_empty() {
-        return;
-    }
-    let style = if k.growing { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
-    if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_grow"), style)).clicked() {
-        k.growing = !k.growing;
-        k.adding = None;
-        k.deleting = false;
-        k.creasing = None;
-        k.brushing = false;
-        select::clear(k);
-        k.line = None;
-    }
 }
 
 /// Starts with: how Edit Surface opens next time (`edit_surface_start`), put in the open dialog
@@ -1909,26 +2150,62 @@ fn start_row(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut EditSurface) {
 /// Scan, one to a row.
 fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loaded) {
     let mut outcome: Option<Result<(), String>> = None;
-    let on = k.adding.is_some();
+    let on = k.adding.as_ref().is_some_and(|a| !a.piece && !a.join);
     let scan = l.covered.is_some();
     let style = if on { ui_kit::Button::SmallSelected } else { ui_kit::Button::Enabled(scan) };
     if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_add_face"), style)).clicked() && scan {
+        k.splitting = false;
+        k.finished_only = false;
         k.adding = if on { None } else { Some(Adding::default()) };
         k.deleting = false;
         k.creasing = None;
         k.brushing = false;
-        k.growing = false;
         select::clear(k);
         k.line = None;
+    }
+    let on = k.adding.as_ref().is_some_and(|a| a.piece);
+    let style = if on { ui_kit::Button::SmallSelected } else { ui_kit::Button::Enabled(scan) };
+    if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_new_piece"), style)).clicked() && scan {
+        k.splitting = false;
+        k.finished_only = false;
+        begin_piece(k, !on);
+    }
+    // Join Edges: two open edges clicked get a face between them.
+    let on = k.adding.as_ref().is_some_and(|a| a.join);
+    if on || k.joins.open.len() > 1 {
+        let style = if on { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
+        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_join_edges"), style)).clicked() {
+            k.splitting = false;
+            k.finished_only = false;
+            join::begin(k, !on);
+        }
+    }
+    if !k.joins.seams.is_empty() {
+        let style = if k.splitting { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
+        if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_split_edge"), style)).clicked() {
+            k.finished_only = false;
+            k.splitting = !k.splitting;
+            k.adding = None;
+            k.deleting = false;
+            k.creasing = None;
+            k.brushing = false;
+            k.keeping_half = false;
+            select::clear(k);
+        }
+    }
+    let style = if k.finished_only { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
+    if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_finished"), style)).clicked() {
+        k.finished_only = !k.finished_only;
     }
     if is_network(k) || k.deleting {
         let style = if k.deleting { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
         if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_delete_face"), style)).clicked() {
+            k.splitting = false;
+            k.finished_only = false;
             k.deleting = !k.deleting;
             k.adding = None;
             k.creasing = None;
             k.brushing = false;
-            k.growing = false;
             select::clear(k);
         }
     }
@@ -1938,11 +2215,12 @@ fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loade
             let on = k.creasing == Some(mode);
             let style = if on { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
             if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr(id), style)).clicked() {
+                k.splitting = false;
+                k.finished_only = false;
                 k.creasing = if on { None } else { Some(mode) };
                 k.adding = None;
                 k.deleting = false;
                 k.brushing = false;
-                k.growing = false;
                 select::clear(k);
                 k.line = None;
             }
@@ -1952,9 +2230,10 @@ fn whole_tools(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, l: &Loade
     if k.handles == HANDLES_DOTS {
         let style = if k.brushing { ui_kit::Button::SmallSelected } else { ui_kit::Button::Normal };
         if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_edit_brush"), style)).clicked() {
+            k.splitting = false;
+            k.finished_only = false;
             k.brushing = !k.brushing;
             k.stroke = false;
-            k.growing = false;
             k.adding = None;
             k.deleting = false;
             k.creasing = None;
@@ -2030,7 +2309,11 @@ fn snap_all(app: &SolveApp, k: &mut EditSurface) -> Result<(), String> {
         .iter()
         .enumerate()
         .filter(|(i, _)| wanted.binary_search(i).is_ok())
-        .filter_map(|(i, d)| on.nearest(d.at).filter(|(_, dist)| *dist <= reach).map(|(q, _)| (i, q)))
+        .filter_map(|(i, d)| {
+            // Along the way the surface faces, a point over a hole stays where it is.
+            let on = if k.snap == SNAP_NORMAL { on.along_normal(d.at, group::faced_round(k, &k.shown, i)?) } else { on.nearest(d.at) };
+            on.filter(|(_, dist)| *dist <= reach).map(|(q, _)| (i, q))
+        })
         .collect();
     if moves.is_empty() {
         return Err(tr("ui.scan_edit_no_scan").to_owned());
@@ -2097,6 +2380,8 @@ fn chosen_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, units: &s
     let group = select::chosen_ids(k);
     if group.len() > 1 {
         group_rows(ui, k, &group, units, decimals);
+        crease_point_row(ui, k);
+        group::rows(ui, k);
         return;
     }
     let Some(i) = k.chosen.filter(|i| *i < k.net.len()) else { return };
@@ -2108,6 +2393,7 @@ fn chosen_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, units: &s
         None => String::new(),
     };
     form_row(ui, tr("ui.scan_edit_point"), |ui| ui_kit::text(ui, &which, ui_kit::Text::Cell));
+    crease_point_row(ui, k);
     let p = if dots { k.shown_dots.get(i).map_or(k.net[i], |d| d.at) } else { k.net[i] };
     let mut xyz = [p.x, p.y, p.z];
     let mut typed = false;
@@ -2148,12 +2434,26 @@ fn chosen_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut EditSurface, units: &s
     }
 }
 
+/// Crease at Point, or Smooth at Point, for points chosen on a smooth shared edge.
+fn crease_point_row(ui: &mut egui::Ui, k: &mut EditSurface) {
+    let Some(crease) = group::point_action(k) else { return };
+    let id = if crease { "ui.scan_edit_crease_point" } else { "ui.scan_edit_smooth_point" };
+    if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr(id), ui_kit::Button::Normal)).clicked() {
+        group::crease_points(k, crease);
+    }
+}
+
 /// The way the surface faces at handle `i`.
 fn normal_of(k: &EditSurface, i: usize) -> Option<Vec3> {
+    normal_on(k, &k.shown, i)
+}
+
+/// The way `faces` (the dialog's, as edited or as shown) face at handle `i`.
+fn normal_on(k: &EditSurface, faces: &[NurbsSurface], i: usize) -> Option<Vec3> {
     if k.handles == HANDLES_DOTS {
-        k.shown_dots.get(i).and_then(|d| network::dot_normal(&k.shown, d))
+        k.shown_dots.get(i).and_then(|d| network::dot_normal(faces, d))
     } else {
-        k.joins.at.get(i).and_then(|a| a.first()).and_then(|&(f, at)| k.shown.get(f).and_then(|s| edit::normal_at(s, at)))
+        k.joins.at.get(i).and_then(|a| a.first()).and_then(|&(f, at)| faces.get(f).and_then(|s| edit::normal_at(s, at)))
     }
 }
 
@@ -2333,7 +2633,7 @@ fn surface_commands(k: &EditSurface) -> Result<Vec<(String, Value)>, String> {
     // Nothing changed: OK keeps the surface as it is and closes (opened on a surface New Free Form
     // or Wrap Surface had just made, OK stayed disabled until a point was dragged, and the dialog
     // could only be left by Cancel).
-    if k.faces == l.target.faces && !k.reshaped && !kept {
+    if k.faces == l.target.faces && !k.reshaped && !kept && k.cuts.is_empty() {
         return Ok(Vec::new());
     }
     let net_of = |s: &NurbsSurface| {
@@ -2355,6 +2655,18 @@ fn surface_commands(k: &EditSurface) -> Result<Vec<(String, Value)>, String> {
                 Some(p) => json!({"point": [p.point.x, p.point.y, p.point.z], "normal": [p.normal.x, p.normal.y, p.normal.z]}),
                 None => json!("none"),
             };
+            let split_edges: Vec<Value> = k
+                .cuts
+                .iter()
+                .filter_map(|&(a, b)| {
+                    let seam = k.joins.seams.iter().position(|s| (s.a == a && s.b == b) || (s.a == b && s.b == a))?;
+                    let (p, q) = network::seam_ends(many, &k.joins, seam)?;
+                    Some(json!({"edge": [[p.x, p.y, p.z], [q.x, q.y, q.z]], "chain": false}))
+                })
+                .collect();
+            if split_edges.len() != k.cuts.len() {
+                return Err(tr("ui.scan_edit_split_lost").to_owned());
+            }
             Ok(vec![(
                 "scan.edit_surface".into(),
                 json!({
@@ -2362,6 +2674,7 @@ fn surface_commands(k: &EditSurface) -> Result<Vec<(String, Value)>, String> {
                     "faces": many.iter().map(net_of).collect::<Vec<_>>(),
                     "kept_edges": {"creases": ends(creases), "smooths": ends(smooths)},
                     "symmetry": symmetry,
+                    "split_edges": (!split_edges.is_empty()).then_some(split_edges),
                 }),
             )])
         }
@@ -2373,6 +2686,13 @@ fn dialog(app: &mut SolveApp) -> Option<&mut EditSurface> {
         Some(Kind::ScanEditSurface(k)) => Some(k),
         _ => None,
     }
+}
+
+/// Show the finished surface alone, or return to its editing grid. This is view state only.
+pub(crate) fn toggle_finished(app: &mut SolveApp) -> bool {
+    let Some(k) = dialog(app) else { return false };
+    k.finished_only = !k.finished_only;
+    true
 }
 
 /// The body made by Fit Surface or Fit Patches, for the dialog's handoff to Edit Surface.
@@ -2587,9 +2907,21 @@ fn inside(outline: &[egui::Pos2], p: egui::Pos2) -> bool {
 
 /// The open edge nearest `at` on the screen, within [`EDGE_GRAB`].
 fn open_edge_at(k: &EditSurface, proj: &crate::viewport::Proj, at: egui::Pos2) -> Option<(usize, Side)> {
+    open_edge_among(k, proj, at, EDGE_GRAB, |_| true)
+}
+
+/// [`open_edge_at`] among those `wanted`, within `reach` pixels.
+fn open_edge_among(
+    k: &EditSurface,
+    proj: &crate::viewport::Proj,
+    at: egui::Pos2,
+    reach: f32,
+    wanted: impl Fn((usize, Side)) -> bool,
+) -> Option<(usize, Side)> {
     k.joins
         .open
         .iter()
+        .filter(|e| wanted(**e))
         .filter_map(|&(f, side)| {
             let s = k.shown.get(f)?;
             let curve: Vec<egui::Pos2> =
@@ -2597,7 +2929,7 @@ fn open_edge_at(k: &EditSurface, proj: &crate::viewport::Proj, at: egui::Pos2) -
             let d = curve.windows(2).map(|w| distance_to_segment(at, w[0], w[1])).fold(f32::INFINITY, f32::min);
             Some(((f, side), d))
         })
-        .filter(|(_, d)| *d <= EDGE_GRAB)
+        .filter(|(_, d)| *d <= reach)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(e, _)| e)
 }
@@ -2611,6 +2943,23 @@ fn distance_to_segment(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
 /// A click at `at`: chooses the handle under it, to type where its point goes; with Add Face on,
 /// takes an open edge, then the new face's far corners.
 pub(crate) fn choose(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2, mods: egui::Modifiers) {
+    if dialog(app).is_some_and(|k| k.finished_only) {
+        return;
+    }
+    if let Some(k) = dialog(app).filter(|k| k.splitting) {
+        if let Some(seam) = seam_at(k, proj, at) {
+            split_click(k, seam);
+        }
+        return;
+    }
+    if dialog(app).is_some_and(|k| k.adding.as_ref().is_some_and(|a| a.piece)) {
+        piece_click(app, proj, at);
+        return;
+    }
+    if dialog(app).is_some_and(|k| k.adding.as_ref().is_some_and(|a| a.join)) {
+        join::click(app, proj, at);
+        return;
+    }
     if dialog(app).is_some_and(|k| k.adding.is_some()) {
         add_face_click(app, proj, at);
         return;
@@ -2647,6 +2996,7 @@ pub(crate) fn choose(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui:
             match taken {
                 Ok(faces) => {
                     reshaped_to(k, faces);
+                    k.cuts = cuts_without(&k.cuts, &gone);
                     k.note = None;
                     k.deleting = is_network(k);
                 }
@@ -2657,10 +3007,12 @@ pub(crate) fn choose(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui:
     }
     let Some(k) = dialog(app) else { return };
     let how = select::How::of(mods);
-    if let Some(index) = handle_at(k, proj, at) {
+    if pull::grip_at(k, proj, at).is_some() {
+        // A click on a grip leaves the choice as it is (a drag on it pulls the edge).
+    } else if let Some(index) = handle_at(k, proj, at) {
         select::pick(k, index, how);
-    } else if guides::guide_at(k, proj, at).is_some() {
-        // A click on a guide leaves the choice as it is (a drag on it moves the choice).
+    } else if group::grip_at(k, proj, at).is_some() || guides::guide_at(k, proj, at).is_some() {
+        // A click on a guide leaves the choice as it is (a drag on it moves, turns or scales it).
     } else if let Some((line, _)) = select::line_at(k, proj, at) {
         // A click on a line of the grid chooses the points at its ends.
         select::pick_many(k, &line.ends, how);
@@ -2683,7 +3035,7 @@ pub(crate) fn double_click(app: &mut SolveApp, proj: &crate::viewport::Proj, at:
     }
     let Some(k) = dialog(app).filter(|k| k.adding.is_none() && !k.deleting && !k.keeping_half && !k.brushing) else { return };
     let how = select::How::of(mods);
-    if guides::guide_at(k, proj, at).is_some() {
+    if group::grip_at(k, proj, at).is_some() || guides::guide_at(k, proj, at).is_some() || pull::grip_at(k, proj, at).is_some() {
         return;
     }
     // On a line of the grid (off the handles), the whole line it is part of, across the faces.
@@ -2697,6 +3049,71 @@ pub(crate) fn double_click(app: &mut SolveApp, proj: &crate::viewport::Proj, at:
     // Otherwise a double-click on a face chooses all its points.
     if let Some(face) = face_at(k, proj, at) {
         select::pick_face(k, face, how);
+    }
+}
+
+/// New Piece on or off: the next four clicks are then the corners of a face apart from the others.
+fn begin_piece(k: &mut EditSurface, on: bool) {
+    k.adding = on.then(|| Adding { piece: true, ..Adding::default() });
+    k.deleting = false;
+    k.creasing = None;
+    k.brushing = false;
+    k.keeping_half = false;
+    select::clear(k);
+    k.line = None;
+}
+
+/// The corners clicked for a face not made yet dropped (the first Esc). Whether there were any.
+pub(crate) fn drop_corners(k: &mut EditSurface) -> bool {
+    match k.adding.as_mut() {
+        Some(a) if !a.corners.is_empty() || a.side.is_some() => {
+            *a = Adding { piece: a.piece, join: a.join, ..Adding::default() };
+            true
+        }
+        _ => false,
+    }
+}
+
+/// New Piece's click: a corner on the scan under it (else level with the corner before in the plane
+/// of the screen). The fourth makes the face, fitted to the scan, with as many points as the first
+/// face has where that is a count a new face can have.
+fn piece_click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2) {
+    let scan = dialog(app).and_then(|k| loaded(k).and_then(|l| l.covered.as_ref().map(|c| c.scan.clone())));
+    let on_scan = scan.as_deref().and_then(|scan| crate::scan_snap::scan_hit(app, proj, at, Some(scan))).map(|(_, p)| p);
+    let Some(k) = dialog(app) else { return };
+    let Some(adding) = k.adding.as_mut() else { return };
+    let level = |last: Vec3| {
+        let (o, d) = proj.ray(at);
+        let n = proj.cam.back();
+        let den = d.dot(n);
+        (den.abs() > 1e-12).then(|| o + d * ((last - o).dot(n) / den))
+    };
+    let Some(place) = on_scan.or_else(|| adding.corners.last().copied().and_then(level)) else { return };
+    adding.corners.push(place);
+    let Ok(corners) = <[Vec3; 4]>::try_from(adding.corners.clone()) else { return };
+    let count = k.faces.first().map_or(0, |f| f.count()[0]);
+    let reach = (k.snap_reach > 0.0).then_some(k.snap_reach);
+    let fitting = Fitting { count, ..Default::default() };
+    let made = solidcraft_engine::cmd::scan::free_form::make(&app.session, scan.as_deref(), corners, Fit::Follow, fitting, reach);
+    let Some(k) = dialog(app) else { return };
+    // Ready to be pulled and shaped at once: New Piece is over with its face made.
+    k.adding = None;
+    match made {
+        Ok(made) => {
+            let mut faces = k.faces.clone();
+            faces.push(made.surface);
+            if faces.len() > network::MOST_FACES {
+                k.note = Some(network::NetworkError::TooManyFaces.to_string());
+                return;
+            }
+            let faces = with_twins(k, faces);
+            reshaped_to(k, faces);
+            k.note = None;
+        }
+        Err(e) => {
+            k.adding = Some(Adding { piece: true, ..Adding::default() });
+            k.note = Some(e.to_string());
+        }
     }
 }
 
@@ -2759,25 +3176,6 @@ fn add_face_click(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Po
     }
 }
 
-/// A face dragged out of an open edge: the edge the drag left most squarely, its far corners (the
-/// edge's ends moved as the dot was), and its points across. `None` for a drag that went nowhere.
-fn grown_far(k: &EditSurface, d: &Drag) -> Option<(usize, Side, [Vec3; 2], usize)> {
-    let delta = d.to? - d.from;
-    if delta.len() < 1e-6 {
-        return None;
-    }
-    let ends = |&(f, side): &(usize, Side)| -> Option<(Vec3, Vec3)> {
-        let ids = k.joins.side(&k.faces, f, side);
-        Some((*k.net.get(*ids.first()?)?, *k.net.get(*ids.last()?)?))
-    };
-    let &(face, side) = d.grow.iter().max_by(|a, b| {
-        let square = |e: &(usize, Side)| ends(e).and_then(|(p, q)| (q - p).normalized()).map_or(0.0, |t| 1.0 - t.dot(delta).abs() / delta.len());
-        square(a).total_cmp(&square(b))
-    })?;
-    let (p, q) = ends(&(face, side))?;
-    Some((face, side, [p + delta, q + delta], rows_for(k, face, side)))
-}
-
 /// A new face's points across: as many as the face it grows from has that way.
 fn rows_for(k: &EditSurface, face: usize, side: Side) -> usize {
     let Some(s) = k.faces.get(face) else { return 4 };
@@ -2790,14 +3188,15 @@ fn rows_for(k: &EditSurface, face: usize, side: Side) -> usize {
 
 /// A primary press at `at`: takes the handle under it, if any. With `copy` (Alt held) a point on
 /// an edge of the net has its edge copied beside itself first and the copy taken, to drag the
-/// surface out (Alt-drag; the control net of one face). With Grow from Edge on, a dot of an open
-/// edge taken drags a new face out of that edge.
+/// surface out (Alt-drag; the control net of one face). A press on an open edge's grip pulls a new
+/// face out of it ([`pull`]).
 pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::Pos2, mods: egui::Modifiers, brush_keys: bool) -> bool {
     let copy = mods.alt;
     let Some(k) = dialog(app) else { return false };
-    if k.adding.is_some() || k.deleting || k.creasing.is_some() || k.keeping_half {
+    if k.adding.is_some() || k.deleting || k.creasing.is_some() || k.keeping_half || k.splitting || k.finished_only {
         return false;
     }
+    group::begin_pace(k, at, mods);
     // A stroke of the brush (on, or Ctrl+Shift held): remembered once, then a step at each place
     // the pointer goes.
     if (k.brushing || brush_keys) && k.handles == HANDLES_DOTS {
@@ -2808,15 +3207,23 @@ pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::P
         brush_at(k, proj, at);
         return true;
     }
+    if pull::begin(app, proj, at) {
+        return true;
+    }
+    let Some(k) = dialog(app) else { return false };
     let how = select::How::of(mods);
     let Some(mut index) = handle_at(k, proj, at) else {
+        // A drag begun on the ring or the square turns or scales the choice.
+        if !how.keeps() && group::begin(k, proj, at) {
+            return true;
+        }
         // A drag begun on a guide moves the choice along its axis.
         if !how.keeps()
-            && let Some(axis) = guides::guide_at(k, proj, at)
+            && let Some((axis, way)) = guides::guide_at(k, proj, at)
             && let Some(c) = select::centre(k)
-            && let Some(t0) = crate::gizmo::along(proj, at, c, guides::DIRS[axis])
+            && let Some(t0) = crate::gizmo::along(proj, at, c, way)
         {
-            return begin_choice_drag(k, c, Some((axis, t0)), false);
+            return begin_choice_drag(k, c, Some((axis, way, t0)), false);
         }
         // A drag begun on a line of the grid moves it (and the rest of the choice, when both its
         // ends are chosen already).
@@ -2847,14 +3254,20 @@ pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::P
         let group = select::dragged_with(k, index);
         let with: Vec<(usize, Vec3)> = group.iter().filter_map(|&i| k.shown_dots.get(i).map(|d| (i, d.at))).collect();
         let start = Arc::new(k.shown_dots.iter().map(|d| d.at).collect::<Vec<_>>());
-        // With Grow from Edge on, a dot of an open edge drags a new face out of that edge.
-        let grow: Vec<(usize, Side)> = if k.growing {
-            k.joins.open.iter().copied().filter(|&(f, side)| k.joins.side(&k.faces, f, side).contains(&index)).collect()
-        } else {
-            Vec::new()
-        };
-        k.drag =
-            Some(Box::new(Drag { index, from: dot.at, with, slide: None, dot: true, start, grow, to: None, weld: None, axis: None, on_line: false }));
+        k.drag = Some(Box::new(Drag {
+            index,
+            from: dot.at,
+            with,
+            slide: None,
+            dot: true,
+            start,
+            pull: None,
+            weld: None,
+            onto: None,
+            axis: None,
+            group: None,
+            on_line: false,
+        }));
         return true;
     }
     if copy && let Some(count) = base(k).map(NurbsSurface::count) {
@@ -2907,10 +3320,11 @@ pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::P
         slide,
         dot: false,
         start: Arc::new(k.net.clone()),
-        grow: Vec::new(),
-        to: None,
+        pull: None,
         weld: None,
+        onto: None,
         axis: None,
+        group: None,
         on_line: false,
     }));
     true
@@ -2918,7 +3332,7 @@ pub(crate) fn grab(app: &mut SolveApp, proj: &crate::viewport::Proj, at: egui::P
 
 /// A drag of every handle chosen, begun off them: along guide `axis` (and where along it the
 /// press was), or by a line of the grid; `from` is the place pressed.
-fn begin_choice_drag(k: &mut EditSurface, from: Vec3, axis: Option<(usize, f64)>, on_line: bool) -> bool {
+fn begin_choice_drag(k: &mut EditSurface, from: Vec3, axis: Option<(usize, Vec3, f64)>, on_line: bool) -> bool {
     let ids = select::chosen_ids(k);
     let Some(index) = k.chosen.filter(|i| ids.contains(i)).or_else(|| ids.first().copied()) else { return false };
     k.faces = k.shown.clone();
@@ -2926,13 +3340,23 @@ fn begin_choice_drag(k: &mut EditSurface, from: Vec3, axis: Option<(usize, f64)>
     let dot = k.handles == HANDLES_DOTS;
     let with: Vec<(usize, Vec3)> = ids.iter().filter_map(|&i| select::handle_place(k, i).map(|p| (i, p))).collect();
     let start = Arc::new(if dot { k.shown_dots.iter().map(|d| d.at).collect() } else { k.net.clone() });
-    k.drag = Some(Box::new(Drag { index, from, with, slide: None, dot, start, grow: Vec::new(), to: None, weld: None, axis, on_line }));
+    k.drag = Some(Box::new(Drag { index, from, with, slide: None, dot, start, pull: None, weld: None, onto: None, axis, group: None, on_line }));
     true
 }
 
-/// The handle dragged to `to` on the screen.
-pub(crate) fn drag_to(app: &mut SolveApp, proj: &crate::viewport::Proj, to: egui::Pos2) {
+/// The handle dragged to `to` on the screen, or the edges whose grip was taken: with Shift
+/// (`mods`) those go straight on.
+pub(crate) fn drag_to(app: &mut SolveApp, proj: &crate::viewport::Proj, to: egui::Pos2, mods: egui::Modifiers) {
     let _span = solidcraft_profile::span("view", "edit surface: drag");
+    // Fine Drag slows what is dragged, not the box or the brush, which go with the pointer.
+    let to = dialog(app).filter(|k| k.drag.is_some()).map_or(to, |k| group::paced(k, to, mods));
+    if dialog(app).is_some_and(|k| k.drag.as_ref().is_some_and(|d| d.pull.is_some())) {
+        pull::drag(app, proj, to, mods.shift);
+        return;
+    }
+    if dialog(app).is_some_and(|k| group::drag(k, proj, to)) {
+        return;
+    }
     if let Some(k) = dialog(app).filter(|k| k.marquee.is_some()) {
         select::drag_box(k, proj, to);
         return;
@@ -2968,10 +3392,7 @@ pub(crate) fn drag_to(app: &mut SolveApp, proj: &crate::viewport::Proj, to: egui
     };
     let reach = if reach > 0.0 { reach } else { f64::INFINITY };
     // Along a guide: every point the same way along its axis, nothing snapped.
-    let along = drag.axis.and_then(|(axis, t0)| {
-        let d = guides::DIRS.get(axis).copied()?;
-        crate::gizmo::along(proj, to, drag.from, d).map(|t| d * (t - t0))
-    });
+    let along = drag.axis.and_then(|(_, d, t0)| crate::gizmo::along(proj, to, drag.from, d).map(|t| d * (t - t0)));
     if drag.axis.is_some() && along.is_none() {
         return;
     }
@@ -2996,34 +3417,38 @@ pub(crate) fn drag_to(app: &mut SolveApp, proj: &crate::viewport::Proj, to: egui
     };
     let delta = place - drag.from;
     // Each point that goes moved as the one dragged; snapping to the nearest place puts each on the
-    // scan's nearest place to where it would go, within reach.
-    let nearest = (snap == SNAP_NEAREST && along.is_none())
+    // scan's nearest place to where it would go, within reach; snapping along the normal, where the way
+    // the surface faced as the drag began meets the scan (over a hole it stays off it).
+    let nearest = (matches!(snap, SNAP_NEAREST | SNAP_NORMAL) && along.is_none())
         .then(|| scan.as_deref().and_then(|b| solidcraft_engine::cmd::scan::curve::projector(&app.session, Some(b), "scan.edit_surface").ok()));
+    let faced: Vec<(usize, Vec3)> = match dialog(app).filter(|_| snap == SNAP_NORMAL) {
+        Some(k) => drag.with.iter().filter_map(|&(i, _)| Some((i, group::faced_round(k, &k.faces, i)?))).collect(),
+        None => Vec::new(),
+    };
+    let facing = |i: usize| faced.iter().find(|f| f.0 == i).map(|f| f.1);
     let moves: Vec<(usize, Vec3)> = drag
         .with
         .iter()
         .map(|&(i, from)| {
             let to = if i == drag.index && under.is_some() && !drag.on_line { place } else { from + delta };
             let to = match nearest.as_ref().and_then(|n| n.as_ref()) {
-                Some((_, on)) => on.nearest(to).filter(|(_, d)| *d <= reach).map_or(to, |(q, _)| q),
+                Some((_, on)) => {
+                    let found = if snap == SNAP_NORMAL { facing(i).and_then(|n| on.along_normal(to, n)) } else { on.nearest(to) };
+                    found.filter(|(_, d)| *d <= reach).map_or(to, |(q, _)| q)
+                }
                 None => to,
             };
             (i, to)
         })
         .collect();
     let Some(k) = dialog(app) else { return };
-    // Growing a face: only where the pointer has taken the edge, until it is let go.
-    if !drag.grow.is_empty() {
-        if let Some(d) = k.drag.as_mut() {
-            d.to = Some(place);
-        }
-        return;
-    }
     // A corner on the network's edge over another such corner: it goes onto it, and is welded to
     // it when let go.
     let weld = if drag.axis.is_some() || drag.on_line { None } else { weld_target(k, proj, drag.index, to) };
+    // A whole open edge over another one: it is put on it when let go.
+    let onto = if weld.is_some() { None } else { join::dropping(k, proj, to) };
     if let Some(d) = k.drag.as_mut() {
-        d.weld = weld;
+        (d.weld, d.onto) = (weld, onto);
     }
     let moves: Vec<(usize, Vec3)> = match weld.and_then(|w| k.shown_net.get(w).copied()) {
         Some(onto) => moves.into_iter().map(|(i, p)| if i == drag.index { (i, onto) } else { (i, p) }).collect(),
@@ -3117,8 +3542,8 @@ fn weld(k: &mut EditSurface, point: usize, onto: usize) {
     k.told = Some(tr(if sewn > 0 { "ui.scan_edit_sewn" } else { "ui.scan_edit_welded" }));
 }
 
-/// The drag let go: the faces as previewed are kept and the point counts as moved by hand; a
-/// face dragged out of an open edge is added, out to where the edge was taken; a corner let go
+/// The drag let go: the faces as previewed are kept and the point counts as moved by hand; faces
+/// pulled out of open edges are added; a corner let go
 /// on another corner is welded to it.
 pub(crate) fn release(app: &mut SolveApp) {
     if let Some(k) = dialog(app).filter(|k| k.marquee.is_some()) {
@@ -3130,31 +3555,20 @@ pub(crate) fn release(app: &mut SolveApp) {
         k.stroke = false;
         let shown = k.shown.clone();
         show_faces(k, shown, false, None);
+        group::keep_points(k);
         return;
     }
-    let grown = dialog(app).and_then(|k| {
-        let d = k.drag.as_ref().filter(|d| !d.grow.is_empty())?;
-        Some((grown_far(k, d)?, loaded(k).and_then(|l| l.covered.as_ref().map(|c| c.scan.clone())), k.faces.clone(), k.snap_reach))
-    });
-    if let Some(((face, side, far, rows), scan, faces, reach)) = grown {
-        let reach = (reach > 0.0).then_some(reach);
-        let made = solidcraft_engine::cmd::scan::free_form::added_face(&app.session, scan.as_deref(), &faces, face, side, far, rows, reach);
-        let Some(k) = dialog(app) else { return };
-        k.drag = None;
-        match made {
-            Ok((_, faces)) => {
-                let faces = with_twins(k, faces);
-                reshaped_to(k, faces);
-                k.note = None;
-            }
-            Err(e) => k.note = Some(e.to_string()),
-        }
+    if pull::release(app) {
         return;
     }
     let Some(k) = dialog(app) else { return };
     let Some(drag) = k.drag.take() else { return };
     if let Some(onto) = drag.weld {
         weld(k, drag.index, onto);
+        return;
+    }
+    if let Some((edge, onto)) = drag.onto {
+        join::onto(app, edge, onto);
         return;
     }
     let changed = k.shown_net.len() == k.net.len() && (k.shown_net != k.net || k.shown != k.faces);
@@ -3379,6 +3793,9 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     if k.shown.is_empty() {
         return;
     }
+    if k.finished_only {
+        return;
+    }
     // One grid: with the points on the surface its lines run through them; with the control net
     // shown the net is the grid, and the surface's lines would be a second one over it.
     if k.handles == HANDLES_DOTS {
@@ -3390,7 +3807,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     // one taken, in the accent).
     let pointer = painter.ctx().input(|i| i.pointer.hover_pos());
     let hovered = match (&k.adding, pointer) {
-        (Some(a), _) if a.side.is_some() => a.side,
+        (Some(a), _) if a.piece || a.side.is_some() => a.side,
         (Some(_), Some(at)) => open_edge_at(k, proj, at),
         _ => None,
     };
@@ -3398,13 +3815,21 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     // Analysis's crease colour; with Crease Edge or Remove Crease on, the one under the pointer bold.
     let creased = network::creased(&k.joins);
     let under_pointer = k.creasing.and_then(|_| pointer.and_then(|at| seam_at(k, proj, at)));
+    let hovered_cut = k.splitting.then(|| pointer.and_then(|at| seam_at(k, proj, at))).flatten();
+    let cuts = cut_seams(k, &k.cuts);
     for (i, seam) in k.joins.seams.iter().enumerate() {
         if let Some(s) = k.shown.get(seam.a) {
             let sharp = creased.get(i).copied().unwrap_or(false);
-            let (width, colour) = match (under_pointer == Some(i), sharp) {
-                (true, _) => (4.0, t.accent),
-                (false, true) => (2.5, t.continuity[2]),
-                (false, false) => (1.5, t.surface_accent),
+            let (width, colour) = if cuts.contains(&i) {
+                (4.0, t.warning)
+            } else if hovered_cut == Some(i) {
+                (4.0, t.accent)
+            } else {
+                match (under_pointer == Some(i), sharp) {
+                    (true, _) => (4.0, t.accent),
+                    (false, true) => (2.5, t.continuity[2]),
+                    (false, false) => (1.5, t.surface_accent),
+                }
             };
             cased_line(painter, side_on_screen(proj, s, seam.a_side), egui::Stroke::new(width, colour));
         }
@@ -3413,7 +3838,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
         let Some(s) = k.shown.get(f) else { continue };
         let (width, colour) = if hovered == Some((f, side)) {
             (4.0, t.accent)
-        } else if k.adding.is_some() {
+        } else if k.adding.as_ref().is_some_and(|a| !a.piece) {
             (2.5, t.accent_soft)
         } else {
             (2.0, t.surface_accent)
@@ -3429,8 +3854,25 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
             cased_line(painter, side_on_screen(proj, s, side), egui::Stroke::new(3.0, t.error));
         }
     }
+    // New Piece: the corners clicked, joined in order, and the pointer.
+    if let Some(a) = k.adding.as_ref().filter(|a| a.piece) {
+        let on: Vec<egui::Pos2> = a.corners.iter().filter_map(|p| proj.to_screen(*p)).collect();
+        let mut line = on.clone();
+        line.extend(pointer);
+        if line.len() > 3 {
+            line.extend(on.first().copied());
+        }
+        for pair in line.windows(2) {
+            if let &[from, to] = pair {
+                cased_segment(painter, [from, to], egui::Stroke::new(1.5, t.warning));
+            }
+        }
+        for c in on {
+            cased_dot(painter, c, HANDLE + 1.0, t.warning);
+        }
+    }
     // Add Face: from the edge's ends to the corners clicked and the pointer.
-    if let Some(a) = &k.adding
+    if let Some(a) = k.adding.as_ref().filter(|a| !a.join)
         && let Some((f, side)) = a.side
     {
         let ids = k.joins.side(&k.shown, f, side);
@@ -3452,21 +3894,6 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
         }
         for c in a.corners.iter().filter_map(|p| proj.to_screen(*p)) {
             cased_dot(painter, c, HANDLE + 1.0, t.warning);
-        }
-    }
-    // A face being dragged out of an open edge: the edge and where its far side goes.
-    if let Some(d) = &k.drag
-        && let Some((f, side, far, _)) = grown_far(k, d)
-    {
-        let ids = k.joins.side(&k.shown, f, side);
-        let ends: Vec<egui::Pos2> =
-            [ids.first(), ids.last()].into_iter().flatten().filter_map(|p| k.shown_net.get(*p)).filter_map(|p| proj.to_screen(*p)).collect();
-        let far: Vec<egui::Pos2> = far.iter().filter_map(|p| proj.to_screen(*p)).collect();
-        if let ([e0, e1], [f0, f1]) = (ends.as_slice(), far.as_slice()) {
-            let guide = egui::Stroke::new(1.5, t.warning);
-            cased_segment(painter, [*e0, *f0], guide);
-            cased_segment(painter, [*e1, *f1], guide);
-            cased_segment(painter, [*f0, *f1], guide);
         }
     }
     let moved_fill = crate::theme::model_color(t.analysis.draft[1].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8));
@@ -3526,7 +3953,12 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     if k.adding.is_none() && !k.deleting && k.creasing.is_none() && !k.brushing && !k.keeping_half {
         let free = k.drag.is_none() && k.marquee.is_none();
         let hover = pointer
-            .filter(|p| free && handle_at(k, proj, *p).is_none() && guides::guide_at(k, proj, *p).is_none())
+            .filter(|p| {
+                free && handle_at(k, proj, *p).is_none()
+                    && group::grip_at(k, proj, *p).is_none()
+                    && guides::guide_at(k, proj, *p).is_none()
+                    && pull::grip_at(k, proj, *p).is_none()
+            })
             .and_then(|p| select::line_at(k, proj, p))
             .map(|(l, _)| l);
         let chosen = if k.picked.len() >= 2 {
@@ -3544,6 +3976,9 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
         }
     }
     guides::draw(k, painter, proj, pointer);
+    group::draw(k, painter, proj, pointer);
+    group::draw_creased(k, painter, proj);
+    pull::draw(k, painter, proj, pointer);
     // Points chosen ringed; the box being drawn; the soft selection's circle round the choice.
     for &i in &k.picked {
         if let Some(s) = select::handle_place(k, i).and_then(|p| proj.to_screen(p)) {
@@ -3593,6 +4028,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewpo
     {
         painter.circle_stroke(at, k.brush_size, egui::Stroke::new(1.5, t.accent));
     }
+    join::draw(k, painter, proj, pointer);
     // The corner a dragged corner is welded to when let go.
     if let Some(w) = k.drag.as_ref().and_then(|d| d.weld)
         && let Some(s) = k.shown_net.get(w).and_then(|p| proj.to_screen(*p))
@@ -4100,32 +4536,361 @@ mod tests {
         assert_eq!(kind(&h).shown.len(), 2, "opens again as a network");
     }
 
-    /// In a 1280 × 720 window Grow from Edge shows in Edit Surface's options without scrolling,
-    /// beside the modes and above Add Face (it sat below Add Face, under the fold).
     #[test]
-    fn grow_from_edge_shows_without_scrolling_in_a_small_window() {
+    fn a_shared_edge_splits_the_network_and_finished_view_keeps_the_edit() {
         let mut h = crate::scenario::Harness::new();
-        h.call("ui.resize", json!({"width": 1280, "height": 720}));
         let path = h.dir.join("dome.stl");
         std::fs::write(&path, dome_stl(40)).unwrap();
         h.app.run("file.insert_mesh", json!({"path": path})).unwrap();
-        h.app.run("scan.free_form", json!({"corners": [[16, 20, 0], [28, 20, 0], [28, 40, 0], [16, 40, 0]], "count": 5})).unwrap();
+        h.app.run("scan.free_form", json!({"corners": [[10, 10, 0], [24, 10, 0], [24, 24, 0], [10, 24, 0]], "count": 5})).unwrap();
+        h.app.run("scan.add_face", json!({"edge": [[24, 10, 0], [24, 24, 0]], "far": [[34, 10, 0], [34, 24, 0]], "rows": 5})).unwrap();
         h.app.start("scan.edit_surface");
         h.frames(3);
-        let viewport = crate::scenario::rect_of("dialog:body:viewport").expect("the dialog's options");
-        assert!(viewport.max.y <= 720.0, "the options in the window: {viewport:?}");
-        let grow = crate::scenario::handle_at("dialog:button::Grow from Edge").expect("Grow from Edge");
-        let add = crate::scenario::handle_at("dialog:button::Add Face").expect("Add Face");
-        assert!(viewport.contains(grow), "Grow from Edge at {grow:?} shows in {viewport:?} unscrolled");
-        assert!(grow.y < add.y, "above Add Face: {grow:?} vs {add:?}");
+        assert_eq!(kind(&h).joins.seams.len(), 1);
+        h.app.start("ui.scan_edit_finished");
+        assert!(kind(&h).finished_only);
+        h.app.start("ui.scan_edit_finished");
+        assert!(!kind(&h).finished_only);
+        if let Some(Kind::ScanEditSurface(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            split_click(k, 0);
+            assert_eq!((k.cuts.len(), k.history.len()), (1, 1), "one cut to take back");
+            undo_last(k);
+            assert!(k.cuts.is_empty(), "Undo removes the pending split");
+            split_click(k, 0);
+        }
+        let commands = surface_commands(kind(&h)).unwrap();
+        assert_eq!(commands[0].1["split_edges"].as_array().map(Vec::len), Some(1));
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        assert_eq!(edit::editable(&h.app.session, Some("FreeForm1"), "test").unwrap().faces.len(), 1);
+        assert_eq!(edit::editable(&h.app.session, Some("FreeForm2"), "test").unwrap().faces.len(), 1);
     }
 
-    /// With Grow from Edge on, a point on an open edge dragged: a face is drawn out of that edge
-    /// as far as the point was taken, added when it is let go, sharing the edge and tangent to the
-    /// face it grows from. Alt-drag no longer grows one (controls audit 2026-12-10: Alt also takes
-    /// points off the choice).
+    /// A right click on an edge opens its menu there, and Add Row Here puts a row in across the net from
+    /// that spot: the shape stays, one undo takes it back. A cut waiting for OK stays on its edge when
+    /// a face before it is deleted.
     #[test]
-    fn grow_from_edge_drags_a_face_out_of_an_open_edge_and_alt_drag_does_not() {
+    fn add_row_here_puts_a_row_in_from_the_place_right_clicked() {
+        let mut h = two_pieces_on_a_dome();
+        let edge = open_at(kind(&h), 28.0)[0];
+        pull_grip(&mut h, edge, 10.0, false);
+        let k = kind(&h).clone();
+        assert_eq!((k.shown.len(), k.joins.seams.len()), (3, 2));
+        let on = edge.1.at(&k.shown[0], 0.36).unwrap();
+        h.step(&json!({"click": {"world": [on.x, on.y, on.z]}, "button": "right"})).unwrap();
+        h.frames(3);
+        let target = kind(&h).menu_target.and_then(|m| super::menu_side(kind(&h), m)).expect("the edge's menu");
+        assert!(target.0 == 0 || k.joins.seams.iter().any(|s| s.b == 0 && s.a == target.0), "{target:?}");
+        let along = kind(&h).menu_along;
+        assert!((along - 0.36).abs() < 0.03 || (along - 0.64).abs() < 0.03, "where it was clicked: {along}");
+        assert!(!kind(&h).menu_point, "between the points");
+        // The pointer goes into the menu, which stays open, and clicks its first row.
+        let at = h.at(&json!({"world": [on.x, on.y, on.z]})).unwrap();
+        h.step(&json!({"move": [at[0] + 40.0, at[1] + 20.0]})).unwrap();
+        h.frames(5);
+        h.step(&json!({"click": [at[0] + 40.0, at[1] + 20.0]})).unwrap();
+        h.frames(3);
+        let points = |k: &EditSurface| k.shown.iter().map(|f| f.count()[0] * f.count()[1]).sum::<usize>();
+        let k = super::dialog(&mut h.app).unwrap();
+        assert_eq!((k.joins.seams.len(), k.note.clone()), (2, None));
+        assert!(points(k) > points(&before_row(k)), "a row more");
+        for (f, g) in before_row(k).shown.iter().zip(&k.shown) {
+            assert!(f.eval(0.4, 0.6).unwrap().dist(g.eval(0.4, 0.6).unwrap()) < 1e-6, "the surface as it was");
+        }
+        assert!(super::undo_key(k));
+        assert_eq!(k.history.len(), 2, "one step");
+        // A point in the middle of the edge covers it: the menu has the point's action and the edge's.
+        let k = kind(&h).clone();
+        let dot = (0..k.shown_dots.len())
+            .filter_map(|i| super::select::handle_place(&k, i))
+            .min_by(|a, b| {
+                let middle = target.1.at(&k.shown[target.0], 0.5).unwrap();
+                a.dist(middle).total_cmp(&b.dist(middle))
+            })
+            .unwrap();
+        h.step(&json!({"click": {"world": [dot.x, dot.y, dot.z]}, "button": "right"})).unwrap();
+        h.frames(3);
+        let k = kind(&h);
+        assert!(k.menu_point && k.menu_target.and_then(|m| super::menu_side(k, m)) == Some(target), "{:?}", k.menu_target);
+        assert_eq!(super::cuts_without(&[(0, 2), (1, 2)], &[0]), vec![(0, 1)], "the cut left keeps its edge");
+    }
+
+    /// The panel's button `label` pressed, the panel scrolled to it first.
+    fn press(h: &mut crate::scenario::Harness, label: &str) {
+        let button = json!({"handle": format!("dialog:button:{label}")});
+        let over = h.at(&json!({"handle": "dialog:ok"})).unwrap();
+        for delta in [5000.0].into_iter().chain([-120.0; 40]) {
+            h.call("ui.scroll", json!({"x": over[0] - 60.0, "y": over[1] - 120.0, "delta": delta}));
+            h.frames(3);
+            // A handle out of the panel's view is still listed, so its height says when to stop.
+            if h.at(&button).is_ok_and(|b| (over[1] - 200.0..over[1] - 40.0).contains(&b[1])) {
+                break;
+            }
+        }
+        h.step(&json!({"click": button})).unwrap();
+        h.frames(2);
+    }
+
+    /// The middle points of a dome's face chosen, seen from the top.
+    fn middle_chosen() -> (crate::scenario::Harness, Vec<usize>) {
+        let mut h = one_face_on_a_dome();
+        let k = super::dialog(&mut h.app).unwrap();
+        k.snap = SNAP_OFF;
+        let ids: Vec<usize> =
+            (0..k.shown_dots.len()).filter(|i| (k.shown_dots[*i].at.x - 22.0).abs() < 4.0 && (k.shown_dots[*i].at.y - 30.0).abs() < 6.0).collect();
+        assert!(ids.len() >= 4, "{}", ids.len());
+        select::pick_many(k, &ids, select::How::Replace);
+        h.frames(2);
+        (h, ids)
+    }
+
+    fn drag_px(h: &mut crate::scenario::Harness, from: egui::Pos2, to: egui::Pos2) {
+        h.step(&json!({"drag": [[from.x, from.y], [to.x, to.y]], "steps": 8})).unwrap();
+        h.frames(2);
+    }
+
+    /// The ring dragged round turns the points chosen by the angle the pointer goes, the square dragged
+    /// out scales them, each one step; the panel's buttons do the same with typed values, and Same Z
+    /// makes them level.
+    #[test]
+    fn the_ring_turns_and_the_square_scales_the_points_chosen() {
+        let (mut h, ids) = middle_chosen();
+        let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+        let was = kind(&h).shown_dots.clone();
+        let c = select::centre(kind(&h)).unwrap();
+        let mid = proj.to_screen(c).unwrap();
+        let on = |degrees: f32| mid + 92.0 * egui::vec2(degrees.to_radians().cos(), -degrees.to_radians().sin());
+        let free = |k: &EditSurface, at: egui::Pos2| handle_at(k, &proj, at).is_none() && pull::grip_at(k, &proj, at).is_none();
+        let start = (0..36)
+            .map(|n| 10.0 * n as f32)
+            .find(|a| free(kind(&h), on(*a)) && group::grip_at(kind(&h), &proj, on(*a)) == Some(group::Grip::Turn))
+            .expect("the ring clear of the points");
+        // A click on it leaves the choice as it is.
+        h.step(&json!({"click": [on(start).x, on(start).y]})).unwrap();
+        assert_eq!(kind(&h).picked.len(), ids.len());
+        drag_px(&mut h, on(start), on(start + 10.0));
+        let k = kind(&h).clone();
+        assert_eq!((k.history.len(), k.note.clone(), k.drag.is_none()), (1, None, true));
+        for &i in &ids {
+            let d = was[i].at - c;
+            let (sin, cos) = 10f64.to_radians().sin_cos();
+            let to = c + Vec3::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos, d.z);
+            // The axis leans a little with the dome.
+            assert!(k.shown_dots[i].at.dist(to) < 0.35, "point {i} is {} mm off", k.shown_dots[i].at.dist(to));
+        }
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        select::pick_many(super::dialog(&mut h.app).unwrap(), &ids, select::How::Replace);
+        h.frames(2);
+        let square = mid + 124.0 * egui::vec2(1.0, -1.0).normalized();
+        assert_eq!(group::grip_at(kind(&h), &proj, square), Some(group::Grip::Scale));
+        drag_px(&mut h, square, mid + (square - mid) * 1.2);
+        let k = kind(&h).clone();
+        for &i in &ids {
+            let to = c + (was[i].at - c) * 1.2;
+            assert!(k.shown_dots[i].at.dist(to) < 0.1, "point {i} is {} mm off", k.shown_dots[i].at.dist(to));
+        }
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        // Typed, by the panel's buttons.
+        select::pick_many(super::dialog(&mut h.app).unwrap(), &ids, select::How::Replace);
+        h.frames(2);
+        for (button, after) in [(":Turn", 1), (":Scale", 2), ("Line up:Z", 3)] {
+            press(&mut h, button);
+            assert_eq!(kind(&h).history.len(), after, "{button}: {:?}", kind(&h).note);
+        }
+        let k = kind(&h);
+        let z = select::centre(k).unwrap().z;
+        assert!(ids.iter().all(|i| (k.shown_dots[*i].at.z - z).abs() < 0.05), "level");
+    }
+
+    /// Fine Drag moves a point a tenth as far as the pointer; Alt pressed once a drag has begun does the
+    /// same from there on, with no jump, but Alt held as it began does not.
+    #[test]
+    fn a_fine_drag_goes_a_tenth_as_far() {
+        let (mut h, ids) = middle_chosen();
+        let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+        let at = kind(&h).shown_dots[ids[0]].at;
+        let p = proj.to_screen(at).unwrap();
+        let to = p + egui::vec2(0.0, -60.0);
+        let went = |h: &crate::scenario::Harness| kind(h).shown_dots[ids[0]].at.dist(at);
+        drag_px(&mut h, p, to);
+        let whole = went(&h);
+        super::undo_key(super::dialog(&mut h.app).unwrap());
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "dialog:scan_edit_fine"}})).unwrap();
+        h.frames(2);
+        assert!(kind(&h).fine, "ticked");
+        drag_px(&mut h, p, to);
+        let fine = went(&h);
+        assert!(whole > 1.0 && (fine / whole - 0.1).abs() < 0.03, "{fine} of {whole}");
+        let k = super::dialog(&mut h.app).unwrap();
+        k.fine = false;
+        let alt = egui::Modifiers::ALT;
+        let none = egui::Modifiers::NONE;
+        let go = |x: f32| egui::pos2(x, 0.0);
+        group::begin_pace(k, go(0.0), none);
+        assert_eq!(group::paced(k, go(10.0), none).x, 10.0);
+        assert_eq!(group::paced(k, go(20.0), alt).x, 11.0, "a tenth from there");
+        assert_eq!(group::paced(k, go(30.0), none).x, 21.0, "and no jump back");
+        group::begin_pace(k, go(0.0), alt);
+        assert_eq!(group::paced(k, go(10.0), alt).x, 10.0, "Alt that chose a tool");
+        group::paced(k, go(10.0), none);
+        assert_eq!(group::paced(k, go(20.0), alt).x, 11.0, "until pressed again");
+    }
+
+    /// Snapping along the normal, a point let go lies on the scan straight under where it was taken,
+    /// and Snap All puts every point back on it.
+    #[test]
+    fn a_point_snaps_to_the_scan_along_the_normal() {
+        let (mut h, ids) = middle_chosen();
+        let k = super::dialog(&mut h.app).unwrap();
+        let i = ids[0];
+        let on = k.shown_dots[i].at;
+        move_to(k, i, on + Vec3::new(0.0, 0.0, 3.0));
+        select::pick_many(k, &[i], select::How::Replace);
+        k.snap = SNAP_NORMAL;
+        h.frames(2);
+        let height = |p: Vec3| p.z - (8.0 - 0.004 * ((p.x - 30.0).det_powi(2) + (p.y - 30.0).det_powi(2)));
+        let p = kind(&h).shown_dots[i].at;
+        assert!(height(p) > 2.0, "lifted: {}", height(p));
+        let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+        let s = proj.to_screen(p).unwrap();
+        drag_px(&mut h, s, s + egui::vec2(0.0, -20.0));
+        let q = kind(&h).shown_dots[i].at;
+        assert!(height(q).abs() < 0.1, "on the scan: {}", height(q));
+        assert!(q.dist(p) > 1.0, "and moved");
+        let k = super::dialog(&mut h.app).unwrap();
+        move_to(k, i, q + Vec3::new(0.0, 0.0, 3.0));
+        press(&mut h, ":Snap Selected to Scan");
+        let q = kind(&h).shown_dots[i].at;
+        assert!(height(q).abs() < 0.1, "{}", height(q));
+        // A point pulled up into a leaning peak goes back near where it is, not off along the way its
+        // own steep side faces.
+        let k = super::dialog(&mut h.app).unwrap();
+        move_to(k, i, q + Vec3::new(3.0, 0.0, 6.0));
+        let p = k.shown_dots[i].at;
+        press(&mut h, ":Snap Selected to Scan");
+        let q = kind(&h).shown_dots[i].at;
+        assert!(height(q).abs() < 0.15, "{}", height(q));
+        assert!((q.x - p.x).hypot(q.y - p.y) < 3.0, "straight down: {p:?} to {q:?}");
+    }
+
+    /// See-through Scan draws the scan see-through while Edit Surface is open, and no longer: nothing is
+    /// changed in the design or the Browser.
+    #[test]
+    fn the_scan_is_see_through_while_ticked() {
+        let mut h = one_face_on_a_dome();
+        let scan = pull::scan_of(kind(&h)).expect("a scan under it");
+        let revision = h.app.session.revision;
+        assert_eq!(h.app.display_opacity(&scan), 1.0);
+        h.step(&json!({"click": {"handle": "dialog:scan_edit_see_through"}})).unwrap();
+        h.frames(2);
+        assert!(kind(&h).see_through);
+        assert!((0.1..0.6).contains(&h.app.display_opacity(&scan)), "{}", h.app.display_opacity(&scan));
+        assert_eq!(h.app.display_opacity("another body"), 1.0);
+        assert_eq!(h.app.session.revision, revision);
+        h.app.dialog = None;
+        assert_eq!(h.app.display_opacity(&scan), 1.0);
+    }
+
+    /// Crease at Point on a point of a shared edge: the edge stays smooth as a whole, the point's crease
+    /// goes with it when it is moved, is kept by OK and read back, and one undo takes it away.
+    #[test]
+    fn a_point_on_a_shared_edge_is_creased_by_itself() {
+        let mut h = two_pieces_on_a_dome();
+        let edge = open_at(kind(&h), 28.0)[0];
+        pull_grip(&mut h, edge, 10.0, false);
+        let k = super::dialog(&mut h.app).unwrap();
+        k.snap = SNAP_OFF;
+        let seam = k.joins.seams[0];
+        let ids = k.joins.side(&k.shown, seam.a, seam.a_side);
+        let p = ids[ids.len() / 2];
+        let steps = k.history.len();
+        select::pick_many(k, &[p], select::How::Replace);
+        h.frames(2);
+        press(&mut h, ":Crease at Point");
+        let k = kind(&h);
+        assert_eq!((k.joins.loose.clone(), k.history.len(), group::point_action(k)), (vec![p], steps + 1, Some(false)));
+        assert!(network::creased(&k.joins).iter().all(|c| !c), "no edge is a crease");
+        // The right-click menu offers to smooth it again.
+        let at = kind(&h).shown_dots[p].at;
+        h.step(&json!({"click": {"world": [at.x, at.y, at.z]}, "button": "right"})).unwrap();
+        h.frames(3);
+        assert!(kind(&h).menu_point);
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        // Moved, then the net made finer: still that point.
+        let k = super::dialog(&mut h.app).unwrap();
+        move_to(k, p, at + Vec3::new(0.0, 0.0, 2.0));
+        let finer = network::refined(&k.faces).unwrap();
+        reshaped_to(k, finer);
+        assert_eq!(k.joins.loose.len(), 1);
+        let on = k.shown_dots[k.joins.loose[0]].at;
+        assert!(on.dist(at + Vec3::new(0.0, 0.0, 2.0)) < 1.5, "{on:?}");
+        undo_last(k);
+        undo_last(k);
+        assert_eq!(k.joins.loose, vec![p]);
+        let sent = commands(k).unwrap();
+        assert_eq!(sent.last().unwrap().1["kept_edges"]["creases"].as_array().map(Vec::len), Some(1), "OK keeps it");
+        undo_last(k);
+        assert!(k.joins.loose.is_empty() && k.creases.is_empty());
+    }
+
+    /// The dialog as it was before its last edit.
+    fn before_row(k: &EditSurface) -> EditSurface {
+        let mut was = k.clone();
+        super::undo_last(&mut was);
+        was
+    }
+
+    /// New Piece: four clicks beside the first face make a second one apart from it, in the same
+    /// session; it is pulled from at once, Undo Last Change takes each back, the first Esc drops
+    /// corners half clicked, and OK keeps the two pieces as two surfaces.
+    #[test]
+    fn new_piece_places_a_face_apart_and_ok_keeps_two_surfaces() {
+        let mut h = one_face_on_a_dome();
+        let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
+        let click = |h: &mut crate::scenario::Harness, x: f64, y: f64| {
+            h.step(&json!({"click": {"world": [x, y, top(x, y)]}})).unwrap();
+            h.frames(2);
+        };
+        super::begin_piece(super::dialog(&mut h.app).unwrap(), true);
+        click(&mut h, 33.0, 22.0);
+        assert_eq!(kind(&h).adding.as_ref().map(|a| a.corners.len()), Some(1), "a corner taken");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        assert_eq!(kind(&h).adding.as_ref().map(|a| (a.piece, a.corners.len())), Some((true, 0)), "Esc drops it, New Piece stays on");
+        for (x, y) in [(33.0, 22.0), (39.0, 22.0), (39.0, 36.0), (33.0, 36.0)] {
+            click(&mut h, x, y);
+        }
+        let k = kind(&h).clone();
+        assert_eq!((k.shown.len(), k.joins.seams.len(), k.adding.is_none()), (2, 0, true), "a face apart: {:?}", k.note);
+        assert!(k.fit.is_some_and(|(rms, _)| rms < 0.05), "on the dome: {:?}", k.fit);
+        // The new face is pulled from at once, away from the first.
+        let edge = *k.joins.open.iter().find(|&&(f, s)| f == 1 && s.at(&k.shown[f], 0.5).is_some_and(|p| (p.x - 39.0).abs() < 0.5)).unwrap();
+        pull_grip(&mut h, edge, 4.0, false);
+        let k = kind(&h).clone();
+        assert_eq!((k.shown.len(), k.joins.seams.len()), (3, 1), "pulled from the new piece: {:?}", k.note);
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        assert_eq!(kind(&h).shown.len(), 2);
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        assert_eq!(kind(&h).shown.len(), 1, "the piece taken back");
+        for (x, y) in [(33.0, 22.0), (39.0, 22.0), (39.0, 36.0), (33.0, 36.0)] {
+            if kind(&h).adding.is_none() {
+                super::begin_piece(super::dialog(&mut h.app).unwrap(), true);
+            }
+            click(&mut h, x, y);
+        }
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        for name in ["FreeForm1", "FreeForm2"] {
+            assert_eq!(edit::editable(&h.app.session, Some(name), "test").map(|t| t.faces.len()).ok(), Some(1), "{name} kept");
+        }
+    }
+
+    /// Edit Surface open from the top on a dome with one face, 16 to 28 in x and 20 to 40 in y.
+    fn one_face_on_a_dome() -> crate::scenario::Harness {
         let mut h = crate::scenario::Harness::new();
         let path = h.dir.join("dome.stl");
         std::fs::write(&path, dome_stl(40)).unwrap();
@@ -4134,34 +4899,203 @@ mod tests {
         h.step(&json!({"view_anim": "top"})).unwrap();
         h.app.start("scan.edit_surface");
         h.frames(3);
-        let k = kind(&h).clone();
-        // The dot in the middle of the edge along x = 28.
-        let (i, dot) = k
+        h
+    }
+
+    /// The open edges whose middle is near x = `x`.
+    fn open_at(k: &EditSurface, x: f64) -> Vec<(usize, Side)> {
+        k.joins.open.iter().copied().filter(|&(f, s)| s.at(&k.shown[f], 0.5).is_some_and(|p| (p.x - x).abs() < 1.0)).collect()
+    }
+
+    /// The grip of `edge` dragged by `by` mm in x.
+    fn pull_grip(h: &mut crate::scenario::Harness, edge: (usize, Side), by: f64, shift: bool) {
+        let k = kind(h).clone();
+        let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+        let mid = edge.1.at(&k.shown[edge.0], 0.5).unwrap();
+        let at = proj.to_screen(mid).unwrap();
+        let grip = super::pull::grips(&k, &proj, Some(at)).into_iter().find(|g| g.edge == edge).expect("a grip by the edge").at;
+        let to = grip + (proj.to_screen(mid + Vec3::new(by, 0.0, 0.0)).unwrap() - at);
+        h.step(&json!({"drag": [[grip.x, grip.y], [to.x, to.y]], "steps": 6, "shift": shift})).unwrap();
+        h.frames(2);
+    }
+
+    /// The grip by an open edge dragged pulls a face out of it, sharing it and tangent to the face
+    /// it comes from, out to where it was taken; its far edge is chosen, so it can be pulled on.
+    /// Points on the edge still move when dragged, and one undo takes the face away.
+    #[test]
+    fn an_edges_grip_pulls_a_face_out_onto_the_scan() {
+        let mut h = one_face_on_a_dome();
+        let edge = open_at(kind(&h), 28.0)[0];
+        pull_grip(&mut h, edge, 10.0, false);
+        let after = kind(&h).clone();
+        assert_eq!((after.shown.len(), after.joins.seams.len()), (2, 1), "a face pulled out, sharing the edge: {:?}", after.note);
+        assert!(network::worst_kink(&after.shown, &after.joins) < 0.5, "tangent to the first");
+        let far = open_at(&after, 38.0);
+        assert_eq!(far.len(), 1, "out to where the grip was taken");
+        assert_eq!(super::pull::chosen_edges(&after), far, "the far edge chosen");
+        assert!(!after.moved.iter().any(|m| *m), "no point moved by hand");
+        pull_grip(&mut h, far[0], 8.0, false);
+        assert_eq!((kind(&h).shown.len(), open_at(kind(&h), 46.0).len()), (3, 1), "and pulled on");
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        assert_eq!(kind(&h).shown.len(), 2, "one undo takes one pull back");
+        // A dot on the edge is still a point to move, not a face to pull.
+        let dot = kind(&h)
             .shown_dots
             .iter()
-            .enumerate()
-            .filter(|(_, d)| (d.at.x - 28.0).abs() < 1.0)
-            .min_by(|a, b| (a.1.at.y - 30.0).abs().total_cmp(&(b.1.at.y - 30.0).abs()))
-            .map(|(i, d)| (i, *d))
-            .expect("a dot on the edge");
-        let to = dot.at + Vec3::new(10.0, 0.0, 0.0);
-        h.step(&json!({"drag": [{"world": [dot.at.x, dot.at.y, dot.at.z]}, {"world": [to.x, to.y, to.z]}], "steps": 6, "alt": true})).unwrap();
+            .map(|d| d.at)
+            .filter(|p| (p.x - 38.0).abs() < 1.0)
+            .min_by(|a, b| (a.y - 30.0).abs().total_cmp(&(b.y - 30.0).abs()))
+            .unwrap();
+        h.step(&json!({"drag": [{"world": [dot.x, dot.y, dot.z]}, {"world": [dot.x + 2.0, dot.y, dot.z]}], "steps": 4})).unwrap();
         h.frames(2);
-        assert_eq!(kind(&h).shown.len(), 1, "Alt-drag grows no face");
-        assert!(!kind(&h).growing, "Grow from Edge is off to start with");
-        h.step(&json!({"widget": tr("ui.scan_edit_grow")})).unwrap();
+        assert_eq!(kind(&h).shown.len(), 2);
+        assert!(kind(&h).moved.iter().any(|m| *m), "the point moved");
+    }
+
+    /// The face on the dome from x 16 to 28 and a New Piece from 38 to 48, a gap of 10 mm between.
+    fn two_pieces_on_a_dome() -> crate::scenario::Harness {
+        let mut h = one_face_on_a_dome();
+        super::begin_piece(super::dialog(&mut h.app).unwrap(), true);
+        for (x, y) in [(38.0, 20.0), (48.0, 20.0), (48.0, 40.0), (38.0, 40.0)] {
+            click_dome(&mut h, x, y);
+        }
+        assert_eq!((kind(&h).shown.len(), kind(&h).joins.seams.len()), (2, 0));
+        h
+    }
+
+    fn click_dome(h: &mut crate::scenario::Harness, x: f64, y: f64) {
+        let z = 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
+        h.step(&json!({"click": {"world": [x, y, z]}})).unwrap();
         h.frames(2);
-        assert!(kind(&h).growing, "Grow from Edge on");
-        let dot = kind(&h).shown_dots[i];
-        let to = dot.at + Vec3::new(10.0, 0.0, 0.0);
-        h.step(&json!({"drag": [{"world": [dot.at.x, dot.at.y, dot.at.z]}, {"world": [to.x, to.y, to.z]}], "steps": 6})).unwrap();
+    }
+
+    fn joined_across(k: &EditSurface) {
+        assert_eq!((k.shown.len(), k.joins.seams.len()), (3, 2), "a face between, sharing both edges: {:?}", k.note);
+        assert!(network::worst_kink(&k.shown, &k.joins) < 1.0, "tangent to both");
+    }
+
+    /// Join Edges: a click on each of two open edges puts a face between them; the first one
+    /// clicked again is let go; one Undo Last Change takes the face back.
+    #[test]
+    fn join_edges_puts_a_face_between_the_two_clicked() {
+        let mut h = two_pieces_on_a_dome();
+        super::join::begin(super::dialog(&mut h.app).unwrap(), true);
+        let first = |h: &crate::scenario::Harness| kind(h).adding.as_ref().map(|a| (a.join, a.side.is_some()));
+        click_dome(&mut h, 28.0, 30.0);
+        assert_eq!(first(&h), Some((true, true)), "the first edge taken");
+        click_dome(&mut h, 28.0, 30.0);
+        assert_eq!(first(&h), Some((true, false)), "clicked again: let go");
+        click_dome(&mut h, 28.0, 30.0);
+        click_dome(&mut h, 38.0, 30.0);
+        joined_across(kind(&h));
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        assert_eq!(kind(&h).shown.len(), 2);
+    }
+
+    /// An edge's arrow let go on the other open edge joins the two, where let go short of it it
+    /// pulls a face as ever.
+    #[test]
+    fn an_edges_arrow_let_go_on_another_edge_joins_them() {
+        let mut h = two_pieces_on_a_dome();
+        let edge = open_at(kind(&h), 28.0)[0];
+        pull_grip(&mut h, edge, 10.0, false);
+        joined_across(kind(&h));
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        pull_grip(&mut h, edge, 4.0, false);
+        assert_eq!((kind(&h).shown.len(), kind(&h).joins.seams.len()), (3, 1), "only pulled: {:?}", kind(&h).note);
+    }
+
+    /// A whole open edge chosen and dragged onto another is put on it: one shared edge, no new face,
+    /// one undo.
+    #[test]
+    fn a_whole_edge_dragged_onto_another_becomes_one_with_it() {
+        let mut h = two_pieces_on_a_dome();
+        let edge = open_at(kind(&h), 28.0)[0];
+        let k = kind(&h).clone();
+        let on = edge.1.at(&k.shown[edge.0], 0.36).unwrap();
+        // Long enough after the New Piece's last corner to be a double click of its own.
+        h.frames(60);
+        h.step(&json!({"click": {"world": [on.x, on.y, on.z]}, "double": true})).unwrap();
+        h.frames(2);
+        assert_eq!(super::pull::chosen_edges(kind(&h)), vec![edge]);
+        let near = |d: &&super::Dot| (d.at.x - 28.0).abs() < 1.0;
+        let dot = k.shown_dots.iter().filter(near).min_by(|a, b| (a.at.y - 30.0).abs().total_cmp(&(b.at.y - 30.0).abs())).unwrap().at;
+        h.step(&json!({"drag": [{"world": [dot.x, dot.y, dot.z]}, {"world": [38.0, dot.y, dot.z]}], "steps": 6})).unwrap();
         h.frames(2);
         let after = kind(&h).clone();
-        assert_eq!(after.shown.len(), 2, "a face grown out of the edge: {:?}", after.note);
-        assert_eq!(after.joins.seams.len(), 1, "sharing it");
-        assert!(network::worst_kink(&after.shown, &after.joins) < 0.5, "tangent to the first");
-        assert!(after.shown_dots.iter().any(|d| (d.at.x - 38.0).abs() < 1.5), "out to where the point was taken");
-        assert!(!after.moved.get(i).copied().unwrap_or(false), "the edge's point itself not moved");
+        assert_eq!((after.shown.len(), after.joins.seams.len()), (2, 1), "one edge: {:?}", after.note);
+        assert_eq!(open_at(&after, 16.0).len(), 1, "the face stretched over: its far side stays");
+        for (u, v) in [(0.2, 0.5), (0.5, 0.2), (0.5, 0.8), (0.8, 0.5)] {
+            let p = after.shown[0].eval(u, v).unwrap();
+            let top = 8.0 - 0.004 * ((p.x - 30.0).det_powi(2) + (p.y - 30.0).det_powi(2));
+            assert!((p.z - top).abs() < 0.05, "on the scan: {} at {p:?}", p.z - top);
+        }
+        assert!(super::undo_key(super::dialog(&mut h.app).unwrap()));
+        assert_eq!(kind(&h).joins.seams.len(), 0, "undone");
+    }
+
+    /// A run of two edges double-clicked: either one's grip pulls both, as faces that share a side;
+    /// with Shift held they go straight on, off the scan. The faces show while the drag goes.
+    #[test]
+    fn a_chosen_run_of_edges_is_pulled_together_and_shift_goes_straight_on() {
+        for shift in [false, true] {
+            let mut h = one_face_on_a_dome();
+            let k = kind(&h).clone();
+            let up = *k.joins.open.iter().find(|&&(f, s)| s.at(&k.shown[f], 0.5).is_some_and(|p| (p.y - 40.0).abs() < 1.0)).unwrap();
+            let up_ids = k.joins.side(&k.shown, up.0, up.1);
+            assert!(!up_ids.is_empty());
+            // A second face above the first, by the same engine call the grip makes.
+            let (_, two) = solidcraft_engine::cmd::scan::free_form::pulled_faces(
+                &h.app.session,
+                None,
+                &k.faces,
+                &[up],
+                solidcraft_engine::cmd::scan::free_form::Pull::By(Vec3::new(0.0, 12.0, 0.0)),
+                None,
+                None,
+            )
+            .unwrap();
+            super::reshaped_to(super::dialog(&mut h.app).unwrap(), two.faces);
+            h.frames(3);
+            let run = open_at(kind(&h), 28.0);
+            assert_eq!(run.len(), 2);
+            // Between two dots of the first face's edge, off its middle one.
+            let k = kind(&h).clone();
+            let on = run[0].1.at(&k.shown[run[0].0], 0.36).unwrap();
+            h.step(&json!({"click": {"world": [on.x, on.y, on.z]}, "double": true})).unwrap();
+            h.frames(2);
+            assert_eq!(super::pull::chosen_edges(kind(&h)).len(), 2, "the whole run chosen: {:?}", kind(&h).picked);
+            // Half way through the drag both faces show.
+            let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+            let grip = super::pull::grips(kind(&h), &proj, None).into_iter().find(|g| g.edge == run[0]).expect("a chosen edge's grip").at;
+            let mods = egui::Modifiers { shift, ..Default::default() };
+            assert!(super::grab(&mut h.app, &proj, grip, mods, false), "the grip taken");
+            super::drag_to(&mut h.app, &proj, grip + egui::vec2(40.0, 0.0), mods);
+            assert_eq!(kind(&h).drag.as_ref().and_then(|d| d.pull.as_ref()).map(|p| p.draft.len()), Some(2), "both shown, shift {shift}");
+            super::dialog(&mut h.app).unwrap().drag = None;
+            h.frames(2);
+            pull_grip(&mut h, run[0], 10.0, shift);
+            let after = kind(&h).clone();
+            assert_eq!(
+                (after.shown.len(), after.joins.seams.len(), after.joins.irregular().count()),
+                (4, 4, 0),
+                "two by two, shift {shift}: {:?}",
+                after.note
+            );
+            assert!(network::worst_kink(&after.shown, &after.joins) < 0.5);
+            assert_eq!(super::pull::chosen_edges(&after).len(), 2, "the far run chosen");
+            // The dome falls away from its tangent by 0.004 mm a mm squared: 0.4 mm at 10 mm.
+            let top = |x: f64, y: f64| 8.0 - 0.004 * ((x - 30.0).det_powi(2) + (y - 30.0).det_powi(2));
+            for (f, side) in super::pull::chosen_edges(&after) {
+                let p = side.at(&after.shown[f], 0.5).unwrap();
+                let off = p.z - top(p.x, p.y);
+                if shift {
+                    assert!((0.25..0.6).contains(&off), "straight on, off the scan: {off} at {p:?}");
+                } else {
+                    assert!(off.abs() < 0.05, "on the scan: {off} at {p:?}");
+                }
+            }
+        }
     }
 
     /// Fit Surface opens a dialog: a click on the dome marks the area round it and fits the

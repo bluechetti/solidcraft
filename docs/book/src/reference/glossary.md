@@ -59,6 +59,18 @@ Number measuring optical dispersion as `(nd - 1) / (nF - nC)` at the Fraunhofer 
 - **In SolidCraft:** Glass `model.dispersion.abbe_number`; larger values give less chromatic dispersion.
 - **For translators:** an optical material quantity, not a sample or photon count.
 
+### add row here
+
+Putting one more row of points across a *Free Form's* net from a place on an edge, for detail just
+there. The row runs right across, through every face in its way; the surface does not change until
+the new points are moved.
+
+- **In SolidCraft:** Add Row Here in the menu a right-click on an edge opens in Edit Surface;
+  `scan.edit_net` with `op` split and `at`.
+- **Don't use:** Split at Edge (that cuts the surface in two), Increase Resolution (rows everywhere).
+- **Elsewhere:** insert knot, insert edge loop.
+- **For translators:** a row of points, not a row of a table.
+
 ### airfoil
 
 The cross-section shape of a wing, blade or fin, published as points along its outline with the
@@ -336,6 +348,17 @@ A full-size development of a member's actual end-cut profile onto its outer cyli
 - **In SolidCraft:** `frame.export_cope_dxf` writes a millimetre DXF with an explicit seam,
   axial datum, inward direction and scale check.
 - **For translators:** a printable cutting guide; it does not flatten the tube's bends.
+
+### crease at a point
+
+A sharp spot on a smooth shared edge of a *Free Form*: the faces may meet at an angle by one point of
+it, and the angle fades to none along the edge. The edge as a whole is not a crease.
+
+- **In SolidCraft:** Crease at Point in Edit Surface, for a point chosen on a shared edge;
+  `scan.edit_surface` with `crease` and `point`.
+- **Don't use:** Crease Edge (that sharpens the edge from end to end).
+- **Elsewhere:** vertex crease, partial crease.
+- **For translators:** a fold in a surface, not a wrinkle in cloth.
 
 ### curve
 
@@ -639,22 +662,6 @@ features are computed.
 - **For translators:** not a rigid group (a joint), not a fixed browser *folder* and not a
   *sketch group*.
 
-### Grow from Edge
-
-A mode of the Edit Surface dialog in which dragging a point on an *open edge* of a *Free Form*
-pulls a new face out of that edge, to where the pointer is let go.
-
-With it off, the same drag moves the point. It replaces the Alt-drag of earlier versions, as Alt
-takes points off the choice in the other scan tools.
-
-- **In SolidCraft:** the Grow from Edge button in the Edit Surface dialog (shown on points on the
-  surface when the Free Form has an open edge); it makes the face as `scan.add_face` does (`edge`,
-  `far`).
-- **Don't use:** extrude edge, Alt-drag (for this action).
-- **Elsewhere:** extend face, add patch, pull edge.
-- **For translators:** a mode that adds a face at an edge; not growing a region over the scan
-  (the Area row's Grow in the scan tools).
-
 ### interleaved grooves
 
 The count of separate helical grooves a thread has wound side by side at an even spacing, each turn
@@ -697,6 +704,20 @@ a new row takes the next number at its level. A row listed under another reads a
 - **Don't use:** position, balloon number, find number; index.
 - **Elsewhere:** item number, item, find number, balloon number.
 - **For translators:** a label, not a quantity or a count; not a part number.
+
+### join edges
+
+Joining two *open edges* of a *Free Form*: with a new face between them, sharing both, or by putting
+one edge on the other, so that the two are one shared edge with no new face.
+
+The face between follows the scan where there is some and spans smoothly where there is none. It
+joins edges of one Free Form; *Merge Surfaces* joins surfaces kept apart.
+
+- **In SolidCraft:** the Join Edges button in the Edit Surface dialog, an edge's arrow let go on
+  another edge, or a chosen edge dragged onto another; `scan.join_edges` (`edges`, `how`).
+- **Don't use:** bridge, weld edges, stitch edges.
+- **Elsewhere:** bridge edges, connect edges, merge edges.
+- **For translators:** *join* as in making one of two; edges of a surface, not of a solid.
 
 ### key parameter
 
@@ -1095,6 +1116,21 @@ at Z = 0, with the centre of mass over the origin; the design itself does not mo
 - **Elsewhere:** place on face, lay flat, bed face.
 - **For translators:** the face the part stands on while it prints, not the printer's bed.
 
+### pull edges
+
+Pulling new faces out of the *open edges* of a *Free Form*, one edge or a whole run of them at
+once. Faces out of edges that meet share a side.
+
+Pulled by its arrow an edge's new face is put on the scan; with Shift held it goes straight on the
+way the surface runs, leaving the scan alone, to reach past it for a trim. Not *Add Face*, which
+makes one face from an edge and two far corners clicked.
+
+- **In SolidCraft:** the arrow by an open edge in the Edit Surface dialog; `scan.pull_edges`
+  (`edges`, `by` or `straight`).
+- **Don't use:** Grow from Edge (its earlier name), extrude edge, extend edge.
+- **Elsewhere:** extrude edge, extend face, pull edge.
+- **For translators:** *pull* as with the hand; an edge of a surface, not a sharp edge of a solid.
+
 ### quantity
 
 What one placement of a component means in a bill of materials: a number of pieces or a length.
@@ -1366,6 +1402,15 @@ buttons.
 - **For translators:** not the Toolbar › Icons only setting, which hides the labels of the large
   buttons, not Menus › Large icons (`ribbon_icon_grid`), which lays out a panel's drop-down,
   and not the interface scale.
+
+### split at edge
+
+To separate a Free Form at a shared edge into surfaces on either side, without moving its faces.
+The cut follows a run of shared edges through regular corners to the boundary.
+
+- **In SolidCraft:** Split at Edge in Edit Surface; `scan.edit_surface` with `split_edges`.
+- **Don't use:** Split Body, Split Face (these alter different geometry).
+- **For translators:** each side is kept as a separate surface body when the edit is accepted.
 
 ### standard part
 

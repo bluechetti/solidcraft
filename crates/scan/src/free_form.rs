@@ -431,7 +431,7 @@ pub fn turned_over(s: &NurbsSurface) -> Option<NurbsSurface> {
 /// How many places across `s` (a grid of `PLACES` each way, inside it) face the way the scan
 /// faces under them, less how many face against it; `normal` gives the scan's unit normal nearest
 /// a point (`None` where there is no scan).
-fn facing_score(s: &NurbsSurface, normal: &impl Fn(Vec3) -> Option<Vec3>) -> i64 {
+pub(crate) fn facing_score(s: &NurbsSurface, normal: &impl Fn(Vec3) -> Option<Vec3>) -> i64 {
     const PLACES: usize = 5;
     let net = crate::surface_edit::points(s);
     let [[u0, u1], [v0, v1]] = s.domain();
