@@ -130,7 +130,12 @@ pub const SKIPPED_FUNCTIONS: &[(&str, &str)] = &[
     ("crates/doc/src/model_cache.rs:has_legacy_names", "mesh bodies: a mesh import's triangles left out of a search for names"),
     ("crates/doc/src/name_lookup.rs:mesh_body_edges", "mesh bodies: an imported mesh body's edges, which are its mesh's, for finding one by name"),
     ("crates/doc/src/placement_reuse.rs:same_feature", "mesh bodies: compares imported mesh source-array identities"),
-    ("crates/doc/src/project.rs:section_segments", "mesh bodies only: B-rep sections use the exact trimmed-face query"),
+    (
+        "crates/doc/src/project.rs:section_segments",
+        "mesh bodies, and the sections of links made up to 0.68.0 (project_sampled.rs): every other B-rep section uses the exact trimmed-face query",
+    ),
+    ("crates/doc/src/project_sampled.rs:body_section", "a link made up to 0.68.0 keeps the curves it was made with, which later features name"),
+    ("crates/doc/src/project_sampled.rs:face_section", "a link made up to 0.68.0 keeps the curves it was made with, which later features name"),
     ("crates/doc/src/project3d.rs:flat_outline", "mesh bodies: the flat patch of an imported mesh's triangles that a face pick on it means"),
     ("crates/doc/src/project3d.rs:iso_curve", "mesh bodies only: B-rep iso curves use exact surface parameters and trims"),
     ("crates/engine/src/selection_context.rs:scan_selection", "mesh bodies: where on a scan the triangles the user selected lie, named to the agent"),

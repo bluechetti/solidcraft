@@ -246,7 +246,7 @@ fn patch_within_its_chord(s: &EvalSurface, from: [f64; 2], to: [f64; 2], tol: f6
     let face = poles::Face::new(s.clone(), 0.0);
     let rules = size::Rules::new(tol, 25.0, None);
     let (h, speed) = size::face_size(s, &uv::domain(s), &rules);
-    let shape = Shape { min_angle: 25.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 25.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     let mut stats = PlanStats::default();
     let plan = plan_face(0, "spline", &face, std::slice::from_ref(&border), &[], &rules, (h, speed), 1e-6, &mut stats, Lenient::No, Purpose::Mesh(shape));
     let Ok(Planned::Face(fp)) = plan else { panic!("{what}: no face") };
@@ -709,6 +709,25 @@ fn a_cylinder_wall_on_the_mesh_path_is_shaped() {
     assert_closed(&w, "cylinder");
 }
 
+/// A face keeps the points its shaping added when its boundary takes new nodes and it is meshed
+/// again. Started from its lattice each time, it asked for other sides in every round, and its
+/// neighbours with it: the 0.02 mm rims of this tube took 85,346 triangles, against 62,734
+/// (tangency-labs/solidcraft#4726, a fine thread that was slow to export).
+#[test]
+fn a_thin_rim_keeps_its_points_from_round_to_round() {
+    let (outer, inner) = (make_cylinder([0.0; 3], 10.0, 20.0).expect("outer"), make_cylinder([0.0, 0.0, -1.0], 9.98, 22.0).expect("inner"));
+    let tube = record(&boolean(outer, inner, BooleanOp::Subtract).expect("cut").expect("a tube"));
+    // The app's standard quality on this body: a chord of 2e-4 of its size.
+    let size = (2.0 * det::powi(20f64, 2) + det::powi(20f64, 2)).sqrt();
+    let (plan, _) = meshed(&tube, &MeshSpec::chord(2e-4 * size), size, None);
+    let (m, refused) = plan.evaluate();
+    assert!(refused.is_empty(), "{refused:?}");
+    let worst = m.triangles.iter().map(|t| smallest_angle(corners(&m, t))).fold(f64::INFINITY, f64::min);
+    assert!(worst >= 24.9, "smallest angle {worst} degrees");
+    assert!(m.triangles.len() < 70_000, "{} triangles", m.triangles.len());
+    assert_closed(&plan.welded().expect("welded").0, "tube");
+}
+
 /// The axial span is shorter than the imported vertex tolerance. Both circular
 /// rims are real boundaries and the cylinder has finite volume.
 #[test]
@@ -1013,7 +1032,7 @@ fn a_loop_collapsed_at_a_pole_bounds_no_area_on_the_mesh_path() {
     let collapsed = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.05, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     let mut stats = PlanStats::default();
     let plan = plan_face(3, "rational spline", &face, std::slice::from_ref(&collapsed), &[], &rules, (h, speed), 1e-6, &mut stats, Lenient::No, Purpose::Mesh(shape));
     let Ok(Planned::Face(fp)) = plan else { panic!("the collapsed loop is left out") };
@@ -1033,7 +1052,7 @@ fn a_loop_collapsed_at_a_pole_with_the_patch_on_its_left_is_refused() {
     let collapsed = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.05, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     let mut stats = PlanStats::default();
     let plan = plan_face(3, "rational spline", &face, std::slice::from_ref(&collapsed), &[], &rules, (h, speed), 1e-6, &mut stats, Lenient::No, Purpose::Mesh(shape));
     match plan {
@@ -1226,14 +1245,14 @@ fn a_cusp_at_a_pole_is_fanned_on_the_mesh_path() {
     let face = poles::Face::new(s.clone(), 0.0);
     let rules = size::Rules::new(3.6e-3, 18.0, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     for (before, after) in [(true, false), (false, true), (true, true)] {
         let l = cusp_loop(&s, 0.0, before, after);
         let mut stats = PlanStats::default();
         let plan = plan_face(0, "rational spline", &face, std::slice::from_ref(&l), &[], &rules, (h, speed), 3.6e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
         let fp = match plan {
             Ok(Planned::Face(fp)) => fp,
-            Ok(Planned::Split(_)) => panic!("before {before}, after {after}: sides split though they are kept"),
+            Ok(Planned::Split(..)) => panic!("before {before}, after {after}: sides split though they are kept"),
             Err(why) => panic!("before {before}, after {after}: {why:?}"),
         };
         assert!(!fp.triangles.is_empty());
@@ -1276,12 +1295,12 @@ fn a_sliver_narrower_than_the_reach_is_meshed_by_its_boundary_nodes() {
     let sliver = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.001, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     let mut stats = PlanStats::default();
     let plan = plan_face(7, "spline", &face, std::slice::from_ref(&sliver), &[], &rules, (h, speed), 1e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
     let fp = match plan {
         Ok(Planned::Face(fp)) => fp,
-        Ok(Planned::Split(sides)) => panic!("the sliver asked for {} sides split", sides.len()),
+        Ok(Planned::Split(sides, _)) => panic!("the sliver asked for {} sides split", sides.len()),
         Err(why) => panic!("the sliver is meshed, not refused: {why:?}"),
     };
     assert_eq!(fp.face, 7);
@@ -1303,7 +1322,7 @@ fn a_tiny_open_patch_within_the_reach_is_never_given_an_empty_plan() {
     let tiny = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.001, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     let mut stats = PlanStats::default();
     let plan = plan_face(9, "spline", &face, std::slice::from_ref(&tiny), &[], &rules, (h, speed), 1e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
     if let Ok(Planned::Face(fp)) = plan {
@@ -1325,7 +1344,7 @@ fn an_open_patch_with_a_span_under_a_billionth_of_its_domain_is_never_given_an_e
     let thin = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.001, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     let mut stats = PlanStats::default();
     let plan = plan_face(9, "spline", &face, std::slice::from_ref(&thin), &[], &rules, (h, speed), 1e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
     if let Ok(Planned::Face(fp)) = plan {
@@ -1916,8 +1935,9 @@ fn curved_faces_to_the_chord_alone_take_far_fewer_triangles_within_the_chord() {
             .fold(0.0_f64, f64::max)
     };
     let (walls_chord, walls_shaped) = (count(&wc, true), count(&ws, true));
-    // measured: 1410 to the chord against 3878 shaped
-    assert!(2 * walls_chord <= walls_shaped, "walls: {walls_chord} to the chord against {walls_shaped} shaped");
+    // measured: 1410 to the chord against 2232 shaped (3878 while a face shaped again and again
+    // started from its lattice each round and split its sides at other places)
+    assert!(3 * walls_chord <= 2 * walls_shaped, "walls: {walls_chord} to the chord against {walls_shaped} shaped");
     assert_eq!(count(&wc, false), count(&ws, false), "the planar faces are meshed as shaped");
     // within the chord asked, as the shaped mesh is
     assert!(off(&wc) <= spec.chord * 1.0001, "{} past the chord {}", off(&wc), spec.chord);
@@ -2624,7 +2644,7 @@ fn a_cones_pole_ring_on_its_circles_pcurve_splits_the_seam() {
     let s = poles::Face::new(eval, 0.01);
     let rules = size::Rules { tol: 0.5, max_len: 38.89360919881287, turn: None };
     let size = (9.723402299703217, [2.1574987446005616, 1.941604022608147]);
-    let shape = Shape { min_angle: 25.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped, curved: CurvedFaces::Shaped };
+    let shape = Shape { min_angle: 25.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped, curved: CurvedFaces::Shaped, inside: &[] };
     let z = -25.00000000000004;
     let (apex, vertex) = (Vec3::new(25.847633295472193, 15.0, z), Vec3::new(27.5, 15.0, -27.75000000000004));
     let (v_rim, v_seam, v_apex) = (0.826183352780796, 0.8261833527807957, -0.8261833533649116);
@@ -2652,7 +2672,7 @@ fn a_cones_pole_ring_on_its_circles_pcurve_splits_the_seam() {
         plan_face(174, "rational spline", &s, std::slice::from_ref(&l), lines, &rules, size, 0.01, &mut stats, Lenient::No, Purpose::Mesh(shape))
     };
     let sides = match plan(uv.clone(), pts.clone(), &lines) {
-        Ok(Planned::Split(sides)) => sides,
+        Ok(Planned::Split(sides, _)) => sides,
         Ok(Planned::Face(_)) => panic!("planned with the ring on the circle"),
         Err(why) => panic!("{why:?}"),
     };
@@ -2673,7 +2693,7 @@ fn a_cones_pole_ring_on_its_circles_pcurve_splits_the_seam() {
     let l = seam::Loop { uv, pts };
     let fp = match plan_face(174, "rational spline", &s, std::slice::from_ref(&l), &lines, &rules, size, 0.01, &mut stats, Lenient::No, Purpose::Mesh(kept)) {
         Ok(Planned::Face(fp)) => fp,
-        Ok(Planned::Split(sides)) => panic!("{} sides split again", sides.len()),
+        Ok(Planned::Split(sides, _)) => panic!("{} sides split again", sides.len()),
         Err(why) => panic!("{why:?}"),
     };
     // Corners welded by their points: the polygon's nodes are the plan's first, in loop order.
@@ -2806,7 +2826,7 @@ fn a_narrow_bump_in_an_extruded_spline_side_is_as_high_all_the_way_up() {
         let face = poles::Face::new(s.clone(), 0.0);
         let rules = size::Rules::new(tol, 13.4, None);
         let size = size::face_size(&s, &uv::domain(&s), &rules);
-        let shape = Shape { min_angle: 25.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved };
+        let shape = Shape { min_angle: 25.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped, curved, inside: &[] };
         let mut stats = PlanStats::default();
         let plan = plan_face(0, "spline", &face, std::slice::from_ref(&border), &[], &rules, size, 1e-6, &mut stats, Lenient::No, Purpose::Mesh(shape));
         let Ok(Planned::Face(fp)) = plan else { panic!("{what}: no face") };

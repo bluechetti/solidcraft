@@ -112,16 +112,31 @@ pub fn cut_is_exact(runs: &[solidcraft_scan::section::Run], size: f64) -> bool {
     total > 0 && on as f64 >= EXACT_SHARE * total as f64
 }
 
-/// Whether the mesh body `body`, cut by sketch `sketch`'s plane where it is shown, is an exact
-/// model's mesh ([`cut_is_exact`]); `None` when it cannot be cut.
-pub(in crate::cmd) fn cut_of_exact_mesh(s: &Session, body: &str, sketch: u64) -> Option<bool> {
+/// A cut none of whose runs has this many points is a mesh of corners and the diagonals between
+/// them, not a scan: half its points are corners, and their turn reads as noise (a plate of eight
+/// corners, 16 points, with 0.002 mm of noise read as millimetres of it).
+const CORNERS_ONLY: usize = 48;
+
+/// Whether the mesh body `body`, cut by sketch `sketch`'s plane where it is shown, is fitted as a
+/// scan's cut: not an exact model's ([`cut_is_exact`]), and with more noise than a fit at the
+/// least tolerance ([`TOLERANCE`]) takes in. A cleaner mesh is fitted as a model's is, within its
+/// own noise: at 0.1 mm a 0.1 mm step in a plate with 0.002 mm of noise was flattened. So is one
+/// whose cut has too few points to tell noise from corners ([`CORNERS_ONLY`]). `false` when it
+/// cannot be cut.
+pub(in crate::cmd) fn cut_as_scan(s: &mut Session, body: &str, sketch: u64) -> bool {
+    // A sketch just made in a run of commands (a stack's) is not evaluated yet.
+    if s.model.state().sketch(sketch).is_none() {
+        s.refresh();
+    }
     let state = s.model.state();
-    let plane = shown_plane(s, &state, sketch)?;
-    super::with_shown(s, body, |p, t| {
+    let Some(plane) = shown_plane(s, &state, sketch) else { return false };
+    let read = super::with_shown(s, body, |p, t| {
         let scan = Scan::new(p, t);
         let runs = solidcraft_scan::section::section(&scan, &plane);
-        cut_is_exact(&runs, scan.extent())
-    })
+        let told = runs.iter().any(|r| r.points.len() >= CORNERS_ONLY);
+        (told && !cut_is_exact(&runs, scan.extent())).then(|| noise_tolerance(&runs))
+    });
+    read.flatten().is_some_and(|noise| cut_tolerance(s, body, noise) > TOLERANCE)
 }
 
 /// The tolerance a cut of `scan` is fitted at when the call gives none: the scan's own tolerance

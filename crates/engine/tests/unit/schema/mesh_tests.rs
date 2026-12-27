@@ -14,7 +14,7 @@ use crate::{Sel, Session};
 
 #[test]
 fn schemas_and_the_key_check_agree() {
-    assert_keys(input_schema_for::<MeshConvertParams>(), &["body", "method", "name", "participants", "repair", "tolerance"]);
+    assert_keys(input_schema_for::<MeshConvertParams>(), &["body", "method", "name", "participants", "repair", "replace_source", "tolerance"]);
     assert_keys(input_schema_for::<MeshSectionStackParams>(), &["body", "extrude", "from", "max_sections", "name", "plane", "spacing", "to"]);
 }
 
@@ -219,7 +219,7 @@ fn units_replies_match_the_output_schema() {
 
 #[test]
 fn reduction_schema_and_reply() {
-    assert_keys(input_schema_for::<MeshReduceParams>(), &["body", "name", "participants", "percentage", "triangle_count"]);
+    assert_keys(input_schema_for::<MeshReduceParams>(), &["body", "name", "participants", "percentage", "replace_source", "triangle_count"]);
     let mut s = crate::tests::mesh_convert::subdivided_box();
     s.param_check = ParamCheck::Warn;
     let reply = s.execute("mesh.reduce", &json!({"body":"Mesh", "triangle_count":1})).unwrap();

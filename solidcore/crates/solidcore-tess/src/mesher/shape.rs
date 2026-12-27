@@ -144,13 +144,29 @@ fn upright(m: &Mesh<'_>, t: [u32; 3], point: Point<'_>) -> bool {
         return false;
     }
     let mid = [(qa[0] + qb[0] + qc[0]) / 3.0, (qa[1] + qb[1] + qc[1]) / 3.0];
-    let span = [qa, qb, qc].iter().flat_map(|q| [(q[0] - mid[0]).abs(), (q[1] - mid[1]).abs()]).fold(0.0, f64::max);
+    // Where the surface gives no normal, it is not judged.
+    facing([a, b, c], [qa, qb, qc], mid, point).is_none_or(|x| x > 0.0)
+}
+
+/// The facet normal of the corners `at` (at `q` in (u, v)) against the surface's normal at `mid`,
+/// from the surface's points round it: over nought on the side the surface faces. `None` where
+/// the surface gives no normal.
+fn facing([a, b, c]: [Vec3; 3], q: [[f64; 2]; 3], mid: [f64; 2], point: Point<'_>) -> Option<f64> {
+    let span = q.iter().flat_map(|q| [(q[0] - mid[0]).abs(), (q[1] - mid[1]).abs()]).fold(0.0, f64::max);
     let d = 1e-3 * span;
-    match (point([mid[0] + d, mid[1]]), point([mid[0] - d, mid[1]]), point([mid[0], mid[1] + d]), point([mid[0], mid[1] - d])) {
-        (Some(u1), Some(u0), Some(v1), Some(v0)) if d > 0.0 => (b - a).cross(c - a).dot((u1 - u0).cross(v1 - v0)) > 0.0,
-        // Where the surface gives no normal, it is not judged.
-        _ => true,
+    if !(d > 0.0) {
+        return None;
     }
+    let (u1, u0) = (point([mid[0] + d, mid[1]])?, point([mid[0] - d, mid[1]])?);
+    let (v1, v0) = (point([mid[0], mid[1] + d])?, point([mid[0], mid[1] - d])?);
+    Some((b - a).cross(c - a).dot((u1 - u0).cross(v1 - v0)))
+}
+
+/// Whether triangle `t` faces the way the surface does at its middle ([`upright`]) and at each
+/// corner: one that reaches round a rod thinner than the chord is right at its middle alone.
+fn upright_all_over(m: &Mesh<'_>, t: [u32; 3], point: Point<'_>) -> bool {
+    let (Some(at), Some(q)) = (m.corners(t), m.params(t)) else { return true };
+    upright(m, t, point) && q.iter().all(|&corner| facing(at, q, corner, point).is_none_or(|x| x > 0.0))
 }
 
 /// Triangles left facing against the surface, each mended by flipping one of its sides that is
@@ -676,10 +692,10 @@ pub(crate) fn shape(
             // instead of chasing it round after round. A side longer than asked is still split, an
             // ear (two sides on the boundary, its height a curve's sag) is split as below, a
             // triangle of boundary nodes alone is left to the narrow rule below, and a triangle
-            // facing against the surface is refined as before.
+            // facing against the surface anywhere is refined as before.
             let ear = (0..3).filter(|&k| matches!(super::rot3(t, k), [x, y, _] if m.fixed.contains_key(&key(x, y)))).count() >= 2;
             let inner = t.iter().any(|&i| (i as usize) >= boundary);
-            if !long && !ear && inner && !edge_sides.is_empty() && edge_sides.iter().all(|&e| narrow_across(&m, e)) && upright(&m, t, point) {
+            if !long && !ear && inner && !edge_sides.is_empty() && edge_sides.iter().all(|&e| narrow_across(&m, e)) && upright_all_over(&m, t, point) {
                 give_up(&mut m, ti, Some(ShapeLimit::Narrow), &mut limits);
                 continue;
             }

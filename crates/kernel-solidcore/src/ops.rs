@@ -41,18 +41,7 @@ pub fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
         let kept = crate::boolean_volume::take();
         let r = r.map(|made| made.map(|body| crease_flips_cut(body, a, b)));
         let r = with_operand_roles(a, b, op, r)?;
-        // An operand the check measures is let go of its SMLib form after it: the measure leaves
-        // UV trims on that form, and a later cut of it whose first answer came apart could not be
-        // done again without the splits (its trims no longer matched its edges: a pocket a
-        // tolerance short of a side, cut twice from one block, came out as two solids).
-        let measured = [a, b].map(|x| crate::boolean_volume::known(x).is_none());
-        let possible = volumes_possible_kept(a, b, op, r.as_ref(), kept.as_ref());
-        for (x, measured) in [a, b].into_iter().zip(measured) {
-            if measured {
-                x.smlib.release();
-            }
-        }
-        possible?;
+        volumes_possible_kept(a, b, op, r.as_ref(), kept.as_ref())?;
         Ok(r)
     })
 }
