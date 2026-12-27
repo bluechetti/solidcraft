@@ -76,7 +76,9 @@ cad-geom = { workspace = true }
 cad-values = { workspace = true }
 solidcraft-viewport-gpu = { workspace = true }
 solidcraft-viewport = { workspace = true }
-solidcraft-engine = { workspace = true }
+# plugins: local sessions (`--plugins-dir`, plugin.install, importers) and headless MCP run plugins (the workspace
+# dependency leaves them off, #34335).
+solidcraft-engine = { workspace = true, features = ["plugins"] }
 solidcraft-engine-app = { workspace = true }
 solidcraft-exchange = { workspace = true }
 solidcraft-gpu = { workspace = true }
@@ -91,7 +93,7 @@ serde_json = { workspace = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 # The Windows launcher (src/bundle_stub.rs) leaves Ctrl+C to the app through a safe API (already in
 # the tree through the app).
-signal-hook = { version = "0.4.5", default-features = false }
+signal-hook = { workspace = true, default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["resource"] }
@@ -104,7 +106,7 @@ solidcraft-engine-app = { workspace = true, features = ["test-support"] }
 image = { workspace = true }
 # Tests measure meshes at their own tolerances.
 solidcraft-kernel = { workspace = true }
-wat = "1"
+wat = { workspace = true }
 # The naming corpus opens design files without their model cache to compare kernels.
 zip = { workspace = true }
 

@@ -255,6 +255,16 @@ pub(crate) fn forget() {
     RECORDS.with_borrow_mut(HashMap::clear);
 }
 
+/// The cloud's placement in the viewport, including the temporary Align Scan preview.
+pub(crate) fn previewed<'a>(app: &SolveApp, cloud: &'a PointCloud) -> std::borrow::Cow<'a, PointCloud> {
+    let Some(transform) = crate::dialogs_scan_align::preview_cloud_transform(app, cloud.id) else {
+        return std::borrow::Cow::Borrowed(cloud);
+    };
+    let mut cloud = cloud.clone();
+    cloud.transform = transform;
+    std::borrow::Cow::Owned(cloud)
+}
+
 /// The shown point clouds as the GPU draws them.
 pub fn gpu_clouds(app: &SolveApp, ctx: &egui::Context) -> Vec<GpuCloud> {
     let doc = &app.session.doc;
@@ -264,15 +274,10 @@ pub fn gpu_clouds(app: &SolveApp, ctx: &egui::Context) -> Vec<GpuCloud> {
         m.retain(|id, _| doc.point_clouds.iter().any(|c| c.id == *id));
         solidcraft_engine::view::shown_point_clouds(&app.session)
             .map(|raw_c| {
-                let previewed = crate::dialogs_scan_align::preview_cloud_transform(app, raw_c.id).map(|next| {
-                    let mut c = raw_c.clone();
-                    c.transform = next;
-                    c
-                });
-                let c = previewed.as_ref().unwrap_or(raw_c);
+                let c = previewed(app, raw_c);
                 let chosen = solidcraft_engine::cmd::scan::select::cloud::selected(&app.session, c.id, c.len());
                 let colour = selection_colour();
-                let key = Key::of(c, chosen.as_ref().map_or(0, |k| k.stamp));
+                let key = Key::of(&c, chosen.as_ref().map_or(0, |k| k.stamp));
                 let (version, [dots, segments, triangles]) = match m.get(&c.id) {
                     Some((k, version, records)) if *k == key => (*version, records.clone()),
                     _ => {
@@ -280,13 +285,13 @@ pub fn gpu_clouds(app: &SolveApp, ctx: &egui::Context) -> Vec<GpuCloud> {
                             v.set(v.get() + 1);
                             v.get()
                         });
-                        let records = records(c, chosen.as_ref().map(|k| (&k.selected[..], colour)));
+                        let records = records(&c, chosen.as_ref().map(|k| (&k.selected[..], colour)));
                         m.insert(c.id, (key, version, records.clone()));
                         (version, records)
                     }
                 };
                 let playing = |k: usize| app.tree.cloud_panel.as_ref().and_then(|p| p.playing(c.id, k));
-                GpuCloud { id: c.id.bits(), version, dots, segments, triangles, style: style(ctx, c, chosen.is_some(), playing) }
+                GpuCloud { id: c.id.bits(), version, dots, segments, triangles, style: style(ctx, &c, chosen.is_some(), playing) }
             })
             .collect()
     })
@@ -305,14 +310,9 @@ pub fn show(app: &SolveApp, painter: &Painter, proj: &Proj) {
     let stride = total.div_ceil(MAX_CPU_POINTS).max(1);
     let mut shapes = Vec::new();
     for raw_c in clouds {
-        let previewed = crate::dialogs_scan_align::preview_cloud_transform(app, raw_c.id).map(|next| {
-            let mut c = raw_c.clone();
-            c.transform = next;
-            c
-        });
-        let c = previewed.as_ref().unwrap_or(raw_c);
+        let c = previewed(app, raw_c);
         let r = (c.point_size as f32 / painter.ctx().pixels_per_point() * 0.5).max(0.5);
-        let shade = c.shade(color_range(painter.ctx(), c));
+        let shade = c.shade(color_range(painter.ctx(), &c));
         let chosen = solidcraft_engine::cmd::scan::select::cloud::selected(&app.session, c.id, c.len());
         for i in (0..c.len()).step_by(stride) {
             let Some(p) = c.world_point(i) else { continue };

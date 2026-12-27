@@ -31,7 +31,13 @@ platforms = [
 [final-excludes]
 third-party = [
     { name = "solidcore", path = "solidcore/crates/solidcore" },
+    { name = "solidcore-blend", path = "solidcore/crates/solidcore-blend" },
+    { name = "solidcore-forms", path = "solidcore/crates/solidcore-forms" },
+    { name = "solidcore-kernel", path = "solidcore/crates/solidcore-kernel" },
+    { name = "solidcore-meshfit", path = "solidcore/crates/solidcore-meshfit" },
+    { name = "solidcore-offset", path = "solidcore/crates/solidcore-offset" },
     { name = "solidcore-ops", path = "solidcore/crates/solidcore-ops" },
+    { name = "solidcore-sweep", path = "solidcore/crates/solidcore-sweep" },
     # cadmpeg is reached only through crates/cadmpeg and solidcore-cadir (`cargo xtask layers`).
     { name = "cadmpeg-core" },
     { name = "cadmpeg-ir" },

@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 use solidcraft_engine::schema::ParamCheck;
 
 use crate::backend::Backend;
+use crate::options::Options;
 use crate::tools::{CallContext, Expect, Undo, evaluate_expect, exec, step_after, step_before, text_result};
 
 /// The script's thread: QuickJS's stack limit sits well inside it.
@@ -91,7 +92,7 @@ fn refusal(id: &str, params: &Value, dry_run: bool) -> Option<String> {
         if let Some(why) = crate::tools::dry_run_refusal(c, Some(params)) {
             return Some(format!("{why}: a dry run never writes; run the script without dry_run"));
         }
-        if let Some(group) = solidcraft_engine::plugin::command_group(c) {
+        if let Some(group) = solidcraft_engine::plugin::command_group_for(c, params) {
             return Some(format!("`{c}` reaches outside the open design ({group}), which a dry run never does: run the script without dry_run"));
         }
     }
@@ -199,6 +200,7 @@ fn command(
         }
     };
     if let Some(why) = contract(id, &params, mode.in_process, mode.level) {
+        let why = crate::tools::enrich_command_error(id, &params, why);
         steps.failed = Some(fail_row(json!(why)));
         return Err(command_error(id, why));
     }
@@ -380,9 +382,9 @@ fn flag(a: &Map<String, Value>, key: &str, default: bool) -> Result<bool, String
 }
 
 /// `run_script {source, dry_run?, rollback?, deltas?, report?, allow_invalid?}`.
-pub(crate) fn run_script(b: &mut dyn Backend, a: &Map<String, Value>, ctx: &CallContext) -> Value {
+pub(crate) fn run_script(b: &mut dyn Backend, a: &Map<String, Value>, opts: Options, ctx: &CallContext) -> Value {
     let Some(source) = a.get("source").and_then(Value::as_str) else {
-        return text_result(&json!("run_script: `source` is required: the TypeScript, as text"), true);
+        return text_result(&json!("run_script: `source` is required: the TypeScript, as text"), true, opts);
     };
     let read = || -> Result<(bool, bool, bool, bool, bool), String> {
         Ok((
@@ -395,13 +397,14 @@ pub(crate) fn run_script(b: &mut dyn Backend, a: &Map<String, Value>, ctx: &Call
     };
     let (dry_run, rollback, deltas, report, allow_invalid) = match read() {
         Ok(f) => f,
-        Err(e) => return text_result(&json!(e), true),
+        Err(e) => return text_result(&json!(e), true, opts),
     };
     if let Some(k) = a.keys().find(|k| !["source", "dry_run", "rollback", "deltas", "report", "allow_invalid", "document"].contains(&k.as_str())) {
         let k: String = k.chars().take(64).collect();
         return text_result(
             &json!(format!("run_script: unknown argument `{k}`; it takes source, dry_run, rollback, deltas, report, allow_invalid")),
             true,
+            opts,
         );
     }
     let b = if let Some(active) = b.batch_backend() { active } else { b };
@@ -443,7 +446,7 @@ pub(crate) fn run_script(b: &mut dyn Backend, a: &Map<String, Value>, ctx: &Call
     } else if result.is_err() && !rollback && !steps.ran.is_empty() {
         reply["note"] = json!("rollback: false, so the steps that ran stay in the design");
     }
-    text_result(&reply, result.is_err())
+    text_result(&reply, result.is_err(), opts)
 }
 
 /// The tool's description: what an MCP-only agent reads to write a script.

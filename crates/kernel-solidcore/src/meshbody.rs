@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use solidcore_record::Vec3;
 use solidcraft_geom::Mesh;
 
-use crate::body::Body;
+use crate::body::{Body, FaceInfo};
 use crate::{KernelError, Result};
 
 // The fork's own parts of this file, kept apart so that upstream's changes here merge.
@@ -65,34 +65,17 @@ impl TriMesh {
     }
 }
 
-/// Face areas, centroids and planar normals of a mesh body, read from its own triangles.
-pub(crate) fn mesh_faces(m: &Mesh, nf: usize) -> Vec<crate::FaceInfo> {
-    let mut acc: Vec<(f64, Vec3, Vec3, bool)> = vec![(0.0, Vec3::ZERO, Vec3::ZERO, true); nf];
-    for (t, f) in m.triangles.iter().zip(&m.tri_face) {
-        let Some([a, b, c]) = m.tri(t) else { continue };
-        let cr = (b - a).cross(c - a);
-        let ar = cr.len() * 0.5;
-        if let Some(slot) = acc.get_mut(*f as usize) {
-            slot.0 += ar;
-            slot.1 += (a + b + c) * (ar / 3.0);
-            if let Some(n) = cr.normalized() {
-                if slot.2 == Vec3::ZERO {
-                    slot.2 = n;
-                } else if slot.2.dot(n) < 1.0 - 1e-6 {
-                    slot.3 = false;
-                }
-            }
+/// The one face that a mesh body reports, measured on its oriented facets.
+pub(crate) fn face_info(points: &[Vec3], triangles: &[[u32; 3]]) -> Result<FaceInfo> {
+    let measures = cad_geom::mass::faceted_area_properties(points, triangles, crate::watch::stopped);
+    let (area, centroid, plane_normal) = measures.ok_or_else(|| {
+        if crate::watch::stopped() {
+            KernelError::Stopped("mesh face measurement cancelled".into())
+        } else {
+            KernelError::Invalid("mesh face area or centroid unavailable".into())
         }
-    }
-    acc.into_iter()
-        .enumerate()
-        .map(|(index, (area, c, n, planar))| crate::FaceInfo {
-            index,
-            area,
-            centroid: if area > 0.0 { c / area } else { Vec3::ZERO },
-            plane_normal: (planar && n != Vec3::ZERO).then_some(n),
-        })
-        .collect()
+    })?;
+    Ok(FaceInfo { index: 0, area, centroid, plane_normal })
 }
 
 /// A mesh body from triangles (`positions` in mm). Coincident vertices are merged, degenerate
