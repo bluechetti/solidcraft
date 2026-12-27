@@ -2,8 +2,9 @@
 //! scan (beside the window on a big one) and the dialog shows what it found: the scan's size along
 //! its own directions, its noise, holes, floating pieces and edges to repair, and, once Find All
 //! has read it, how much of it is planes, cylinders and other shapes. Below that are the next
-//! steps in the order the work goes, each with its reason and a button that opens that tool. It
-//! changes nothing; Close closes it.
+//! steps in the order the work goes, each with its reason and a button that opens that tool. That
+//! tool's OK comes back here, and a scan that changes while this is open is read again by itself.
+//! It changes nothing; Close closes it.
 
 use serde_json::{Value, json};
 
@@ -19,6 +20,9 @@ pub struct Survey {
     open: Option<(String, Value)>,
     units: Option<(Value, &'static str)>,
     again: bool,
+    /// The design a changed scan was last read again on by itself: a reading that fails there is
+    /// not tried every frame, and Read Again shows instead.
+    tried: Option<std::sync::Arc<solidcraft_engine::doc::Document>>,
 }
 
 pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<crate::selection::SelInput>)> {
@@ -41,24 +45,61 @@ pub fn read_first(app: &mut SolveApp) -> bool {
     }
 }
 
+/// Read the scan of the last survey again, as it is now: that scan, not whichever is selected.
+fn read_again(app: &mut SolveApp) -> Result<(), String> {
+    let scan = app.session.scan_survey.as_ref().map(|k| k.scan.clone()).filter(|n| is_scan(app, n));
+    app.run_heavy("scan.survey", scan.map_or_else(|| json!({}), |body| json!({ "body": body }))).map(drop)
+}
+
+fn is_scan(app: &SolveApp, name: &str) -> bool {
+    app.session.model.state().body(name).is_some_and(|b| b.body.is_mesh())
+}
+
+/// Scan Health again after the tool it opened was applied, on `scan` as that tool left it. Nothing
+/// opens when the scan is gone or another tool is open already.
+pub(crate) fn open_again(app: &mut SolveApp, scan: &str) {
+    if app.dialog.is_some() || !is_scan(app, scan) {
+        return;
+    }
+    let Some(dialog) = crate::dialogs::Dialog::for_command(app, "scan.survey") else { return };
+    match app.run_heavy("scan.survey", json!({ "body": scan })) {
+        Ok(_) => app.dialog = Some(dialog),
+        Err(why) => app.set_status(why, true),
+    }
+}
+
 /// The survey of the scan as it is now, once read.
 fn kept(app: &SolveApp) -> Option<Value> {
     app.session.scan_survey.as_ref().filter(|k| k.current(&app.session)).map(|k| k.reply.clone())
 }
 
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Survey) -> bool {
-    if app.computing_command() == Some("scan.survey") {
+    if app.has_pending_command("scan.survey") {
         ui_kit::text(ui, tr("ui.scan_survey_reading"), ui_kit::Text::Note("scan_survey_reading"));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         return false;
     }
     let Some(r) = kept(app) else {
+        // The scan changed: read it again by itself, once for the design as it is now.
+        if k.tried.as_ref().is_none_or(|doc| !std::sync::Arc::ptr_eq(doc, &app.session.doc)) {
+            if app.computing_command().is_none() {
+                k.tried = Some(app.session.doc.clone());
+                k.again = true;
+            }
+            ui_kit::text(ui, tr("ui.scan_survey_reading"), ui_kit::Text::Note("scan_survey_reading"));
+            ui.ctx().request_repaint();
+            return false;
+        }
+        if k.again {
+            return false;
+        }
         ui_kit::text(ui, tr("ui.scan_survey_changed"), ui_kit::Text::Note("scan_survey_changed"));
         if ui_kit::row(ui, "", |ui| ui_kit::button(ui, tr("ui.scan_survey_read_again"), ui_kit::Button::Normal)).clicked() {
             k.again = true;
         }
         return false;
     };
+    k.tried = None;
     let units = &app.session.doc.units;
     let fine = |v: f64| crate::prefs::format_length(v, units, app.preferences.length_decimals.max(4));
     let count = |key: &str| r[key].as_u64().unwrap_or(0);
@@ -145,18 +186,24 @@ pub(crate) fn tick(app: &mut SolveApp) {
     let Kind::ScanSurvey(k) = &mut d.kind else { return };
     let (open, units, again) = (k.open.take(), k.units.take(), std::mem::take(&mut k.again));
     if let Some((id, params)) = open {
+        let scan = app.session.scan_survey.as_ref().map(|k| k.scan.clone());
         crate::dialogs::cancel(app);
         crate::dialogs_scan_verdict::open_step(app, &id, &params);
+        if let Some(d) = app.dialog.as_mut() {
+            d.from_survey = scan;
+        }
     } else if let Some((body, unit)) = units {
         match app.run("mesh.units", json!({"body": body, "units": unit})) {
             Ok(_) => {
                 app.fit_view();
-                read_first(app);
+                if let Err(why) = read_again(app) {
+                    app.set_status(why, true);
+                }
             }
             Err(why) => app.set_status(why, true),
         }
-    } else if again {
-        read_first(app);
+    } else if again && let Err(why) = read_again(app) {
+        app.set_status(why, true);
     }
 }
 
@@ -251,6 +298,44 @@ mod tests {
         tick(&mut h.app);
         assert!(!matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSurvey(_))), "the survey closed");
         assert_eq!(h.app.session.doc.features.len(), features, "nothing was built");
+    }
+
+    /// A scan changed while Scan Health is open is read again by itself, and a next step's OK comes
+    /// back to it, on the scan as that tool left it.
+    #[test]
+    fn the_survey_keeps_up_with_the_scan() {
+        let mut h = crate::scenario::Harness::new();
+        scan(&mut h);
+        let name = h.app.session.model.state().bodies[0].name.clone();
+        h.app.start("scan.survey");
+        h.frames(2);
+        let before = kept(&h.app).expect("read")["triangles"].as_u64().unwrap();
+        h.app.run("scan.reduce", json!({"body": name, "ratio": 0.5})).unwrap();
+        assert!(kept(&h.app).is_none(), "the reading is of the scan before");
+        h.frames(4);
+        let after = kept(&h.app).expect("read again by itself")["triangles"].as_u64().unwrap();
+        assert!(after < before, "{after} of {before}");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSurvey(_))));
+        // A next step: its OK comes back to Scan Health, up to date.
+        if let Some(Kind::ScanSurvey(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.open = Some(("scan.reduce".into(), json!({"body": name})));
+        }
+        tick(&mut h.app);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanReduce(_))), "Reduce Mesh opened");
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.frames(4);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanSurvey(_))), "back in Scan Health");
+        let last = kept(&h.app).expect("of the scan as it is now")["triangles"].as_u64().unwrap();
+        assert!(last < after, "{last} of {after}");
+        // Cancel does not come back.
+        if let Some(Kind::ScanSurvey(k)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            k.open = Some(("scan.reduce".into(), json!({"body": name})));
+        }
+        tick(&mut h.app);
+        crate::dialogs::cancel(&mut h.app);
+        h.frames(2);
+        assert!(h.app.dialog.is_none());
     }
 
     /// A scan a few millimetres across: the survey's Mesh Units step scales it from metres, in

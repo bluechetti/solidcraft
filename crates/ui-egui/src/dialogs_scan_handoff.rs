@@ -10,13 +10,23 @@ use crate::dialogs::{Dialog, Kind};
 pub(crate) enum Handoff {
     EditSurface(String),
     Loft(Vec<u64>),
-    Verdict { scan: String, models: Vec<String> },
+    Verdict {
+        scan: String,
+        models: Vec<String>,
+    },
+    /// Back to Scan Health, which opened the tool, on this scan.
+    Survey(String),
 }
 
 pub(crate) fn after_apply(d: &Dialog, replies: &[(String, Value)]) -> Option<Handoff> {
     if d.editing.is_some() {
         return None;
     }
+    // The tool's own follow-up first, else back to the Scan Health that opened it.
+    own_follow_up(d, replies).or_else(|| d.from_survey.clone().map(Handoff::Survey))
+}
+
+fn own_follow_up(d: &Dialog, replies: &[(String, Value)]) -> Option<Handoff> {
     if let Some(body) = crate::dialogs_scan_surface::fitted_body(replies) {
         return Some(Handoff::EditSurface(body));
     }
@@ -46,6 +56,7 @@ pub(crate) fn open(app: &mut SolveApp, handoff: Handoff) {
             crate::dialogs_scan_surface::edit_body(app, &body);
         }
         Handoff::Loft(sketches) => open_loft(app, &sketches),
+        Handoff::Survey(scan) => crate::dialogs_scan_survey::open_again(app, &scan),
         Handoff::Verdict { scan, models } => crate::dialogs_scan_verdict::open_for(app, scan, models),
     }
 }

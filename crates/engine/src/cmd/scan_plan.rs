@@ -464,7 +464,7 @@ fn read_verdict(s: &mut Session, p: &Value) -> Result<Value> {
     };
     models.sort_unstable();
     models.dedup();
-    if models.iter().any(|name| *name == scan) {
+    if models.contains(&scan) {
         return Err(bad(cmd, "the scan cannot also be a model body"));
     }
     let multiple = models.len() > 1;

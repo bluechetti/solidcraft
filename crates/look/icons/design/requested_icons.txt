@@ -262,6 +262,7 @@ panel_popout	false
 panel_reset_height	false
 params	false
 paste	false
+patch	false
 path_flange	false
 pattern_center	false
 pattern_circ	false
