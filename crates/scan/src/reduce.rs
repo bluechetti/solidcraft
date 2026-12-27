@@ -125,7 +125,7 @@ pub struct Toleranced {
 const TOLERANCE_START: f64 = 0.8;
 const TOLERANCE_TRIES: usize = 4;
 
-/// Reduce Mesh's tolerance: the scan reduced with the surface staying within `within` (mm) of the
+/// Reduce Scan's tolerance: the scan reduced with the surface staying within `within` (mm) of the
 /// scan as it was, both ways, and a vertex of a triangle outside `area` left where it is (as
 /// [`reduce_within`] takes an area). The guard of [`reduce_held`] holds the reduced surface to the
 /// scan at the points it tries; the scan's own points can still stand a little farther off a face
@@ -1508,7 +1508,7 @@ mod tests {
         let first = Asks::new(1);
         let (looser, _) = watching(first.clone(), || kept.loosened(3.0));
         assert_eq!((looser.stopped, looser.collapses - held.collapses, first.asked()), (Stopped::Cancelled, 0, 1));
-        // Unwatched (Reduce Mesh, Find All's coarse look), a reduction never asks.
+        // Unwatched (Reduce Scan, Find All's coarse look), a reduction never asks.
         let unasked = Asks::new(1);
         assert_eq!(watching(unasked.clone(), || reduce(&scan, settings)).expect("reduced"), plain);
         assert_eq!(unasked.asked(), 0);

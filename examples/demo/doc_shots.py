@@ -1362,9 +1362,9 @@ def scan_fill_holes(d):
 
 @shot("scan-clean/reduce", "clip", setup=scan_open(TLESS5))
 def scan_reduce(d):
-    """Reduce Mesh on T-LESS object 5, its triangles drawn: the dialog counts them now and kept."""
+    """Reduce Scan on T-LESS object 5, its triangles drawn: the dialog counts them now and kept."""
     scan_triangles_on(d)
-    d.caption("Reduce Mesh: fewer triangles, the surface moved as little as possible")
+    d.caption("Reduce Scan: fewer triangles, the surface moved as little as possible")
     d.tool("scan.reduce", panel="panel:SCAN:CLEAN")
     dialog_ready(d)
     d.glide(d.at(handle="dialog:card"), 0.6)
@@ -2479,11 +2479,11 @@ def scan_fillet_from_scan(d):
 
 @shot("scan-clean/clean-up-reduce", "clip", setup=scan_open(MUG, "m"))
 def scan_clean_up_reduce(d):
-    """Clean Up with Reduce Mesh ticked: the clean steps, then fewer triangles."""
-    d.caption("Clean Up, with Reduce Mesh ticked: the scan cleaned, then reduced")
+    """Clean Up with Reduce Scan ticked: the clean steps, then fewer triangles."""
+    d.caption("Clean Up, with Reduce Scan ticked: the scan cleaned, then reduced")
     d.tool("scan.clean_up")
     dialog_ready(d)
-    tick(d, "Reduce Mesh")
+    tick(d, "Reduce Scan")
     dialog_ready(d)
     d.wait(2.0)
     ok_and_wait(d, hold=3.0)
@@ -3229,7 +3229,7 @@ shot("scan-tour/repair", "clip", setup=scan_open(MUG, "m", camera={"distance": 2
 shot("scan-tour/floating", "clip", setup=scan_open(MUG, "m"))(tour_plain("scan.remove_floating", first="Remove Floating Pieces on the mug: the specks marked"))
 shot("scan-tour/fill-holes", "clip", setup=scan_open(BUNNY, "m", upright=True, camera={"pitch": -0.45}))(tour_plain("scan.fill_holes", first="Fill Holes on the bunny from below: five holes in its base"))
 shot("scan-tour/reduce", "clip", setup=scan_open(TLESS5, style="shaded_with_edges"))(
-    tour_plain("scan.reduce", "panel:SCAN:CLEAN", first="Reduce Mesh on T-LESS 5 (Kinect scan)", skip_options=AREA_BY_HAND))
+    tour_plain("scan.reduce", "panel:SCAN:CLEAN", first="Reduce Scan on T-LESS 5 (Kinect scan)", skip_options=AREA_BY_HAND))
 shot("scan-tour/denoise", "clip", setup=scan_open(TLESS5, camera={"distance": 120}))(
     tour_plain("scan.denoise", "panel:SCAN:CLEAN", first="Denoise on T-LESS 5: Kinect ripples, sharp edges", skip_options=AREA_BY_HAND))
 shot("scan-tour/remesh", "clip", setup=scan_open(TLESS5, camera={"distance": 160}))(

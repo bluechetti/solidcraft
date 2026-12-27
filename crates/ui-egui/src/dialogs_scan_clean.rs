@@ -9,7 +9,7 @@
 //! the holes within it, and a click by an outline ticks or unticks that ring (a rim ticked is
 //! capped). OK closes the ticked ones, one undo step.
 //!
-//! Reduce Mesh (`scan.reduce`): to a tolerance (how far the surface may move from the scan, a
+//! Reduce Scan (`scan.reduce`): to a tolerance (how far the surface may move from the scan, a
 //! quarter of the scan's own tolerance until one is typed; as few triangles as that allows) or to
 //! a share (how much of the scan to keep, the count it means, and the most a collapse may move
 //! the surface), and whether the rim stays put; OK reduces it, one undo step, and the status line
@@ -642,14 +642,14 @@ pub fn clean_up_commands(k: &CleanUp) -> Result<Vec<(String, Value)>, String> {
     Ok(vec![("scan.clean_up".into(), p)])
 }
 
-/// Reduce Mesh's two ways: as far as a tolerance allows, or to a share of the triangles.
+/// Reduce Scan's two ways: as far as a tolerance allows, or to a share of the triangles.
 pub const TO_TOLERANCE: usize = 0;
 pub const TO_SHARE: usize = 1;
-/// The tolerance Reduce Mesh starts from, as a share of the scan's own: the scan's tolerance is
+/// The tolerance Reduce Scan starts from, as a share of the scan's own: the scan's tolerance is
 /// what a fit is held to, and reducing may use up only part of it.
 const REDUCE_SHARE_OF_TOLERANCE: f64 = 0.25;
 
-/// The Reduce Mesh dialog's values.
+/// The Reduce Scan dialog's values.
 #[derive(Clone, Debug)]
 pub struct Reduce {
     /// [`TO_TOLERANCE`] or [`TO_SHARE`].
@@ -796,7 +796,7 @@ pub(crate) fn area_count(marks: &AreaMarks) -> Option<Result<usize, String>> {
     found.as_ref().map(|r| r.as_ref().map(|(n, _)| *n).map_err(Clone::clone))
 }
 
-/// The area Denoise or Reduce Mesh will work on, marked on the scan while its dialog is open.
+/// The area Denoise or Reduce Scan will work on, marked on the scan while its dialog is open.
 pub(crate) fn gpu_area_marks(app: &SolveApp) -> Option<GpuCloud> {
     let marks = match app.dialog.as_ref().map(|d| &d.kind)? {
         Kind::ScanReduce(k) => &k.marks,
@@ -844,7 +844,7 @@ pub(crate) fn area_params_at(
     area.step_params(app, clicked).ok_or_else(|| crate::scan_area::waiting(area, "ui.scan_clean_area_hint").to_owned())
 }
 
-/// The Reduce Mesh dialog's rows.
+/// The Reduce Scan dialog's rows.
 pub fn reduce_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Reduce, inputs: &[crate::selection::SelInput]) -> bool {
     if k.scan.as_ref().is_none_or(|(revision, _)| *revision != app.session.revision) {
         let found = solidcraft_engine::cmd::scan::mesh_body_name(&app.session, None, "scan.reduce").map_err(|e| e.to_string()).and_then(|name| {
@@ -929,7 +929,7 @@ pub fn reduce_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut Reduce, inputs: &[
     false
 }
 
-/// The tolerance Reduce Mesh would hold to, in mm: `own` when one was typed, else a quarter of the
+/// The tolerance Reduce Scan would hold to, in mm: `own` when one was typed, else a quarter of the
 /// scan's tolerance.
 fn reduce_tolerance(app: &SolveApp, k: &Reduce, own: f64) -> f64 {
     if own.is_finite() && own > 0.0 {
@@ -1258,7 +1258,7 @@ mod tests {
         assert!(h.widget("To a distance").is_some(), "the way");
         assert!(crate::scenario::rect_of("dialog:row:Keep").is_none(), "no share while to a tolerance");
         let Some(d) = h.app.dialog.as_ref() else { panic!("open") };
-        let Kind::ScanReduce(k) = &d.kind else { panic!("the Reduce Mesh dialog") };
+        let Kind::ScanReduce(k) = &d.kind else { panic!("the Reduce Scan dialog") };
         let own = super::reduce_tolerance(&h.app, k, 0.0);
         let scans = crate::scan_fidelity::of(&h.app, k.scan.as_ref().and_then(|(_, r)| r.as_ref().ok()).map(|(name, _)| name.as_str()));
         assert!((own - 0.25 * scans).abs() < 1e-12 && own > 0.0, "{own} of {scans}");

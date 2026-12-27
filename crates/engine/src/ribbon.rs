@@ -646,7 +646,7 @@ pub const SECTIONS: &[Section] = &[
             "scan.unseen",
             // One HTML file of the scan, what was done to it and what was read off it.
             "scan.report",
-            // The scan's own triangles drawn, to see what Reduce Mesh or Remesh made of it.
+            // The scan's own triangles drawn, to see what Reduce Scan or Remesh made of it.
             "view.scan_triangles",
             "inspect.surface_check",
             "inspect.zebra",

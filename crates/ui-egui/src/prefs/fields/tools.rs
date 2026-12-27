@@ -93,7 +93,7 @@ macro_rules! tools_preferences {
             placement_handles: bool = false, PAGE_TOOLS => check_tr("ui.placement_handles");
             /// Reuse a command's safe values and options after it succeeds, until the app closes. Off by default: each dialog opens with its usual defaults.
             remember_dialog_values: bool = false, PAGE_TOOLS => check_id_help("prefs.remember_dialog_values", "prefs.remember_dialog_values.help");
-            /// Remove Floating Pieces, Fill Holes, Reduce Mesh, Repair Mesh, Denoise and Remesh write the
+            /// Remove Floating Pieces, Fill Holes, Reduce Scan, Repair Mesh, Denoise and Remesh write the
             /// cleaned scan back into its Insert Mesh feature, as before, instead of adding a step to the
             /// timeline that keeps their settings (and can be edited, suppressed or deleted later).
             scan_clean_in_place: bool = false, PAGE_TOOLS => check_id("prefs.scan_clean_in_place");

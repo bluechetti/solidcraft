@@ -87,7 +87,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("mesh_body")
         .contract(&CLEAN_UP_CONTRACT)
         .output(output_schema_for::<crate::schema::scan::ScanCleanUpResult>)
-        .params("body?: mesh body (default: the selected or only one); repair?, floating?, holes?: bool (each default true); reduce?: share of the triangles to keep (0…1, default: not reduced): Repair Mesh, Remove Floating Pieces, Fill Holes and Reduce Mesh run in that order with their usual settings, each kept as its own Scan Clean step (editable or taken out later); a tool with nothing to do is left out and says why; one undo step → body, steps [{command, done, note, feature?}], triangles"),
+        .params("body?: mesh body (default: the selected or only one); repair?, floating?, holes?: bool (each default true); reduce?: share of the triangles to keep (0…1, default: not reduced): Repair Mesh, Remove Floating Pieces, Fill Holes and Reduce Scan run in that order with their usual settings, each kept as its own Scan Clean step (editable or taken out later); a tool with nothing to do is left out and says why; one undo step → body, steps [{command, done, note, feature?}], triangles"),
     CommandSpec::new("scan.repair", "Repair Mesh", crate::checked!("scan.repair", clean::repair))
         .at("SCAN", "CLEAN")
         .icon("mesh_body")
@@ -118,7 +118,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&REMOVE_FILL_CONTRACT)
         .output(output_schema_for::<ScanRemoveFillResult>)
         .params("body?: mesh body (default: the selected or only one); area: point: [x,y,z] with grow?: true|degrees or radius?: mm, saved?: kept selection, selected?: true (what is selected; a selection is never taken unasked), or area?: {triangles, runs} as the step keeps it (one is needed); fair?: bool (default true: each patch carries the surface round it across; false leaves it flat): the part taken off (a stamp, a boss, a sprue stub, a sticker) and the holes that leaves closed; holes the scan had already stay open, and where the part reached the scan's own edge the bite is left open (open_to_edge); kept as a Scan Clean step in the timeline (its settings only, made again on the scan before it, editable later; one undo step; in_place?: bool writes the scan back in its Insert Mesh feature instead) → body, removed_triangles, filled, failed, added_triangles, open_to_edge, triangles, feature"),
-    CommandSpec::new("scan.reduce", "Reduce Mesh", crate::checked!("scan.reduce", clean::reduce))
+    CommandSpec::new("scan.reduce", "Reduce Scan", crate::checked!("scan.reduce", clean::reduce))
         .at("SCAN", "CLEAN")
         .icon("scale")
         .contract(&REDUCE_CONTRACT)

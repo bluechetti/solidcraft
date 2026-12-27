@@ -1,7 +1,7 @@
 {
   "en": {
     "cmd.view_scan_triangles": "Scan Triangles",
-    "help.view.scan_triangles": "Draws the triangles of the scans shown. Use it to see how fine a scan is and what Reduce Mesh or Remesh made of it."
+    "help.view.scan_triangles": "Draws the triangles of the scans shown. Use it to see how fine a scan is and what Reduce Scan or Remesh made of it."
   },
   "de": {
     "cmd.view_scan_triangles": "Scan-Dreiecke",

@@ -2644,7 +2644,7 @@ pub struct ScanReduceResult {
 }
 
 /// Clean a scan in one go: Repair Mesh, Remove Floating Pieces, Fill Holes and, when asked,
-/// Reduce Mesh, each with its usual settings and each kept as its own Scan Clean step, so any one
+/// Reduce Scan, each with its usual settings and each kept as its own Scan Clean step, so any one
 /// can be edited or taken out later. A step with nothing to do is left out and says why.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]

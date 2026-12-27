@@ -37,8 +37,8 @@ model were made in different places.
 <video src="../media/scan-check/triangles.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Scan Triangles turned on close to the plate: its triangles drawn as lines; pressed again, they go"></video>
 
 **Scan Triangles** (drop-down) draws the triangles of the scans shown as lines over them: how fine
-a scan is, and what **Reduce Mesh** or **Remesh** made of it (see
-[Clean a scan](scan-clean.md#reduce-mesh)). A scan of more than half a million triangles shows those
+a scan is, and what **Reduce Scan** or **Remesh** made of it (see
+[Clean a scan](scan-clean.md#reduce-scan)). A scan of more than half a million triangles shows those
 of a simplified copy. Press it again to stop.
 
 ## Inspection checks

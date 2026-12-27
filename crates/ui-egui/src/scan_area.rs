@@ -2,7 +2,7 @@
 //! face grown from the click (as Select on Scan's Region grows it), the scan round the click
 //! within a radius in mm, or what is selected on the scan (brush, lasso, region, a kept
 //! selection opened), fitted as it is with no click. A dialog opened with part of a scan selected
-//! and nothing clicked starts on What is selected. The clean tools (Denoise, Reduce Mesh) start on
+//! and nothing clicked starts on What is selected. The clean tools (Denoise, Reduce Scan) start on
 //! the whole scan instead, with no click ([`Area::clean`]).
 
 use cad_values::Vec3;
@@ -47,7 +47,7 @@ impl Area {
         Area { way, radius: RADIUS, whole: false }
     }
 
-    /// A clean tool's area (Denoise, Reduce Mesh): the whole scan, as the tool always worked, until
+    /// A clean tool's area (Denoise, Reduce Scan): the whole scan, as the tool always worked, until
     /// another way is chosen; a selection never narrows it unasked.
     pub fn clean() -> Area {
         Area { way: PIECE, radius: RADIUS, whole: true }

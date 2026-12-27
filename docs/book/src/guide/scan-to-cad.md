@@ -20,7 +20,7 @@ once it shows a simplified copy (its level of detail follows the zoom), while ev
 the full scan. A few things help:
 
 - A scan file above the import limit is refused with the limit in the message; start SolidCraft
-  with `--max-file-size` to raise it, or reduce the scan first with **Reduce Mesh**
+  with `--max-file-size` to raise it, or reduce the scan first with **Reduce Scan**
   (`scan.reduce`).
 - **OK** in a scan dialog computes beside the window, so the window keeps responding.
 - On a scan of more than 300 000 triangles the previews of **New Free Form**, **Fit Patches**
@@ -50,7 +50,7 @@ so in a note.
 
 **2. Clean it.** ([Clean a scan](scan-clean.md) shows each tool at work.) **Repair Mesh** closes cracks and removes faces that pass through each other,
 **Fill Holes** closes gaps, **Floating** removes stray pieces, **Denoise** smooths measurement
-noise, and **Reduce Mesh** and **Remesh** change the triangle count.
+noise, and **Reduce Scan** and **Remesh** change the triangle count.
 
 **3. Put it where the part goes.** **3-2-1 Align** squares the part to the world from three flat
 faces you click: the base face becomes the XY plane with the part above it, the second sets X,
@@ -137,7 +137,7 @@ it. It is kept in the design for that scan (`scan.tolerance`, default 0.1 mm) an
 shows it. A change made there is that tool's alone, unless you tick **Keep for this scan**: then OK
 keeps it for the scan, and the next tool opens with it. **Deviation** uses it too. A tool that keeps
 a value of its own for how far what it makes may stray (Section to Sketch, Sections Along Curve,
-Curve on Scan, Curve from Selection Edge, Convert Mesh, Reduce Mesh to a distance) calls it **Fit
+Curve on Scan, Curve from Selection Edge, Convert Mesh, Reduce Scan to a distance) calls it **Fit
 within**: that is not the scan tolerance.
 
 **One Detail row, one Area row.** New Free Form, Wrap Surface, Fit Surface and Fit Patches set how

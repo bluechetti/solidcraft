@@ -321,7 +321,7 @@ mod tests {
             k.open = Some(("scan.reduce".into(), json!({"body": name})));
         }
         tick(&mut h.app);
-        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanReduce(_))), "Reduce Mesh opened");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::ScanReduce(_))), "Reduce Scan opened");
         h.frames(2);
         h.step(&json!({"key": "Enter"})).unwrap();
         h.frames(4);
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn reasons_name_tools_as_people_see_them() {
         assert_eq!(named("run scan.survey again after it"), "run Scan Health again after it");
-        assert_eq!(named("thin it with scan.reduce."), "thin it with Reduce Mesh.");
+        assert_eq!(named("thin it with scan.reduce."), "thin it with Reduce Scan.");
         assert_eq!(named("no ids here"), "no ids here");
         assert_eq!(named("scan.nonsense stays"), "scan.nonsense stays");
     }

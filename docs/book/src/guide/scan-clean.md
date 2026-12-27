@@ -27,7 +27,7 @@ the tool. Run it again after cleaning: the route follows what is left.
 <video src="../media/scan-clean/clean-up.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Clean Up on the mug: the dialog with Repair Mesh, Remove Floating Pieces and Fill Holes ticked, then OK: the dark slits of the holes are gone and three steps are on the timeline"></video>
 
 **Clean Up** runs **Repair Mesh**, **Remove Floating Pieces** and **Fill Holes** (and, when ticked,
-**Reduce Mesh** to a number of triangles you give) one after another. Each is kept as its own
+**Reduce Scan** to a number of triangles you give) one after another. Each is kept as its own
 step on the timeline, and one with nothing to do is left out, so a step you don't want can be
 deleted on its own.
 
@@ -35,9 +35,9 @@ deleted on its own.
 - **Don't** use it on a scan of a wall or a panel whose holes are real: Fill Holes would close
   them. Untick Fill Holes, or use Fill Holes on its own and untick the real ones.
 
-<video src="../media/scan-clean/clean-up-reduce.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Clean Up with Reduce Mesh ticked: the mug cleaned, then reduced to half its triangles"></video>
+<video src="../media/scan-clean/clean-up-reduce.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Clean Up with Reduce Scan ticked: the mug cleaned, then reduced to half its triangles"></video>
 
-Tick **Reduce Mesh** to end with fewer triangles: *Reduce to* is the share kept.
+Tick **Reduce Scan** to end with fewer triangles: *Reduce to* is the share kept.
 
 ## Repair Mesh
 
@@ -92,11 +92,11 @@ where the error is lowest (*Use Suggested*). Sharp edges and the open rim stay w
 
 - **Do** check the *Noise* line: on a clean scan the dialog says smoothing would only move it.
 
-## Reduce Mesh
+## Reduce Scan
 
-<video src="../media/scan-clean/reduce.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Scan Triangles turned on, then Reduce Mesh on a T-LESS part: the dialog counts 42,901 triangles and about 21,451 kept, and OK leaves a coarser mesh"></video>
+<video src="../media/scan-clean/reduce.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Scan Triangles turned on, then Reduce Scan on a T-LESS part: the dialog counts 42,901 triangles and about 21,451 kept, and OK leaves a coarser mesh"></video>
 
-**Reduce Mesh** (Clean drop-down) takes triangles away where they do least harm: flat areas go
+**Reduce Scan** (Clean drop-down) takes triangles away where they do least harm: flat areas go
 first. Turn on **Scan Triangles** (Check panel) to see the triangles before and after.
 
 | Choice in the dialog | Meaning | Example or reason to choose it |

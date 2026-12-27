@@ -1,5 +1,5 @@
 //! Cleaning a scan as a step of the timeline: a Scan Clean feature keeps one clean tool's settings
-//! (Remove Floating Pieces, Fill Holes, Reduce Mesh, Repair Mesh, Denoise, Remesh, Remove Markers,
+//! (Remove Floating Pieces, Fill Holes, Reduce Scan, Repair Mesh, Denoise, Remesh, Remove Markers,
 //! Remove and Fill, Tidy Rim, Complete by Mirroring, and Split Mesh on a scan already cleaned),
 //! never the
 //! triangles it makes. The scan itself is kept once, in the Mesh Import that brought it in; each
@@ -52,7 +52,7 @@ pub enum CleanStep {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         at: Vec<[f64; 3]>,
     },
-    /// Reduce Mesh: to a share of the triangles, a count, or as far as an error allows; within
+    /// Reduce Scan: to a share of the triangles, a count, or as far as an error allows; within
     /// `area` only when it has one (the share then of the area's triangles). With `within` (mm),
     /// the surface stays that near the scan as the step met it, measured as a distance both ways,
     /// and a share or count is then the fewest it may go down to (neither: as far as it can).
@@ -329,7 +329,7 @@ impl CleanStep {
         match self {
             CleanStep::RemoveFloating { .. } => "Remove Floating Pieces",
             CleanStep::FillHoles { .. } => "Fill Holes",
-            CleanStep::Reduce { .. } => "Reduce Mesh",
+            CleanStep::Reduce { .. } => "Reduce Scan",
             CleanStep::Repair { .. } => "Repair Mesh",
             CleanStep::TidyRim { .. } => "Tidy Rim",
             CleanStep::Denoise { .. } => "Denoise",

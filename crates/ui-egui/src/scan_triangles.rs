@@ -1,5 +1,5 @@
 //! Scan Triangles (`view.scan_triangles`): the triangles of the scans shown, drawn as lines over
-//! them, to see how fine a scan is and what Reduce Mesh or Remesh made of it. Display only. A scan
+//! them, to see how fine a scan is and what Reduce Scan or Remesh made of it. Display only. A scan
 //! of more than [`BUDGET`] triangles shows those of a copy clustered down to about that many
 //! ([`solidcraft_engine::geom::simplify::clustered`]): its lines would be more than the screen has
 //! pixels. A scan's lines are made once, beside the window when it is large.

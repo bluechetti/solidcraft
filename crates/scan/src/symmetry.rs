@@ -1048,7 +1048,7 @@ mod tests {
     }
 
     /// The block reduced to 200 big triangles (from 2,496), their corners left on its edges where the
-    /// collapses stopped (as Reduce Mesh leaves a scan): its corners are no mirror image of one
+    /// collapses stopped (as Reduce Scan leaves a scan): its corners are no mirror image of one
     /// another, but its surface is, and it is judged by its surface, typically within a fraction
     /// of a millimetre (T-LESS 05 reduced to 2 % read 3.55 mm off by its corners, 0.99 by its
     /// surface).

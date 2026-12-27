@@ -7,7 +7,7 @@
     "cmd.scan_fit_cylinder": "Fit Cylinder",
     "cmd.scan_fit_plane": "Fit Plane",
     "cmd.scan_mesh_from_points": "Mesh from Points",
-    "cmd.scan_reduce": "Reduce Mesh",
+    "cmd.scan_reduce": "Reduce Scan",
     "cmd.scan_remesh": "Remesh",
     "cmd.scan_repair": "Repair Mesh",
     "cmd.scan_symmetry": "Find Symmetry",
