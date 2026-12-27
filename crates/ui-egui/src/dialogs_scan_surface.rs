@@ -4268,7 +4268,8 @@ mod tests {
                 e.shade_at = at;
             }
             super::DRAG_WORK.with(|w| w.set((0, 0)));
-            let (from, to) = (start[k], start[k] + Vec3::new(0.0, 0.0, 1.0));
+            // Some 16 pixels up: a frame is shown for each pixel the pointer moves.
+            let (from, to) = (start[k], start[k] + Vec3::new(0.0, 0.0, 2.0));
             h.step(&json!({"drag": [{"world": [from.x, from.y, from.z]}, {"world": [to.x, to.y, to.z]}], "steps": 30})).unwrap();
             let (frames, measured) = super::DRAG_WORK.with(std::cell::Cell::get);
             let which = if onto { " onto the scan" } else { "" };

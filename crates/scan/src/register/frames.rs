@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use cad_values::Vec3;
 use solidcraft_geom::prelude::*;
 
-use super::{Surface, frame_move, normals_at, sample};
+use super::{Surface, frame_move, sample_on};
 use crate::par;
 use crate::place::Rigid;
 
@@ -209,11 +209,17 @@ fn in_frame(p: Vec3, f: &[Vec3; 3]) -> [f64; 3] {
     [p.dot(f[0]), p.dot(f[1]), p.dot(f[2])]
 }
 
+/// Points spread over a pass, with the way its surface faces at each: that of the triangle the
+/// point was taken on.
+fn faced(surface: &Surface) -> (Vec<Vec3>, Vec<Vec3>) {
+    let normal = |t: usize| surface.scan.corners(t).and_then(|[a, b, c]| (b - a).cross(c - a).normalized()).unwrap_or(Vec3::ZERO);
+    sample_on(&surface.scan, POINTS).into_iter().map(|(p, t)| (p, normal(t))).unzip()
+}
+
 /// The starts that lay `moving` on `reference` by their flat faces, best first, with the width of
 /// a cell of the grid they were found on (a start is that near).
 pub(super) fn starts(moving: &Surface, reference: &Surface) -> (Vec<Rigid>, f64) {
-    let (pm, pr) = (sample(&moving.scan, POINTS), sample(&reference.scan, POINTS));
-    let (nm, nr) = (normals_at(&pm, moving), normals_at(&pr, reference));
+    let ((pm, nm), (pr, nr)) = (faced(moving), faced(reference));
     let (Some(fm), Some(fr)) = (dominant_frame(&nm), dominant_frame(&nr)) else { return (Vec::new(), 0.0) };
     // The reference in its own frame's axes.
     let reference_laid: Vec<([f64; 3], usize)> =

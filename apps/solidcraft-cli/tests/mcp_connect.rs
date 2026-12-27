@@ -22,7 +22,7 @@ fn mcp_connect_serves_before_the_app_runs_and_reaches_it_once_it_does() {
     let addr = format!("127.0.0.1:{port}");
     let control_dir = std::env::temp_dir().join(format!("solidcraft-mcp-connect-{}-{port}", std::process::id()));
     std::fs::create_dir_all(&control_dir).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+    let mut child = crate::cli_support::command()
         .args(["mcp", "--connect", &addr, "--allow-any-path", "--no-scx"])
         .env("SOLIDCRAFT_CONTROL_DIR", &control_dir)
         .env_remove("SOLIDCRAFT_CONTROL_TOKEN")
@@ -95,7 +95,7 @@ fn mcp_connect_serves_before_the_app_runs_and_reaches_it_once_it_does() {
 #[test]
 fn mcp_connect_without_a_port_is_refused_at_start() {
     for addr in ["localhost", "127.0.0.1:0"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli")).args(["mcp", "--connect", addr]).stdin(Stdio::null()).output().unwrap();
+        let output = crate::cli_support::command().args(["mcp", "--connect", addr]).stdin(Stdio::null()).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{addr}: {stderr}");
         assert!(stderr.contains("HOST:PORT"), "{addr}: {stderr}");
@@ -144,9 +144,9 @@ fn mcp_without_arguments_finds_the_running_app() {
             lines.read_line(&mut line).unwrap();
         }
     });
-    let mut child = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
-        .args(["mcp", "--allow-any-path", "--no-scx"])
+    let mut child = crate::cli_support::command()
         .env("SOLIDCRAFT_MCP_AUTOSAVE", "0")
+        .args(["mcp", "--allow-any-path", "--no-scx"])
         .env("SOLIDCRAFT_CONTROL_DIR", &control_dir)
         .env_remove("SOLIDCRAFT_CONTROL_TOKEN")
         .stdin(Stdio::piped())
@@ -171,9 +171,9 @@ fn mcp_without_arguments_finds_the_running_app() {
     let dead = closed.local_addr().unwrap().port();
     drop(closed);
     std::fs::write(control_dir.join("current.port"), format!("{dead}\n")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
-        .args(["mcp", "--allow-any-path", "--no-scx"])
+    let out = crate::cli_support::command()
         .env("SOLIDCRAFT_MCP_AUTOSAVE", "0")
+        .args(["mcp", "--allow-any-path", "--no-scx"])
         .env("SOLIDCRAFT_CONTROL_DIR", &control_dir)
         .stdin(Stdio::null())
         .output()
@@ -186,7 +186,6 @@ fn mcp_without_arguments_finds_the_running_app() {
 mod setup {
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     fn home(name: &str) -> PathBuf {
         let h = std::env::temp_dir().join(format!("solidcraft-mcp-setup-{name}-{}", std::process::id()));
@@ -196,7 +195,7 @@ mod setup {
     }
 
     fn run(home: &Path, args: &[&str]) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+        crate::cli_support::command()
             .args(["mcp", "setup"])
             .args(args)
             .env_clear()
@@ -328,7 +327,7 @@ mod scratch_cleanup {
     fn command(case: &str) -> (PathBuf, Command) {
         let dir = std::env::temp_dir().join(format!("solidcraft-mcp-lifecycle-{case}-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"));
+        let mut command = crate::cli_support::command();
         command
             .args(["mcp", "--headless", "--no-scx"])
             .env("TMPDIR", &dir)

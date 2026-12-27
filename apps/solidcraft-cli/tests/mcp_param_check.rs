@@ -2,7 +2,7 @@
 //! from too, so a misspelled key in it is refused (strict) or reported on stderr (warn) instead of
 //! silently ignored.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[test]
 fn param_check_applies_to_the_starting_script() {
@@ -12,7 +12,7 @@ fn param_check_applies_to_the_starting_script() {
     let box_ = r#"{"command": "solid.box", "params": {"length": 5, "width": 5, "height": 5, "operaton": "cut"}}"#;
     std::fs::write(&script, format!(r#"{{"commands": [{box_}]}}"#)).unwrap();
     let run = |level: &str| {
-        Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+        crate::cli_support::command()
             .env("SOLIDCRAFT_MCP_AUTOSAVE", "0")
             .args(["mcp", "--no-scx", "--in", script.to_str().unwrap(), "--param-check", level])
             .stdin(Stdio::null())
@@ -31,7 +31,7 @@ fn param_check_applies_to_the_starting_script() {
     // A warned step's warning is printed even when a later step fails.
     let failing = dir.join("typo_then_failure.json");
     std::fs::write(&failing, format!(r#"{{"commands": [{box_}, {{"command": "no.such_command"}}]}}"#)).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+    let out = crate::cli_support::command()
         .env("SOLIDCRAFT_MCP_AUTOSAVE", "0")
         .args(["mcp", "--no-scx", "--in", failing.to_str().unwrap(), "--param-check", "warn"])
         .stdin(Stdio::null())
@@ -45,7 +45,7 @@ fn param_check_applies_to_the_starting_script() {
     assert!(off.status.success(), "{}", String::from_utf8_lossy(&off.stderr));
     assert!(!String::from_utf8_lossy(&off.stderr).contains("operaton"));
     // No flag: warn, the server's default, so an agent's misspelt key is reported, not ignored.
-    let unset = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+    let unset = crate::cli_support::command()
         .env("SOLIDCRAFT_MCP_AUTOSAVE", "0")
         .args(["mcp", "--in", script.to_str().unwrap()])
         .stdin(Stdio::null())
@@ -54,12 +54,8 @@ fn param_check_applies_to_the_starting_script() {
     let stderr = String::from_utf8_lossy(&unset.stderr);
     assert!(unset.status.success() && stderr.contains("step 1: unknown key `operaton`"), "{stderr}");
     // A bare flag is an error, not off.
-    let bare = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
-        .env("SOLIDCRAFT_MCP_AUTOSAVE", "0")
-        .args(["mcp", "--param-check"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    let bare =
+        crate::cli_support::command().env("SOLIDCRAFT_MCP_AUTOSAVE", "0").args(["mcp", "--param-check"]).stdin(Stdio::null()).output().unwrap();
     assert!(!bare.status.success());
     assert!(String::from_utf8_lossy(&bare.stderr).contains("--param-check wants off, warn or strict"));
     std::fs::remove_dir_all(&dir).ok();

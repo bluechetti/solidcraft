@@ -221,6 +221,12 @@ struct Pair {
 /// Points spread over the scan's surface in proportion to area (a low-discrepancy pattern, so the
 /// same scan gives the same points), at most `count`.
 pub fn sample(scan: &Scan, count: usize) -> Vec<Vec3> {
+    sample_on(scan, count).into_iter().map(|(p, _)| p).collect()
+}
+
+/// [`sample`], each point with the triangle it lies on: where two faces lie on each other (a rib's
+/// foot on its wall), the nearest triangle to the point may be the other one.
+fn sample_on(scan: &Scan, count: usize) -> Vec<(Vec3, usize)> {
     let mut cumulative = Vec::with_capacity(scan.triangle_count());
     let mut total = 0.0;
     for t in 0..scan.triangle_count() {
@@ -241,7 +247,7 @@ pub fn sample(scan: &Scan, count: usize) -> Vec<Vec3> {
             if r1 + r2 > 1.0 {
                 (r1, r2) = (1.0 - r1, 1.0 - r2);
             }
-            Some(a + (b - a) * r1 + (c - a) * r2)
+            Some((a + (b - a) * r1 + (c - a) * r2, t))
         })
         .collect()
 }

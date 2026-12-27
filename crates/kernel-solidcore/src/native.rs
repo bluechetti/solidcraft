@@ -149,6 +149,7 @@ pub fn encoded_identity(body: &Body) -> EncodedIdentity {
         meshes: _,
         unchecked: _,
         rounds: _,
+        rounds_extended: _,
         known: _,
         mass_measure: _,
         // A mesh body's own extras: the model cache keeps those bodies in a form of their own
