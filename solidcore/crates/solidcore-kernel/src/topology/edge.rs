@@ -39,7 +39,6 @@
 //! | [`is_embedded`]                         | `SmEdge::IsEmbedded`                              |
 //! | `cover_other_coincident_face` (private) | `sm_CoverOtherCoincidentFace` (static)            |
 //! | [`is_topological`], [`Topological`]     | `SmEdge::IsTopological`                           |
-//! | [`runs_along_seam`], `uv_samples_along_seam` (private) | `SmEdge::IsTopological`'s cheap test 4 (an edge use along a seam of its face's surface), named so the blend asks it of one side of an edge (SolidCraft #17591) |
 //! | [`is_tangent_edge`]                     | `SmEdge::IsTangentEdge`                           |
 //! | [`is_connected_to_face`], [`is_connected_to`] | `SmEdge::IsConnectedToFace`, `IsConnectedTo` |
 //! | [`set_tolerance`]                       | `SmEdge::SetTolerance` (`SM_USE_OLDTOL`)          |
@@ -181,8 +180,8 @@ use crate::topology::topology::Topology;
 use crate::topology::topology::{self as topo};
 use crate::topology::vertexuse as vu1;
 use crate::topology::{
-    Brep, Edge, EdgeId, EdgeuseId, FaceId, FaceuseId, LoopuseId, RegionId, ShellId, VertexId,
-    VertexuseId,
+    Brep, BrepEdit, Edge, EdgeId, EdgeuseId, FaceId, FaceuseId, LoopuseId, RegionId, ShellId,
+    VertexId, VertexuseId,
 };
 
 pub use crate::topology::edgeuse::p1::{
@@ -1012,11 +1011,11 @@ fn sector_at_edge(
         for &eu in cands {
             match radial_sector_classify_at_edge(
                 k,
-                b,
+                (&mut *b).into(),
                 e,
                 param,
                 eu,
-                other.as_deref_mut(),
+                other.as_deref_mut().map(BrepEdit::new),
                 classify_eu,
             ) {
                 Ok(Some(RadialSectorClass::Inside)) => {
@@ -1093,20 +1092,20 @@ pub fn lamina_side_at_edge(
 /// without a shell.
 pub fn find_radial_sector_at_edge(
     k: &Kernel,
-    b: &mut Brep,
+    mut b: BrepEdit<'_>,
     e: EdgeId,
-    mut other: Option<&mut Brep>,
+    mut other: Option<BrepEdit<'_>>,
     classify_eu: EdgeuseId,
     required_orientation: OrientType,
 ) -> Result<Option<EdgeuseId>> {
     let mut cands = Vec::new();
-    for eu in edgeuses(b, e, None, None)? {
-        eu1::shell(b, eu)?.ok_or_else(|| null("FindRadialSector: edge use without shell"))?;
-        if eu1::orientation(b, eu)? == required_orientation {
+    for eu in edgeuses(&b, e, None, None)? {
+        eu1::shell(&b, eu)?.ok_or_else(|| null("FindRadialSector: edge use without shell"))?;
+        if eu1::orientation(&b, eu)? == required_orientation {
             cands.push(eu);
         }
     }
-    if cands.is_empty() || (cands.len() == 1 && is_wire(b, e)?) {
+    if cands.is_empty() || (cands.len() == 1 && is_wire(&b, e)?) {
         return Ok(None);
     }
     // unlike `sector_at_edge`, which stops at the first edge use that reads `Inside`, every
@@ -1119,11 +1118,11 @@ pub fn find_radial_sector_at_edge(
         for &eu in &cands {
             match radial_sector_classify_at_edge(
                 k,
-                b,
+                b.reborrow(),
                 e,
                 param,
                 eu,
-                other.as_deref_mut(),
+                other.as_mut().map(BrepEdit::reborrow),
                 classify_eu,
             ) {
                 Ok(Some(RadialSectorClass::Inside)) => inside.push(eu),
@@ -2282,7 +2281,7 @@ fn is_topological_with(
     ];
     let same_surf = face1 == face2_;
 
-    let samples: [f64; 3] = TOPOLOGICAL_STATIONS;
+    let samples: [f64; 3] = [0.37, 0.57, 0.82];
     let mut uv = [[Point2::new(0.0, 0.0); 3]; 2];
 
     // normalized sample values
@@ -2365,13 +2364,52 @@ fn is_topological_with(
             let (Some(pts), Some(dom)) = (uv.get(ii), uv_domain.get(ii)) else {
                 continue;
             };
+            let [p0, p1, p2] = *pts;
             let cu = closed_u.get(ii).copied().unwrap_or(false);
             let cv = closed_v.get(ii).copied().unwrap_or(false);
+            let mut on_seam = true;
+            let mut iso_u = true;
+            let mut iso_v = true;
+
+            // pick a tolerance
+            let scaled_zero = 10000.0 * scaled_zero2(&p0, &p2);
+
+            // for every sample point pair - see if the curve is Iso
+            for (a, c) in [(p0, p1), (p1, p2)] {
+                if !are_same_to_tol(a.x, c.x, scaled_zero) {
+                    iso_u = false;
+                }
+                if !are_same_to_tol(a.y, c.y, scaled_zero) {
+                    iso_v = false;
+                }
+                // nonIsoCurves can't be on seams
+                if !iso_u && !iso_v {
+                    on_seam = false;
+                    break;
+                }
+            }
+            if !on_seam {
+                continue;
+            }
+
+            // when the curve is Iso in a nonClosed direction - it's not on a seam
+            if (iso_u && !cu) || (iso_v && !cv) {
+                continue;
+            }
+
+            // when IsoCurve is not on UVDomain boundary - it's not on a seam
+            let (tu, tv) = dom.classify_point(p1, scaled_zero, Some(scaled_zero));
+            let at_end =
+                |t: ExtentPointType| matches!(t, ExtentPointType::Start | ExtentPointType::End);
+            if iso_u && !at_end(tu) {
+                continue;
+            }
+            if iso_v && !at_end(tv) {
+                continue;
+            }
 
             // cheap test 4: can't delete edges that run along a seam on any surface
-            if uv_samples_along_seam(*pts, dom, cu, cv) {
-                return Ok(out);
-            }
+            return Ok(out);
         }
     }
 
@@ -2449,106 +2487,6 @@ fn is_topological_with(
 
     out.is_topological = true;
     Ok(out)
-}
-
-/// The normalised parameters along an edge use at which `IsTopological` samples its UV trim
-/// (upstream's), and [`runs_along_seam`] with it.
-const TOPOLOGICAL_STATIONS: [f64; 3] = [0.37, 0.57, 0.82];
-
-/// `IsTopological`'s cheap test 4 on one side of an edge (upstream's, its body unchanged):
-/// whether three UV samples of an edge use, in order along it, run along a seam of its face's
-/// surface. They do where they are an iso line of a direction the surface closes in
-/// (`closed_u`, `closed_v`) and that line is an end of the surface's natural domain `domain`
-/// in that direction.
-fn uv_samples_along_seam(
-    samples: [Point2; 3],
-    domain: &Extent2d,
-    closed_u: bool,
-    closed_v: bool,
-) -> bool {
-    let [p0, p1, p2] = samples;
-    let mut iso_u = true;
-    let mut iso_v = true;
-
-    // pick a tolerance
-    let scaled_zero = 10000.0 * scaled_zero2(&p0, &p2);
-
-    // for every sample point pair - see if the curve is Iso
-    for (a, c) in [(p0, p1), (p1, p2)] {
-        if !are_same_to_tol(a.x, c.x, scaled_zero) {
-            iso_u = false;
-        }
-        if !are_same_to_tol(a.y, c.y, scaled_zero) {
-            iso_v = false;
-        }
-        // nonIsoCurves can't be on seams
-        if !iso_u && !iso_v {
-            return false;
-        }
-    }
-
-    // when the curve is Iso in a nonClosed direction - it's not on a seam
-    if (iso_u && !closed_u) || (iso_v && !closed_v) {
-        return false;
-    }
-
-    // when IsoCurve is not on UVDomain boundary - it's not on a seam
-    let (tu, tv) = domain.classify_point(p1, scaled_zero, Some(scaled_zero));
-    let at_end = |t: ExtentPointType| matches!(t, ExtentPointType::Start | ExtentPointType::End);
-    if iso_u && !at_end(tu) {
-        return false;
-    }
-    if iso_v && !at_end(tv) {
-        return false;
-    }
-    true
-}
-
-/// Not upstream (SolidCraft #17591): whether the edge use `eu` runs along a seam of its
-/// face's surface: the surface closes in a parameter direction, and the edge use's UV trim is
-/// the iso line at an end of the surface's natural domain in that direction
-/// (`IsTopological`'s cheap test 4, `uv_samples_along_seam`, at its own three stations).
-///
-/// [`is_seam`] asks that both sides of the edge lie on one face. This asks one side only, so
-/// it holds on each side of a seam and also on each side of the edge a seam leaves behind
-/// where its face is cut right across: the face no longer wraps, and the seam's line then
-/// lies between the two faces the cut leaves of that one surface.
-///
-/// `false` for an edge use without a face, a face without a surface, a surface closed in
-/// neither direction, and a UV trim that cannot be evaluated.
-///
-/// # Errors
-///
-/// Those of the surface's natural domain and closure tests; [`SolidError::Unported`] and a
-/// cancel from the UV trim's evaluation.
-pub fn runs_along_seam(k: &Kernel, b: &mut Brep, eu: EdgeuseId) -> Result<bool> {
-    let Some(face) = eu1::face(b, eu)? else {
-        return Ok(false);
-    };
-    let Some(surface) = b.face(face)?.surface.as_ref() else {
-        return Ok(false);
-    };
-    let domain = surface.natural_uv_domain_with_nurb(k)?;
-    let closed_u = surface
-        .is_closed(k, &domain, SurfParamType::U, None, false)?
-        .0;
-    let closed_v = surface
-        .is_closed(k, &domain, SurfParamType::V, None, false)?
-        .0;
-    if !closed_u && !closed_v {
-        return Ok(false);
-    }
-    let mut samples = [Point2::new(0.0, 0.0); 3];
-    for (slot, t) in samples.iter_mut().zip(TOPOLOGICAL_STATIONS) {
-        match normalized_evaluate_uv(k, b, eu, t) {
-            Ok(p) => *slot = Point2::new(p.x, p.y),
-            Err(err) => {
-                failed(err)?;
-                return Ok(false);
-            }
-        }
-    }
-    Ok(uv_samples_along_seam(samples, &domain, closed_u, closed_v))
 }
 
 /// Not upstream (#23441): where the cover makes the kept face's sweep a whole turn (two faces
@@ -3404,7 +3342,7 @@ fn set_curve_with_identity(
 
     // update the value
     b.edge_mut(e)?.curve = new_curve;
-    b.geometry_owner_keys.insert(EntityRef::Edge(e), this);
+    b.set_geometry_owner_key(EntityRef::Edge(e), Some(this));
 
     // side effect: Add to spatial cache.
     if options.call_notify && has_brep {
@@ -3600,7 +3538,7 @@ fn blend_edgeuse_unless(
         // `SE`: a failing step-off keeps what it wrote into the same locals
         for (eu, ev) in [(cur0, &mut ev0), (cur1, &mut ev1)] {
             shell_step_off_status(eu2::evaluate_binormal_step_off_into(
-                k, b, eu, test_param, step_off, &opts, ev,
+                k, &mut *b, eu, test_param, step_off, &opts, ev,
             ))?;
         }
         let (pnt, fu_normal) = (ev0.point, ev0.face_normal);
@@ -3713,6 +3651,82 @@ pub mod notification_test_support {
 mod tests {
 
     use super::*;
+
+    /// #40977: the sector two blocks meet in along an edge is read without writing to either, so
+    /// a check that lends them copy on write copies neither. Where a UV trim curve is missing the
+    /// reading builds it: that block alone is saved first and put back as it came, and the
+    /// sector is the same one.
+    #[test]
+    fn a_sector_read_saves_a_body_only_where_it_builds_a_trim_curve() {
+        let mut k = Kernel::default();
+        let mut block = |at: f64| {
+            let mut b = crate::primitive::api_primitives::create_box(
+                &mut k,
+                Vec3::new(at, at, 0.0),
+                2.0,
+                2.0,
+                2.0,
+            )
+            .unwrap();
+            let faces: Vec<FaceId> = b.faces().iter().map(|(f, _)| f).collect();
+            for f in faces {
+                crate::topology::trimming_tools::create_uv_trim_curves(&k, &mut b, f).unwrap();
+            }
+            b
+        };
+        let (mut one, mut two) = (block(0.0), block(2.0));
+        // the edge both have at x = y = 2
+        let shared = |b: &Brep| {
+            b.edges()
+                .iter()
+                .find(|(_, e)| {
+                    let c = e.curve.as_ref().unwrap();
+                    [e.interval.min(), e.interval.max()].iter().all(|&t| {
+                        let p = c.evaluate_point(&k, t).unwrap();
+                        (p.x - 2.0).abs() < 1e-12 && (p.y - 2.0).abs() < 1e-12
+                    })
+                })
+                .unwrap()
+                .0
+        };
+        let (e, of) = (shared(&one), shared(&two));
+        let wall = edgeuses(&two, of, None, None).unwrap()[0];
+        let value = |b: &Brep| format!("{:?}", b.snapshot().unwrap());
+        // the sector, and whether each block was written to
+        let read = |one: &mut Brep, two: &mut Brep| {
+            one.with_rollback_on_write(
+                |mut one| {
+                    two.with_rollback_on_write(
+                        |mut two| {
+                            let sector = find_radial_sector_at_edge(
+                                &k,
+                                one.reborrow(),
+                                e,
+                                Some(two.reborrow()),
+                                wall,
+                                OrientType::Same,
+                            )?;
+                            Ok((sector, one.wrote(), two.wrote()))
+                        },
+                        |_| false,
+                    )
+                },
+                |_| false,
+            )
+            .unwrap()
+        };
+        let (sector, wrote_one, wrote_two) = read(&mut one, &mut two);
+        assert!(sector.is_some());
+        assert_eq!((wrote_one, wrote_two), (false, false));
+
+        let faces: Vec<FaceId> = two.faces().iter().map(|(f, _)| f).collect();
+        for f in faces {
+            crate::topology::face::p1::remove_uv_trim_curves(&mut two, f).unwrap();
+        }
+        let before = (value(&one), value(&two));
+        assert_eq!(read(&mut one, &mut two), (sector, false, true));
+        assert_eq!((value(&one), value(&two)), before);
+    }
 
     #[test]
     fn cancellation_status_trimmed_curve_handler_preserves_control_errors() {

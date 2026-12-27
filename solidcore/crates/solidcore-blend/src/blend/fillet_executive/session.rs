@@ -127,6 +127,7 @@ mod trace_reach;
 mod trim_at_creases;
 pub(in crate::blend) use trim_at_creases::straight_seam;
 mod two_offsets;
+pub(in crate::blend) use two_offsets::edge_section;
 
 thread_local! {
     /// [`with_open_chains_one_offset`] is running on this thread.
@@ -134,8 +135,30 @@ thread_local! {
     /// How many chains (or single edges) this thread has chamfered station by station that
     /// may be tried again with one offset ([`open_chains_held_stationwise`]).
     static OPEN_CHAINS_STATIONWISE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// [`with_features_kept_in_fills`] is running on this thread.
+    static FEATURES_KEPT_IN_FILLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The `[width, asked]` of the narrowest chamfer noted ([`take_narrow_rim_chamfer`]).
     static NARROW_RIM_CHAMFER: std::cell::Cell<Option<[f64; 2]>> = const { std::cell::Cell::new(None) };
+}
+
+/// `f`, with [`FilletSession::set_keep_features_in_fills`] on in every blend it makes from the
+/// start (solidcraft#36808). For a caller whose blend was made without it and lost a boss or a
+/// hole.
+pub fn with_features_kept_in_fills<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let before = self.0;
+            FEATURES_KEPT_IN_FILLS.with(|c| c.set(before));
+        }
+    }
+    let _restore = Restore(FEATURES_KEPT_IN_FILLS.with(|c| c.replace(true)));
+    f()
+}
+
+/// Whether [`with_features_kept_in_fills`] is running on this thread.
+pub(super) fn features_kept_in_fills() -> bool {
+    FEATURES_KEPT_IN_FILLS.with(std::cell::Cell::get)
 }
 
 /// Where this thread has chamfered a closed rim with one offset
@@ -544,6 +567,7 @@ enum PastWalls {
 
 /// Owned objects and the target borrowed by the executive.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // each an independent switch or note of the session
 struct SessionObjects<'target> {
     target: &'target mut Brep,
     second_base: Option<SecondBase<'target>>,
@@ -624,6 +648,12 @@ struct SessionObjects<'target> {
     /// Not upstream: the corners step came to a blend corner whose event is a Turn, the one
     /// kind of corner whose making reads the turn choice ([`FilletSession::met_a_turn`]).
     met_a_turn: bool,
+    /// Not upstream (solidcraft#20018): sides roll over at a joint of the blend too
+    /// ([`FilletSession::set_roll_over_at_joints`]).
+    roll_over_at_joints: bool,
+    /// Not upstream (solidcraft#20018): a side was kept on its own face because its rail comes
+    /// onto it at a joint ([`FilletSession::kept_a_side_at_a_joint`]).
+    kept_a_side_at_a_joint: bool,
     /// The fork's `m_vSetBackVertices` (`AddSetBackVertex`; WR-697, 79d4763): the
     /// vertices the caller sets back, where no Ball is built.
     set_back_vertices: Vec<VertexId>,
@@ -2439,6 +2469,8 @@ impl<'target> FilletSession<'target> {
                 narrowing_walls_gap: None,
                 auto_turn_asked: false,
                 met_a_turn: false,
+                roll_over_at_joints: false,
+                kept_a_side_at_a_joint: false,
                 set_back_vertices: Vec::new(),
                 set_back_fills: Vec::new(),
                 radius_corner_surfaces: Vec::new(),
@@ -4303,6 +4335,22 @@ impl<'target> FilletSession<'target> {
     #[must_use]
     pub fn met_a_turn(&self) -> bool {
         self.objects.met_a_turn
+    }
+
+    /// Not upstream (solidcraft#20018): whether a side whose rail comes onto its own face at a
+    /// joint of the blend rolls over all the same, where the sections' ball says so. Off (the
+    /// default), it stays on its face. A caller turns it on to build again a blend that was
+    /// refused after [`Self::kept_a_side_at_a_joint`]. Set it before
+    /// [`Self::create_corners`], which rolls the rounds over.
+    pub fn set_roll_over_at_joints(&mut self, roll: bool) {
+        self.objects.roll_over_at_joints = roll;
+    }
+
+    /// Not upstream (solidcraft#20018): whether this session kept a side on its own face
+    /// because its rail comes onto it at a joint of the blend, whatever the session's outcome.
+    #[must_use]
+    pub fn kept_a_side_at_a_joint(&self) -> bool {
+        self.objects.kept_a_side_at_a_joint
     }
 
     /// Not upstream (#10876): the Roll-over corners noted by the corners step
@@ -9651,17 +9699,24 @@ fn inside_band_past_run_end(
     if !across.success || !across_other.success {
         return Ok(false);
     }
+    let across_pt = rail.evaluate_point(k, across.parameter)?;
     // the run-on: from the point across from the end to the kept end on the side away from
-    // the point across from the edge's other end
-    let (lo, hi) = if across_other.parameter <= across.parameter {
-        (across.parameter, t1)
+    // the point across from the edge's other end. Because the caller classifies any foot
+    // within `tol` of `end` as `at_run_end` (skipping the interior band test), a sample right
+    // on the end section — or up to `tol` on its interior side (e.g. a round equal to an
+    // adjacent chamfer, SolidCraft #35578) — lands at or within `tol` of `across_pt` while
+    // `across` still lies strictly inside the kept rail `(t0, t1)`.
+    let on_run_on = if across_other.parameter <= across.parameter {
+        t >= across.parameter && t < t1
     } else {
-        (t0, across.parameter)
+        t > t0 && t <= across.parameter
     };
-    if !(t > lo && t < hi) {
+    let on_end_section =
+        t0 < across.parameter && across.parameter < t1 && (r - across_pt).length() <= tol;
+    if !(on_run_on || on_end_section) {
         return Ok(false);
     }
-    let section = end - rail.evaluate_point(k, across.parameter)?;
+    let section = end - across_pt;
     let width = section.length();
     if !matches!(
         width.partial_cmp(&(2.0 * apart)),
@@ -10864,47 +10919,10 @@ impl FilletParametersAccess<FilletObject> for SessionObjects<'_> {
     }
 }
 
-/// An edge a picked edge runs on into across a seam's vertex ([`runs_on_across_seams`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SeamRunOn {
-    /// The index of the picked edge it continues, among the picked edges.
-    pub(crate) source: usize,
-    /// The edge.
-    pub edge: EdgeId,
-    /// Whether its blend edge use is on the other face of the two than the picked edge's,
-    /// each of its faces taken as the picked edge's face it continues (`faces`).
-    pub(crate) flipped: bool,
-    /// The picked edge's two faces, each with this edge's face that continues it: the same
-    /// face, or the face across a seam's line between two faces of one surface
-    /// (`blend_corner::end::edgeuse_continued_across_seam_vertex`, SolidCraft #17591).
-    pub(crate) faces: [(FaceId, FaceId); 2],
-}
-
-impl SeamRunOn {
-    /// This edge's face that continues `face` of the picked edge: where a size is along a face
-    /// of the picked edge, the run-on's is along this one. `face` itself where it is neither
-    /// of the picked edge's.
-    pub(crate) fn continues(&self, face: FaceId) -> FaceId {
-        continued(&self.faces, face)
-    }
-}
-
-/// The face `pairs` continue `face` into (the second of the pair that starts with it), `face`
-/// itself where no pair starts with it.
-fn continued(pairs: &[(FaceId, FaceId); 2], face: FaceId) -> FaceId {
-    pairs
-        .iter()
-        .find(|(from, _)| *from == face)
-        .map_or(face, |&(_, to)| to)
-}
-
 /// The edges of `target` that continue `edges` across seams' vertices
 /// ([`FilletParametersAccess::parameters_runs_on_across_seams`]): from each end of each
-/// picked edge, each next piece of its curve while a seam's vertex splits it
-/// (`blend_corner::end::edgeuse_continued_across_seam_vertex`: a seam with one face on both
-/// its sides, or the seam's line between two faces of one surface, SolidCraft #17591), up to
-/// `SIDE_EDGE_CHAIN_STEPS` pieces, each named once and none of them picked. Each comes with
-/// the picked edge's two faces as its own continue them, carried along the walk.
+/// picked edge, each next piece of its curve while a seam's vertex splits it, up to
+/// `SIDE_EDGE_CHAIN_STEPS` pieces, each named once and none of them picked.
 ///
 /// # Errors
 /// Those of the topology walks and the seam and tangency tests.
@@ -10913,10 +10931,8 @@ pub fn runs_on_across_seams(
     target: &mut Brep,
     edges: &[EdgeId],
     ang_tol_deg: f64,
-) -> Result<Vec<SeamRunOn>> {
-    use crate::blend::blend_corner::end::{
-        edgeuse_continued_across_seam_vertex, SIDE_EDGE_CHAIN_STEPS,
-    };
+) -> Result<Vec<RunOn<EdgeId>>> {
+    use crate::blend::blend_corner::end::{side_edgeuse_across_seam_vertex, SIDE_EDGE_CHAIN_STEPS};
     use crate::topology::edgeuse::p1 as eu1;
     let mut taken: BTreeSet<EdgeId> = edges.iter().copied().collect();
     let mut run_ons = Vec::new();
@@ -10931,30 +10947,16 @@ pub fn runs_on_across_seams(
         for at in [start, end].into_iter().flatten() {
             // along the curve from `at`: each next piece while a seam's vertex splits it
             let (mut curr, mut at) = (eu, at);
-            // the picked edge's two faces, each with the face of the piece reached that
-            // continues it
-            let mut reached: Option<[(FaceId, FaceId); 2]> = None;
             for _ in 0..SIDE_EDGE_CHAIN_STEPS {
-                let Some(step) =
-                    edgeuse_continued_across_seam_vertex(k, target, curr, at, ang_tol_deg)?
+                let Some(next) = side_edgeuse_across_seam_vertex(k, target, curr, at, ang_tol_deg)?
                 else {
                     break;
                 };
-                let next = step.edgeuse;
                 let next_edge =
                     eu1::edge(target, next)?.ok_or_else(|| invalid("edge use without edge"))?;
                 if !taken.insert(next_edge) {
                     break;
                 }
-                // the picked edge's faces through this step: the step's pairs start with the
-                // faces of the piece it left
-                let faces = match reached {
-                    None => step.faces,
-                    Some(so_far) => {
-                        so_far.map(|(picked, was)| (picked, continued(&step.faces, was)))
-                    }
-                };
-                reached = Some(faces);
                 // the faces each blend edge use lies on; an edge with none is refused when
                 // its solver is made
                 if face.is_none() {
@@ -10965,14 +10967,13 @@ pub fn runs_on_across_seams(
                 }
                 let blended = crate::topology::edge::blend_edgeuse(k, target, next_edge)?;
                 let flipped = match (blended, face.flatten()) {
-                    (Some(u), Some(f)) => eu1::face(target, u)? != Some(continued(&faces, f)),
+                    (Some(u), Some(f)) => eu1::face(target, u)? != Some(f),
                     _ => false,
                 };
-                run_ons.push(SeamRunOn {
+                run_ons.push(RunOn {
                     source,
                     edge: next_edge,
                     flipped,
-                    faces,
                 });
                 let (s, e) = crate::topology::vertex::edge_vertex_pair(target, next_edge)?;
                 let Some(far) = (if s == Some(at) { e } else { s }) else {

@@ -314,8 +314,8 @@ pub fn details(ui: &mut Ui, id: &str, description: &Details, max_height: f32, fo
                     } else {
                         heading(ui, solidcraft_ui_text::tr_by_id("ui.details_key"));
                     }
-                    for row in &description.key {
-                        ui.horizontal(|ui| {
+                    for (index, row) in description.key.iter().enumerate() {
+                        let shown = ui.horizontal(|ui| {
                             patterned_swatch(ui, row.colour, row.pattern, row.pattern_colour);
                             let label = if description.compact { RichText::new(&row.label).size(t.font_small) } else { RichText::new(&row.label) };
                             ui.label(if row.numeric { label.monospace() } else { label });
@@ -330,6 +330,7 @@ pub fn details(ui: &mut Ui, id: &str, description: &Details, max_height: f32, fo
                                 });
                             }
                         });
+                        solidcraft_ui_registry::publish_rect(&format!("details:key:{index}"), shown.response.rect);
                     }
                 }
                 if !description.findings.is_empty() {

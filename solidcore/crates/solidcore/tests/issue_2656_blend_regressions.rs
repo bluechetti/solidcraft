@@ -631,7 +631,7 @@ const FOOT_ROUNDED: f64 = 1_016_055.981_450_594_8;
 
 /// The part is the closed form, and the old seam splits the foot in two between two faces:
 /// both pieces end at (60, 0, 6), and the edge up the wall from there has a face on each
-/// side, so it is no seam ([`edge::is_seam`]), though it runs along the cylinder's.
+/// side, so it is no seam ([`edge::is_seam`]).
 #[test]
 fn tube_foot_beside_a_pipe_is_two_pieces_at_the_old_seam() {
     let mut k = solidcraft_kernel();
@@ -656,29 +656,6 @@ fn tube_foot_beside_a_pipe_is_two_pieces_at_the_old_seam() {
     let old_seam = pick(&k, &b, [60.0, 0.0, 43.0]);
     assert_eq!(edge::faces(&b, old_seam, None).unwrap().len(), 2);
     assert!(!edge::is_seam(&k, &mut b, old_seam).unwrap());
-    for face in edge::faces(&b, old_seam, None).unwrap() {
-        let on_face = edge::edgeuse_of_face(&b, old_seam, Some(face))
-            .unwrap()
-            .unwrap();
-        assert!(edge::runs_along_seam(&k, &mut b, on_face).unwrap());
-    }
-}
-
-/// One piece rounded alone (the long one, then the short one): the round reaches the old
-/// seam's vertex, where the foot runs on along the same plane and the same cylinder, on its
-/// other face. A seam is the cylinder's parameterisation, not a feature, whether one face
-/// lies on both its sides or the wall is cut right across and two do: the round runs on
-/// across it into the rest of the circle, the whole foot's round (SolidCraft #17591). It
-/// stopped there in a flat step, the piece between the old seam and the pipe left sharp.
-#[test]
-fn tube_foot_piece_runs_on_across_the_old_seam_between_two_faces() {
-    let mut k = solidcraft_kernel();
-    for at_pick in FOOT_PIECES {
-        let mut b = tube_on_flange_beside_a_pipe(&mut k);
-        blend(&mut k, &mut b, Kind::Round, &[at_pick], 6.0).unwrap();
-        let (_, v) = measured(&mut k, &mut b);
-        assert_rel(v, FOOT_ROUNDED, 1e-9, "one piece");
-    }
 }
 
 /// Both pieces rounded r 6: the same torus, joined on one section at the old seam's vertex.

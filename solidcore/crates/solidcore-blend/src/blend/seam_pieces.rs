@@ -179,7 +179,8 @@ use crate::blend::blend_corner::end::{side_edgeuse_across_seam_vertex, SIDE_EDGE
 use crate::blend::carried_face::face_normal_at;
 use crate::blend::chain_seams::{analytic_seam_in_gap, spline_seam_in_gap};
 use crate::blend::fillet_corner::g1::ignored;
-use crate::blend::fillet_executive::session::{runs_on_across_seams, SeamRunOn};
+use crate::blend::fillet_executive::p2::RunOn;
+use crate::blend::fillet_executive::session::runs_on_across_seams;
 use crate::blend::fillet_solver::p5::is_concave_edge;
 use crate::curve::curve::Curve;
 use crate::error::{Result, SolidError};
@@ -692,7 +693,7 @@ fn pieces(
     // the pieces the session runs a picked edge on into across seams' vertices (#2864), each
     // blended at that edge's size along its side, as found within the kernel's angular
     // tolerance; read once, where a seam touches the chain
-    let mut run_ons: Option<Vec<SeamRunOn>> = None;
+    let mut run_ons: Option<Vec<RunOn<EdgeId>>> = None;
     // the faces whose seam a turn must not join at one of its vertices: the pieces there asked
     // at different sizes or along different sides, or a touch's next piece neither picked nor
     // run on into

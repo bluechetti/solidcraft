@@ -52,6 +52,8 @@ mod popup_regressions;
 mod projection_preselection;
 #[path = "scan_panel_render.rs"]
 mod scan_panel_render;
+#[path = "snap_cycling.rs"]
+mod snap_cycling;
 #[path = "stand_up_offer.rs"]
 mod stand_up_offer;
 #[path = "ui_layout.rs"]

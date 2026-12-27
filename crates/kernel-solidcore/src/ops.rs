@@ -41,7 +41,18 @@ pub fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
         let kept = crate::boolean_volume::take();
         let r = r.map(|made| made.map(|body| crease_flips_cut(body, a, b)));
         let r = with_operand_roles(a, b, op, r)?;
-        volumes_possible_kept(a, b, op, r.as_ref(), kept.as_ref())?;
+        // An operand the check measures is let go of its SMLib form after it: the measure leaves
+        // UV trims on that form, and a later cut of it whose first answer came apart could not be
+        // done again without the splits (its trims no longer matched its edges: a pocket a
+        // tolerance short of a side, cut twice from one block, came out as two solids).
+        let measured = [a, b].map(|x| crate::boolean_volume::known(x).is_none());
+        let possible = volumes_possible_kept(a, b, op, r.as_ref(), kept.as_ref());
+        for (x, measured) in [a, b].into_iter().zip(measured) {
+            if measured {
+                x.smlib.release();
+            }
+        }
+        possible?;
         Ok(r)
     })
 }
@@ -82,11 +93,18 @@ fn volumes_possible_kept(a: &Body, b: &Body, op: BoolOp, r: Option<&Body>, kept:
         None => (a.volume_at(0.0), b.volume_at(0.0), r.and_then(|body| body.volume_at(0.0))),
     };
     let positive = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
-    let (Some(va), Some(vb)) = (positive(va), positive(vb)) else { return Ok(()) };
+    // Work stopped while it was measured is said to be stopped: the result was not checked.
+    let unmeasured = || {
+        if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) {
+            return Err(KernelError::Stopped("boolean: stopped while its volume was checked".into()));
+        }
+        Ok(())
+    };
+    let (Some(va), Some(vb)) = (positive(va), positive(vb)) else { return unmeasured() };
     let vr = match r {
         Some(_) => match vr.filter(|v| v.is_finite()) {
             Some(v) => v,
-            None => return Ok(()),
+            None => return unmeasured(),
         },
         None => 0.0,
     };
@@ -619,7 +637,8 @@ fn joined(bodies: &[Body]) -> Result<(Body, History)> {
 /// scalings). A rigid motion moves the record itself, every parameter and index as it was, and
 /// so does a scaling or shear of a body of planes, splines, lines and conics (its planes stay
 /// planes, a circle becomes an ellipse); any other matrix or body goes through SMLib's transform.
-/// Either way the result's faces and edges are the body's, in its history.
+/// Either way the result's faces and edges are the body's, in its history. A matrix that keeps
+/// lengths carries the body's rounds ([`crate::blend_corner::moved_rounds`]).
 pub fn transform_matrix(body: &Body, m: [[f64; 4]; 4]) -> Result<Body> {
     let moved = transformed_by(body, m)?;
     // A sweep that may fold back through itself says so wherever it is used (#38767).
@@ -646,7 +665,8 @@ fn transformed_by(body: &Body, m: [[f64; 4]; 4]) -> Result<Body> {
     if let Some(motion) = Rigid::of_matrix(&m)
         && let Some(lazy) = body.moved_lazily(motion, m)
     {
-        return Ok(lazy.with_face_sources(sources).with_split_lines(splits).inherit_regularization_protection(body));
+        let lazy = lazy.with_face_sources(sources).with_split_lines(splits).inherit_regularization_protection(body);
+        return Ok(crate::blend_corner::moved_rounds(body, lazy, m));
     }
     // Another kernel's body (not solidcore's own form behind the loopback): mapped by that
     // kernel, when it gives the result, so no record of it is made.
@@ -702,7 +722,9 @@ fn transformed_by(body: &Body, m: [[f64; 4]; 4]) -> Result<Body> {
             (placed, sources, paint)
         }
     };
-    Ok(placed.with_color(body.color()).with_paint(paint).with_face_sources(sources).with_split_lines(splits).inherit_regularization_protection(body))
+    let placed =
+        placed.with_color(body.color()).with_paint(paint).with_face_sources(sources).with_split_lines(splits).inherit_regularization_protection(body);
+    Ok(crate::blend_corner::moved_rounds(body, placed, m))
 }
 
 /// The face of the operand that face `f` of a moved body is, by the move's history.

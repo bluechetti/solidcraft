@@ -587,6 +587,8 @@ frame.plate .x_offset LengthExpr
 frame.plate .y_offset LengthExpr
 frame.profile.insert .at Point2
 frame.rotate_member .face<FacePick>.face Point3
+frame.rotate_member .move_across LengthExpr
+frame.rotate_member .move_up LengthExpr
 frame.trim .gap LengthExpr
 inspect.check_add .face2<CheckFace>.point Point3
 inspect.check_add .face<CheckFace>.point Point3
@@ -612,6 +614,7 @@ inspect.minimum_radius .edges[] Point3
 inspect.minimum_radius .faces[] Point3
 inspect.section .at LengthExpr
 inspect.section .offset LengthExpr
+inspect.section .pivot Point3
 inspect.section .plane<Plane>.origin Point3
 inspect.section .slice LengthExpr
 inspect.section.measure .at LengthExpr

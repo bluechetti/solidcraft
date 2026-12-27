@@ -43,10 +43,11 @@ pub(crate) fn take() -> Option<solidcraft_smlib::Brep> {
     KEPT.with(|k| k.borrow_mut().take())
 }
 
-/// The full measure's volume of `body` where it was measured, else one read here for it.
-fn known(body: &Body) -> Option<f64> {
+/// The full measure's volume of `body` where it was measured (a rough one, [`crate::body::ROUGH`],
+/// does not count), else one read here for it.
+pub(crate) fn known(body: &Body) -> Option<f64> {
     let cell = body.volume.as_ref()?;
-    if let Some((_, v)) = cell.lock().ok().and_then(|c| *c) {
+    if let Some((0, v)) = cell.lock().ok().and_then(|c| *c) {
         return Some(v);
     }
     let read = READ.lock().ok()?;
