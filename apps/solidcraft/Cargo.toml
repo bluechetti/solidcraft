@@ -66,7 +66,7 @@ solidcraft-bookmarks = { workspace = true }
 # forward to the engine), so a `--no-default-features` build of the app leaves them out too.
 solidcraft-cli = { path = "../solidcraft-cli", default-features = false }
 solidcraft-viewport-gpu = { workspace = true }
-# Our own window runner, when asked for (`own_runner`).
+# Our own window runner (`own_runner`).
 solidcraft-window-gpu = { workspace = true }
 solidcraft-viewport = { workspace = true }
 # plugins: the app loads plugins (the workspace dependency leaves them off, #34335).
@@ -108,7 +108,7 @@ interprocess = { workspace = true }
 quick-xml = { workspace = true }
 # Who ended the app with a signal (src/native_signal_unix.rs), already in the tree through many crates.
 libc = "0.2"
-# The window events eframe asks the app about before painting (`App::repaint_on_window_event`);
+# The window events the runner asks the app about before painting (`App::window_event_repaints`);
 # already in the tree through eframe.
 winit = { workspace = true, default-features = false }
 
